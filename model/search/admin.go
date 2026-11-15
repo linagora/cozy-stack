@@ -39,10 +39,10 @@ func Enable(ctx context.Context, inst *instance.Instance) error {
 	return pushJob(inst)
 }
 
-// Reset drops the checkpoint of an instance, and pushes a job to index it again
-// in place: the feed read from its start also has the deleted files, so their
-// documents are removed. The document of a file that CouchDB has forgotten (no
-// tombstone, as after a restored database) stays.
+// Reset drops the checkpoints of an instance, and pushes a job to index it
+// again in place: the feeds read from their start also have the deleted files
+// and sharings, so their documents are removed. The document of a file or drive
+// that CouchDB has forgotten (no tombstone, as after a restored database) stays.
 func Reset(ctx context.Context, inst *instance.Instance) error {
 	client := config.GetConfig().Search
 	if client == nil {
@@ -51,21 +51,25 @@ func Reset(ctx context.Context, inst *instance.Instance) error {
 	if err := EnsureIndices(ctx, client); err != nil {
 		return err
 	}
-	if err := dropCheckpoint(inst); err != nil {
+	if err := dropCheckpoints(inst); err != nil {
 		return err
 	}
 	return pushJob(inst)
 }
 
-// dropCheckpoint drops the checkpoint of an instance under the index lock, so
+// dropCheckpoints drops the checkpoints of an instance under the index lock, so
 // that a running job does not save its own after.
-func dropCheckpoint(inst *instance.Instance) error {
+func dropCheckpoints(inst *instance.Instance) error {
 	mu := config.Lock().LongOperation(inst, indexLockName)
 	if err := mu.Lock(); err != nil {
 		return err
 	}
 	defer mu.Unlock()
-	return couchdb.DeleteCheckpoint(inst, consts.Files, checkpointDocID)
+	if err := couchdb.DeleteCheckpoint(inst, consts.Files, checkpointDocID); err != nil {
+		return err
+	}
+	// The scope docs are rebuilt from the sharings feed
+	return couchdb.DeleteCheckpoint(inst, consts.Sharings, sharingsCheckpointDocID)
 }
 
 // GetStatus returns the indexing status of an instance.
