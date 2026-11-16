@@ -1,5 +1,7 @@
 package vfs
 
+import "time"
+
 // SetDirSizeBatchForTest sets how many subdirectories DirSize reads from
 // CouchDB at a time. It returns a function restoring the previous value.
 func SetDirSizeBatchForTest(n int) func() {
@@ -19,6 +21,14 @@ func StopUploadAfter(step string, err error) func() {
 		return nil
 	}
 	return func() { uploadStepHook = nil }
+}
+
+// SetClaimWait changes the time a new request waits for an older one. It
+// returns a function to restore the normal value.
+func SetClaimWait(d time.Duration) func() {
+	previous := claimWait
+	claimWait = d
+	return func() { claimWait = previous }
 }
 
 // ActiveUploads returns the uploads that are not completed.
