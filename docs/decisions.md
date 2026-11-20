@@ -136,3 +136,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov (reviewer), [review comment](https://github.com/linagora/cozy-stack/pull/5352#discussion_r4669767890), accepted by Erwan Guyader (author) in an agent session on 2026-12-01.
 - Why: a doc built from the local one, as in a sharing upload, can carry the verdict of the previous content, which would mark unscanned bytes as clean.
 - Scope: `vfs.SetAntivirusScan`, used by the CouchDB and sharing indexers, and `worker/antivirus`.
+
+## 2026-12-01, [Product] Antivirus feeds drop files whose scan failed
+
+- Decision: a file whose download is forbidden and whose antivirus status is `error` is left out of the changes feeds, never replaced by a deleted entry; only `infected` gets a deleted entry, when `pending` allows the download.
+- Decided by: Anton Shepilov (reviewer), [review comment](https://github.com/linagora/cozy-stack/pull/5353#discussion_r4696401536), accepted by Erwan Guyader (author) in an agent session on 2026-12-01.
+- Why: `error` comes from a failed scan (ClamAV down or timing out), tells nothing of the content and is never scanned again, so a deleted entry would make Desktop trash every file uploaded during an outage, even on the uploading computer.
+- Scope: `web/files` (`FilterAntivirusBlockedDocs`), `GET /files/_changes`, the shared drive feeds and `GET /data/io.cozy.files/_changes`.
+
+## 2026-12-02, [Product] The uploader of a blocked file keeps its left-out changes
+
+- Decision: a change that the antivirus filter leaves out of a changes feed is kept for the OAuth client named in `cozyMetadata.uploadedBy.oauthClient.id`; a change replaced by a deleted entry stays so for every client. A Desktop client that only had an older version keeps its stale revision, a limit listed in `docs/workers.md`.
+- Decided by: Anton Shepilov (reviewer), [review comment](https://github.com/linagora/cozy-stack/pull/5353#discussion_r4768043829), accepted by Erwan Guyader (author) in an agent session on 2026-12-02.
+- Why: Desktop names the revision of its upload in `If-Match`; without the verdict revision, its next change of the file gets a `412` that it retries forever with a user alert, while it already has the content and downloads nothing.
+- Scope: `web/files` (`FilterAntivirusBlockedDocs`), the Desktop changes feeds.
