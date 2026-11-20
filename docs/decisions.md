@@ -129,3 +129,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov, in an agent session on 2026-12-01
 - Why: the service answers an empty list for a user whose domain it does not know ([twake-calendar-side-service#1671](https://github.com/linagora/twake-calendar-side-service/issues/1671)), so nobody could be found; the cost is a scan of the contacts for a text that matches no one.
 - Scope: `model/sharing/suggest.go`, ADR 005.
+
+## 2026-12-01, [Architecture] Only the antivirus worker writes a verdict
+
+- Decision: a file write whose content is unchanged keeps the stored `antivirus_scan`, whatever the new doc carries; a new content gets `pending`, or `skipped` above `max_file_size`, in the same write; only the antivirus worker writes a verdict.
+- Decided by: Anton Shepilov (reviewer), [review comment](https://github.com/linagora/cozy-stack/pull/5352#discussion_r4669767890), accepted by Erwan Guyader (author) in an agent session on 2026-12-01.
+- Why: a doc built from the local one, as in a sharing upload, can carry the verdict of the previous content, which would mark unscanned bytes as clean.
+- Scope: `vfs.SetAntivirusScan`, used by the CouchDB and sharing indexers, and `worker/antivirus`.

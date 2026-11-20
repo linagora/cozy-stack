@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
@@ -16,12 +17,12 @@ import (
 )
 
 type couchdbIndexer struct {
-	db prefixer.Prefixer
+	db Prefixer
 }
 
 // NewCouchdbIndexer creates an Indexer instance based on couchdb to store
 // files and directories metadata and index them.
-func NewCouchdbIndexer(db prefixer.Prefixer) Indexer {
+func NewCouchdbIndexer(db Prefixer) Indexer {
 	return &couchdbIndexer{
 		db: db,
 	}
@@ -205,10 +206,39 @@ func (c *couchdbIndexer) DirSize(doc *DirDoc) (int64, int64, error) {
 	return size, count, nil
 }
 
+// SetAntivirusScan sets the antivirus status that newdoc is written with.
+//
+// An unchanged content keeps the status of olddoc, whatever newdoc carries:
+// the antivirus trigger does not rescan it, so the previous verdict must
+// survive, or an infected file would be served as clean. Only the antivirus
+// worker writes a verdict, without going through the indexers.
+//
+// A new content gets its status in the same write: a revision without status
+// counts as clean, so it could be downloaded before the scan job writes its
+// verdict. It is pending, skipped above max_file_size, or nil when the
+// antivirus is disabled for the context.
+func SetAntivirusScan(contextName string, olddoc, newdoc *FileDoc) {
+	if olddoc != nil && newdoc.SameContent(olddoc) {
+		newdoc.AntivirusScan = olddoc.AntivirusScan
+		return
+	}
+	newdoc.AntivirusScan = nil
+	cfg := config.GetAntivirusConfig(contextName)
+	if !cfg.Enabled {
+		return
+	}
+	if cfg.MaxFileSize > 0 && newdoc.ByteSize > cfg.MaxFileSize {
+		newdoc.AntivirusScan = &AntivirusScan{Status: AVStatusSkipped}
+	} else {
+		newdoc.AntivirusScan = &AntivirusScan{Status: AVStatusPending}
+	}
+}
+
 func (c *couchdbIndexer) CreateFileDoc(doc *FileDoc) error {
 	if err := c.prepareFileDoc(doc); err != nil {
 		return err
 	}
+	SetAntivirusScan(c.db.GetContextName(), nil, doc)
 	return couchdb.CreateDoc(c.db, doc)
 }
 
@@ -216,6 +246,7 @@ func (c *couchdbIndexer) CreateNamedFileDoc(doc *FileDoc) error {
 	if err := c.prepareFileDoc(doc); err != nil {
 		return err
 	}
+	SetAntivirusScan(c.db.GetContextName(), nil, doc)
 	return couchdb.CreateNamedDoc(c.db, doc)
 }
 
@@ -228,12 +259,7 @@ func (c *couchdbIndexer) UpdateFileDoc(olddoc, newdoc *FileDoc) error {
 		c.revokeSharingRefsOnFile(newdoc)
 	}
 
-	// The antivirus trigger does not rescan a file whose content is
-	// unchanged, so the previous verdict must survive an upload of the same
-	// bytes, or an infected file would be served as clean.
-	if newdoc.AntivirusScan == nil && olddoc.AntivirusScan != nil && newdoc.SameContent(olddoc) {
-		newdoc.AntivirusScan = olddoc.AntivirusScan
-	}
+	SetAntivirusScan(c.db.GetContextName(), olddoc, newdoc)
 
 	newdoc.SetID(olddoc.ID())
 	newdoc.SetRev(olddoc.Rev())
