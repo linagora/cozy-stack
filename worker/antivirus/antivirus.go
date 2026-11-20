@@ -70,9 +70,14 @@ func Worker(ctx *job.TaskContext) error {
 
 	if avConfig.MaxFileSize > 0 && file.ByteSize > avConfig.MaxFileSize {
 		log.Infof("File %s is too large (%d bytes > %d max), skipping scan", msg.FileID, file.ByteSize, avConfig.MaxFileSize)
-		return updateScanStatus(inst, file, &vfs.AntivirusScan{
-			Status: vfs.AVStatusSkipped,
-		})
+		scan := &vfs.AntivirusScan{Status: vfs.AVStatusSkipped}
+		// The VFS writes skipped with the content: rewriting it would only
+		// add a revision, but the user must still be told.
+		if file.AntivirusScan != nil && file.AntivirusScan.Status == vfs.AVStatusSkipped {
+			sendNotification(inst, file, scan.Status, getIssueDescription(inst, scan))
+			return nil
+		}
+		return updateScanStatus(inst, file, scan)
 	}
 
 	// Create ClamAV client
@@ -130,7 +135,8 @@ func Worker(ctx *job.TaskContext) error {
 }
 
 // updateScanStatus updates the file document with the scan status.
-// It retries on conflict errors to handle race conditions with the trigger.
+// It retries on conflict errors, as the file can be modified during the scan
+// (a rename for example).
 // It also sends a notification when the status is infected, skipped, or error.
 func updateScanStatus(inst *instance.Instance, file *vfs.FileDoc, scan *vfs.AntivirusScan) error {
 	const maxRetries = 3
