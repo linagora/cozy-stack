@@ -144,6 +144,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: `error` comes from a failed scan (ClamAV down or timing out), tells nothing of the content and is never scanned again, so a deleted entry would make Desktop trash every file uploaded during an outage, even on the uploading computer.
 - Scope: `web/files` (`FilterAntivirusBlockedDocs`), `GET /files/_changes`, the shared drive feeds and `GET /data/io.cozy.files/_changes`.
 
+## 2026-12-01, [Product] Only Desktop clients get antivirus-filtered feeds
+
+- Decision: the changes feeds hide the antivirus-blocked files only from the OAuth clients whose `client_kind` is `desktop`, as [#5354](https://github.com/linagora/cozy-stack/pull/5354) does for `POST /files/_find`; the other clients, web and mobile apps included, keep seeing them.
+- Decided by: Anton Shepilov (reviewer), [review comment](https://github.com/linagora/cozy-stack/pull/5353#discussion_r4696401549), accepted by Erwan Guyader (author) in an agent session on 2026-12-01.
+- Why: the mobile apps replicate the shared drives through these feeds into PouchDB, and would delete an infected file from their local database instead of showing its antivirus status.
+- Scope: `GET /files/_changes`, the shared drive feeds and `GET /data/io.cozy.files/_changes`.
+
 ## 2026-12-02, [Product] The uploader of a blocked file keeps its left-out changes
 
 - Decision: a change that the antivirus filter leaves out of a changes feed is kept for the OAuth client named in `cozyMetadata.uploadedBy.oauthClient.id`; a change replaced by a deleted entry stays so for every client. A Desktop client that only had an older version keeps its stale revision, a limit listed in `docs/workers.md`.
