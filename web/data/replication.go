@@ -11,6 +11,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
+	"github.com/cozy/cozy-stack/web/files"
 	"github.com/cozy/cozy-stack/web/middlewares"
 	"github.com/labstack/echo/v4"
 )
@@ -255,6 +256,11 @@ func changesFeed(c echo.Context) error {
 			err = vfs.FilterNotSynchronizedDocs(instance.VFS(), client.ID(), results)
 			if err != nil {
 				return err
+			}
+			// Desktop downloads the files of the feed. The other clients keep
+			// seeing the blocked files, to show their antivirus status.
+			if client.ClientKind == "desktop" {
+				files.FilterAntivirusBlockedDocs(instance, client.ID(), results)
 			}
 		}
 	}

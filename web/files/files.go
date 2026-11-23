@@ -2088,6 +2088,12 @@ func changesFeed(
 		if err != nil {
 			return err
 		}
+		// Desktop downloads the files of the feed. The other clients, like
+		// the mobile apps that replicate the shared drives, keep seeing the
+		// blocked files, to show their antivirus status.
+		if client.ClientKind == "desktop" {
+			FilterAntivirusBlockedDocs(inst, client.ID(), results)
+		}
 	}
 
 	c.Response().Header().Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
