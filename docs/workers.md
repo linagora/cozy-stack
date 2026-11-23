@@ -517,6 +517,14 @@ gets the change: it already has this content, so it downloads nothing, and it
 needs the last revision of the file, which its next change of the file must
 name in `If-Match`.
 
+`POST /files/_find` also leaves these files out, except in the trash, but only
+for the OAuth clients with `client_kind: "desktop"`: Desktop lists with it the
+directories it does not know yet, while the web apps show the antivirus status
+of the files. A listing tells no deletion, so there is no deleted entry. As in
+the feeds, the client that uploaded a file keeps seeing it: Desktop lists the
+directories it re-includes in its sync, whose files may still be on the disk,
+and would upload a missing one again as a conflicting copy.
+
 #### No unscanned or infected file on the computer of a Desktop user
 
 Remove `download` from `pending`, `infected` and `error`. Remove it from
