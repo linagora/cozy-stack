@@ -85,6 +85,44 @@ func FilterAntivirusBlockedDocs(inst *instance.Instance, clientID string, change
 	changes.Results = results
 }
 
+// filterAntivirusBlockedFiles leaves out of a listing the files that the
+// antivirus configuration forbids to download, so that sync clients do not try
+// to fetch them. A listing has no deletion to tell: no tombstone is needed. A
+// file in the trash is kept, as in the changes feeds.
+//
+// clientID is the OAuth client that lists the files. As in the changes feeds, a
+// blocked file is kept for the client that uploaded it: Desktop lists with this
+// route a folder it re-includes in its sync, whose files may still be on the
+// disk, and a file missing from the listing would be uploaded again as a
+// conflicting copy. A copy downloaded by another client is not covered.
+func filterAntivirusBlockedFiles(inst *instance.Instance, clientID string, results []vfs.DirOrFileDoc) []vfs.DirOrFileDoc {
+	avConfig := config.GetAntivirusConfig(inst.ContextName)
+	if avConfig == nil || !avConfig.Enabled {
+		return results
+	}
+
+	kept := make([]vfs.DirOrFileDoc, 0, len(results))
+	for _, dof := range results {
+		_, file := dof.Refine()
+		if file != nil && !file.Trashed &&
+			!isActionAllowed(avConfig, getFileAntivirusStatus(file), ActionDownload) &&
+			(clientID == "" || getFileUploaderClientID(file) != clientID) {
+			continue
+		}
+		kept = append(kept, dof)
+	}
+	return kept
+}
+
+// getFileUploaderClientID returns the id of the OAuth client that uploaded the
+// content of a file, or "" if none did.
+func getFileUploaderClientID(file *vfs.FileDoc) string {
+	if file.CozyMetadata == nil || file.CozyMetadata.UploadedBy == nil {
+		return ""
+	}
+	return file.CozyMetadata.UploadedBy.Client["id"]
+}
+
 // blockedChangeOutcome is what a changes feed shows of a blocked file.
 type blockedChangeOutcome int
 
