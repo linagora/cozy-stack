@@ -402,3 +402,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent (session of Théo Poizat, 2026-11-23), to be confirmed by a cozy-stack maintainer.
 - Why: Twake apps name people by uuid in their events (ADR 067 of linagora/twake-adr), and the webhook gateway only delivers by uuid (ADR 075); `oidc_id` holds the `sub`, which differs.
 - Scope: OIDC login, `/auth/token_exchange` with `exchange_type` `app`; admin exchanges are left out, as their token may belong to another member.
+
+## 2026-11-23, [Architecture] One event per file created in a personal drive, off by default
+
+- Decision: with the context setting `drive_activity.file_events`, the Stack publishes `com.twake.drive.file.created.v1` for each file uploaded through `POST /files/:dir-id` in a personal drive, to its owner by uuid, with the owner as actor only when they created it in person (`ActorInstance`, as the recent files do); shared drives keep the digest of ADR 010. The events of the personal drive live in `model/driveevent`, apart from the digest of `model/driveactivity`, so that packages the sharings depend on, such as `model/office`, can publish them too.
+- Decided by: agent (session of Théo Poizat, 2026-11-23), to be confirmed by a cozy-stack maintainer.
+- Why: the n8n trigger of Twake Drive needs an event per file, while ADR 010 keeps the volume of a sync out of the bus by default.
+- Scope: the personal drive of an instance, files and notes created through `POST /files`; copies and the sharing replication publish nothing.
+
+## 2026-12-14, [Architecture] A job publishes the events of the personal drive
+
+- Decision: the request handlers and the OnlyOffice callback push a `drive-event` job with the event ready, and the job publishes it on `activity`, tried again when the publish fails; nothing is pushed when RabbitMQ is off.
+- Decided by: Anton Shepilov, [review comment](https://github.com/linagora/cozy-stack/pull/5362#discussion_r4768191978) on 2026-12-02.
+- Why: connecting to a broker that is down holds a mutex and dials with backoff, regardless of the request context, so an upload would wait for it.
+- Scope: `model/driveevent`, every event of the personal drive and the sharing received.
