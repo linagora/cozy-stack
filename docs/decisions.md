@@ -395,3 +395,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov, accepting the [PR review](https://github.com/linagora/cozy-stack/pull/5618#discussion_r4891179690) on 2026-12-13.
 - Why: a container can keep sending requests after its Compose client exits.
 - Scope: dispatched campaigns on shared DEV. Docker outages delay lock release until the supervisor can verify cleanup.
+
+## 2026-11-23, [Architecture] The Stack keeps the SSO uuid of the owner
+
+- Decision: at each OIDC login and app token exchange that the SSO verified for the owner, the Stack keeps the `uuid` claim (the LDAP entryUUID) on the instance as `oidc_uuid`, and names the owner by it in the events it publishes on `activity`.
+- Decided by: agent (session of Théo Poizat, 2026-11-23), to be confirmed by a cozy-stack maintainer.
+- Why: Twake apps name people by uuid in their events (ADR 067 of linagora/twake-adr), and the webhook gateway only delivers by uuid (ADR 075); `oidc_id` holds the `sub`, which differs.
+- Scope: OIDC login, `/auth/token_exchange` with `exchange_type` `app`; admin exchanges are left out, as their token may belong to another member.
