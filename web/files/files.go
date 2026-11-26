@@ -355,8 +355,9 @@ func createDirHandler(c echo.Context, fs vfs.VFS, sharedDrive *sharing.Sharing) 
 }
 
 // OverwriteFileContent handles PUT requests on /files/:file-id
-// to overwrite the content of a file given its identifier.
-func OverwriteFileContent(c echo.Context, sharedDrive *sharing.Sharing) (*vfs.FileDoc, error) {
+// to overwrite the content of a file given its identifier. It returns the file
+// as it was and as it is now.
+func OverwriteFileContent(c echo.Context, sharedDrive *sharing.Sharing) (olddoc, newdoc *vfs.FileDoc, err error) {
 	instance := middlewares.GetInstance(c)
 
 	fileID := c.Param("file-id")
@@ -364,14 +365,14 @@ func OverwriteFileContent(c echo.Context, sharedDrive *sharing.Sharing) (*vfs.Fi
 		fileID = c.Param("docid") // Used by sharings.updateDocument
 	}
 
-	olddoc, err := instance.VFS().FileByID(fileID)
+	olddoc, err = instance.VFS().FileByID(fileID)
 	if err != nil {
-		return nil, WrapVfsError(err)
+		return nil, nil, WrapVfsError(err)
 	}
 
-	newdoc, err := FileDocFromReq(c, olddoc.DocName, olddoc.DirID)
+	newdoc, err = FileDocFromReq(c, olddoc.DocName, olddoc.DirID)
 	if err != nil {
-		return nil, WrapVfsError(err)
+		return nil, nil, WrapVfsError(err)
 	}
 
 	if updated := c.QueryParam("UpdatedAt"); updated != "" {
@@ -383,7 +384,7 @@ func OverwriteFileContent(c echo.Context, sharedDrive *sharing.Sharing) (*vfs.Fi
 	newdoc.ReferencedBy = olddoc.ReferencedBy
 
 	if err := CheckIfMatch(c, olddoc.Rev()); err != nil {
-		return nil, WrapVfsError(err)
+		return nil, nil, WrapVfsError(err)
 	}
 
 	if olddoc.CozyMetadata != nil {
@@ -393,13 +394,13 @@ func OverwriteFileContent(c echo.Context, sharedDrive *sharing.Sharing) (*vfs.Fi
 
 	err = checkPerm(c, permission.PUT, nil, olddoc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	newdoc.SetID(olddoc.ID()) // The ID can be useful to check permissions
 	err = checkPerm(c, permission.PUT, nil, newdoc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if filepath.Ext(newdoc.DocName) == ".cozy-note" {
@@ -407,30 +408,30 @@ func OverwriteFileContent(c echo.Context, sharedDrive *sharing.Sharing) (*vfs.Fi
 		if err != nil {
 			instance.Logger().WithNamespace("files").
 				Infof("Cannot import note: %s", err)
-			return nil, WrapVfsError(err)
+			return nil, nil, WrapVfsError(err)
 		}
 		recordEdit(c, nil, newdoc)
-		return newdoc, FileData(c, http.StatusOK, newdoc, true, nil, sharedDrive)
+		return olddoc, newdoc, FileData(c, http.StatusOK, newdoc, true, nil, sharedDrive)
 	}
 
 	file, err := instance.VFS().CreateFile(newdoc, olddoc)
 	if err != nil {
-		return nil, WrapVfsError(err)
+		return nil, nil, WrapVfsError(err)
 	}
 	_, err = io.Copy(file, c.Request().Body)
 	if cerr := file.Close(); cerr != nil && err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return nil, WrapVfsError(err)
+		return nil, nil, WrapVfsError(err)
 	}
 	recordEdit(c, nil, newdoc)
-	return newdoc, FileData(c, http.StatusOK, newdoc, true, nil, sharedDrive)
+	return olddoc, newdoc, FileData(c, http.StatusOK, newdoc, true, nil, sharedDrive)
 }
 
 func OverwriteFileContentHandler(c echo.Context) error {
-	file, err := OverwriteFileContent(c, nil)
-	driveevent.FileUpdated(middlewares.GetInstance(c), file, byOwner(c))
+	olddoc, file, err := OverwriteFileContent(c, nil)
+	driveevent.FileUpdated(middlewares.GetInstance(c), olddoc, file, byOwner(c))
 	return err
 }
 

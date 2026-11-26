@@ -175,16 +175,38 @@ func TestPublishMessage(t *testing.T) {
 	})
 }
 
+// withoutRedis makes the test run as on a Stack without Redis.
+func withoutRedis(t *testing.T) {
+	t.Helper()
+	previous := config.GetConfig().SessionStorage
+	config.GetConfig().SessionStorage = nil
+	t.Cleanup(func() { config.GetConfig().SessionStorage = previous })
+}
+
 func TestFileUpdated(t *testing.T) {
 	config.UseTestFile(t)
 	fileEventsContext(t, true)
-	p := pushTo(t, nil)
-	FileUpdated(owner(), invoice, false)
-	msg := onlyMessage(t, p, rabbitmq.RoutingKeyDriveFileUpdated)
-	assert.Equal(t, "file-1/updated/2-abc", msg.Event.ID)
-	assert.Empty(t, msg.Event.TwakeActorID)
-	assert.WithinDuration(t, time.Now(), msg.Event.Time, time.Minute)
-	assert.Equal(t, invoiceObject, msg.Data.Object)
+	withoutRedis(t)
+	before := &vfs.FileDoc{DocID: "file-1", MD5Sum: []byte{1}}
+	after := *invoice
+	after.MD5Sum = []byte{2}
+
+	t.Run("IsPublishedAtOnceWithoutRedis", func(t *testing.T) {
+		p := pushTo(t, nil)
+		FileUpdated(owner(), before, &after, false)
+		msg := onlyMessage(t, p, rabbitmq.RoutingKeyDriveFileUpdated)
+		assert.Equal(t, "file-1/updated/2-abc", msg.Event.ID)
+		assert.Empty(t, msg.Event.TwakeActorID)
+		assert.WithinDuration(t, time.Now(), msg.Event.Time, time.Minute)
+		assert.Equal(t, invoiceObject, msg.Data.Object)
+	})
+
+	t.Run("IgnoresTheSameContentAgain", func(t *testing.T) {
+		p := pushTo(t, nil)
+		same := after
+		FileUpdated(owner(), &same, &after, true)
+		assert.Empty(t, p.messages)
+	})
 }
 
 func TestFileDeleted(t *testing.T) {

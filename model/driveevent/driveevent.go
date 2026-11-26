@@ -5,6 +5,7 @@
 package driveevent
 
 import (
+	"bytes"
 	"context"
 	"runtime"
 	"time"
@@ -104,19 +105,21 @@ func FileCreated(inst *instance.Instance, file *vfs.FileDoc, byOwner bool) {
 }
 
 // FileUpdated publishes that the content of a file of the personal drive was
-// replaced. byOwner tells if the owner replaced it in person, rather than
-// someone with a sharing link, a konnector or an editor of an office document.
-func FileUpdated(inst *instance.Instance, file *vfs.FileDoc, byOwner bool) {
-	if file == nil || !FileEventsOn(inst) {
+// replaced, from olddoc to newdoc. byOwner tells if the owner replaced it in
+// person, rather than someone with a sharing link, a konnector or an editor of
+// an office document. The same content again is no update, and the updates of
+// a window are published as one at its end.
+func FileUpdated(inst *instance.Instance, olddoc, newdoc *vfs.FileDoc, byOwner bool) {
+	if newdoc == nil || !FileEventsOn(inst) {
 		return
 	}
-	// A file is updated many times: its new revision tells the updates apart.
-	event := rabbitmq.CloudEvent{
-		ID:   file.DocID + "/updated/" + file.DocRev,
-		Type: rabbitmq.RoutingKeyDriveFileUpdated,
-		Time: time.Now().UTC(),
+	if olddoc != nil && len(olddoc.MD5Sum) > 0 && bytes.Equal(olddoc.MD5Sum, newdoc.MD5Sum) {
+		return
 	}
-	publish(inst, event, fileObject(inst, file), byOwner)
+	if groupUpdate(inst, newdoc, byOwner) {
+		return
+	}
+	publish(inst, updatedEvent(newdoc), fileObject(inst, newdoc), byOwner)
 }
 
 // FileDeleted publishes that a file of the personal drive was moved to the

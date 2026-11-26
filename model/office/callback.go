@@ -220,6 +220,6 @@ func publishSaved(inst *instance.Instance, olddoc, newdoc *vfs.FileDoc) {
 	if olddoc == nil {
 		driveevent.FileCreated(inst, newdoc, false)
 	} else {
-		driveevent.FileUpdated(inst, newdoc, false)
+		driveevent.FileUpdated(inst, olddoc, newdoc, false)
 	}
 }
