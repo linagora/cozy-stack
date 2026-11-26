@@ -168,8 +168,43 @@ func TestDriveEvents(t *testing.T) {
 		assert.Equal(t, dirID, msg.Data.Object.Folder.ID)
 	})
 
+	t.Run("FileUpdatedAndDeleted", func(t *testing.T) {
+		id := idOf(env.upload(env.person, "", "to-update.txt").Expect().Status(201))
+		env.newEvents(t)
+
+		env.e.PUT("/files/"+id).
+			WithHeader("Content-Type", "text/plain").
+			WithHeader("Authorization", "Bearer "+env.person).
+			WithBytes([]byte("bar")).
+			Expect().Status(200)
+		msg := env.onlyEvent(t, rabbitmq.RoutingKeyDriveFileUpdated)
+		assert.Equal(t, id, msg.Data.Object.ID)
+		assert.Equal(t, uuid, msg.Event.TwakeActorID)
+
+		env.e.DELETE("/files/"+id).
+			WithHeader("Authorization", "Bearer "+env.client).
+			Expect().Status(200)
+		msg = env.onlyEvent(t, rabbitmq.RoutingKeyDriveFileDeleted)
+		assert.Equal(t, id, msg.Data.Object.ID)
+		// The folder it was in, not the trash.
+		assert.Equal(t, consts.RootDirID, msg.Data.Object.Folder.ID)
+		assert.Empty(t, msg.Event.TwakeActorID)
+	})
+
 	t.Run("NothingForAFailedUpload", func(t *testing.T) {
 		env.upload(env.person, "no-such-dir", "lost.txt").Expect().Status(404)
+		assert.Empty(t, env.newEvents(t))
+	})
+
+	t.Run("NothingForAFailedUpdateOrDeletion", func(t *testing.T) {
+		env.e.PUT("/files/no-such-file").
+			WithHeader("Content-Type", "text/plain").
+			WithHeader("Authorization", "Bearer "+env.person).
+			WithBytes([]byte("bar")).
+			Expect().Status(404)
+		env.e.DELETE("/files/no-such-file").
+			WithHeader("Authorization", "Bearer "+env.person).
+			Expect().Status(404)
 		assert.Empty(t, env.newEvents(t))
 	})
 }

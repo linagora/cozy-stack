@@ -174,3 +174,28 @@ func TestPublishMessage(t *testing.T) {
 		assert.NoError(t, publishMessage(ctx, nil, owner(), msg))
 	})
 }
+
+func TestFileUpdated(t *testing.T) {
+	config.UseTestFile(t)
+	fileEventsContext(t, true)
+	p := pushTo(t, nil)
+	FileUpdated(owner(), invoice, false)
+	msg := onlyMessage(t, p, rabbitmq.RoutingKeyDriveFileUpdated)
+	assert.Equal(t, "file-1/updated/2-abc", msg.Event.ID)
+	assert.Empty(t, msg.Event.TwakeActorID)
+	assert.WithinDuration(t, time.Now(), msg.Event.Time, time.Minute)
+	assert.Equal(t, invoiceObject, msg.Data.Object)
+}
+
+func TestFileDeleted(t *testing.T) {
+	config.UseTestFile(t)
+	fileEventsContext(t, true)
+	p := pushTo(t, nil)
+	FileDeleted(owner(), invoice, true)
+	msg := onlyMessage(t, p, rabbitmq.RoutingKeyDriveFileDeleted)
+	assert.Equal(t, "file-1/deleted/2-abc", msg.Event.ID)
+	assert.Equal(t, ownerUUID, msg.Event.TwakeActorID)
+	assert.WithinDuration(t, time.Now(), msg.Event.Time, time.Minute)
+	// The folder the file was in, not the trash.
+	assert.Equal(t, invoiceObject, msg.Data.Object)
+}

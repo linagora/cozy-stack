@@ -416,3 +416,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov, [review comment](https://github.com/linagora/cozy-stack/pull/5362#discussion_r4768191978) on 2026-12-02.
 - Why: connecting to a broker that is down holds a mutex and dials with backoff, regardless of the request context, so an upload would wait for it.
 - Scope: `model/driveevent`, every event of the personal drive and the sharing received.
+
+## 2026-11-26, [Architecture] Events for the files updated and deleted in a personal drive
+
+- Decision: with `drive_activity.file_events`, the Stack also publishes `com.twake.drive.file.updated.v1` when the content of a file is replaced through `PUT /files/:file-id` or saved by OnlyOffice, `com.twake.drive.file.created.v1` for the copy OnlyOffice saves when the file changed meanwhile, and `com.twake.drive.file.deleted.v1` when a file is moved to the trash through `DELETE /files/:file-id`. The events are published from these request handlers and from the OnlyOffice callback, not from the VFS.
+- Decided by: Théo Poizat, to be confirmed by a cozy-stack maintainer.
+- Why: the digest of shared drives (ADR 010) already counts these changes in the request handlers; the VFS also writes for metadata, sharing replication and moves of instances, which would flood the bus, and it does not know who made the change.
+- Scope: personal drive; renames, moves, folders moved to the trash, notes saved by the notes editor and the sharing replication publish nothing.
