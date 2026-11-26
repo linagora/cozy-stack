@@ -199,3 +199,20 @@ func TestFileDeleted(t *testing.T) {
 	// The folder the file was in, not the trash.
 	assert.Equal(t, invoiceObject, msg.Data.Object)
 }
+
+func TestShareReceived(t *testing.T) {
+	config.UseTestFile(t)
+	// Even with the file events off.
+	p := pushTo(t, nil)
+	ShareReceived(owner(), "sharing-1", "Invoices", "shortcut-1")
+	msg := onlyMessage(t, p, rabbitmq.RoutingKeyDriveShareReceived)
+	assert.Equal(t, "sharing-1/received", msg.Event.ID)
+	assert.Empty(t, msg.Event.TwakeActorID)
+	assert.Equal(t, Object{
+		Type:      "sharing",
+		ID:        "sharing-1",
+		Title:     "Invoices",
+		Shortcut:  &Reference{ID: "shortcut-1"},
+		Container: Container{Kind: "drive", ID: "alice.twake.local"},
+	}, msg.Data.Object)
+}
