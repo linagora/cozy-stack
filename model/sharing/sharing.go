@@ -289,6 +289,10 @@ func (s *Sharing) driveRoot() string {
 // drive root. It gives an empty string when the root has not been loaded, and
 // for a path outside of the drive, except in the trash: it is kept as it is.
 func (s *Sharing) DriveRelativePath(p string) string {
+	// The responses with no path do not read the root
+	if p == "" {
+		return ""
+	}
 	root := s.driveRoot()
 	if root == "" {
 		return ""
