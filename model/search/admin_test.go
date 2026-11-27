@@ -126,6 +126,12 @@ func TestAdmin(t *testing.T) {
 			ndjson := fmt.Sprintf(`{"index":{"_id":%q}}`+"\n%s\n", Key(inst.Domain, id), source)
 			require.NoError(t, client.Bulk(ctx, FilesIndex, []byte(ndjson)))
 		}
+		sharingsSeq := func() string {
+			cp, err := couchdb.LoadCheckpoint(inst, consts.Sharings, sharingsCheckpointDocID)
+			require.NoError(t, err)
+			return cp.LastSeq
+		}
+		require.NotEmpty(t, sharingsSeq())
 
 		pushes = 0
 		require.NoError(t, Reset(ctx, inst))
@@ -133,6 +139,7 @@ func TestAdmin(t *testing.T) {
 		status, err := GetStatus(inst)
 		require.NoError(t, err)
 		assert.Empty(t, status.LastSeq)
+		assert.Empty(t, sharingsSeq(), "the scope docs are rebuilt from the sharings feed")
 		assert.Len(t, indexed(t, client, inst.Domain, kept.ID(), gone.ID()), 2, "the reset deletes nothing itself")
 
 		// The job pushed by the reset
