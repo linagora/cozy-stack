@@ -290,3 +290,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent (orchestrator), to be confirmed by Crash-- (CTO)
 - Why: a consumer that acts for a person needs to be told who, and which write it asked for.
 - Scope: `model/vfs` (in memory, never stored), `model/driveevents`, `web/files`, `web/sharings`.
+
+## 2026-11-29, [Architecture] A batch of pointer commands runs its instances in parallel, in order within each
+
+- Decision: `Handle` groups the items of a `drive.pointer.batch` by instance (the domain `GetInstance` resolves, aliases included) and applies up to `workers` groups at once, each one item after the other in the order of the batch. `workers` is set on the `stack.drive.pointers` queue and defaults to 1. It is raised only with `jobs.workers.drive-events.concurrency` set to the same number. A batch never reaches an instance by two paths.
+- Decided by: agent ([Crash--/cozy-stack#12](https://github.com/Crash--/cozy-stack/pull/12)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: the queue has one active consumer and waited on CouchDB one item at a time (99 items in about 7 s); two items of one instance can touch one file under two externalIds, or the same pointer with the same asOf, or race on a name in a folder, and only their order tells which one wins. A default of 1 keeps the current behaviour until a deployment sets both numbers, since `drive-events` falls behind otherwise.
+- Scope: `model/pointer` (`Handle`, `byInstance`), the `workers` field of a RabbitMQ queue in the config, the `drive-events` worker.
