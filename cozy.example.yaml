@@ -900,6 +900,11 @@ rabbitmq:
           dlq_name: stack.dead.letter.drive.pointers
           dl_routing_key: drive.pointers.dead
           prefetch: 8
+          # Instances of a batch applied at once (default 1). The items of an
+          # instance are applied one by one, in the order of the batch. Raise
+          # it only with jobs.workers.drive-events.concurrency set to the same
+          # number, or the events fall behind the writes.
+          # workers: 8
           delivery_limit: 5
           bindings:
             - drive.pointer.batch
