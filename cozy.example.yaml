@@ -208,6 +208,11 @@ jobs:
     #   max_exec_count: 1
     #   timeout: 200s
 
+    # Publishes the file events of the pointers: keep it at the workers of
+    # stack.drive.pointers, or the events fall behind the writes.
+    # drive-events:
+    #   concurrency: 8
+
     # push:     false
     # sms:      false
     # sendmail: false
