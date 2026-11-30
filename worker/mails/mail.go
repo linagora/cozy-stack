@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
@@ -230,7 +231,7 @@ func makeMailDialer(ctx *job.TaskContext, dialerOptions *gomail.DialerOptions) *
 // formatRecipient returns the recipient for the To header. Its email is an
 // addr-spec, or "display-name <addr-spec>" (RFC 5322 §3.4). The errors don't
 // copy the recipient, as they are logged and saved in the job.
-func formatRecipient(to *mail.Address) (string, error) {
+func formatRecipient(email *gomail.Message, to *mail.Address) (string, error) {
 	addr, err := netmail.ParseAddress(strings.TrimSpace(to.Email))
 	if err != nil {
 		return "", errors.New("cannot be parsed")
@@ -242,6 +243,10 @@ func formatRecipient(to *mail.Address) (string, error) {
 	if strings.HasPrefix(spec, `"`) {
 		return "", errors.New("quoted local part")
 	}
+	// gomail would encode the whole header, and could not parse it again.
+	if strings.IndexFunc(spec, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
+		return "", errors.New("not in ASCII")
+	}
 	// RFC 5321 §4.5.3.1: 64 octets for the local part, 256 for the path.
 	if strings.LastIndexByte(spec, '@') > 64 || len(spec) > 254 {
 		return "", errors.New("too long")
@@ -249,10 +254,7 @@ func formatRecipient(to *mail.Address) (string, error) {
 	if addr.Name == "" {
 		addr.Name = to.Name
 	}
-	if addr.Name == "" {
-		return spec, nil
-	}
-	mailbox := addr.String()
+	mailbox := email.FormatAddress(spec, addr.Name)
 	// gomail folds a header only at spaces (not tabs): drop a name with a word
 	// that would make a line over the 998 octets of RFC 5322 §2.1.1.
 	for _, word := range strings.Split(mailbox, " ") {
@@ -274,16 +276,18 @@ func composeMail(ctx *job.TaskContext, opts *mail.Options, domain string) (*goma
 	var toAddresses []string
 	var errTo error
 	for i, to := range opts.To {
-		mailbox, err := formatRecipient(to)
+		mailbox, err := formatRecipient(email, to)
 		if err != nil {
 			errTo = fmt.Errorf("Invalid mail recipient #%d: %w", i, err)
-			ctx.Logger().Warnf("%s", errTo)
 			continue
 		}
 		toAddresses = append(toAddresses, mailbox)
 	}
-	if errTo != nil && len(toAddresses) == 0 {
-		return nil, errTo
+	if errTo != nil {
+		if len(toAddresses) == 0 {
+			return nil, errTo
+		}
+		ctx.Logger().Warnf("%d of %d mail recipients skipped: %s", len(opts.To)-len(toAddresses), len(opts.To), errTo)
 	}
 
 	var parts []*mail.Part
