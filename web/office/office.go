@@ -69,8 +69,7 @@ func FileByKey(c echo.Context) error {
 	if err := middlewares.AllowVFS(c, permission.GET, file); err != nil {
 		return err
 	}
-	doc := files.NewFile(file, inst, nil)
-	return jsonapi.Data(c, http.StatusOK, doc, nil)
+	return files.FileData(c, http.StatusOK, file, false, nil, nil)
 }
 
 // Callback is the handler for OnlyOffice callback requests.

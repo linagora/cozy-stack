@@ -10,6 +10,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/orgdirectory"
 	"github.com/cozy/cozy-stack/model/permission"
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/couchdb/stream"
@@ -142,12 +143,13 @@ func getDoc(c echo.Context) error {
 	// Reject a request that carries no credential before it reaches the
 	// database. The document itself is needed to check the permission rules on
 	// its fields, so the fine-grained check is done below.
-	if _, err := middlewares.GetPermission(c); err != nil {
+	pdoc, err := middlewares.GetPermission(c)
+	if err != nil {
 		return err
 	}
 
 	var out couchdb.JSONDoc
-	err := couchdb.GetDoc(instance, doctype, docid, &out)
+	err = couchdb.GetDoc(instance, doctype, docid, &out)
 	out.Type = doctype
 	if err != nil {
 		if couchdb.IsNotFoundError(err) {
@@ -162,6 +164,16 @@ func getDoc(c echo.Context) error {
 		return err
 	}
 
+	if doctype == consts.Files {
+		scope, err := sharing.ResolveFilePaths(instance, pdoc)
+		if err != nil {
+			return err
+		}
+		if scope.Roots != nil {
+			return getSharedFile(c, scope, &out)
+		}
+	}
+
 	// The revisions are not kept by GetDoc, so the request is forwarded to
 	// CouchDB. It must be done after the permission check, as the proxy uses
 	// the admin credentials.
@@ -170,6 +182,20 @@ func getDoc(c echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, out.ToMapWithType())
+}
+
+// getSharedFile responds with a file or folder for a token whose paths are
+// limited to a share.
+func getSharedFile(c echo.Context, scope sharing.FilePathScope, doc *couchdb.JSONDoc) error {
+	if paramIsTrue(c, "revs") {
+		withRevs := &couchdb.JSONDoc{Type: consts.Files}
+		if err := couchdb.GetDocWithRevs(middlewares.GetInstance(c), consts.Files, doc.ID(), withRevs); err != nil {
+			return err
+		}
+		doc = withRevs
+	}
+	scope.RelativeDoc(doc.M)
+	return c.JSON(http.StatusOK, doc.ToMapWithType())
 }
 
 // CreateDoc create doc from the json passed as body
