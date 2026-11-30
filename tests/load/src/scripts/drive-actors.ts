@@ -11,11 +11,11 @@ import { check, harness, parse, stackClient, type Target } from './upload/exact-
 type Env = Record<string, string | undefined>
 type Role = 'owner' | 'writer' | 'reader'
 interface Actor { role: Role, domain: string, uuid: string, token: string }
-type Api = (method: string, path: string, body?: string, type?: string) => Promise<Reply>
+export type Api = (method: string, path: string, body?: string, type?: string) => Promise<Reply>
 // A member allowed more than its grant, or refused what it was granted: never a slow convergence.
 export class AccessFailure extends Error {}
 
-const OWNER_SCOPE = 'io.cozy.files io.cozy.sharings io.cozy.contacts io.cozy.contacts.groups'
+export const OWNER_SCOPE = 'io.cozy.files io.cozy.sharings io.cozy.contacts io.cozy.contacts.groups'
 const MEMBER_SCOPE = 'io.cozy.files io.cozy.sharings'
 const REQUEST_MS = 60_000
 // A delete may wait out a busy instance (fixture-http.ts), as after the ramp trashes its uploads.
@@ -53,6 +53,37 @@ function setting(env: Env, name: string): string {
   return value
 }
 
+// The admin API of the Stack, and the CLI tokens it mints.
+export function stackAdmin(env: Env, adminURL: URL) {
+  const auth = `Basic ${Buffer.from(`${env.SEED_ADMIN_USERNAME || 'admin'}:${setting(env, 'SEED_ADMIN_PASSWORD')}`)
+    .toString('base64')}`
+  const admin = (method: string, path: string) => request(new URL(path, adminURL), method, { Authorization: auth },
+    REQUEST_MS)
+  const mint = async (domain: string, scope: string): Promise<string> => {
+    const minted = await admin('POST', `/instances/token?${new URLSearchParams({ Domain: domain, Audience: 'cli', Scope: scope })}`)
+    check(minted.status === 200 && minted.body && !/[\s\x00-\x1f\x7f]/.test(minted.body),
+      `Invalid token for ${domain}: HTTP ${minted.status}`)
+    return minted.body
+  }
+  return { admin, mint }
+}
+
+// The API of an instance of the fixture; token is asked for each request, as a long preparation outlives one.
+export const instanceApi = (stackOrigin: string, domain: string, token: () => Promise<string>): Api =>
+  async (method, path, body = '', type = 'application/json') => request(new URL(path, stackOrigin), method, {
+    Host: domain, Authorization: `Bearer ${await token()}`, Accept: 'application/json',
+    ...(body ? { 'Content-Type': type } : {}),
+  }, method === 'DELETE' ? DELETE_MS : REQUEST_MS, body)
+
+export async function createDrive(owner: Api, name: string): Promise<{ id: string, root: string, attributes: any }> {
+  const { status, body } = await owner('POST', '/sharings/drives', JSON.stringify({ data: {
+    type: 'io.cozy.sharings', attributes: { name, description: name } } }), 'application/vnd.api+json')
+  check(status === 201, `Creating the drive ${name}: HTTP ${status}`)
+  const created = parse(body).data
+  check(created?.id && created.attributes?.rules?.[0]?.values?.[0], `The drive ${name} has no ID or root`)
+  return { id: String(created.id), root: String(created.attributes.rules[0].values[0]), attributes: created.attributes }
+}
+
 // k6 runs in Compose, where only load.localhost resolves: it reaches the fixture's domains at the
 // Stack container's address.
 export function stackAddress(): string {
@@ -87,10 +118,7 @@ export async function prepareActors(env: Env, executionId: string, deadline = In
   const preparing = () => Math.max(0, Math.min(settleMs, deadline - Date.now()))
   const adminURL = new URL(setting(env, 'SEED_ADMIN_URL'))
   const stackOrigin = setting(env, 'SEED_STACK_URL')
-  const auth = `Basic ${Buffer.from(`${env.SEED_ADMIN_USERNAME || 'admin'}:${setting(env, 'SEED_ADMIN_PASSWORD')}`)
-    .toString('base64')}`
-  const admin = (method: string, path: string) => request(new URL(path, adminURL), method, { Authorization: auth },
-    REQUEST_MS)
+  const { admin, mint } = stackAdmin(env, adminURL)
 
   const actors = {} as Record<Role, Actor>
   const roles = [['owner', manifest.instances[0]!], ['writer', members[0]!], ['reader', members[1]!]] as const
@@ -99,16 +127,10 @@ export async function prepareActors(env: Env, executionId: string, deadline = In
     const attributes = current.status === 200 ? parse(current.body)?.data?.attributes : null
     check(attributes?.uuid === entry.uuid && attributes.org_id === manifest.organization,
       `${entry.domain} is not the recorded ${role} of ${domain}`)
-    const minted = await admin('POST', `/instances/token?${new URLSearchParams({
-      Domain: entry.domain, Audience: 'cli', Scope: role === 'owner' ? OWNER_SCOPE : MEMBER_SCOPE })}`)
-    check(minted.status === 200 && minted.body && !/[\s\x00-\x1f\x7f]/.test(minted.body), `Invalid token for ${role}`)
-    actors[role] = { role, domain: entry.domain, uuid: entry.uuid, token: minted.body }
+    const token = await mint(entry.domain, role === 'owner' ? OWNER_SCOPE : MEMBER_SCOPE)
+    actors[role] = { role, domain: entry.domain, uuid: entry.uuid, token }
   }
-  const as = ({ domain, token }: Actor): Api => (method, path, body = '', type = 'application/json') =>
-    request(new URL(path, stackOrigin), method, {
-      Host: domain, Authorization: `Bearer ${token}`, Accept: 'application/json',
-      ...(body ? { 'Content-Type': type } : {}),
-    }, method === 'DELETE' ? DELETE_MS : REQUEST_MS, body)
+  const as = ({ domain, token }: Actor) => instanceApi(stackOrigin, domain, async () => token)
   const [owner, writer, reader] = [as(actors.owner), as(actors.writer), as(actors.reader)]
   const json = async (reply: Promise<Reply>, status: number, what: string) => {
     const { status: got, body } = await reply
@@ -147,15 +169,9 @@ export async function prepareActors(env: Env, executionId: string, deadline = In
   }
 
   try {
-    const created = await create(`drive ${name}`, async () => {
-      const reply = (await json(owner('POST', '/sharings/drives', JSON.stringify({ data: {
-        type: 'io.cozy.sharings', attributes: { name, description: name } } }), 'application/vnd.api+json'),
-      201, 'Creating the drive')).data
-      check(reply?.id && reply.attributes?.rules?.[0]?.values?.[0], 'The drive has no ID or root')
-      fixtures.drive = { id: String(reply.id), root: String(reply.attributes.rules[0].values[0]) }
-      return reply
-    })
-    const drive = fixtures.drive!
+    const created = await create(`drive ${name}`, () => createDrive(owner, name))
+    const drive = { id: created.id, root: created.root }
+    fixtures.drive = drive
     check(created.attributes.org_drive === true, 'Expected an organization drive')
     const scheme = new URL(created.attributes.members[0].instance).protocol
     const group = async (member: Actor) => {
