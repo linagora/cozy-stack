@@ -70,6 +70,7 @@ func CountAllDocs(db prefixer.Prefixer, doctype string) (int, error) {
 
 // GetAllDocIDs returns the ids of at most limit documents of the given
 // doctype, without the design docs. It reads the index only, not the docs.
+// The design docs count in limit: fewer ids can be returned when others remain.
 func GetAllDocIDs(db prefixer.Prefixer, doctype string, limit int) ([]string, error) {
 	var response AllDocsResponse
 	url := "_all_docs?limit=" + strconv.Itoa(limit)

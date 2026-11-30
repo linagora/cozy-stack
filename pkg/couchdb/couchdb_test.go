@@ -220,6 +220,25 @@ func TestCouchdb(t *testing.T) {
 		}
 	})
 
+	t.Run("GetAllDocIDs", func(t *testing.T) {
+		const doctype = "io.cozy.tests.ids"
+		require.NoError(t, ResetDB(TestPrefix, doctype))
+		defer func() { _ = DeleteDB(TestPrefix, doctype) }()
+		for _, id := range []string{"1", "a", "b"} {
+			require.NoError(t, CreateNamedDoc(TestPrefix, &JSONDoc{Type: doctype, M: map[string]interface{}{"_id": id}}))
+		}
+		// A design doc, sorted after the digits and before the letters
+		require.NoError(t, DefineIndex(TestPrefix, mango.MakeIndex(doctype, "test", mango.IndexDef{Fields: []string{"test"}})))
+
+		ids, err := GetAllDocIDs(TestPrefix, doctype, 10)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"1", "a", "b"}, ids)
+
+		ids, err = GetAllDocIDs(TestPrefix, doctype, 2)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"1"}, ids, "the design doc counts in the limit")
+	})
+
 	t.Run("GetDocRevs", func(t *testing.T) {
 		doc := &testDoc{Test: "1"}
 		assert.NoError(t, CreateDoc(TestPrefix, doc))
