@@ -847,7 +847,10 @@ func findDocsRaw(db prefixer.Prefixer, doctype string, req interface{}, results 
 	body := struct {
 		*FindResponse
 		Docs findDocs `json:"docs"` // a value, so that a null still calls UnmarshalJSON
-	}{&response, findDocs{dst: reflect.New(rv.Elem().Type())}}
+	}{&response, findDocs{
+		dst: reflect.New(rv.Elem().Type()),
+		err: errors.New("couchdb: _find response without docs"),
+	}}
 	err := makeRequest(db, doctype, http.MethodPost, url, &req, &body)
 	if err != nil {
 		if isIndexError(err) {
@@ -869,9 +872,6 @@ func findDocsRaw(db prefixer.Prefixer, doctype string, req interface{}, results 
 		// CouchDB surprisingly returns "nil" when there is no doc
 		response.Bookmark = ""
 	}
-	if !body.Docs.present {
-		return nil, errors.New("couchdb: _find response without docs")
-	}
 	if body.Docs.err != nil {
 		return &response, body.Docs.err
 	}
@@ -879,15 +879,13 @@ func findDocsRaw(db prefixer.Prefixer, doctype string, req interface{}, results 
 	return &response, nil
 }
 
-// findDocs decodes the docs of a _find response and records their presence.
+// findDocs decodes the docs of a _find response.
 type findDocs struct {
-	present bool
-	dst     reflect.Value
-	err     error // kept until the warning is checked
+	dst reflect.Value
+	err error // kept until the warning is checked
 }
 
 func (d *findDocs) UnmarshalJSON(b []byte) error {
-	d.present = true
 	d.err = json.Unmarshal(b, d.dst.Interface())
 	return nil
 }
