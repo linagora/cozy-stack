@@ -168,7 +168,7 @@ func TestSyncScopesWithOpenSearch(t *testing.T) {
 		}))
 		t.Cleanup(fake.Close)
 		u, _ := url.Parse(fake.URL)
-		config.GetConfig().Search = opensearch.NewClient(opensearch.Options{URL: u})
+		config.GetConfig().Search = opensearch.NewClient(opensearch.Options{URLs: []*url.URL{u}})
 		assert.Error(t, Index(ctx, owner, log))
 		config.GetConfig().Search = client
 		assert.Equal(t, before, checkpoints(), "the batch will be retried")

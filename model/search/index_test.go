@@ -166,7 +166,7 @@ func TestIndex(t *testing.T) {
 		t.Cleanup(fake.Close)
 		saved := config.GetConfig().Search
 		u, _ := url.Parse(fake.URL)
-		config.GetConfig().Search = opensearch.NewClient(opensearch.Options{URL: u})
+		config.GetConfig().Search = opensearch.NewClient(opensearch.Options{URLs: []*url.URL{u}})
 		t.Cleanup(func() { config.GetConfig().Search = saved })
 
 		createTextFile(t, inst, dir.ID(), "first.txt")
@@ -195,7 +195,7 @@ func TestIndex(t *testing.T) {
 			}))
 			t.Cleanup(fake.Close)
 			u, _ := url.Parse(fake.URL)
-			config.GetConfig().Search = opensearch.NewClient(opensearch.Options{URL: u})
+			config.GetConfig().Search = opensearch.NewClient(opensearch.Options{URLs: []*url.URL{u}})
 		}
 		item := func(status int, errType string) string {
 			return fmt.Sprintf(`{"errors":true,"items":[{"index":{"_id":"x","status":%d,"error":{"type":%q,"reason":"r"}}}]}`,

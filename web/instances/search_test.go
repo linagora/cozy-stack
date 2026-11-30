@@ -43,7 +43,7 @@ func TestSearchRoutes(t *testing.T) {
 		// The status reads CouchDB only: this OpenSearch is never called
 		u, err := url.Parse("http://127.0.0.1:1")
 		require.NoError(t, err)
-		config.GetConfig().Search = opensearch.NewClient(opensearch.Options{URL: u})
+		config.GetConfig().Search = opensearch.NewClient(opensearch.Options{URLs: []*url.URL{u}})
 		t.Cleanup(func() { config.GetConfig().Search = nil })
 		e.GET(base+"status").WithHeader("Authorization", auth).
 			Expect().Status(200).

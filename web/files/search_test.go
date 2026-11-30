@@ -80,7 +80,7 @@ func TestSearchFiles(t *testing.T) {
 		saved := config.GetConfig().Search
 		u, err := url.Parse("http://127.0.0.1:1")
 		require.NoError(t, err)
-		config.GetConfig().Search = opensearch.NewClient(opensearch.Options{URL: u})
+		config.GetConfig().Search = opensearch.NewClient(opensearch.Options{URLs: []*url.URL{u}})
 		t.Cleanup(func() { config.GetConfig().Search = saved })
 		post(t, tok, "/files/search", map[string]any{"q": "report"}).Status(503).
 			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).Object().

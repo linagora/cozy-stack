@@ -138,7 +138,7 @@ func TestMemberScopes(t *testing.T) {
 	t.Cleanup(srv.Close)
 	u, err := url.Parse(srv.URL)
 	require.NoError(t, err)
-	client := opensearch.NewClient(opensearch.Options{URL: u})
+	client := opensearch.NewClient(opensearch.Options{URLs: []*url.URL{u}})
 	ctx := context.Background()
 
 	t.Run("no drive", func(t *testing.T) {

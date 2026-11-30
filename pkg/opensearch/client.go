@@ -6,11 +6,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 )
 
 // Error is an error returned by OpenSearch.
@@ -31,7 +35,7 @@ func (e *Error) Error() string {
 
 // Options configures the connection to an OpenSearch cluster.
 type Options struct {
-	URL         *url.URL
+	URLs        []*url.URL // The nodes of the cluster.
 	Username    string
 	Password    string
 	IndexPrefix string
@@ -41,18 +45,21 @@ type Options struct {
 // Client sends requests to an OpenSearch cluster.
 type Client struct {
 	opts Options
+	node atomic.Uint32 // The node in use: an index of opts.URLs, modulo its length.
 }
 
 // NewClient returns a client for the given configuration, or nil when search is
 // not configured.
 func NewClient(opts Options) *Client {
-	if opts.URL == nil {
+	if len(opts.URLs) == 0 {
 		return nil
 	}
 	if opts.HTTPClient == nil {
 		opts.HTTPClient = http.DefaultClient
 	}
-	return &Client{opts: opts}
+	c := &Client{opts: opts}
+	c.node.Store(rand.Uint32N(uint32(len(opts.URLs))))
+	return c
 }
 
 // IndexName returns the name of the index in the cluster, with the prefix.
@@ -169,20 +176,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body, out any)
 }
 
 func (c *Client) do(ctx context.Context, method, path, contentType string, body []byte, out any) error {
-	p, q, _ := strings.Cut(path, "?")
-	endpoint := url.URL{Path: p}
-	u := c.opts.URL.JoinPath(endpoint.EscapedPath())
-	u.RawQuery = q
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("Accept", "application/json")
-	if c.opts.Username != "" {
-		req.SetBasicAuth(c.opts.Username, c.opts.Password)
-	}
-	res, err := c.opts.HTTPClient.Do(req)
+	res, err := c.send(ctx, method, path, contentType, body)
 	if err != nil {
 		return fmt.Errorf("opensearch: %w", err)
 	}
@@ -195,6 +189,41 @@ func (c *Client) do(ctx context.Context, method, path, contentType string, body 
 		return nil
 	}
 	return json.NewDecoder(res.Body).Decode(out)
+}
+
+// send sends a request to the node in use. A node that fails is replaced by
+// the next one, for this request too if it could not connect: nothing was
+// sent, so no write is sent twice.
+func (c *Client) send(ctx context.Context, method, path, contentType string, body []byte) (*http.Response, error) {
+	p, q, _ := strings.Cut(path, "?")
+	endpoint := url.URL{Path: p}
+	var err error
+	for range c.opts.URLs {
+		n := c.node.Load()
+		u := c.opts.URLs[int(n)%len(c.opts.URLs)].JoinPath(endpoint.EscapedPath())
+		u.RawQuery = q
+		var req *http.Request
+		req, err = http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", contentType)
+		req.Header.Set("Accept", "application/json")
+		if c.opts.Username != "" {
+			req.SetBasicAuth(c.opts.Username, c.opts.Password)
+		}
+		var res *http.Response
+		res, err = c.opts.HTTPClient.Do(req)
+		if err == nil || ctx.Err() != nil {
+			return res, err
+		}
+		c.node.CompareAndSwap(n, n+1)
+		var opErr *net.OpError
+		if !errors.As(err, &opErr) || opErr.Op != "dial" {
+			return nil, err
+		}
+	}
+	return nil, err
 }
 
 type errorBody struct {
