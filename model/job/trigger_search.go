@@ -6,12 +6,15 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 )
 
-// searchTriggerInfos is the trigger of the search-index jobs (the worker is
-// in worker/search; model/search cannot be imported here). It has no
+// SearchIndexWorker is the type of the worker that indexes the files of an
+// instance (it is here because model/search cannot be imported).
+const SearchIndexWorker = "search-index"
+
+// searchTriggerInfos is the trigger of the search-index jobs. It has no
 // arguments, so that a trigger is found whatever its arguments are.
 var searchTriggerInfos = TriggerInfos{
 	Type:       "@event",
-	WorkerType: "search-index",
+	WorkerType: SearchIndexWorker,
 	Debounce:   "5s",
 }
 

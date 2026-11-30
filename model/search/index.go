@@ -20,7 +20,7 @@ import (
 
 const (
 	// WorkerType is the type of the jobs that index the files.
-	WorkerType = "search-index"
+	WorkerType = job.SearchIndexWorker
 	// indexLockName serializes the search-index jobs of an instance.
 	indexLockName = "search-index/" + consts.Files
 	// checkpointDocID is the CouchDB local document holding the checkpoint.

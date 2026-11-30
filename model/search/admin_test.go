@@ -2,12 +2,9 @@ package search
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +14,6 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/logger"
-	"github.com/cozy/cozy-stack/pkg/opensearch"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
@@ -117,52 +113,32 @@ func TestAdmin(t *testing.T) {
 		assert.Len(t, searchTriggers(), 1)
 	})
 
-	t.Run("reset drops the documents and indexes the instance again", func(t *testing.T) {
-		count := func() int {
-			var res struct {
-				Hits struct {
-					Hits []any `json:"hits"`
-				} `json:"hits"`
-			}
-			q := map[string]any{"query": map[string]any{"term": map[string]any{"owner_instance_id": inst.Domain}}}
-			require.NoError(t, client.Search(ctx, FilesIndex, q, &res))
-			return len(res.Hits.Hits)
+	t.Run("reset indexes the instance again in place", func(t *testing.T) {
+		kept := createTextFile(t, inst, consts.RootDirID, "kept.txt")
+		gone := createTextFile(t, inst, consts.RootDirID, "gone.txt")
+		require.NoError(t, couchdb.DeleteDoc(inst, gone))
+		require.NoError(t, Index(ctx, inst, log))
+		// Documents that are not those of the files any more
+		for _, id := range []string{kept.ID(), gone.ID()} {
+			source, err := json.Marshal(FileDocument{ResourceKey: Key(inst.Domain, id), OwnerInstanceID: inst.Domain,
+				DocID: id, DirID: consts.RootDirID, Type: consts.FileType, Name: "stale.txt"})
+			require.NoError(t, err)
+			ndjson := fmt.Sprintf(`{"index":{"_id":%q}}`+"\n%s\n", Key(inst.Domain, id), source)
+			require.NoError(t, client.Bulk(ctx, FilesIndex, []byte(ndjson)))
 		}
+
 		pushes = 0
 		require.NoError(t, Reset(ctx, inst))
 		assert.Equal(t, 1, pushes)
 		status, err := GetStatus(inst)
 		require.NoError(t, err)
 		assert.Empty(t, status.LastSeq)
-		require.Eventually(t, func() bool { return count() == 0 }, 10*time.Second, 200*time.Millisecond)
+		assert.Len(t, indexed(t, client, inst.Domain, kept.ID(), gone.ID()), 2, "the reset deletes nothing itself")
 
 		// The job pushed by the reset
 		require.NoError(t, Index(ctx, inst, log))
-		require.Eventually(t, func() bool { return count() > 0 }, 5*time.Second, 200*time.Millisecond)
-	})
-
-	t.Run("a purge that fails in part still drops the checkpoint", func(t *testing.T) {
-		lastSeq := func() string {
-			cp, err := couchdb.LoadCheckpoint(inst, consts.Files, checkpointDocID)
-			require.NoError(t, err)
-			return cp.LastSeq
-		}
-		require.NotEmpty(t, lastSeq())
-		// The files delete is accepted, the scopes one fails
-		fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.Contains(r.URL.Path, ScopesIndex) && strings.HasSuffix(r.URL.Path, "/_delete_by_query") {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				return
-			}
-			_, _ = w.Write([]byte(`{"acknowledged":true,"task":"node:1"}`))
-		}))
-		t.Cleanup(fake.Close)
-		u, _ := url.Parse(fake.URL)
-		config.GetConfig().Search = opensearch.NewClient(opensearch.Options{URL: u})
-		t.Cleanup(func() { config.GetConfig().Search = client })
-		pushes = 0
-		assert.Error(t, Reset(ctx, inst))
-		assert.Equal(t, 0, pushes)
-		assert.Empty(t, lastSeq(), "the next job indexes the instance again")
+		docs := indexed(t, client, inst.Domain, kept.ID(), gone.ID())
+		require.Len(t, docs, 1, "the tombstone of the deleted file is in the feed")
+		assert.Equal(t, "kept.txt", docs[kept.ID()]["name"])
 	})
 }

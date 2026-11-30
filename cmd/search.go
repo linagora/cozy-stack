@@ -61,7 +61,7 @@ job, which indexes all the files of an instance that was never indexed.
 
 var searchResetCmd = &cobra.Command{
 	Use:     "reset <domain>",
-	Short:   "Drop the search documents of an instance and index it again",
+	Short:   "Index an instance again from the start",
 	Example: "$ cozy-stack search reset alice.cozy.localhost",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if len(args) != 1 {

@@ -22,8 +22,7 @@ func searchEnable(c echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
-// searchReset drops the search documents and checkpoint of an instance, and
-// indexes it again.
+// searchReset drops the search checkpoint of an instance, and indexes it again.
 func searchReset(c echo.Context) error {
 	inst, err := lifecycle.GetInstance(c.Param("domain"))
 	if err != nil {

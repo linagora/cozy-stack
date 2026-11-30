@@ -949,8 +949,9 @@ HTTP/1.1 204 No Content
 
 ### POST /instances/:domain/search/reset
 
-Deletes the `search-index` checkpoint and the search documents of the
-instance, and launches a `search-index` job that indexes all its files again.
+Deletes the `search-index` checkpoint of the instance, and launches a
+`search-index` job that indexes all its files again. Its search documents are
+overwritten or deleted by the job, so the search still works meanwhile.
 
 #### Request
 
