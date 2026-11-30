@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -193,6 +194,9 @@ func TestDownloadDuringAnEditingSession(t *testing.T) {
 
 	t.Run("DownloadByTheDocumentServer", func(t *testing.T) {
 		assert.Equal(t, "1", docServerURL.Query().Get(office.DocumentServerParam))
+		fileRef, err := vfs.GetStore().GetFile(inst, path.Base(path.Dir(docServerURL.Path)))
+		require.NoError(t, err)
+		assert.Equal(t, vfs.FileIDPrefix+fileID, fileRef)
 		assert.Equal(t, forceSavedContent, e.GET(docServerURL.Path).
 			WithQueryString(docServerURL.RawQuery).
 			Expect().Status(200).

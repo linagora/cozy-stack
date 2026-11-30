@@ -3645,6 +3645,10 @@ func TestFiles(t *testing.T) {
 			WithHeader("Authorization", "Bearer "+token).
 			Expect().Status(200).
 			Header("Content-Type").Equal("image/jpeg")
+
+		// The secret of a thumbnail does not give the file
+		e.GET("/files/downloads/" + path.Base(path.Dir(tiny)) + "/original").
+			Expect().Status(400)
 	})
 
 	t.Run("ThumbnailPDFs", func(t *testing.T) {
