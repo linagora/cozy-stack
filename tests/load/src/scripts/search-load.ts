@@ -110,7 +110,7 @@ const finds = async (api: Api, name: string) => {
 
 async function prepare(): Promise<void> {
   check(!existsSync(prepared), `${prepared} exists: this fixture is already prepared, or its prepare failed ` +
-    '(make seed-org-cleanup, then seed-org)')
+    `(make seed-org-cleanup, rm ${prepared}, then seed-org)`)
   const levels = readLevels(env.SEARCH_LEVELS)
   const perLevel = integer('SEARCH_USERS_PER_LEVEL', 5)
   const filesPerDrive = integer('SEARCH_FILES_PER_DRIVE', 20)
@@ -217,7 +217,7 @@ async function prepare(): Promise<void> {
 async function run(): Promise<void> {
   check(existsSync(prepared), `${prepared} is missing: run make search-load-prepare first`)
   const { status, users } = JSON.parse(readFileSync(prepared, 'utf8')) as { status?: string, users: User[] }
-  check(status === 'complete', `${prepared} is not complete: its prepare failed (make seed-org-cleanup, then seed-org)`)
+  check(status === 'complete', `${prepared} is not complete: its prepare failed (make seed-org-cleanup, rm ${prepared}, then seed-org)`)
   const address = stackAddress()
   const scheme = new URL(stackOrigin).protocol
   const tokens = await Promise.all(users.map(async u => ({
