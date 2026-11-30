@@ -58,12 +58,12 @@ var ErrSkipDir = errors.New("skip directories")
 // recursivity allowed is reached when browsing the index tree.
 var ErrWalkOverflow = errors.New("vfs: walk overflow")
 
-// CreateOptions is used for options on the create file operation
+// CreateOptions is used for options on the create file and directory operations
 type CreateOptions int
 
 const (
 	// AllowCreationInTrash is an option to allow bypassing the rule that
-	// forbids the creation of file in the trash.
+	// forbids the creation of files and directories in the trash.
 	AllowCreationInTrash CreateOptions = 1 + iota
 )
 
@@ -84,7 +84,7 @@ type Fs interface {
 	// version of the given file.
 	OpenFileVersion(doc *FileDoc, version *Version) (File, error)
 	// CreateDir is used to create a new directory from its document.
-	CreateDir(doc *DirDoc) error
+	CreateDir(doc *DirDoc, opts ...CreateOptions) error
 	// CreateFile creates a new file or update the content of an existing file.
 	// The first argument contains the document of the new or update version of
 	// the file. The second argument is the optional old document of the old
@@ -254,6 +254,10 @@ type Indexer interface {
 	DirBatch(*DirDoc, couchdb.Cursor) ([]DirOrFileDoc, error)
 	DirLength(*DirDoc) (int, error)
 	DirChildExists(dirID, filename string) (bool, error)
+	// CheckParentNotInTrash returns ErrParentInTrash if the directory is the
+	// trash or is inside it. The VFS calls it under its write lock, as the
+	// directory may have been trashed since the caller read it.
+	CheckParentNotInTrash(dirID string) error
 	BatchDelete([]couchdb.Doc) error
 
 	// CreateVersion adds a version to the CouchDB index.

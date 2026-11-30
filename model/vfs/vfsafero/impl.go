@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/filetype"
 	"github.com/cozy/cozy-stack/pkg/lock"
 
@@ -166,13 +167,15 @@ func (afs *aferoVFS) Delete() error {
 	return nil
 }
 
-func (afs *aferoVFS) CreateDir(doc *vfs.DirDoc) error {
+func (afs *aferoVFS) CreateDir(doc *vfs.DirDoc, opts ...vfs.CreateOptions) error {
 	if lockerr := afs.mu.Lock(); lockerr != nil {
 		return lockerr
 	}
 	defer afs.mu.Unlock()
-	if err := vfs.CheckParentNotInTrash(afs.Indexer, doc.DirID); err != nil {
-		return err
+	if !vfs.OptionsAllowCreationInTrash(opts) {
+		if err := afs.Indexer.CheckParentNotInTrash(doc.DirID); err != nil {
+			return err
+		}
 	}
 	err := afs.fs.Mkdir(doc.Fullpath, 0755)
 	if err != nil {
@@ -247,6 +250,8 @@ func (afs *aferoVFS) CreateFile(newdoc, olddoc *vfs.FileDoc, opts ...vfs.CreateO
 		capsize: capsize,
 		hash:    hash,
 		meta:    extractor,
+
+		allowTrash: vfs.OptionsAllowCreationInTrash(opts),
 	}, nil
 }
 
@@ -622,7 +627,7 @@ func (afs *aferoVFS) UpdateFileDoc(olddoc, newdoc *vfs.FileDoc) error {
 	}
 	defer afs.mu.Unlock()
 	if newdoc.DirID != olddoc.DirID && !newdoc.Trashed {
-		if err := vfs.CheckParentNotInTrash(afs.Indexer, newdoc.DirID); err != nil {
+		if err := afs.Indexer.CheckParentNotInTrash(newdoc.DirID); err != nil {
 			return err
 		}
 	}
@@ -663,8 +668,8 @@ func (afs *aferoVFS) UpdateDirDoc(olddoc, newdoc *vfs.DirDoc) error {
 		return lockerr
 	}
 	defer afs.mu.Unlock()
-	if newdoc.DirID != olddoc.DirID {
-		if err := vfs.CheckParentNotInTrash(afs.Indexer, newdoc.DirID); err != nil {
+	if newdoc.DirID != olddoc.DirID && newdoc.DirID != consts.TrashDirID {
+		if err := afs.Indexer.CheckParentNotInTrash(newdoc.DirID); err != nil {
 			return err
 		}
 	}
@@ -774,6 +779,8 @@ type aferoFileCreation struct {
 	hash    hash.Hash          // hash we build up along the file
 	meta    *vfs.MetaExtractor // extracts metadata from the content
 	err     error              // write error
+
+	allowTrash bool
 }
 
 func (f *aferoFileCreation) Read(p []byte) (int, error) {
@@ -898,7 +905,7 @@ func (f *aferoFileCreation) Close() (err error) {
 	if err != nil {
 		return err
 	}
-	if strings.HasPrefix(newpath, vfs.TrashDirName+"/") {
+	if strings.HasPrefix(newpath, vfs.TrashDirName+"/") && !f.allowTrash {
 		return vfs.ErrParentInTrash
 	}
 

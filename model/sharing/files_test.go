@@ -1,6 +1,7 @@
 package sharing
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -438,6 +439,86 @@ func TestFiles(t *testing.T) {
 			assert.Equal(t, []string{"quux", "courge"}, dir.Tags)
 			assert.Equal(t, []couchdb.DocReference{{ID: "ea24f891a41bf1f433460d20706d22c9", Type: "io.cozy.oauth.clients"}}, dir.NotSynchronizedOn)
 		}
+	})
+
+	t.Run("ReplicationInATrashedDir", func(t *testing.T) {
+		s := Sharing{
+			SID: uuidv7(),
+			Rules: []Rule{
+				{
+					Title:   "Test trashed parent",
+					DocType: consts.Files,
+					Values:  []string{uuidv7()},
+				},
+			},
+		}
+		fs := inst.VFS()
+		target := func(id, name, dirID, rev string, start int) map[string]interface{} {
+			ids := []interface{}{rev}
+			if start > 1 {
+				ids = append(ids, "4fff5291a41bf1f493460d2070694c5a")
+			}
+			t := map[string]interface{}{
+				"_id":        id,
+				"_rev":       fmt.Sprintf("%d-%s", start, rev),
+				"_revisions": map[string]interface{}{"start": float64(start), "ids": ids},
+				"name":       name,
+			}
+			if dirID != "" {
+				t["dir_id"] = dirID
+			}
+			return t
+		}
+		const rev1, rev2 = "4fff5291a41bf1f493460d2070694c5a", "96c72d35f3ad802484a61df501b0f1bb"
+
+		parentID, movedID, createdID := uuidv7(), uuidv7(), uuidv7()
+		require.NoError(t, s.CreateDir(inst, target(parentID, "Parent", "", rev1, 1), resolveResolution))
+		require.NoError(t, s.CreateDir(inst, target(movedID, "Moved", "", rev1, 1), resolveResolution))
+		moved, err := fs.DirByID(movedID)
+		require.NoError(t, err)
+		file, err := vfs.NewFileDoc("moved.txt", moved.DirID, 0, nil, "text/plain", "text", time.Now(), false, false, false, nil)
+		require.NoError(t, err)
+		upload, err := fs.CreateFile(file, nil)
+		require.NoError(t, err)
+		require.NoError(t, upload.Close())
+
+		// The recipient puts the parent in its trash, and the owner goes on.
+		parent, err := fs.DirByID(parentID)
+		require.NoError(t, err)
+		_, err = vfs.TrashDir(fs, parent)
+		require.NoError(t, err)
+
+		require.NoError(t, s.CreateDir(inst, target(createdID, "Created", parentID, rev1, 1), resolveResolution))
+		created, err := fs.DirByID(createdID)
+		require.NoError(t, err)
+		assert.Equal(t, "/.cozy_trash/Parent/Created", created.Fullpath)
+
+		var ref SharedRef
+		require.NoError(t, couchdb.GetDoc(inst, consts.Shared, consts.Files+"/"+movedID, &ref))
+		require.NoError(t, s.UpdateDir(inst, target(movedID, "Moved", parentID, rev2, 2), moved, &ref, resolveResolution))
+		moved, err = fs.DirByID(movedID)
+		require.NoError(t, err)
+		assert.Equal(t, "/.cozy_trash/Parent/Moved", moved.Fullpath)
+
+		file, err = fs.FileByID(file.ID())
+		require.NoError(t, err)
+		targetFile := file.Clone().(*vfs.FileDoc)
+		targetFile.DirID = parentID
+		targetFile.DocRev = "2-" + rev2
+		revs := RevsStruct{Start: 2, IDs: []string{rev2, strings.SplitN(file.Rev(), "-", 2)[1]}}
+		fileRef := SharedRef{
+			SID:   consts.Files + "/" + file.ID(),
+			Infos: map[string]SharedInfo{s.SID: {Rule: 0}},
+		}
+		require.NoError(t, s.updateFileMetadata(inst, &FileDocWithRevisions{FileDoc: targetFile, Revisions: revs}, file, &fileRef))
+		file, err = fs.FileByID(file.ID())
+		require.NoError(t, err)
+		assert.Equal(t, parentID, file.DirID)
+
+		// The directory of the sharing too can be created in a trashed folder.
+		dir, err := (&Sharing{SID: uuidv7()}).CreateDirForSharing(inst, &Rule{Title: "Root", Values: []string{uuidv7()}}, parentID)
+		require.NoError(t, err)
+		assert.Equal(t, "/.cozy_trash/Parent/Root", dir.Fullpath)
 	})
 
 	t.Run("countFiles", func(t *testing.T) {
