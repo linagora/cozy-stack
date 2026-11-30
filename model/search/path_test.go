@@ -65,8 +65,8 @@ func TestVisiblePaths(t *testing.T) {
 		{OwnerInstanceID: "other.example.net", DirID: nested.ID(), DriveID: "drive-1"},
 		{OwnerInstanceID: owner.Domain, DirID: nested.ID()}, // not the caller's file
 		{OwnerInstanceID: caller.Domain, DirID: "does-not-exist"},
-		{OwnerInstanceID: owner.Domain, DirID: private.ID(), DriveID: "drive-file"},
-		{OwnerInstanceID: owner.Domain, DirID: gone.ID(), DriveID: "drive-file"},
+		{OwnerInstanceID: owner.Domain, DocID: "f1", DirID: private.ID(), DriveID: "drive-file"},
+		{OwnerInstanceID: owner.Domain, DocID: "f1", DirID: gone.ID(), DriveID: "drive-file"},
 	}
 	paths, err := VisiblePaths(caller, hits, drives)
 	require.NoError(t, err)

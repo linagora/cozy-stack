@@ -9,10 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/search"
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/cozy/cozy-stack/pkg/opensearch"
 	"github.com/cozy/cozy-stack/tests/testutils"
@@ -93,14 +96,18 @@ func TestSearchFiles(t *testing.T) {
 	ctx := context.Background()
 	dir, err := vfs.MkdirAll(inst.VFS(), "/Documents/2026")
 	require.NoError(t, err)
-	for _, name := range []string{"Quarterly report.pdf", "Annual report.pdf"} {
-		doc, err := vfs.NewFileDoc(name, dir.ID(), 5, nil, "application/pdf", "pdf", time.Now(), false, false, false, nil)
+	createFile := func(inst *instance.Instance, dirID, name, mime, class string) *vfs.FileDoc {
+		doc, err := vfs.NewFileDoc(name, dirID, 5, nil, mime, class, time.Now(), false, false, false, nil)
 		require.NoError(t, err)
 		f, err := inst.VFS().CreateFile(doc, nil)
 		require.NoError(t, err)
 		_, err = f.Write([]byte("hello"))
 		require.NoError(t, err)
 		require.NoError(t, f.Close())
+		return doc
+	}
+	for _, name := range []string{"Quarterly report.pdf", "Annual report.pdf"} {
+		createFile(inst, dir.ID(), name, "application/pdf", "pdf")
 	}
 	require.NoError(t, search.Index(ctx, inst, logger.WithNamespace("search-test")))
 	require.Eventually(t, func() bool {
@@ -151,13 +158,7 @@ func TestSearchFiles(t *testing.T) {
 	t.Run("a file whose folder was trashed after indexing is left out", func(t *testing.T) {
 		gone, err := vfs.MkdirAll(inst.VFS(), "/Gone")
 		require.NoError(t, err)
-		doc, err := vfs.NewFileDoc("zebra.txt", gone.ID(), 5, nil, "text/plain", "text", time.Now(), false, false, false, nil)
-		require.NoError(t, err)
-		f, err := inst.VFS().CreateFile(doc, nil)
-		require.NoError(t, err)
-		_, err = f.Write([]byte("hello"))
-		require.NoError(t, err)
-		require.NoError(t, f.Close())
+		createFile(inst, gone.ID(), "zebra.txt", "text/plain", "text")
 		require.NoError(t, search.Index(ctx, inst, logger.WithNamespace("search-test")))
 		require.Eventually(t, func() bool {
 			res, err := search.Search(ctx, client, inst, "zebra", 0, "")
@@ -170,5 +171,31 @@ func TestSearchFiles(t *testing.T) {
 		post(t, tok, "/files/search", map[string]any{"q": "zebra"}).
 			Status(200).JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).Object().
 			Value("data").Array().IsEmpty()
+	})
+
+	t.Run("the file of a single-file drive", func(t *testing.T) {
+		owner := testutils.NewSetup(t, t.Name()).GetTestInstance()
+		private, err := vfs.Mkdir(owner.VFS(), "/Private", nil)
+		require.NoError(t, err)
+		file := createFile(owner, private.ID(), "giraffe.txt", "text/plain", "text")
+		s := sharing.Sharing{SID: "drive-giraffe", Drive: true, Active: true, DriveRootType: sharing.DriveRootTypeFile,
+			Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{file.ID()}}},
+			Members: []sharing.Member{{Status: sharing.MemberStatusOwner, Instance: "https://" + owner.Domain},
+				{Status: sharing.MemberStatusReady, Instance: "https://" + inst.Domain}}}
+		recipientSide := s
+		require.NoError(t, couchdb.CreateNamedDocWithDB(inst, &recipientSide))
+		s.Owner = true
+		require.NoError(t, couchdb.CreateNamedDocWithDB(owner, &s))
+		require.NoError(t, search.Index(ctx, owner, logger.WithNamespace("search-test")))
+		require.Eventually(t, func() bool {
+			res, err := search.Search(ctx, client, inst, "giraffe", 0, "")
+			return err == nil && len(res.Hits) == 1
+		}, 5*time.Second, 200*time.Millisecond)
+
+		attrs := post(t, tok, "/files/search", map[string]any{"q": "giraffe"}).
+			Status(200).JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).Object().
+			Value("data").Array().Value(0).Object().Value("attributes").Object()
+		attrs.HasValue("path", "/giraffe.txt")
+		attrs.HasValue("driveId", "drive-giraffe")
 	})
 }

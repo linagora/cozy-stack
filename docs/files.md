@@ -819,7 +819,8 @@ left out.
 
 Each result has the `path` of the file or folder, as the user sees it. For a
 file of a shared drive, it starts with the name of the root folder of the
-drive, and `driveId` is the id of the drive sharing. Results of a drive whose
+drive, and `driveId` is the id of the drive sharing. For the file of a
+single-file drive, it is only its name (`/report.pdf`). Results of a drive whose
 owner is not on this stack cluster are left out.
 
 #### Request

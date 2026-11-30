@@ -103,8 +103,9 @@ func Search(ctx context.Context, client *opensearch.Client, caller *instance.Ins
 		}
 		if doc.OwnerInstanceID != caller.Domain {
 			hit.DriveID = dirKeys[doc.ScopedDirKey]
-			if hit.DriveID == "" {
-				hit.DriveID = fileKeys[doc.ResourceKey]
+			// With the same rights, a folder drive is before a single-file one in compareScopes
+			if id := fileKeys[doc.ResourceKey]; id != "" && (hit.DriveID == "" || drives[hit.DriveID].ReadOnly && !drives[id].ReadOnly) {
+				hit.DriveID = id
 			}
 		}
 		out.Hits = append(out.Hits, hit)
@@ -147,9 +148,13 @@ func memberScopes(ctx context.Context, client *opensearch.Client, domain string)
 	fileKeys := make(map[string]string)
 	drives := make(map[string]Drive, len(docs))
 	for _, doc := range docs {
-		drives[doc.SharingID] = Drive{OwnerInstanceID: doc.OwnerInstanceID, RootDirID: doc.RootDirID, RootFileID: doc.RootFileID}
+		drives[doc.SharingID] = Drive{OwnerInstanceID: doc.OwnerInstanceID, RootDirID: doc.RootDirID, RootFileID: doc.RootFileID,
+			ReadOnly: slices.Contains(doc.ReadOnlyPrincipals, domain)}
 		if doc.RootFileID != "" {
-			fileKeys[Key(doc.OwnerInstanceID, doc.RootFileID)] = doc.SharingID
+			key := Key(doc.OwnerInstanceID, doc.RootFileID)
+			if _, ok := fileKeys[key]; !ok {
+				fileKeys[key] = doc.SharingID
+			}
 		}
 		for _, key := range doc.SubtreeDirKeys {
 			if _, ok := dirKeys[key]; !ok {

@@ -214,4 +214,23 @@ func TestSyncScopesWithOpenSearch(t *testing.T) {
 		require.NoError(t, Index(ctx, owner, log))
 		assert.Nil(t, scope())
 	})
+
+	t.Run("the last member of a single-file drive revoked", func(t *testing.T) {
+		file := createTextFile(t, owner, consts.RootDirID, "shared.txt")
+		s := &sharing.Sharing{SID: "drive-file", Drive: true, Active: true, Owner: true, DriveRootType: sharing.DriveRootTypeFile,
+			Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{file.ID()}}}, Members: []sharing.Member{members[0], bob}}
+		require.NoError(t, couchdb.CreateNamedDoc(owner, s))
+		require.NoError(t, Index(ctx, owner, log))
+		scopes, err := ownedScopes(ctx, client, owner.Domain, []string{"drive-file"})
+		require.NoError(t, err)
+		require.NotNil(t, scopes[0])
+		assert.Equal(t, file.ID(), scopes[0].RootFileID)
+
+		s.Members[1].Status = sharing.MemberStatusRevoked
+		require.NoError(t, couchdb.UpdateDoc(owner, s))
+		require.NoError(t, Index(ctx, owner, log))
+		scopes, err = ownedScopes(ctx, client, owner.Domain, []string{"drive-file"})
+		require.NoError(t, err)
+		assert.Nil(t, scopes[0])
+	})
 }
