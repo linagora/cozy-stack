@@ -13,6 +13,8 @@
     "src/lib/env.test.ts",
     "src/lib/load-profile.ts",
     "src/lib/load-profile.test.ts",
+    "src/lib/search-fixture.ts",
+    "src/lib/search-fixture.test.ts",
     "src/lib/upload-consistency.ts",
     "src/lib/upload-consistency.test.ts",
     "src/lib/upload-target.ts",

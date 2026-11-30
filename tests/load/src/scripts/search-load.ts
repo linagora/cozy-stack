@@ -6,25 +6,33 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 
+import { driveGroups, memberGroup, readLevels, WORDS } from '../lib/search-fixture.ts'
 import { stackAddress } from './drive-actors.ts'
 import { request, type Reply } from './fixture-http.ts'
 import { manifestPath, readManifest } from './fixture-manifest.ts'
 import { check, harness, parse } from './upload/exact-work.ts'
 
 type Api = (method: string, path: string, body?: string, type?: string) => Promise<Reply>
-// group is the drive count, or big for the members who hold only the big drive (drives 0).
 interface User { domain: string, uuid: string, drives: number, group: string }
 
 const env = process.env
 const REQUEST_MS = 60_000
 const OWNER_SCOPE = 'io.cozy.files io.cozy.sharings io.cozy.contacts io.cozy.contacts.groups'
-// The words of the file names; the k6 scenario searches for them and for their starts.
-const WORDS = ['report', 'budget', 'invoice', 'meeting', 'notes', 'plan', 'photo', 'contract', 'draft', 'summary']
+// A CLI token is valid for 30 minutes, and a prepare can last longer.
+const TOKEN_MS = 20 * 60_000
 
 function setting(name: string): string {
   const value = env[name]
   check(value, `${name} is required for the search load test`)
   return value
+}
+// The test is for the bundled Stack: prepare resets its rate limits, and k6 reaches its container.
+function bundled(name: string, port: string): URL {
+  const url = new URL(setting(name))
+  const published = spawnSync('docker', ['compose', 'port', 'cozy-stack', port], { cwd: harness, encoding: 'utf8' }).stdout?.trim()
+  check(url.host.replace(/^localhost:/, '127.0.0.1:') === published,
+    `${name} is ${url.host}, not the bundled Stack (${published || 'stopped: make search-up'})`)
+  return url
 }
 function integer(name: string, fallback: number): number {
   const value = Number(env[name] || fallback)
@@ -34,16 +42,26 @@ function integer(name: string, fallback: number): number {
 
 const domain = setting('ACTORS_DOMAIN')
 const prepared = `data/results/search-load-${domain.split('.')[0]}.json`
-const adminURL = new URL(setting('SEED_ADMIN_URL'))
-const stackOrigin = setting('SEED_STACK_URL')
+const adminURL = bundled('SEED_ADMIN_URL', '6060')
+const stackOrigin = bundled('SEED_STACK_URL', '8080').origin
 const auth = `Basic ${Buffer.from(`${env.SEED_ADMIN_USERNAME || 'admin'}:${setting('SEED_ADMIN_PASSWORD')}`)
   .toString('base64')}`
 const admin = (method: string, path: string) => request(new URL(path, adminURL), method, { Authorization: auth },
   REQUEST_MS)
-const as = (host: string, token: string): Api => (method, path, body = '', type = 'application/json') =>
-  request(new URL(path, stackOrigin), method, {
-    Host: host, Authorization: `Bearer ${token}`, Accept: 'application/json', ...(body ? { 'Content-Type': type } : {}),
-  }, REQUEST_MS, body)
+function as(host: string, scope: string): Api {
+  let minted = Promise.resolve('')
+  let expires = 0
+  return async (method, path, body = '', type = 'application/json') => {
+    if (performance.now() > expires) {
+      expires = performance.now() + TOKEN_MS
+      minted = token(host, scope)
+    }
+    return request(new URL(path, stackOrigin), method, {
+      Host: host, Authorization: `Bearer ${await minted}`, Accept: 'application/json',
+      ...(body ? { 'Content-Type': type } : {}),
+    }, REQUEST_MS, body)
+  }
+}
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 // The Stack limits a member to 30 sharing shortcuts an hour (push jobs), then falls back to mails, 200 an
@@ -84,17 +102,19 @@ const mkdir = async (api: Api, dirID: string, name: string): Promise<string> =>
 const upload = (api: Api, dirID: string, name: string) =>
   expect(api('POST', `/files/${dirID}?Type=file&Name=${encodeURIComponent(name)}`, name, 'text/plain'), 201, `Uploading ${name}`)
 const finds = async (api: Api, name: string) => {
-  const reply = await api('POST', '/files/search?page[limit]=100', JSON.stringify({ q: name }))
-  return reply.status === 200 && (parse(reply.body)?.data ?? []).some((hit: any) => hit.attributes?.name === name)
+  const { status, body } = await api('POST', '/files/search?page[limit]=100', JSON.stringify({ q: name }))
+  // 503: OpenSearch can be busy with the index jobs.
+  check(status === 200 || status === 503, `Searching ${name}: HTTP ${status} ${body.slice(0, 200)}`)
+  return status === 200 && (parse(body)?.data ?? []).some((hit: any) => hit.attributes?.name === name)
 }
 
 async function prepare(): Promise<void> {
-  check(!existsSync(prepared), `${prepared} exists: this fixture is prepared already (make seed-org-cleanup, then seed-org)`)
-  const levels = (env.SEARCH_LEVELS || '1,10,200').split(',').map(Number)
-  check(levels.every((l, i) => Number.isSafeInteger(l) && l > (levels[i - 1] ?? 0)), 'SEARCH_LEVELS must be increasing drive counts')
+  check(!existsSync(prepared), `${prepared} exists: this fixture is already prepared, or its prepare failed ` +
+    '(make seed-org-cleanup, then seed-org)')
+  const levels = readLevels(env.SEARCH_LEVELS)
   const perLevel = integer('SEARCH_USERS_PER_LEVEL', 5)
   const filesPerDrive = integer('SEARCH_FILES_PER_DRIVE', 20)
-  const ownFiles = integer('SEARCH_OWN_FILES', 50)
+  const ownFiles = integer('SEARCH_OWN_FILES', 200)
   const bigFolders = integer('SEARCH_BIG_DRIVE_FOLDERS', 50_000)
   const settleMs = integer('SEARCH_SETTLE_MS', 1_800_000)
   const manifest = readManifest(env.SEED_MANIFEST || manifestPath(domain), domain)
@@ -104,16 +124,16 @@ async function prepare(): Promise<void> {
   check(members.length >= needed, `The fixture needs ${needed} members: ` +
     `make seed-org SEED_USERS=${needed} SEED_CONTEXT_NAME=load-org-sharing`)
   const org = manifest.instances[0]!
-  const users: User[] = members.slice(0, needed).map((m, i) => {
-    const drives = levels[Math.floor(i / perLevel)] ?? 0
-    return { domain: m.domain, uuid: m.uuid, drives, group: drives ? String(drives) : 'big' }
-  })
+  const users: User[] = members.slice(0, needed).map((m, i) =>
+    ({ domain: m.domain, uuid: m.uuid, ...memberGroup(i, levels, perLevel) }))
 
   // First, so that the index jobs follow the fixture as it is built; 503 when the Stack has no search.
   for (const host of [org.domain, ...users.map(u => u.domain)]) {
     await expect(admin('POST', `/instances/${host}/search/enable`), 204, `Turning search on for ${host} (make search-up?)`)
   }
-  const owner = as(org.domain, await token(org.domain, OWNER_SCOPE))
+  // Before the first write: a prepare that fails half-way leaves drives that another one cannot create.
+  writeFileSync(prepared, `${JSON.stringify({ status: 'preparing' })}\n`, { flag: 'wx' })
+  const owner = as(org.domain, OWNER_SCOPE)
   const createDrive = async (name: string) => {
     const drive = (await expect(owner('POST', '/sharings/drives', JSON.stringify({ data: {
       type: 'io.cozy.sharings', attributes: { name, description: name } } }), 'application/vnd.api+json'),
@@ -123,8 +143,8 @@ async function prepare(): Promise<void> {
   const drives: Array<{ id: string, root: string }> = []
   await pool(Array.from({ length: levels.at(-1)! }, (_, i) => async () => {
     drives[i] = await createDrive(`search-load-${i}`)
-    await upload(owner, drives[i]!.root, `marker-d${i}.txt`)
     for (let j = 0; j < filesPerDrive; j++) await upload(owner, drives[i]!.root, `${WORDS[j % WORDS.length]} ${i}-${j}.txt`)
+    await upload(owner, drives[i]!.root, `marker-d${i}.txt`)
   }))
 
   // The search sends every folder key of the caller's drives to OpenSearch (ADR 008): the big drive has
@@ -165,44 +185,45 @@ async function prepare(): Promise<void> {
   for (let start = 0; start < drives.length; start += GRANT_BATCH) {
     resetRateLimits()
     await pool(drives.slice(start, start + GRANT_BATCH).map((drive, k) => async () => {
-      await grant(drive, levels.filter(level => level > start + k).map(level => groups.get(String(level))!))
+      await grant(drive, driveGroups(start + k, levels).map(group => groups.get(group)!))
     }))
   }
   await grant(big, [groups.get('big')!])
 
   await pool(users.map(user => async () => {
-    const api = as(user.domain, await token(user.domain, 'io.cozy.files'))
-    await upload(api, 'io.cozy.files.root-dir', 'marker-own.txt')
+    const api = as(user.domain, 'io.cozy.files')
     for (let k = 0; k < ownFiles; k++) await upload(api, 'io.cozy.files.root-dir', `${WORDS[k % WORDS.length]} own-${k}.txt`)
+    await upload(api, 'io.cozy.files.root-dir', 'marker-own.txt')
   }))
   await pool([...drives, big].map((drive, i) => async () => {
     const expected = drive === big ? users.filter(u => u.group === 'big').length : users.filter(u => u.drives > i).length
     await until(`The members accepting drive ${drive === big ? 'big' : i}`, settleMs, async () => {
-      const members = parse((await owner('GET', `/sharings/${drive.id}`)).body)?.data?.attributes?.members ?? []
+      const members = (await expect(owner('GET', `/sharings/${drive.id}`), 200, 'Reading a drive')).data?.attributes?.members ?? []
       const ready = members.slice(1).filter((m: { status?: string }) => m.status === 'ready').length
       return ready === expected
     })
   }))
   await pool(users.map(user => async () => {
-    const api = as(user.domain, await token(user.domain, 'io.cozy.files'))
+    const api = as(user.domain, 'io.cozy.files')
     const lastDrive = user.drives ? `marker-d${user.drives - 1}.txt` : 'marker-big.txt'
     await until(`${user.domain} finding its files`, settleMs, async () =>
       await finds(api, lastDrive) && await finds(api, 'marker-own.txt'))
   }))
-  writeFileSync(prepared, `${JSON.stringify({ organization: org.domain, bigFolders, users }, null, 2)}\n`)
+  writeFileSync(prepared, `${JSON.stringify({ status: 'complete', organization: org.domain, bigFolders, users }, null, 2)}\n`)
   console.log(`Search fixture ready: ${drives.length} drives and one of ${bigFolders} folders, ` +
     `${users.length} members, in ${prepared}`)
 }
 
 async function run(): Promise<void> {
   check(existsSync(prepared), `${prepared} is missing: run make search-load-prepare first`)
-  const { users } = JSON.parse(readFileSync(prepared, 'utf8')) as { users: User[] }
+  const { status, users } = JSON.parse(readFileSync(prepared, 'utf8')) as { status?: string, users: User[] }
+  check(status === 'complete', `${prepared} is not complete: its prepare failed (make seed-org-cleanup, then seed-org)`)
   const address = stackAddress()
   const scheme = new URL(stackOrigin).protocol
   const tokens = await Promise.all(users.map(async u => ({
     url: `${scheme}//${u.domain}`, token: await token(u.domain, 'io.cozy.files'), group: u.group })))
   const hosts = users.map(u => `${new URL(`${scheme}//${u.domain}`).hostname}=${address}`).join(',')
-  const k6 = spawnSync('make', ['search-load-run', `ACTOR_HOSTS=${hosts}`, `EXECUTION_ID=${env.EXECUTION_ID || 'search'}`],
+  const k6 = spawnSync('make', ['search-load-run', `ACTOR_HOSTS=${hosts}`],
     { cwd: harness, stdio: 'inherit', env: { ...env, SEARCH_USERS: JSON.stringify(tokens) } })
   process.exitCode = k6.status ?? 2
 }
