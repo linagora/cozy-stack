@@ -36,6 +36,8 @@ func TestLinkPaths(t *testing.T) {
 		"Docs":                        "",
 		"/":                           "",
 		"/Docs/Sub/../../../Clients/": "",
+		// Shown as it is, but not meant to resolve back
+		"/.cozy_trash/Sub": "",
 	} {
 		assert.Equal(t, expected, AbsoluteFromLink(roots, p), p)
 	}
@@ -60,25 +62,49 @@ func TestLinkPaths(t *testing.T) {
 	assert.Empty(t, AbsoluteFromLink(homonyms, "/Docs"))
 	assert.Empty(t, AbsoluteFromLink(homonyms, "/Docs/Sub"))
 	assert.Equal(t, "/C/Other/Sub", AbsoluteFromLink(homonyms, "/Other/Sub"))
+
+	nested := []LinkRoot{{ID: "outer", Path: "/A/Docs"}, {ID: "inner", Path: "/A/Docs/X/Docs"}}
+	assert.Equal(t, "/Docs/X/Docs/f", RelativeToLink(nested, "/A/Docs/X/Docs/f"))
+	assert.Empty(t, AbsoluteFromLink(nested, "/Docs/X/Docs/f"), "it can be in both roots")
 }
 
 type lookupVFS struct {
 	VFS
-	dirs map[string]*DirDoc
-	err  error
+	dirs      map[string]*DirDoc
+	file      *FileDoc
+	err       error
+	parentErr error
 }
 
 func (fs lookupVFS) DirOrFileByID(id string) (*DirDoc, *FileDoc, error) {
-	return fs.dirs[id], nil, fs.err
+	return fs.dirs[id], fs.file, fs.err
+}
+
+func (fs lookupVFS) DirByID(id string) (*DirDoc, error) {
+	return fs.dirs[id], fs.parentErr
 }
 
 func TestLinkRoots(t *testing.T) {
 	byID := permission.Set{permission.Rule{Type: consts.Files, Values: []string{"gone"}}}
 
-	_, err := LinkRoots(lookupVFS{err: errors.New("couchdb is down")}, byID)
+	roots, err := LinkRoots(lookupVFS{err: errors.New("couchdb is down")}, byID)
+	assert.Error(t, err)
+	assert.NotNil(t, roots, "a failure must not lift the restriction")
+
+	file := &FileDoc{DocID: "gone", DirID: "parent", DocName: "a.txt"}
+	roots, err = LinkRoots(lookupVFS{file: file, dirs: map[string]*DirDoc{"parent": {Fullpath: "/Private"}}}, byID)
+	require.NoError(t, err)
+	assert.Equal(t, []LinkRoot{{ID: "gone", Path: "/Private/a.txt"}}, roots)
+
+	roots, err = LinkRoots(lookupVFS{file: file, parentErr: os.ErrNotExist}, byID)
+	require.NoError(t, err, "a file with no parent has no path")
+	assert.NotNil(t, roots)
+	assert.Empty(t, roots)
+
+	_, err = LinkRoots(lookupVFS{file: file, parentErr: errors.New("couchdb is down")}, byID)
 	assert.Error(t, err)
 
-	roots, err := LinkRoots(lookupVFS{err: os.ErrNotExist}, byID)
+	roots, err = LinkRoots(lookupVFS{err: os.ErrNotExist}, byID)
 	require.NoError(t, err)
 	assert.NotNil(t, roots, "a link whose targets are gone is still restricted")
 	assert.Empty(t, roots)
@@ -107,6 +133,16 @@ func TestLinkRoots(t *testing.T) {
 		roots, err = LinkRoots(lookupVFS{dirs: dirs}, perms)
 		require.NoError(t, err)
 		assert.Equal(t, "/Sub/x", RelativeToLink(roots, "/Private/Docs/Sub/x"))
+	}
+
+	// The rules with a selector give no root
+	for _, selector := range []string{"_id", "referenced_by"} {
+		roots, err = LinkRoots(lookupVFS{dirs: dirs}, permission.Set{
+			permission.Rule{Type: consts.Files, Selector: selector, Values: []string{"docs"}},
+		})
+		require.NoError(t, err)
+		assert.NotNil(t, roots, selector)
+		assert.Empty(t, roots, selector)
 	}
 
 	// The root of the instance must not be shadowed by another root, whatever the order
