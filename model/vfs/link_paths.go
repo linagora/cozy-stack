@@ -49,7 +49,7 @@ func LinkRoots(fs VFS, perms permission.Set) ([]LinkRoot, error) {
 
 // PathByID gives the instance path of a file or directory. A file whose parent
 // is missing has no path, as if it did not exist.
-func PathByID(fs VFS, id string) (string, error) {
+func PathByID(fs Indexer, id string) (string, error) {
 	dir, file, err := fs.DirOrFileByID(id)
 	if err != nil {
 		return "", err
