@@ -1,6 +1,7 @@
 package sharing
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/cozy/cozy-stack/model/instance"
@@ -14,8 +15,19 @@ func TestDriveRootAtTheInstanceRoot(t *testing.T) {
 	s := &Sharing{driveRootPath: "/"}
 	assert.Equal(t, "/Docs/a.txt", s.DriveRelativePath("/Docs/a.txt"))
 	assert.Equal(t, "/", s.DriveRelativePath("/"))
-	assert.Equal(t, "/Docs/a.txt", s.DriveAbsolutePath("/Docs/a.txt"))
-	assert.Equal(t, "/Docs", s.DriveAbsolutePath("/Docs/../Docs"))
+	for p, want := range map[string]string{"/Docs/a.txt": "/Docs/a.txt", "/Docs/../Docs": "/Docs"} {
+		abs, err := s.DriveAbsolutePath(p)
+		assert.NoError(t, err)
+		assert.Equal(t, want, abs)
+	}
+}
+
+func TestDriveRootReadFailure(t *testing.T) {
+	failure := errors.New("connection refused")
+	s := &Sharing{driveRootLoaded: true, driveRootErr: failure}
+	assert.Empty(t, s.DriveRelativePath("/Docs/a.txt"))
+	_, err := FilePathScope{Drive: s}.Absolute("/Docs/a.txt")
+	assert.ErrorIs(t, err, failure)
 }
 
 func TestMemberDrivePathRoot(t *testing.T) {

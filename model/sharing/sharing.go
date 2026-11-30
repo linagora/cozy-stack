@@ -104,6 +104,7 @@ type Sharing struct {
 	driveRootPath   string
 	driveRootLoaded bool
 	driveRootInst   *instance.Instance
+	driveRootErr    error
 	// visibleRootID replaces the drive root as the start of the paths, for a
 	// public link on a folder of the drive
 	visibleRootID *string
@@ -276,14 +277,15 @@ func (s *Sharing) DrivePathsHidden() bool {
 	return s.visibleRootID != nil && *s.visibleRootID == ""
 }
 
-func (s *Sharing) driveRoot() string {
+func (s *Sharing) driveRoot() (string, error) {
 	if !s.driveRootLoaded && s.driveRootInst != nil {
-		if err := s.loadDriveRootPath(s.driveRootInst); err != nil {
+		s.driveRootErr = s.loadDriveRootPath(s.driveRootInst)
+		if s.driveRootErr != nil {
 			s.driveRootInst.Logger().WithNamespace("sharing").
-				Warnf("cannot load the root of drive %s: %s", s.SID, err)
+				Warnf("cannot load the root of drive %s: %s", s.SID, s.driveRootErr)
 		}
 	}
-	return s.driveRootPath
+	return s.driveRootPath, s.driveRootErr
 }
 
 // DriveRelativePath rewrites a path of the owner's instance to start at the
@@ -294,8 +296,8 @@ func (s *Sharing) DriveRelativePath(p string) string {
 	if p == "" {
 		return ""
 	}
-	root := s.driveRoot()
-	if root == "" {
+	root, err := s.driveRoot()
+	if err != nil || root == "" {
 		return ""
 	}
 	return vfs.RelativeToLink([]vfs.LinkRoot{{Path: root}}, p)
@@ -304,8 +306,12 @@ func (s *Sharing) DriveRelativePath(p string) string {
 // DriveAbsolutePath is the reverse of DriveRelativePath: it gives the path on
 // the owner's instance of a path starting at the drive root, or an empty
 // string when it does not lead to the drive.
-func (s *Sharing) DriveAbsolutePath(p string) string {
-	return vfs.ResolvePathUnderRoot(s.driveRoot(), p)
+func (s *Sharing) DriveAbsolutePath(p string) (string, error) {
+	root, err := s.driveRoot()
+	if err != nil {
+		return "", err
+	}
+	return vfs.ResolvePathUnderRoot(root, p), nil
 }
 
 // IsValidDriveRootType returns true when the given drive root type is one of
