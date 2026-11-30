@@ -25,6 +25,7 @@ package main
 import (
 	"fmt"
 	"os"
+	_ "time/tzdata" // the same time zones on every host
 
 	"github.com/cozy/cozy-stack/cmd"
 )

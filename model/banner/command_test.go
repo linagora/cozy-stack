@@ -285,17 +285,17 @@ func TestLocaleIsPickedForTheWholeBanner(t *testing.T) {
 	})
 
 	t.Run("a language the stack has no catalog for is still the backend's to send", func(t *testing.T) {
-		require.NotContains(t, consts.SupportedLocales, "ru")
+		require.NotContains(t, consts.SupportedLocales, "pt")
 		cmd := valid(t)
-		cmd.Text["ru"] = "Мы не смогли списать средства с вашей карты."
-		cmd.Title["ru"] = "Платёж не прошёл"
-		cmd.CTA.Label["ru"] = "Обновить способ оплаты"
-		cmd.SecondaryCTA.Label["ru"] = "Связаться со службой поддержки"
+		cmd.Text["pt"] = "Não conseguimos cobrar o seu cartão."
+		cmd.Title["pt"] = "O pagamento falhou"
+		cmd.CTA.Label["pt"] = "Atualizar o meio de pagamento"
+		cmd.SecondaryCTA.Label["pt"] = "Contactar o suporte"
 
-		b := cmd.banner("ru")
+		b := cmd.banner("pt")
 		require.NotNil(t, b)
-		assert.Equal(t, "ru", b.Lang, "the stack renders none of this, so its catalogs have no say")
-		assert.Equal(t, "Платёж не прошёл", b.Title)
+		assert.Equal(t, "pt", b.Lang, "the stack renders none of this, so its catalogs have no say")
+		assert.Equal(t, "O pagamento falhou", b.Title)
 	})
 
 	t.Run("a half translated locale is not used at all", func(t *testing.T) {
