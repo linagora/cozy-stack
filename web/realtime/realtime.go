@@ -306,9 +306,6 @@ func Ws(c echo.Context) error {
 				return nil
 			}
 		case e := <-ds.Channel:
-			if err := ws.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
-				return err
-			}
 			doc := e.Doc
 			if paths := link.Load(); paths != nil {
 				doc = paths.rewrite(doc)
@@ -320,6 +317,9 @@ func Ws(c echo.Context) error {
 					ID:   e.Doc.ID(),
 					Doc:  doc,
 				},
+			}
+			if err := ws.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
+				return err
 			}
 			if err := ws.WriteJSON(res); err != nil {
 				return nil
