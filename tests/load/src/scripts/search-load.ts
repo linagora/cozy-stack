@@ -7,17 +7,14 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 
 import { driveGroups, memberGroup, readLevels, WORDS } from '../lib/search-fixture.ts'
-import { stackAddress } from './drive-actors.ts'
-import { request, type Reply } from './fixture-http.ts'
+import { createDrive, instanceApi, OWNER_SCOPE, stackAddress, stackAdmin, type Api } from './drive-actors.ts'
+import type { Reply } from './fixture-http.ts'
 import { manifestPath, readManifest } from './fixture-manifest.ts'
 import { check, harness, parse } from './upload/exact-work.ts'
 
-type Api = (method: string, path: string, body?: string, type?: string) => Promise<Reply>
 interface User { domain: string, uuid: string, drives: number, group: string }
 
 const env = process.env
-const REQUEST_MS = 60_000
-const OWNER_SCOPE = 'io.cozy.files io.cozy.sharings io.cozy.contacts io.cozy.contacts.groups'
 // A CLI token is valid for 30 minutes, and a prepare can last longer.
 const TOKEN_MS = 20 * 60_000
 
@@ -44,23 +41,17 @@ const domain = setting('ACTORS_DOMAIN')
 const prepared = `data/results/search-load-${domain.split('.')[0]}.json`
 const adminURL = bundled('SEED_ADMIN_URL', '6060')
 const stackOrigin = bundled('SEED_STACK_URL', '8080').origin
-const auth = `Basic ${Buffer.from(`${env.SEED_ADMIN_USERNAME || 'admin'}:${setting('SEED_ADMIN_PASSWORD')}`)
-  .toString('base64')}`
-const admin = (method: string, path: string) => request(new URL(path, adminURL), method, { Authorization: auth },
-  REQUEST_MS)
+const { admin, mint } = stackAdmin(env, adminURL)
 function as(host: string, scope: string): Api {
   let minted = Promise.resolve('')
   let expires = 0
-  return async (method, path, body = '', type = 'application/json') => {
+  return instanceApi(stackOrigin, host, () => {
     if (performance.now() > expires) {
       expires = performance.now() + TOKEN_MS
-      minted = token(host, scope)
+      minted = mint(host, scope)
     }
-    return request(new URL(path, stackOrigin), method, {
-      Host: host, Authorization: `Bearer ${await minted}`, Accept: 'application/json',
-      ...(body ? { 'Content-Type': type } : {}),
-    }, REQUEST_MS, body)
-  }
+    return minted
+  })
 }
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -78,11 +69,6 @@ async function expect(reply: Promise<Reply>, status: number, what: string): Prom
   const { status: got, body } = await reply
   check(got === status, `${what}: HTTP ${got} ${body.slice(0, 200)}`)
   return body ? parse(body) : null
-}
-async function token(host: string, scope: string): Promise<string> {
-  const minted = await admin('POST', `/instances/token?${new URLSearchParams({ Domain: host, Audience: 'cli', Scope: scope })}`)
-  check(minted.status === 200 && minted.body && !/\s/.test(minted.body), `No token for ${host}: HTTP ${minted.status}`)
-  return minted.body
 }
 // Runs the tasks a few at a time: the Stack and the Mac are shared with the rest of the fixture.
 async function pool(tasks: Array<() => Promise<void>>, concurrency = 8): Promise<void> {
@@ -134,22 +120,16 @@ async function prepare(): Promise<void> {
   // Before the first write: a prepare that fails half-way leaves drives that another one cannot create.
   writeFileSync(prepared, `${JSON.stringify({ status: 'preparing' })}\n`, { flag: 'wx' })
   const owner = as(org.domain, OWNER_SCOPE)
-  const createDrive = async (name: string) => {
-    const drive = (await expect(owner('POST', '/sharings/drives', JSON.stringify({ data: {
-      type: 'io.cozy.sharings', attributes: { name, description: name } } }), 'application/vnd.api+json'),
-    201, 'Creating a drive')).data
-    return { id: String(drive.id), root: String(drive.attributes.rules[0].values[0]) }
-  }
   const drives: Array<{ id: string, root: string }> = []
   await pool(Array.from({ length: levels.at(-1)! }, (_, i) => async () => {
-    drives[i] = await createDrive(`search-load-${i}`)
+    drives[i] = await createDrive(owner, `search-load-${i}`)
     for (let j = 0; j < filesPerDrive; j++) await upload(owner, drives[i]!.root, `${WORDS[j % WORDS.length]} ${i}-${j}.txt`)
     await upload(owner, drives[i]!.root, `marker-d${i}.txt`)
   }))
 
   // The search sends every folder key of the caller's drives to OpenSearch (ADR 008): the big drive has
   // bigFolders folders, 100 under its root and the others under them, and files in some of them.
-  const big = await createDrive('search-load-big')
+  const big = await createDrive(owner, 'search-load-big')
   const folders: string[] = []
   await pool(Array.from({ length: Math.min(100, bigFolders) }, (_, i) => async () => {
     folders[i] = await mkdir(owner, big.root, `folder ${i}`)
@@ -221,7 +201,7 @@ async function run(): Promise<void> {
   const address = stackAddress()
   const scheme = new URL(stackOrigin).protocol
   const tokens = await Promise.all(users.map(async u => ({
-    url: `${scheme}//${u.domain}`, token: await token(u.domain, 'io.cozy.files'), group: u.group })))
+    url: `${scheme}//${u.domain}`, token: await mint(u.domain, 'io.cozy.files'), group: u.group })))
   const hosts = users.map(u => `${new URL(`${scheme}//${u.domain}`).hostname}=${address}`).join(',')
   const k6 = spawnSync('make', ['search-load-run', `ACTOR_HOSTS=${hosts}`],
     { cwd: harness, stdio: 'inherit', env: { ...env, SEARCH_USERS: JSON.stringify(tokens) } })
