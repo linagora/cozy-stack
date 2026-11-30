@@ -86,6 +86,17 @@ func TestMget(t *testing.T) {
 	assert.Equal(t, "/test-share_scopes_v1/_mget", rec.path)
 	assert.JSONEq(t, `{"ids":["a","b"]}`, rec.body)
 	assert.Contains(t, out, "docs")
+
+	t.Run("a document that cannot be read is an error", func(t *testing.T) {
+		c, _ := newTestClient(t, 200, `{"docs":[{"_id":"a","found":false},
+			{"_id":"b","error":{"type":"no_shard_available_action_exception","reason":"No shard available"}}]}`)
+		err := c.Mget(context.Background(), "share_scopes_v1", []string{"a", "b"}, &out)
+		var osErr *Error
+		require.True(t, errors.As(err, &osErr))
+		assert.Equal(t, "no_shard_available_action_exception", osErr.Type)
+		assert.Equal(t, "No shard available", osErr.Reason)
+		assert.Equal(t, "b", osErr.DocID)
+	})
 }
 
 func TestDeleteByQuery(t *testing.T) {
