@@ -7,6 +7,7 @@ import (
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/realtime"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/assert"
@@ -52,6 +53,16 @@ func TestLinkPathsRewrite(t *testing.T) {
 		assert.Equal(t, "/Docs/Sub", res.M["path"])
 		assert.NotContains(t, res.M, "restore_path")
 		assert.Equal(t, "/Private/Other", doc.M["restore_path"])
+	})
+
+	t.Run("Notification", func(t *testing.T) {
+		doc := &couchdb.JSONDoc{Type: consts.Files, M: map[string]interface{}{
+			"_id": "sub", "path": "/Private/Clients/Docs/Sub", "restore_path": "/Private/Other",
+		}}
+		res := l.rewrite(doc).(*couchdb.JSONDoc)
+		assert.Equal(t, "/Docs/Sub", res.M["path"])
+		assert.NotContains(t, res.M, "restore_path")
+		assert.Equal(t, consts.Files, res.DocType())
 	})
 
 	t.Run("NoPath", func(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/realtime"
 )
 
@@ -136,24 +137,30 @@ func RewriteEventPaths(doc realtime.Doc, relative func(id, name, p string) strin
 		c.RestorePath = relative("", "", c.RestorePath)
 		return c
 	case *realtime.JSONDoc:
-		m := maps.Clone(d.M)
-		for _, key := range []string{"path", "restore_path"} {
-			p, ok := m[key].(string)
-			if !ok {
-				continue
-			}
-			id, name := "", ""
-			if key == "path" {
-				id = d.ID()
-				name, _ = m["name"].(string)
-			}
-			if rel := relative(id, name, p); rel != "" {
-				m[key] = rel
-			} else {
-				delete(m, key)
-			}
-		}
-		return &realtime.JSONDoc{Type: d.Type, M: m}
+		return &realtime.JSONDoc{Type: d.Type, M: rewriteJSONPaths(d.M, relative)}
+	case *couchdb.JSONDoc: // a notification with the memory hub
+		return &couchdb.JSONDoc{Type: d.Type, M: rewriteJSONPaths(d.M, relative)}
 	}
 	return doc
+}
+
+func rewriteJSONPaths(doc map[string]interface{}, relative func(id, name, p string) string) map[string]interface{} {
+	m := maps.Clone(doc)
+	for _, key := range []string{"path", "restore_path"} {
+		p, ok := m[key].(string)
+		if !ok {
+			continue
+		}
+		id, name := "", ""
+		if key == "path" {
+			id, _ = m["_id"].(string)
+			name, _ = m["name"].(string)
+		}
+		if rel := relative(id, name, p); rel != "" {
+			m[key] = rel
+		} else {
+			delete(m, key)
+		}
+	}
+	return m
 }
