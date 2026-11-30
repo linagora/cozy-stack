@@ -694,6 +694,18 @@ func TestFindDocsRawDecodesTheDocs(t *testing.T) {
 	serveFind(t, []byte(`{"bookmark":"nil"}`))
 	_, err = FindDocsRaw(TestPrefix, TestDoctype, &FindRequest{Selector: mango.Exists("test")}, &docs)
 	assert.Error(t, err)
+	assert.Equal(t, []testDoc{{Test: "previous"}}, docs)
+
+	// The fields of a page do not carry over to the next one, decoded in the
+	// same slice as the iterator of the VFS does.
+	page := []*testDoc{{Test: "previous", FieldA: "previous"}}
+	serveFind(t, []byte(`{"docs":[{"_id":"d","test":"next"}]}`))
+	next := page[:0]
+	_, err = FindDocsRaw(TestPrefix, TestDoctype, &FindRequest{Selector: mango.Exists("test")}, &next)
+	require.NoError(t, err)
+	require.Len(t, next, 1)
+	assert.Equal(t, "next", next[0].Test)
+	assert.Empty(t, next[0].FieldA)
 }
 
 func BenchmarkFindDocsRaw(b *testing.B) {
