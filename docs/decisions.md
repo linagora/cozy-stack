@@ -38,3 +38,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov (author), [review comment](https://github.com/linagora/cozy-stack/pull/5266#discussion_r4631076331)
 - Why: the indices only hold docs written by the instances of this stack cluster, so a missing owner is a deleted instance whose purge failed; its former members must not keep finding its file names.
 - Scope: `model/search`, `POST /files/search`; drives of other stack clusters wait for the federated search.
+
+## 2026-11-30, [Tech] Intent channels (intents V2)
+
+- Decision: an app may declare `intents_host` in its manifest. `POST /intents/channels` resolves the service as a V1 intent among the apps with an intents host on their cozy subdomain, stores the channel in `io.cozy.intents` with `kind: "channel"`, and returns the host href and every action and type the service declares. With `?channel=<id>` the host page gets `frame-ancestors` for the client and the channel inlined in `#cozy-intent-channel`. A flagship or app token-exchange token always gets a one-shot `session_code`, without `force_session_id`. Errors: `404 no_service` (with `availableApps`) and `404 no_intents_host`. V1 routes are unchanged.
+- Decided by: Théo Poizat, design of intents V2, 2026-11-30; the error statuses and codes, the `kind` field and the `201` status by the agent of the proof of concept, to be confirmed
+- Why: a page that keeps the frame of a service pays one stack call per service instead of one per intent.
+- Scope: `model/intent/channel.go`, `web/intents/channels.go`, `web/apps/serve.go`. Services on an external origin (`service_url_flag`) are not served yet.

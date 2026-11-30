@@ -506,6 +506,106 @@ Content-Type: application/vnd.api+json
 }
 ```
 
+## Intent channels (V2)
+
+An intent channel is the live link between one client page and one service
+app. The first intent to an app opens a channel and loads the app's **intents
+host** page in an iframe; that iframe stays mounted, and every later intent
+the app serves is a `postMessage` request to it, with no call to the stack.
+The V1 routes above are unchanged.
+
+An app serves channels by declaring the path of its intents host in its
+manifest. Its `intents` keep resolving which app serves an action and a type,
+and their `href`s keep serving V1 callers. The host serves every intent the
+app declares.
+
+```json
+{
+  "intents": [
+    { "action": "PICK", "type": ["io.cozy.files"], "href": "/intents" }
+  ],
+  "intents_host": "/intents/host"
+}
+```
+
+### POST /intents/channels
+
+Opens a channel. Any valid token, as `POST /intents`. The service is resolved
+as for a V1 intent (case-insensitive action, `type/*` wildcard), among the
+installed apps with an intents host on their cozy subdomain; the first one
+wins. The response lists every action and type the service declares: the
+client routes its later requests from it.
+
+When the token is a flagship or app token-exchange one, the `href` always
+carries a one-shot `session_code`.
+
+#### Request
+
+```http
+POST /intents/channels HTTP/1.1
+Content-Type: application/vnd.api+json
+Authorization: Bearer ...
+```
+
+```json
+{
+  "data": {
+    "type": "io.cozy.intents",
+    "attributes": { "action": "LOOKUP", "type": "io.cozy.files" }
+  }
+}
+```
+
+#### Response
+
+```http
+HTTP/1.1 201 Created
+Content-Type: application/vnd.api+json
+```
+
+```json
+{
+  "data": {
+    "id": "77bcc42c-0fd8-11e7-ac95-8f605f6e8338",
+    "type": "io.cozy.intents",
+    "attributes": {
+      "client": "https://mail.cozy.example.net",
+      "clientSlug": "mail",
+      "service": {
+        "slug": "drive",
+        "href": "https://drive.cozy.example.net/intents/host?channel=77bcc42c-0fd8-11e7-ac95-8f605f6e8338"
+      },
+      "intents": [
+        { "action": "PICK", "type": "io.cozy.files" },
+        { "action": "LOOKUP", "type": "io.cozy.files" }
+      ],
+      "frameAncestors": ["https://mail.cozy.example.net"]
+    }
+  }
+}
+```
+
+#### Errors
+
+- `404` with the code `no_service`: no installed app serves the intent. Its
+  `meta.availableApps` lists the apps of the registries that would, as V1.
+- `404` with the code `no_intents_host`: installed apps serve the intent, but
+  none through an intents host. The caller may fall back to a V1 intent.
+
+### Intents host page
+
+With `?channel=<id>`, the stack serves the host page of an app as it serves a
+V1 intent page with `?intent=<id>`: it loads the channel, checks that the app
+is its service and that the client is a webapp, adds the client to
+`frame-ancestors`, and inlines the channel in the page:
+
+```html
+<script type="application/json" id="cozy-intent-channel">{"type":"io.cozy.intents","id":"...","attributes":{...}}</script>
+```
+
+The messages between the client and the host (JSON-RPC 2.0 over
+`postMessage`) are implemented by `@linagora/twake-sdk`.
+
 ## Mobile + WebView flow
 
 When the client app is a native mobile app and the service app must be loaded in a

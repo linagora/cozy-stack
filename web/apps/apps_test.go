@@ -461,6 +461,59 @@ func TestApps(t *testing.T) {
 		body.Contains("https://test-app.cozywithapps.example.net")
 	})
 
+	t.Run("ServeWithAChannel", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		setIntentsHost := func(host string) {
+			doc := &couchdb.JSONDoc{}
+			require.NoError(t, couchdb.GetDoc(testInstance, consts.Apps, consts.Apps+"/"+slug, doc))
+			doc.Type = consts.Apps
+			if host == "" {
+				delete(doc.M, "intents_host")
+			} else {
+				doc.M["intents_host"] = host
+			}
+			require.NoError(t, couchdb.UpdateDoc(testInstance, doc))
+		}
+		setIntentsHost("/foo/")
+		t.Cleanup(func() { setIntentsHost("") })
+
+		ch, _, err := intent.NewChannel(testInstance, "io.cozy.apps/test-app", "PICK", "io.cozy.foos")
+		require.NoError(t, err)
+		u, err := url.Parse(ch.HostHref(ch.ID()))
+		require.NoError(t, err)
+		require.Equal(t, ch.ID(), u.Query().Get("channel"))
+		require.NoError(t, err)
+		require.Equal(t, "/foo/", u.Path)
+
+		resp := e.GET(u.Path).
+			WithHost(slug+"."+testInstance.Domain).
+			WithQueryString(u.RawQuery).
+			WithCookie("cozysessid", cozysessID).
+			Expect().Status(200)
+		resp.Header(echo.HeaderContentSecurityPolicy).
+			Contains("frame-ancestors 'self' https://test-app.cozywithapps.example.net;")
+		body := resp.Body()
+		body.Contains(`<script type="application/json" id="cozy-intent-channel">`)
+		body.Contains(ch.ID())
+		body.Contains(`"clientSlug":"test-app"`)
+		body.Contains("channel=" + ch.ID())
+		body.Contains("io.cozy.foos")
+		body.NotContains(`id="cozy-intent"`)
+
+		// A V1 intent id is not a channel
+		v1 := &intent.Intent{Action: "PICK", Type: "io.cozy.foos", Client: "io.cozy.apps/test-app"}
+		require.NoError(t, v1.Save(testInstance))
+		require.NoError(t, v1.FillServices(testInstance))
+		require.NoError(t, v1.Save(testInstance))
+		e.GET("/foo/").
+			WithHost(slug+"."+testInstance.Domain).
+			WithQuery("channel", v1.ID()).
+			WithCookie("cozysessid", cozysessID).
+			Expect().Status(200).
+			Body().NotContains(`id="cozy-intent-channel"`)
+	})
+
 	t.Run("ServeWithoutIntentDoesNotInline", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
@@ -757,6 +810,7 @@ func TestApps(t *testing.T) {
 		redirectCode := createSessionCode()
 		redirect := testutils.CreateTestClient(t, ts.URL).GET("/foo/").
 			WithQuery("intent", "intent-session-code-test").
+			WithQuery("channel", "channel-session-code-test").
 			WithQuery("session_code", redirectCode).
 			WithQuery("extra", "drop-me").
 			WithHost(slug + "." + testInstance.Domain).
@@ -765,6 +819,7 @@ func TestApps(t *testing.T) {
 
 		redirect.Cookie("cozysessid").Value().NotEmpty()
 		redirect.Header("Location").Contains("intent=intent-session-code-test")
+		redirect.Header("Location").Contains("channel=channel-session-code-test")
 		redirect.Header("Location").NotContains("session_code")
 		redirect.Header("Location").NotContains("extra")
 	})
