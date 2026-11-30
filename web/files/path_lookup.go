@@ -16,18 +16,20 @@ func lookupPath(fs vfs.VFS, scope sharing.FilePathScope, p string) (*vfs.DirDoc,
 	if scope.Drive == nil && scope.Roots == nil {
 		return fs.DirOrFileByPath(p)
 	}
-	abs := scope.Absolute(p)
-	if abs != "" {
-		dir, file, err := fs.DirOrFileByPath(abs)
-		if err == nil {
+	abs, err := scope.Absolute(p)
+	if err == nil && abs != "" {
+		var dir *vfs.DirDoc
+		var file *vfs.FileDoc
+		if dir, file, err = fs.DirOrFileByPath(abs); err == nil {
 			return dir, file, nil
 		}
-		if !os.IsNotExist(err) && !errors.Is(err, vfs.ErrNonAbsolutePath) {
-			logger.WithNamespace("files").Warnf("shared path lookup: %s", err)
-			return nil, nil, jsonapi.InternalServerError(errors.New("shared path lookup failed"))
-		}
 	}
-	return nil, nil, pathNotFound(scope)
+	if err == nil || os.IsNotExist(err) || errors.Is(err, vfs.ErrNonAbsolutePath) ||
+		errors.Is(err, sharing.ErrDriveRootNotFound) {
+		return nil, nil, pathNotFound(scope)
+	}
+	logger.WithNamespace("files").Warnf("shared path lookup: %s", err)
+	return nil, nil, jsonapi.InternalServerError(errors.New("shared path lookup failed"))
 }
 
 func pathNotFound(scope sharing.FilePathScope) error {

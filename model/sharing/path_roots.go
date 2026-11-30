@@ -31,14 +31,14 @@ func (scope FilePathScope) Relative(p string) string {
 }
 
 // Absolute returns the VFS path corresponding to a path visible in this scope.
-func (scope FilePathScope) Absolute(p string) string {
+func (scope FilePathScope) Absolute(p string) (string, error) {
 	if scope.Roots != nil {
-		return vfs.AbsoluteFromLink(scope.Roots, p)
+		return vfs.AbsoluteFromLink(scope.Roots, p), nil
 	}
 	if scope.Drive != nil {
 		return scope.Drive.DriveAbsolutePath(p)
 	}
-	return p
+	return p, nil
 }
 
 // singleFileRoot returns the one distinct file ID the permission can read.

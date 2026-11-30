@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
@@ -39,6 +40,12 @@ func TestDriveTargetByPathErrors(t *testing.T) {
 	code, detail := status(err)
 	assert.Equal(t, http.StatusNotFound, code)
 	assert.Equal(t, missingDetail, detail)
+
+	drive := &sharing.Sharing{Drive: true} // with no root
+	drive.LoadDriveRootPathOnUse(&instance.Instance{Domain: "drive.example.net"})
+	_, _, err = lookupPath(nil, sharing.FilePathScope{Drive: drive}, p)
+	code, _ = status(err)
+	assert.Equal(t, http.StatusNotFound, code)
 
 	_, _, err = lookupPath(lookupErrorVFS{err: errors.New("couchdb: connection refused " + p)}, scope, p)
 	code, detail = status(err)
