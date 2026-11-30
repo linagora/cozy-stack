@@ -113,7 +113,7 @@ Date: Mon, 19 Sep 2016 12:35:08 GMT
 #### Status codes
 
 - 201 Created, when the directory has been successfully created
-- 404 Not Found, when the parent directory does not exist
+- 404 Not Found, when the parent directory does not exist or is in the trash
 - 409 Conflict, when a directory with the same name already exists
 - 422 Unprocessable Entity, when the `Type`, `Name`, or `MetadataID` parameter
   is missing or invalid
@@ -884,7 +884,7 @@ Hello world!
 #### Status codes
 
 - 201 Created, when the file has been successfully created
-- 404 Not Found, when the parent directory does not exist
+- 404 Not Found, when the parent directory does not exist or is in the trash
 - 409 Conflict, when a file with the same name already exists
 - 412 Precondition Failed, when the md5sum is `Content-MD5` is not equal to
   the md5sum computed by the server
@@ -1356,7 +1356,8 @@ Accept: application/vnd.api+json
 #### Status codes
 
 - 201 Created, when the file has been successfully copied
-- 404 Not Found, when the file does not exist
+- 404 Not Found, when the file does not exist, or when the destination directory
+  is in the trash
 - 409 Conflict, when a file with the same name as the copy would have already exists
 - 413 Payload Too Large, when there is not enough available space on the cozy
   to copy the file
@@ -1556,7 +1557,7 @@ Content-Type: application/vnd.api+json
 - 403 Forbidden, when the permission does not allow PATCH on the target, or
   POST on the destination directory of a move
 - 404 Not Found, when the file/directory wasn't existing, or when the
-  destination parent doesn't exist
+  destination parent doesn't exist or is in the trash
 - 412 Precondition Failed, when the `If-Match` header is set and doesn't match
   the last revision of the file/directory
 - 422 Unprocessable Entity, when the sent data is invalid, or when the move
@@ -2345,7 +2346,7 @@ Content-Type: application/vnd.api+json
 
 ### POST /files/trash/:file-id
 
-Restore the file with the `file-id` identifiant into its `restore_path`. If a file already exists at the restore path with the same name, a suffix will be added to avoid any conflict.
+Restore the file with the `file-id` identifiant into its `restore_path`. If a file already exists at the restore path with the same name, a suffix will be added to avoid any conflict. If the `restore_path` is in the trash, the file is restored at the root.
 
 The file's `trashed` attributes will be set to false.
 

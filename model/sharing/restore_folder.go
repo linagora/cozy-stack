@@ -34,8 +34,9 @@ func RestoreFolder(fs vfs.VFS, dir *vfs.DirDoc, file *vfs.FileDoc) (*vfs.DirDoc,
 	}
 
 	// A file trashed with its parent hierarchy has no restore path of its
-	// own: resolve it from the trashed root folder, like getRestoreDir does.
-	if restorePath == "" {
+	// own: resolve it from the trashed root folder, like getRestoreDir does. A
+	// restore path inside the trash is ignored.
+	if restorePath == "" || vfs.IsInTrash(restorePath) {
 		rel := strings.TrimPrefix(docPath, vfs.TrashDirName+"/")
 		split := strings.Index(rel, "/")
 		if split < 0 {
@@ -46,6 +47,9 @@ func RestoreFolder(fs vfs.VFS, dir *vfs.DirDoc, file *vfs.FileDoc) (*vfs.DirDoc,
 		root, err := fs.DirByPath(vfs.TrashDirName + "/" + rel[:split])
 		if err != nil {
 			return nil, err
+		}
+		if root.RestorePath == "" || vfs.IsInTrash(root.RestorePath) {
+			return nil, ErrNoRestoreFolder
 		}
 		rest := path.Dir(rel[split+1:])
 		restorePath = path.Join(root.RestorePath, root.DocName, rest)

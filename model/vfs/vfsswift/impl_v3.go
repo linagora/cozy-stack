@@ -268,6 +268,11 @@ func (sfs *swiftVFSV3) CopyFile(olddoc, newdoc *vfs.FileDoc) error {
 		return lockerr
 	}
 	defer sfs.mu.Unlock()
+	if !newdoc.Trashed {
+		if err := sfs.Indexer.CheckParentNotInTrash(newdoc.DirID); err != nil {
+			return err
+		}
+	}
 
 	// Check for duplicate filename inside the lock to avoid race conditions
 	exists, err := sfs.Indexer.DirChildExists(newdoc.DirID, newdoc.DocName)

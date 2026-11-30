@@ -952,6 +952,37 @@ func TestSharedDrivesMove(t *testing.T) {
 		verifyNodeDeleted(t, env.acme, sharedDirID)
 	})
 
+	for _, stack := range []string{"SameStack", "DifferentStack"} {
+		t.Run("MoveDirectoriesOnly_SharedDriveToLocalTrash_"+stack, func(t *testing.T) {
+			eA, eB, _ := env.createClients(t)
+			if stack == "DifferentStack" {
+				defer forceCrossStack(t, env.tsA.URL)()
+			}
+			srcDirID := createDirectory(t, eA, env.meetingsDirID, "DirsOnly"+stack, env.acmeToken)
+			subDirID := createDirectory(t, eA, srcDirID, "SubDir", env.acmeToken)
+			destDirID := createRootDirectory(t, eB, "Trashed destination "+stack, env.bettyToken)
+			eB.DELETE("/files/"+destDirID).
+				WithHeader("Authorization", "Bearer "+env.bettyToken).
+				Expect().Status(200)
+
+			postMoveExpectStatus(t, eB, env.bettyToken, `{
+			  "source": {
+			    "instance": "https://`+env.acme.Domain+`",
+			    "sharing_id": "`+env.firstSharingID+`",
+			    "dir_id": "`+srcDirID+`"
+			  },
+			  "dest": {
+			    "dir_id": "`+destDirID+`"
+			  }
+			}`, 404)
+
+			_, err := env.acme.VFS().DirByID(srcDirID)
+			require.NoError(t, err)
+			_, err = env.acme.VFS().DirByID(subDirID)
+			require.NoError(t, err)
+		})
+	}
+
 	t.Run("MoveDirectoryWithFilesAndChild_BetweenSharedDrives_SameStack", func(t *testing.T) {
 		eA, eB, _ := env.createClients(t)
 		// Prepare: create a second shared drive and accept it as Betty

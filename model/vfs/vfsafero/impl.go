@@ -905,7 +905,8 @@ func (f *aferoFileCreation) Close() (err error) {
 	if err != nil {
 		return err
 	}
-	if strings.HasPrefix(newpath, vfs.TrashDirName+"/") && !f.allowTrash {
+	newdoc.Trashed = strings.HasPrefix(newpath, vfs.TrashDirName+"/")
+	if newdoc.Trashed && !f.allowTrash {
 		return vfs.ErrParentInTrash
 	}
 
