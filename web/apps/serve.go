@@ -151,6 +151,28 @@ func handleIntent(c echo.Context, i *instance.Instance, slug, intentID string) *
 	return intent
 }
 
+// handleChannel allows the client of an intent channel to frame the intents
+// host of the app, as handleIntent does for a V1 intent. It returns the
+// channel so the caller can inline it into the served page, or nil when the
+// channel cannot be used by this page.
+func handleChannel(c echo.Context, i *instance.Instance, webapp *app.WebappManifest, channelID string) *intent.Channel {
+	if webapp.IntentsHost() == "" {
+		return nil
+	}
+	ch, clientSlug, ok := intents.GetChannelForHost(i, webapp.Slug(), channelID)
+	if !ok {
+		return nil
+	}
+	if !config.GetConfig().CSPDisabled {
+		from := app.ResolveClientURL(i, clientSlug)
+		middlewares.AppendCSPRule(c, "frame-ancestors", from)
+		if defaultFrom := app.DefaultClientURL(i, clientSlug); defaultFrom != from {
+			middlewares.AppendCSPRule(c, "frame-ancestors", defaultFrom)
+		}
+	}
+	return ch
+}
+
 // allowContainerAppsFrame adds to frame-ancestors the cozy subdomain and the
 // client URL (via its client_url_flag feature flag) of every installed app
 // that declares one. Dataproxy can be nested several iframes deep in an
@@ -338,6 +360,11 @@ func ServeAppFile(c echo.Context, i *instance.Instance, fs appfs.FileServer, web
 		}
 	}
 
+	var channelDoc *intent.Channel
+	if channelID := c.QueryParam("channel"); channelID != "" && intentDoc == nil {
+		channelDoc = handleChannel(c, i, webapp, channelID)
+	}
+
 	if route.Public && slug == consts.DataProxySlug {
 		// Allow to dataproxy to be embedded in a iframe from the login page of the
 		// stack for cleaning.
@@ -401,6 +428,7 @@ func ServeAppFile(c echo.Context, i *instance.Instance, fs appfs.FileServer, web
 	}
 	params := buildServeParams(c, i, webapp, intentDoc, isLoggedIn, sessID)
 	params.openGraph = og
+	params.channel = channelDoc
 
 	generated := &bytes.Buffer{}
 	if err := tmpl.Execute(generated, params); err != nil {
@@ -430,6 +458,9 @@ func sessionCodeRedirectQuery(query url.Values) url.Values {
 	redirectQuery := url.Values{}
 	if intentID := query.Get("intent"); intentID != "" {
 		redirectQuery.Set("intent", intentID)
+	}
+	if channelID := query.Get("channel"); channelID != "" {
+		redirectQuery.Set("channel", channelID)
 	}
 	return redirectQuery
 }
@@ -572,6 +603,7 @@ type serveParams struct {
 	SubDomain  string
 	Tracking   bool
 	intent     *intent.Intent
+	channel    *intent.Channel
 	webapp     *app.WebappManifest
 	instance   *instance.Instance
 	isLoggedIn bool
@@ -710,6 +742,14 @@ func (s serveParams) OpenGraph() template.HTML {
 }
 
 func (s serveParams) IntentData() (template.HTML, error) {
+	if s.channel != nil {
+		raw, err := jsonapi.MarshalObject(intents.NewAPIChannel(s.channel, s.instance))
+		if err != nil {
+			return "", err
+		}
+		// Escaped as the V1 intent below
+		return template.HTML(`<script type="application/json" id="cozy-intent-channel">` + string(raw) + `</script>`), nil
+	}
 	if s.intent == nil {
 		return "", nil
 	}

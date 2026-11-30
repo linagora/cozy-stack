@@ -32,6 +32,7 @@ filename for this file: `manifest.webapp`.
 | category                        | the category of the application                                                                                                       |
 | client_url_flag                 | the name of the feature flag whose value is the client URL to use for intents when the app is not hosted on a cozy subdomain          |
 | service_url_flag                | the name of the feature flag whose value is the base URL of the intent services when they are not hosted on a cozy subdomain          |
+| intents_host                    | the path of the page serving all the intents of the app through an intent channel (intents V2, see [intents](intents.md#intent-channels-v2)) |
 | short_description               | a short description of the application                                                                                                |
 | long_description                | a long description of the application                                                                                                 |
 | source                          | where the files of the app can be downloaded                                                                                          |

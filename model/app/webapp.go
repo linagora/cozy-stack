@@ -107,6 +107,9 @@ type WebappManifest struct {
 		Editor         string `json:"editor"`
 		ClientURLFlag  string `json:"client_url_flag"`
 		ServiceURLFlag string `json:"service_url_flag"`
+		// IntentsHost is the path of the page that serves all the intents of
+		// the app through an intent channel (intents V2)
+		IntentsHost string `json:"intents_host"`
 
 		// Fields with complex types
 		Permissions   permission.Set `json:"permissions"`
@@ -439,6 +442,11 @@ func (m *WebappManifest) MarshalJSON() ([]byte, error) {
 	doc.M["permissions"] = json.RawMessage(perms)
 	doc.M["terms"] = m.val.Terms
 	doc.M["intents"] = m.val.Intents
+	if m.val.IntentsHost == "" {
+		delete(doc.M, "intents_host")
+	} else {
+		doc.M["intents_host"] = m.val.IntentsHost
+	}
 	doc.M["routes"] = m.val.Routes
 	doc.M["services"] = m.val.Services
 	doc.M["locales"] = m.val.Locales
@@ -679,6 +687,13 @@ func (m *WebappManifest) FindRoute(vpath string) (Route, string) {
 
 	return best, rest
 }
+
+// Intents returns the intents declared by the manifest
+func (m *WebappManifest) Intents() []Intent { return m.val.Intents }
+
+// IntentsHost returns the path of the page serving the intent channels of the
+// app, or an empty string when the app serves no intent channel
+func (m *WebappManifest) IntentsHost() string { return m.val.IntentsHost }
 
 // FindIntent returns an intent for the given action and type if the manifest has one
 func (m *WebappManifest) FindIntent(action, typ string) *Intent {

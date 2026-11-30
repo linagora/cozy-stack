@@ -230,5 +230,6 @@ func NewAPIIntent(doc *intent.Intent, ins *instance.Instance) *apiIntent {
 // Routes sets the routing for the intents service
 func Routes(router *echo.Group) {
 	router.POST("", createIntent)
+	router.POST("/channels", createChannel)
 	router.GET("/:id", getIntent)
 }
