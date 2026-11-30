@@ -647,8 +647,7 @@ func (ac *AdminClient) SearchEnable(domain string) error {
 	return err
 }
 
-// SearchReset drops the search documents of an instance and indexes it
-// again.
+// SearchReset indexes the files of an instance again from the start.
 func (ac *AdminClient) SearchReset(domain string) error {
 	_, err := ac.Req(&request.Options{
 		Method:     "POST",

@@ -6,7 +6,6 @@ import (
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
-	"github.com/cozy/cozy-stack/model/search/purge"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -40,8 +39,10 @@ func Enable(ctx context.Context, inst *instance.Instance) error {
 	return pushJob(inst)
 }
 
-// Reset drops the documents and the checkpoint of an instance, and pushes a
-// job to index it again.
+// Reset drops the checkpoint of an instance, and pushes a job to index it again
+// in place: the feed read from its start also has the deleted files, so their
+// documents are removed. The document of a file that CouchDB has forgotten (no
+// tombstone, as after a restored database) stays.
 func Reset(ctx context.Context, inst *instance.Instance) error {
 	client := config.GetConfig().Search
 	if client == nil {
@@ -50,25 +51,21 @@ func Reset(ctx context.Context, inst *instance.Instance) error {
 	if err := EnsureIndices(ctx, client); err != nil {
 		return err
 	}
-	if err := dropIndexed(ctx, inst); err != nil {
+	if err := dropCheckpoint(inst); err != nil {
 		return err
 	}
 	return pushJob(inst)
 }
 
-// dropIndexed drops the checkpoint of an instance, then starts the purge of
-// its documents, under the index lock: even after a purge that fails, in part
-// or in full, the next job indexes the instance again.
-func dropIndexed(ctx context.Context, inst *instance.Instance) error {
+// dropCheckpoint drops the checkpoint of an instance under the index lock, so
+// that a running job does not save its own after.
+func dropCheckpoint(inst *instance.Instance) error {
 	mu := config.Lock().LongOperation(inst, indexLockName)
 	if err := mu.Lock(); err != nil {
 		return err
 	}
 	defer mu.Unlock()
-	if err := couchdb.DeleteCheckpoint(inst, consts.Files, checkpointDocID); err != nil {
-		return err
-	}
-	return purge.CleanInstance(ctx, inst.Domain)
+	return couchdb.DeleteCheckpoint(inst, consts.Files, checkpointDocID)
 }
 
 // GetStatus returns the indexing status of an instance.
