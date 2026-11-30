@@ -791,6 +791,10 @@ No permission is required to use this route, only that the user is logged-in.
 
 If the user is logged in, allow to set the instance fields
 
+The response is a `400 Bad Request` for a new `locale` that is not available, a
+new `tz` that is not an IANA time zone, or a new `context` (CLI only) that is
+not configured. A value sent back unchanged is always accepted.
+
 #### Request
 
 ```http
@@ -814,7 +818,7 @@ Authorization: Bearer settings-token
             "locale": "fr",
             "email": "alice@example.com",
             "public_name": "Alice Martin",
-            "timezone": "Europe/Berlin",
+            "tz": "Europe/Berlin",
             "auth_mode": "two_factor_mail",
             "default_redirection": "drive/#/folder"
         }
@@ -844,7 +848,7 @@ Content-Type: application/json
             "locale": "fr",
             "email": "alice@example.com",
             "public_name": "Alice Martin",
-            "timezone": "Europe/Berlin",
+            "tz": "Europe/Berlin",
             "auth_mode": "two_factor_mail",
             "default_redirection": "drive/#/folder"
         }
