@@ -703,14 +703,14 @@ func ChangesFeed(c echo.Context, inst *instance.Instance, s *sharing.Sharing) er
 		if err != nil {
 			return jsonapi.NotFound(errors.New("shared drive not found"))
 		}
-		return files.ChangesFeedForSharedFile(c, inst, sharedFile)
+		return files.ChangesFeedForSharedFile(c, inst, s, sharedFile)
 	}
 
 	sharedDir, err := s.GetSharingDir(inst)
 	if err != nil {
 		return jsonapi.NotFound(errors.New("shared drive not found"))
 	}
-	return files.ChangesFeed(c, inst, sharedDir)
+	return files.ChangesFeed(c, inst, s, sharedDir)
 }
 
 // CopyFile copies a single file from a shared drive to itself using parameters
