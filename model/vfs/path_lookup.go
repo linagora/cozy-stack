@@ -16,9 +16,13 @@ func ResolvePathUnderRoot(root, clientPath string) string {
 	if root == "/" {
 		return p
 	}
-	// RelativeToLink shows a root in the trash under the trash
-	if rest, ok := strings.CutPrefix(p, TrashDirName+"/"); ok && strings.HasPrefix(root, TrashDirName+"/") {
-		p = "/" + rest
+	// RelativeToLink shows a root in the trash under the trash, and only there
+	if strings.HasPrefix(root, TrashDirName+"/") {
+		rest, ok := strings.CutPrefix(p, TrashDirName)
+		if !ok {
+			return ""
+		}
+		p = rest
 	}
 	mount := "/" + path.Base(root)
 	if p == mount {
