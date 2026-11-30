@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -291,24 +292,25 @@ func TestSettings(t *testing.T) {
 			Expect().Status(200)
 	})
 
-	t.Run("PatchWithValuesTheStackCannotUse", func(t *testing.T) {
+	put := func(t *testing.T, attrs, tok string) *httpexpect.Response {
 		e := testutils.CreateTestClient(t, tsURL)
+		doc, err := testInstance.SettingsDocument()
+		require.NoError(t, err)
+		return e.PUT("/settings/instance").
+			WithCookie(sessCookie, "connected").
+			WithHeader("Content-Type", "application/vnd.api+json").
+			WithHeader("Accept", "application/vnd.api+json").
+			WithHeader("Authorization", "Bearer "+tok).
+			WithBytes([]byte(fmt.Sprintf(`{"data": {"type": "io.cozy.settings",
+				"id": "io.cozy.settings.instance", "meta": {"rev": %q},
+				"attributes": {%s}}}`, doc.Rev(), attrs))).
+			Expect()
+	}
+
+	t.Run("PatchWithValuesTheStackCannotUse", func(t *testing.T) {
 		cliToken, err := testInstance.MakeJWT(consts.CLIAudience, "CLI", consts.Settings, "", time.Now())
 		require.NoError(t, err)
 
-		put := func(attrs, tok string) *httpexpect.Response {
-			doc, err := testInstance.SettingsDocument()
-			require.NoError(t, err)
-			return e.PUT("/settings/instance").
-				WithCookie(sessCookie, "connected").
-				WithHeader("Content-Type", "application/vnd.api+json").
-				WithHeader("Accept", "application/vnd.api+json").
-				WithHeader("Authorization", "Bearer "+tok).
-				WithBytes([]byte(fmt.Sprintf(`{"data": {"type": "io.cozy.settings",
-					"id": "io.cozy.settings.instance", "meta": {"rev": %q},
-					"attributes": {%s}}}`, doc.Rev(), attrs))).
-				Expect()
-		}
 		before, err := testInstance.SettingsDocument()
 		require.NoError(t, err)
 		for attrs, tok := range map[string]string{
@@ -322,7 +324,7 @@ func TestSettings(t *testing.T) {
 			`"context": "no-such"`: cliToken,
 			`"context": 1`:         cliToken,
 		} {
-			put(attrs, tok).Status(400)
+			put(t, attrs, tok).Status(400)
 		}
 		after, err := testInstance.SettingsDocument()
 		require.NoError(t, err)
@@ -330,18 +332,50 @@ func TestSettings(t *testing.T) {
 
 		// A zone stored before this check is still accepted when sent back
 		// unchanged with another edit.
-		after.M["tz"] = "Mars/Olympus"
-		require.NoError(t, couchdb.UpdateDoc(testInstance, after))
-		put(`"tz": "Mars/Olympus", "public_name": "Legacy TZ"`, token).Status(200)
-		put(fmt.Sprintf(`"tz": %q`, before.M["tz"]), token).Status(200)
+		for _, legacy := range []interface{}{"Mars/Olympus", 1} {
+			stored, err := testInstance.SettingsDocument()
+			require.NoError(t, err)
+			stored.M["tz"] = legacy
+			require.NoError(t, couchdb.UpdateDoc(testInstance, stored))
+			put(t, fmt.Sprintf(`"tz": %#v, "public_name": "Legacy TZ"`, legacy), token).Status(200)
+		}
+		put(t, fmt.Sprintf(`"tz": %q`, before.M["tz"]), token).Status(200)
 
 		// Once the zone is unset, an empty one is not taken for the stored one.
 		unset, err := testInstance.SettingsDocument()
 		require.NoError(t, err)
 		delete(unset.M, "tz")
 		require.NoError(t, couchdb.UpdateDoc(testInstance, unset))
-		put(`"tz": ""`, token).Status(400)
-		put(fmt.Sprintf(`"tz": %q`, before.M["tz"]), token).Status(200)
+		put(t, `"tz": ""`, token).Status(400)
+		put(t, fmt.Sprintf(`"tz": %q`, before.M["tz"]), token).Status(200)
+	})
+
+	t.Run("PatchWithValuesTheStackAccepts", func(t *testing.T) {
+		cliToken, err := testInstance.MakeJWT(consts.CLIAudience, "CLI", consts.Settings, "", time.Now())
+		require.NoError(t, err)
+		before, err := testInstance.SettingsDocument()
+		require.NoError(t, err)
+		locale, registries := testInstance.Locale, conf.Registries
+		conf.Contexts["in-contexts"] = map[string]interface{}{}
+		conf.Registries = map[string][]*url.URL{"in-registries": nil}
+		t.Cleanup(func() {
+			delete(conf.Contexts, "in-contexts")
+			conf.Registries = registries
+			require.NoError(t, lifecycle.Patch(testInstance, &lifecycle.Options{Locale: locale, ContextName: "test-context"}))
+			after, err := testInstance.SettingsDocument()
+			require.NoError(t, err)
+			before.SetRev(after.Rev())
+			require.NoError(t, couchdb.UpdateDoc(testInstance, before))
+		})
+
+		for _, locale := range []string{"ru", "vi"} { // offered by the Settings app
+			put(t, fmt.Sprintf(`"locale": %q`, locale), token).Status(200)
+			assert.Equal(t, locale, testInstance.Locale)
+		}
+		for _, name := range []string{"in-contexts", "in-registries"} {
+			put(t, fmt.Sprintf(`"context": %q`, name), cliToken).Status(200)
+			assert.Equal(t, name, testInstance.ContextName)
+		}
 	})
 
 	t.Run("PatchWithBadRev", func(t *testing.T) {

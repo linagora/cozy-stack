@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -188,7 +189,7 @@ func (h *HTTPHandler) updateInstance(c echo.Context) error {
 // stack cannot use. current is the stored settings document, or nil if not
 // loaded yet.
 func checkInstanceSettings(inst *instance.Instance, doc, current *couchdb.JSONDoc) error {
-	if same, err := checkSetting(doc, "locale", &inst.Locale, func(l string) bool {
+	if same, err := checkSetting(doc, "locale", inst.Locale, func(l string) bool {
 		return slices.Contains(consts.SupportedLocales, l)
 	}); err != nil {
 		return err
@@ -197,7 +198,7 @@ func checkInstanceSettings(inst *instance.Instance, doc, current *couchdb.JSONDo
 		// over a concurrent repair.
 		delete(doc.M, "locale")
 	}
-	if same, err := checkSetting(doc, "context", &inst.ContextName, func(name string) bool {
+	if same, err := checkSetting(doc, "context", inst.ContextName, func(name string) bool {
 		_, inContexts := config.GetConfig().Contexts[name]
 		_, inRegistries := config.GetConfig().Registries[name]
 		return inContexts || inRegistries
@@ -215,34 +216,30 @@ func checkInstanceSettings(inst *instance.Instance, doc, current *couchdb.JSONDo
 			return err
 		}
 	}
-	var stored *string
-	if tz, ok := current.M["tz"].(string); ok {
-		stored = &tz
-	}
 	// The zone stays in doc even when unchanged, as it replaces the whole
 	// settings document. LoadLocation also accepts "" (UTC) and "Local" (the
 	// host's zone), which are not IANA identifiers clients can use.
-	_, err := checkSetting(doc, "tz", stored, func(tz string) bool {
+	_, err := checkSetting(doc, "tz", current.M["tz"], func(tz string) bool {
 		_, err := time.LoadLocation(tz)
 		return err == nil && tz != "" && tz != "Local"
 	})
 	return err
 }
 
-// checkSetting checks the attribute key of doc: absent or null is accepted,
-// another value must be a string that is the stored one (when stored is not
-// nil) or that valid accepts. It tells if the value is the stored one.
-func checkSetting(doc *couchdb.JSONDoc, key string, stored *string, valid func(string) bool) (bool, error) {
-	v, ok := doc.M[key]
-	if !ok || v == nil {
+// checkSetting checks the attribute key of doc: absent, null or the stored
+// value is accepted, another one must be a string that valid accepts. It tells
+// if the value is the stored one.
+func checkSetting(doc *couchdb.JSONDoc, key string, stored interface{}, valid func(string) bool) (bool, error) {
+	v := doc.M[key]
+	if v == nil {
 		return false, nil
+	}
+	if reflect.DeepEqual(v, stored) {
+		return true, nil
 	}
 	s, ok := v.(string)
 	if !ok {
 		return false, jsonapi.BadRequest(fmt.Errorf("%s must be a string", key))
-	}
-	if stored != nil && s == *stored {
-		return true, nil
 	}
 	if !valid(s) {
 		return false, jsonapi.BadRequest(fmt.Errorf("invalid %s %q", key, s))
