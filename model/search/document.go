@@ -20,7 +20,7 @@ type FileDocument struct {
 	ScopedDirKey    string `json:"scoped_dir_key"`
 	Type            string `json:"type"`
 	// Name is composed (NFC), as the queries; DisplayName is the name as
-	// stored, when it is not composed.
+	// stored, when it differs from its NFC form.
 	Name        string `json:"name"`
 	DisplayName string `json:"display_name,omitempty"`
 	Mime        string `json:"mime,omitempty"`
@@ -46,6 +46,7 @@ func NewFileDocument(domain string, doc couchdb.JSONDoc) (*FileDocument, bool) {
 		return nil, false
 	}
 	str := func(key string) string { s, _ := doc.M[key].(string); return s }
+	name := str("name")
 
 	fd := &FileDocument{
 		ResourceKey:     Key(domain, id),
@@ -53,13 +54,13 @@ func NewFileDocument(domain string, doc couchdb.JSONDoc) (*FileDocument, bool) {
 		DocID:           id,
 		DirID:           str("dir_id"),
 		Type:            str("type"),
-		Name:            norm.NFC.String(str("name")),
+		Name:            norm.NFC.String(name),
 		Mime:            str("mime"),
 		Class:           str("class"),
 		UpdatedAt:       str("updated_at"),
 	}
-	if fd.Name != str("name") {
-		fd.DisplayName = str("name")
+	if fd.Name != name {
+		fd.DisplayName = name
 	}
 	if fd.Type != consts.FileType && fd.Type != consts.DirType {
 		return nil, false
