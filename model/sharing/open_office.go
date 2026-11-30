@@ -297,11 +297,7 @@ func (o *OfficeOpener) inDrive() bool {
 
 // downloadURL returns an URL where the Document Server can download the file.
 func (o *OfficeOpener) downloadURL() (string, error) {
-	path, err := o.File.Path(o.Inst.VFS())
-	if err != nil {
-		return "", err
-	}
-	secret, err := vfs.GetStore().AddFile(o.Inst, path)
+	secret, err := vfs.GetStore().AddFile(o.Inst, o.File.ID())
 	if err != nil {
 		return "", err
 	}

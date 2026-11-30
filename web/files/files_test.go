@@ -2852,6 +2852,35 @@ func TestFiles(t *testing.T) {
 			Header("Content-Disposition").Equal(`inline; filename="todownload2stepsbis"`)
 	})
 
+	// The link is for the file, and not for what has its path later
+	t.Run("FileDownloadAfterPathReuse", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		create := func(content string) string {
+			return e.POST("/files/").WithQuery("Name", "reused").WithQuery("Type", "file").
+				WithHeader("Content-Type", "text/plain").
+				WithHeader("Authorization", "Bearer "+token).
+				WithBytes([]byte(content)).
+				Expect().Status(201).
+				JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+				Object().Path("$.data.id").String().NotEmpty().Raw()
+		}
+
+		id := create("authorized")
+		related := e.POST("/files/downloads").WithQuery("Path", "/reused").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.links.related").String().NotEmpty().Raw()
+		e.PATCH("/files/"+id).
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "application/vnd.api+json").
+			WithBytes([]byte(`{"data": {"type": "io.cozy.files", "attributes": {"name": "renamed"}}}`)).
+			Expect().Status(200)
+		create("other")
+
+		e.GET(related).Expect().Status(200).Body().IsEqual("authorized")
+	})
+
 	t.Run("EncryptedFileCreate", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 

@@ -1414,18 +1414,14 @@ func FileDownload(c echo.Context, sharedDrive *sharing.Sharing) error {
 	instance := middlewares.GetInstance(c)
 	var doc *vfs.FileDoc
 	var err error
-	var path string
 	var versionID string
 
-	if path = c.QueryParam("Path"); path != "" {
+	if path := c.QueryParam("Path"); path != "" {
 		if doc, err = instance.VFS().FileByPath(path); err != nil {
 			return WrapVfsError(err)
 		}
 	} else if id := c.QueryParam("Id"); id != "" {
 		if doc, err = instance.VFS().FileByID(id); err != nil {
-			return WrapVfsError(err)
-		}
-		if path, err = doc.Path(instance.VFS()); err != nil {
 			return WrapVfsError(err)
 		}
 	} else if versionID = c.QueryParam("VersionId"); versionID != "" {
@@ -1448,7 +1444,7 @@ func FileDownload(c echo.Context, sharedDrive *sharing.Sharing) error {
 
 	var secret string
 	if versionID == "" {
-		secret, err = vfs.GetStore().AddFile(instance, path)
+		secret, err = vfs.GetStore().AddFile(instance, doc.ID())
 	} else {
 		secret, err = vfs.GetStore().AddVersion(instance, versionID)
 		secret = "v-" + secret
@@ -1520,11 +1516,19 @@ func FileDownloadHandler(c echo.Context) error {
 		return versionDownloadHandler(c, strings.TrimPrefix(secret, "v-"))
 	}
 	instance := middlewares.GetInstance(c)
-	path, err := vfs.GetStore().GetFile(instance, secret)
+	fileID, err := vfs.GetStore().GetFile(instance, secret)
 	if err != nil {
 		return WrapVfsError(err)
 	}
-	return sendFileFromPath(c, path, false)
+	// The secrets made by an older version of the stack have a path
+	if strings.HasPrefix(fileID, "/") {
+		return sendFileFromPath(c, fileID, false)
+	}
+	doc, err := instance.VFS().FileByID(fileID)
+	if err != nil {
+		return WrapVfsError(err)
+	}
+	return SendFileFromDoc(instance, c, doc, false)
 }
 
 func versionDownloadHandler(c echo.Context, secret string) error {
