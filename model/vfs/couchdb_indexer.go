@@ -223,6 +223,14 @@ func (c *couchdbIndexer) UpdateFileDoc(olddoc, newdoc *FileDoc) error {
 	if err := c.prepareFileDoc(newdoc); err != nil {
 		return err
 	}
+	if olddoc.DirID != newdoc.DirID {
+		// The realtime needs to know where the file was. A file can leave a
+		// folder that no longer exists.
+		if _, err := olddoc.Path(c); err != nil {
+			logger.WithDomain(c.db.DomainName()).WithNamespace("vfs").
+				Warnf("UpdateFileDoc: no old path for %s: %s", olddoc.DocID, err)
+		}
+	}
 
 	if !olddoc.Trashed && newdoc.Trashed {
 		c.revokeSharingRefsOnFile(newdoc)

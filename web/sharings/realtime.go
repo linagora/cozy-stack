@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"path"
 	"strings"
 	"time"
 
@@ -193,11 +192,11 @@ func filterMapEvents(ctx context.Context, ds *realtime.Subscriber, ch chan *wsRe
 		isRoot := func(doc realtime.Doc) bool {
 			return doc != nil && doc.ID() == rootFileID
 		}
-		forwardEvents(ctx, ds, ch, func(e *realtime.Event) *realtime.Event {
+		forwardEvents(ctx, ds, ch, func(e *realtime.Event) (*realtime.Event, bool) {
 			if !isRoot(e.Doc) && !isRoot(e.OldDoc) {
-				return nil
+				return nil, false
 			}
-			return &realtime.Event{Verb: e.Verb, Doc: eventDoc(e.Doc, "", rootFileID)}
+			return &realtime.Event{Verb: e.Verb, Doc: eventDoc(e.Doc, "", rootFileID)}, false
 		})
 		return
 	}
@@ -214,163 +213,85 @@ func filterMapEvents(ctx context.Context, ds *realtime.Subscriber, ch chan *wsRe
 	}
 	log.Debugf("filterMapEvents: watching %s for sharing %s", dir.Fullpath, s.SID)
 
-	// RestorePath is the fullpath of the directory that contained the file,
-	// so a file trashed at the very root of the shared folder has an equal
-	// RestorePath
-	trashedInDrive := func(restorePath string) bool {
-		return restorePath == dir.Fullpath || strings.HasPrefix(restorePath, dir.Fullpath+"/")
-	}
-	// The old and new versions of a file often have the same parent: it is
-	// checked once for each event
-	var checkedID string
-	var checkedIn bool
-	fileInDrive := func(dirID string) bool {
-		if dirID == checkedID {
-			return checkedIn
-		}
-		in, err := parentsReach(inst.VFS().GetIndexer(), dir.DocID, dirID)
-		if err != nil {
-			log.Warnf("filterMapEvents: failed to get the parents of dir %s: %s", dirID, err)
-		}
-		checkedID, checkedIn = dirID, in
-		return in
-	}
-	testPath := func(doc realtime.Doc) bool {
-		if d, ok := doc.(*vfs.DirDoc); ok {
-			return strings.HasPrefix(d.Fullpath, dir.Fullpath+"/")
-		}
-		if f, ok := doc.(*vfs.FileDoc); ok {
-			if f.Trashed {
-				return trashedInDrive(f.RestorePath)
-			}
-			return fileInDrive(f.DirID)
-		}
-		// Handle realtime.JSONDoc (happens when events come through Redis in multi-stack)
-		if j, ok := doc.(*realtime.JSONDoc); ok {
-			docType, _ := j.M["type"].(string)
-			if docType == consts.DirType {
-				fullpath, _ := j.M["path"].(string)
-				return strings.HasPrefix(fullpath, dir.Fullpath+"/")
-			}
-			if trashed, _ := j.M["trashed"].(bool); trashed {
-				restorePath, _ := j.M["restore_path"].(string)
-				return trashedInDrive(restorePath)
-			}
-			dirID, _ := j.M["dir_id"].(string)
-			if dirID == "" {
-				log.Warnf("filterMapEvents: failed to get dir_id in event doc with id:%s", doc.ID())
-				return false
-			}
-			return fileInDrive(dirID)
-		}
-		return false
-	}
-
-	// Only the folders outside the trash can move with the root
-	movedFolder := func(doc realtime.Doc) bool {
-		switch d := doc.(type) {
-		case *vfs.DirDoc:
-			return !vfs.IsInTrash(d.Fullpath)
-		case *realtime.JSONDoc:
-			docType, _ := d.M["type"].(string)
-			fullpath, _ := d.M["path"].(string)
-			return docType == consts.DirType && !vfs.IsInTrash(fullpath)
-		}
-		return false
-	}
-
-	// movingRootPath gives the new path of the root when the folder of the
-	// event is a child of the root that moves with it. MoveDir publishes the
-	// folders below a moved folder in the order of their paths, so a child of
-	// the root comes before the other folders, and the root comes last.
-	movingRootPath := func(e *realtime.Event) (string, bool) {
-		oldPath, oldParent := folderPlace(e.OldDoc)
-		newPath, newParent := folderPlace(e.Doc)
-		name, ok := strings.CutPrefix(oldPath, dir.Fullpath+"/")
-		if !ok || oldParent != dir.DocID || newParent != dir.DocID || path.Base(newPath) != name {
-			return "", false
-		}
-		return path.Dir(newPath), true
-	}
-
 	forward := func(e *realtime.Event) *realtime.Event {
 		return &realtime.Event{Verb: e.Verb, Doc: eventDoc(e.Doc, dir.Fullpath, dir.DocID)}
 	}
 
-	// The path of the root follows the events, and not the database, as they
-	// can wait behind other moves.
-	match := func(e *realtime.Event) *realtime.Event {
-		checkedID, checkedIn = "", false
+	// The events can come in any order, and wait behind other moves: each one
+	// is matched on its own places, never on the current state of the files.
+	match := func(e *realtime.Event) (*realtime.Event, bool) {
+		place := placeOf(e.Doc)
+		// The path of a notification is chosen by its sender
+		notified := e.Verb == realtime.EventNotify
 		if e.Doc.ID() == dir.DocID {
-			if p, _ := folderPlace(e.Doc); p != "" {
-				dir.Fullpath = p
-			}
-			return forward(e)
+			return forward(e), !notified && place.path != dir.Fullpath
 		}
-		if testPath(e.Doc) {
-			return forward(e)
+		if notified {
+			return nil, false
 		}
-		if e.OldDoc != nil && testPath(e.OldDoc) {
-			if movedFolder(e.Doc) {
-				if root, ok := movingRootPath(e); ok {
-					dir.Fullpath = root
-					return forward(e)
-				}
-			}
-			// The document has left the drive: its new location is not for
-			// the members.
+		if place.in(dir.Fullpath) {
+			return forward(e), false
+		}
+		old := placeOf(e.OldDoc)
+		// A folder below a moved one keeps its parent, and it may be the root
+		// that has moved: only the moved folder is known to leave the drive.
+		if old.in(dir.Fullpath) && (old.parent != place.parent || vfs.IsInTrash(place.path)) {
+			// Its new location is not for the members
 			gone := &realtime.JSONDoc{Type: e.Doc.DocType(), M: map[string]interface{}{"_id": e.Doc.ID()}}
-			return &realtime.Event{Verb: realtime.EventDelete, Doc: gone}
+			return &realtime.Event{Verb: realtime.EventDelete, Doc: gone}, false
 		}
-		return nil
+		return nil, false
 	}
 
 	forwardEvents(ctx, ds, ch, match)
 }
 
-// parentsReach tells if rootID is dirID or one of its parents. It follows the
-// IDs, which stay the same while a folder moves, unlike the paths.
-func parentsReach(fs vfs.Indexer, rootID, dirID string) (bool, error) {
-	// A loop in a broken tree must not block the events
-	for depth := 0; depth < vfs.MaxDepth; depth++ {
-		switch dirID {
-		case rootID:
-			return true, nil
-		case "", consts.RootDirID, consts.TrashDirID:
-			return false, nil
-		}
-		parent, err := fs.DirByID(dirID)
-		if err != nil {
-			return false, err
-		}
-		dirID = parent.DirID
-	}
-	return false, nil
+// eventPlace is where a revision of an event puts a file or a folder.
+type eventPlace struct {
+	path, parent, restorePath string
+	trashedFile               bool
 }
 
-// folderPlace gives the path and the parent of a folder in an event.
-func folderPlace(doc realtime.Doc) (string, string) {
+func placeOf(doc realtime.Doc) eventPlace {
 	switch d := doc.(type) {
 	case *vfs.DirDoc:
-		return d.Fullpath, d.DirID
-	case *realtime.JSONDoc:
-		p, _ := d.M["path"].(string)
-		parent, _ := d.M["dir_id"].(string)
-		return p, parent
+		return eventPlace{path: d.Fullpath, parent: d.DirID}
+	case *vfs.FileDoc:
+		return eventPlace{path: d.EventPath(), parent: d.DirID, restorePath: d.RestorePath, trashedFile: d.Trashed}
+	case *realtime.JSONDoc: // through Redis
+		place := eventPlace{path: d.Path}
+		place.parent, _ = d.M["dir_id"].(string)
+		if d.M["type"] == consts.DirType {
+			place.path, _ = d.M["path"].(string)
+			return place
+		}
+		place.restorePath, _ = d.M["restore_path"].(string)
+		place.trashedFile, _ = d.M["trashed"].(bool)
+		return place
 	}
-	return "", ""
+	return eventPlace{}
+}
+
+// in tells if the place is inside the given folder. A file in the trash is
+// still in the folder where it was trashed.
+func (place eventPlace) in(root string) bool {
+	if place.trashedFile {
+		return place.restorePath == root || strings.HasPrefix(place.restorePath, root+"/")
+	}
+	return strings.HasPrefix(place.path, root+"/")
 }
 
 // forwardEvents sends to ch the events of ds that match keeps, in the form it
-// returns, until ctx is done. The websocket writer stops reading ch when the
-// client disconnects, so every send must also watch ctx.
-func forwardEvents(ctx context.Context, ds *realtime.Subscriber, ch chan *wsResponse, match func(*realtime.Event) *realtime.Event) {
+// returns, until match tells that one is the last, or ctx is done. The websocket
+// writer stops reading ch when the client disconnects, so every send must also
+// watch ctx.
+func forwardEvents(ctx context.Context, ds *realtime.Subscriber, ch chan *wsResponse, match func(*realtime.Event) (*realtime.Event, bool)) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case e := <-ds.Channel:
-			e = match(e)
+			e, last := match(e)
 			if e == nil {
 				continue
 			}
@@ -385,6 +306,9 @@ func forwardEvents(ctx context.Context, ds *realtime.Subscriber, ch chan *wsResp
 			select {
 			case ch <- res:
 			case <-ctx.Done():
+				return
+			}
+			if last {
 				return
 			}
 		}
@@ -408,7 +332,6 @@ func wsOwner(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error 
 	ch := make(chan *wsResponse)
 
 	go func() {
-		defer close(ch)
 		defer close(errc)
 		pdoc, wsErr := getPermission(c, inst, ws)
 		if wsErr != nil {
@@ -567,7 +490,6 @@ func wsProxy(c echo.Context, inst *instance.Instance, s *sharing.Sharing, token 
 	ch := make(chan *wsResponse)
 
 	go func() {
-		defer close(ch)
 		defer close(errc)
 		pdoc, wsErr := getPermission(c, inst, ws)
 		if wsErr != nil {
