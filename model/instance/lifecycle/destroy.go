@@ -117,9 +117,10 @@ func Destroy(domain string) error {
 
 	// After the databases: an index job reads its checkpoint and the changes
 	// from them, so none writes after the purge. A failure must not block the
-	// deletion: the search matches the files of an instance by its id, not its
-	// domain, and drops the hits of a missing owner, so the leftover documents
-	// are not shown.
+	// deletion: the search matches the own files of an instance by its id, not
+	// its domain, and the path check drops the leftover hits of its drives. One
+	// is still shown to its former members if the domain is reused: the file of
+	// a single-file drive, when it was at the root.
 	if err := purge.CleanInstance(context.Background(), inst.Domain); err != nil {
 		logger.WithDomain(inst.Domain).WithNamespace("search").
 			Warnf("Could not remove the search documents: %s", err)

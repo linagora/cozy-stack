@@ -239,6 +239,15 @@ func TestSearchWithOpenSearch(t *testing.T) {
 	leftover := couchdb.Change{DocID: "leftover", Doc: couchdb.JSONDoc{M: map[string]any{
 		"_id": "leftover", "type": "file", "name": "leftover report.txt", "dir_id": consts.RootDirID}}}
 	require.NoError(t, client.Bulk(ctx, FilesIndex, bulkActions(caller.Domain, "previous-instance", []couchdb.Change{leftover}, nil)))
+	require.Eventually(t, func() bool {
+		var res struct {
+			Hits struct {
+				Hits []any `json:"hits"`
+			} `json:"hits"`
+		}
+		query := map[string]any{"query": map[string]any{"term": map[string]any{"owner_uid": "previous-instance"}}}
+		return client.Search(ctx, FilesIndex, query, &res) == nil && len(res.Hits.Hits) == 1
+	}, 5*time.Second, 200*time.Millisecond, "the leftover is searchable")
 
 	names := func(res *Results) map[string]SearchHit {
 		out := make(map[string]SearchHit)
@@ -255,6 +264,7 @@ func TestSearchWithOpenSearch(t *testing.T) {
 	found := names(res)
 	require.Contains(t, found, "budget report.txt")
 	require.Contains(t, found, "team report.txt")
+	assert.NotContains(t, found, "leftover report.txt")
 	assert.Equal(t, SearchHit{
 		Hit:  Hit{OwnerInstanceID: caller.Domain, DocID: own.ID(), DirID: consts.RootDirID},
 		Type: "file", Name: "budget report.txt", Mime: "text/plain", Class: "text",
