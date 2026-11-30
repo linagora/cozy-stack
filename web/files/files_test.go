@@ -2879,6 +2879,12 @@ func TestFiles(t *testing.T) {
 		create("other")
 
 		e.GET(related).Expect().Status(200).Body().IsEqual("authorized")
+
+		e.DELETE("/files/"+id).WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200)
+		e.DELETE("/files/trash/"+id).WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(204)
+		e.GET(related).Expect().Status(404)
 	})
 
 	t.Run("EncryptedFileCreate", func(t *testing.T) {
@@ -3649,6 +3655,11 @@ func TestFiles(t *testing.T) {
 		// The secret of a thumbnail does not give the file
 		e.GET("/files/downloads/" + path.Base(path.Dir(tiny)) + "/original").
 			Expect().Status(400)
+
+		// And no file can have an ID with the prefix
+		_, err := testInstance.VFS().FileByID(vfs.FileIDPrefix + imgID)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, os.ErrNotExist)
 	})
 
 	t.Run("ThumbnailPDFs", func(t *testing.T) {
