@@ -27,6 +27,8 @@ type Drive struct {
 	RootDirID       string
 	// RootFileID is the file of a single-file drive (RootDirID is empty).
 	RootFileID string
+	// ReadOnly is true when the caller cannot write in the drive.
+	ReadOnly bool
 }
 
 // VisiblePath is the path to show for a hit, and whether the hit can be shown.
@@ -57,7 +59,7 @@ func VisiblePaths(caller *instance.Instance, hits []Hit, drives map[string]Drive
 			continue
 		}
 		wanted[hit.OwnerInstanceID] = append(wanted[hit.OwnerInstanceID], hit.DirID)
-		if root := drives[hit.DriveID].RootDirID; hit.DriveID != "" && root != "" {
+		if root := drives[hit.DriveID].RootDirID; root != "" {
 			wanted[hit.OwnerInstanceID] = append(wanted[hit.OwnerInstanceID], root)
 		}
 	}

@@ -124,7 +124,9 @@ func TestMemberScopes(t *testing.T) {
 				"active_member_principals":["bob.example.net","dave.example.net"],
 				"subtree_dir_keys":["carol.example.net:root2"]}},
 			{"_id":"s3","_source":{"sharing_id":"s3","owner_instance_id":"alice.example.net","root_dir_id":"",
-				"root_file_id":"file3","active_member_principals":["bob.example.net"],"subtree_dir_keys":null}}]}}`))
+				"root_file_id":"file3","active_member_principals":["bob.example.net"],"subtree_dir_keys":null}},
+			{"_id":"s6","_source":{"sharing_id":"s6","owner_instance_id":"alice.example.net","root_dir_id":"",
+				"root_file_id":"file3","active_member_principals":["bob.example.net"],"read_only_principals":["bob.example.net"]}}]}}`))
 	}))
 	t.Cleanup(srv.Close)
 	v := viper.New()
@@ -140,12 +142,13 @@ func TestMemberScopes(t *testing.T) {
 		"alice.example.net:sub1":  "s1", // in the outermost drive
 		"carol.example.net:root2": "s2",
 	}, dirKeys)
-	assert.Equal(t, map[string]string{"alice.example.net:file3": "s3"}, fileKeys)
+	assert.Equal(t, map[string]string{"alice.example.net:file3": "s3"}, fileKeys, "the drive where bob can write")
 	assert.Equal(t, map[string]Drive{
 		"s0": {OwnerInstanceID: "alice.example.net", RootDirID: "sub1"},
 		"s1": {OwnerInstanceID: "alice.example.net", RootDirID: "root1"},
 		"s2": {OwnerInstanceID: "carol.example.net", RootDirID: "root2"},
 		"s3": {OwnerInstanceID: "alice.example.net", RootFileID: "file3"},
+		"s6": {OwnerInstanceID: "alice.example.net", RootFileID: "file3", ReadOnly: true},
 	}, drives)
 }
 
@@ -322,6 +325,44 @@ func TestSearchWithOpenSearch(t *testing.T) {
 		assert.Equal(t, file.ID(), res.Hits[0].DocID)
 		assert.Equal(t, "drive-file", res.Hits[0].DriveID)
 		assert.Equal(t, Drive{OwnerInstanceID: owner.Domain, RootFileID: file.ID()}, res.Drives["drive-file"])
+		paths, err := res.VisiblePaths(caller)
+		require.NoError(t, err)
+		assert.Equal(t, []VisiblePath{{OK: true}}, paths)
+
+		_, err = vfs.TrashFile(owner.VFS(), file)
+		require.NoError(t, err)
+		require.NoError(t, Index(ctx, owner, log))
+		require.Eventually(t, func() bool {
+			res, err = Search(ctx, client, caller, "minutes", 0, "")
+			return err == nil && len(res.Hits) == 0
+		}, 5*time.Second, 200*time.Millisecond)
+	})
+
+	t.Run("a file in a folder drive and in a single-file drive", func(t *testing.T) {
+		readOnly := sharing.Member{Status: sharing.MemberStatusReady, Instance: "https://" + caller.Domain, ReadOnly: true}
+		archive := createDrive(t, owner, caller, "drive-archive", "/Archive", readOnly)
+		file := createTextFile(t, owner, archive.ID(), "ledger.txt")
+		members := []sharing.Member{{Status: sharing.MemberStatusOwner, Instance: "https://" + owner.Domain}, member}
+		rules := []sharing.Rule{{DocType: consts.Files, Values: []string{file.ID()}}}
+		s := &sharing.Sharing{SID: "drive-ledger", Drive: true, Active: true, Owner: true,
+			DriveRootType: sharing.DriveRootTypeFile, Rules: rules, Members: members}
+		require.NoError(t, couchdb.CreateNamedDoc(owner, s))
+		require.NoError(t, couchdb.CreateNamedDoc(caller, &sharing.Sharing{SID: "drive-ledger", Drive: true, Active: true,
+			DriveRootType: sharing.DriveRootTypeFile, Rules: rules, Members: members}))
+		require.NoError(t, Index(ctx, owner, log))
+
+		hitDrive := func(id string) func() bool {
+			return func() bool {
+				res, err := Search(ctx, client, caller, "ledger", 0, "")
+				return err == nil && len(res.Hits) == 1 && res.Hits[0].DriveID == id
+			}
+		}
+		require.Eventually(t, hitDrive("drive-ledger"), 5*time.Second, 200*time.Millisecond, "the drive where the caller can write")
+
+		s.Members[1].ReadOnly = true
+		require.NoError(t, couchdb.UpdateDoc(owner, s))
+		require.NoError(t, Index(ctx, owner, log))
+		require.Eventually(t, hitDrive("drive-archive"), 5*time.Second, 200*time.Millisecond, "the folder drive, with the same rights")
 	})
 
 	t.Run("invalid cursor", func(t *testing.T) {
