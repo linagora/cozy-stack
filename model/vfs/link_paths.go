@@ -36,7 +36,7 @@ func LinkRoots(fs VFS, perms permission.Set) ([]LinkRoot, error) {
 				continue
 			}
 			if err != nil {
-				return nil, err
+				return []LinkRoot{}, err
 			}
 			if p == "/" {
 				return nil, nil
@@ -47,7 +47,8 @@ func LinkRoots(fs VFS, perms permission.Set) ([]LinkRoot, error) {
 	return roots, nil
 }
 
-// PathByID gives the instance path of a file or directory.
+// PathByID gives the instance path of a file or directory. A file whose parent
+// is missing has no path, as if it did not exist.
 func PathByID(fs VFS, id string) (string, error) {
 	dir, file, err := fs.DirOrFileByID(id)
 	if err != nil {
@@ -59,7 +60,15 @@ func PathByID(fs VFS, id string) (string, error) {
 	if file == nil {
 		return "", os.ErrNotExist
 	}
-	return file.Path(fs)
+	// Not file.Path, which takes any failure for a missing parent
+	parent, err := file.Parent(fs)
+	if errors.Is(err, ErrParentDoesNotExist) {
+		return "", os.ErrNotExist
+	}
+	if err != nil {
+		return "", err
+	}
+	return path.Join(parent.Fullpath, file.DocName), nil
 }
 
 // RelativeToLink rewrites a path of the instance to start at the root of the
