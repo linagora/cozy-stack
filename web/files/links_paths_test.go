@@ -218,7 +218,8 @@ func TestPublicLinkPaths(t *testing.T) {
 		defer ws.Disconnect()
 		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, readLink))
 		ws.WriteText(fmt.Sprintf(`{"method": "SUBSCRIBE", "payload": {"type": "io.cozy.files", "id": "%s"}}`, docsID))
-		time.Sleep(100 * time.Millisecond)
+		// The commands are handled in order: the error tells that the watch is ready
+		ws.WriteText(`{"method": "PING"}`).Expect().TextMessage().Body().Contains("method not allowed")
 
 		e.PATCH("/files/"+clientsID).
 			WithHeader("Authorization", "Bearer "+token).

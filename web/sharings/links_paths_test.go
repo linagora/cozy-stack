@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/assets/dynamic"
@@ -32,7 +31,8 @@ func watchFilePaths(t *testing.T, e *httpexpect.Expect, token, id string) *httpe
 	t.Cleanup(func() { ws.Disconnect() })
 	ws.WriteText(fmt.Sprintf(`{"method":"AUTH","payload":%q}`, token))
 	ws.WriteText(fmt.Sprintf(`{"method":"SUBSCRIBE","payload":{"type":"io.cozy.files","id":%q}}`, id))
-	time.Sleep(100 * time.Millisecond)
+	// The commands are handled in order: the error tells that the watch is ready
+	ws.WriteText(`{"method":"PING"}`).Expect().TextMessage().Body().Contains("method not allowed")
 	return ws
 }
 
