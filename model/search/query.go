@@ -126,8 +126,10 @@ const maxMemberDrives = 10000
 // keeps those whose owner still lists the caller: an address is not a proof,
 // as a member can change it. Only the ids of the caller's sharings are read,
 // not the docs: a scope doc exists only for an active drive, and lists only
-// the members who accepted it. It returns their folder keys and the keys of
-// the files of single-file drives, with the drive of each key, and the drives.
+// the members who accepted it. So an inactive copy counts as held, as after a
+// revocation until the next index job of the owner: its hits cannot be opened.
+// It returns their folder keys and the keys of the files of single-file
+// drives, with the drive of each key, and the drives.
 //
 // shortcut: a member of more than maxMemberDrives sharings does not find the
 // files of the others; page through the ids when that happens.

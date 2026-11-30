@@ -152,9 +152,10 @@ func TestMemberScopes(t *testing.T) {
 
 	t.Run("drives held and listing the caller", func(t *testing.T) {
 		// Every sharing of the caller is looked up: only an active drive has a
-		// scope doc, and it lists the caller only if the caller accepted it
+		// scope doc, and it lists the caller only if the caller accepted it.
+		// The copies are not read: the inactive s0 counts as held.
 		for _, s := range []*sharing.Sharing{
-			{SID: "s0", Drive: true, Active: true},
+			{SID: "s0", Drive: true},
 			{SID: "s1", Drive: true, Active: true},
 			{SID: "s2", Drive: true, Active: true},
 			{SID: "s3", Drive: true, Active: true},
