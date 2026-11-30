@@ -112,10 +112,30 @@ type bulkItemResult struct {
 }
 
 // Mget fetches documents of an index by their ids. out receives the raw
-// OpenSearch response ({"docs": [...]}).
+// OpenSearch response ({"docs": [...]}). OpenSearch answers 200 even when some
+// documents cannot be read, so the first one is returned as an error: it must
+// not be taken for a missing document.
 func (c *Client) Mget(ctx context.Context, index string, ids []string, out any) error {
+	var raw json.RawMessage
 	body := map[string]any{"ids": ids}
-	return c.doJSON(ctx, http.MethodPost, "/"+c.IndexName(index)+"/_mget", body, out)
+	if err := c.doJSON(ctx, http.MethodPost, "/"+c.IndexName(index)+"/_mget", body, &raw); err != nil {
+		return err
+	}
+	var res struct {
+		Docs []struct {
+			ID    string     `json:"_id"`
+			Error *errorBody `json:"error"`
+		} `json:"docs"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return err
+	}
+	for _, doc := range res.Docs {
+		if doc.Error != nil {
+			return &Error{Status: http.StatusServiceUnavailable, Type: doc.Error.Type, Reason: doc.Error.Reason, DocID: doc.ID}
+		}
+	}
+	return json.Unmarshal(raw, out)
 }
 
 // Search runs a search on an index. out receives the raw OpenSearch response.
