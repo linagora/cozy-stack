@@ -227,6 +227,42 @@ func makeMailDialer(ctx *job.TaskContext, dialerOptions *gomail.DialerOptions) *
 	return dialer
 }
 
+// formatRecipient returns the recipient for the To header. Its email is an
+// addr-spec, or "display-name <addr-spec>" (RFC 5322 §3.4). The errors don't
+// copy the recipient, as they are logged and saved in the job.
+func formatRecipient(to *mail.Address) (string, error) {
+	addr, err := netmail.ParseAddress(strings.TrimSpace(to.Email))
+	if err != nil {
+		return "", errors.New("cannot be parsed")
+	}
+	spec := (&netmail.Address{Address: addr.Address}).String()
+	spec = spec[1 : len(spec)-1] // without the angle brackets
+	// gomail sends the address unquoted in RCPT TO, so a local part that
+	// needs quotes would reach the SMTP server malformed.
+	if strings.HasPrefix(spec, `"`) {
+		return "", errors.New("quoted local part")
+	}
+	// RFC 5321 §4.5.3.1: 64 octets for the local part, 256 for the path.
+	if strings.LastIndexByte(spec, '@') > 64 || len(spec) > 254 {
+		return "", errors.New("too long")
+	}
+	if addr.Name == "" {
+		addr.Name = to.Name
+	}
+	if addr.Name == "" {
+		return spec, nil
+	}
+	mailbox := addr.String()
+	// gomail folds a header only at spaces (not tabs): drop a name with a word
+	// that would make a line over the 998 octets of RFC 5322 §2.1.1.
+	for _, word := range strings.Split(mailbox, " ") {
+		if len(word) > 900 {
+			return spec, nil
+		}
+	}
+	return mailbox, nil
+}
+
 func composeMail(ctx *job.TaskContext, opts *mail.Options, domain string) (*gomail.Message, error) {
 	email := gomail.NewMessage()
 	var date time.Time
@@ -235,42 +271,19 @@ func composeMail(ctx *job.TaskContext, opts *mail.Options, domain string) (*goma
 	} else {
 		date = *opts.Date
 	}
-	toAddresses := make([]string, len(opts.To))
+	var toAddresses []string
+	var errTo error
 	for i, to := range opts.To {
-		// The email is an addr-spec, or "display-name <addr-spec>" (RFC 5322
-		// §3.4). It is parsed and serialized again by net/mail, which quotes
-		// the local part and the name when needed. The errors don't copy the
-		// recipient, as they are logged and saved in the job.
-		addr, err := netmail.ParseAddress(strings.TrimSpace(to.Email))
+		mailbox, err := formatRecipient(to)
 		if err != nil {
-			return nil, fmt.Errorf("Invalid mail recipient #%d: cannot be parsed", i)
+			errTo = fmt.Errorf("Invalid mail recipient #%d: %w", i, err)
+			ctx.Logger().Warnf("%s", errTo)
+			continue
 		}
-		spec := (&netmail.Address{Address: addr.Address}).String()
-		spec = spec[1 : len(spec)-1] // without the angle brackets
-		// gomail sends the address unquoted in RCPT TO, so a local part that
-		// needs quotes would reach the SMTP server malformed.
-		if strings.HasPrefix(spec, `"`) {
-			return nil, fmt.Errorf("Invalid mail recipient #%d: quoted local part", i)
-		}
-		// RFC 5321 §4.5.3.1: 64 octets for the local part, 256 for the path.
-		if strings.LastIndexByte(spec, '@') > 64 || len(spec) > 254 {
-			return nil, fmt.Errorf("Invalid mail recipient #%d: too long", i)
-		}
-		mailbox := spec
-		if addr.Name == "" {
-			addr.Name = to.Name
-		}
-		if addr.Name != "" {
-			mailbox = addr.String()
-		}
-		// gomail folds a header only at spaces (not tabs): a longer word would
-		// make a line over the 998 octets of RFC 5322 §2.1.1.
-		for _, word := range strings.Split(mailbox, " ") {
-			if len(word) > 900 {
-				return nil, fmt.Errorf("Invalid mail recipient #%d: name too long", i)
-			}
-		}
-		toAddresses[i] = mailbox
+		toAddresses = append(toAddresses, mailbox)
+	}
+	if errTo != nil && len(toAddresses) == 0 {
+		return nil, errTo
 	}
 
 	var parts []*mail.Part
