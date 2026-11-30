@@ -2287,7 +2287,7 @@ func (filter *changesFilter) Reject(change *couchdb.Change) *couchdb.Change {
 func (filter *changesFilter) SharedDriveChange(change *couchdb.Change) *couchdb.Change {
 	if filter.SharedDir == nil && filter.SharedFile == nil {
 		if filter.scope.Roots != nil && !change.Deleted {
-			filter.relativizeChangePaths(change)
+			filter.scope.RelativeDoc(change.Doc.M)
 		}
 		return change
 	}
@@ -2297,7 +2297,7 @@ func (filter *changesFilter) SharedDriveChange(change *couchdb.Change) *couchdb.
 		}
 		if !change.Deleted {
 			change.Doc.M["driveId"] = filter.SharedFile.SharingID()
-			filter.relativizeChangePaths(change)
+			filter.scope.RelativeDoc(change.Doc.M)
 			delete(change.Doc.M, "restore_path")
 		}
 		return change
@@ -2315,22 +2315,10 @@ func (filter *changesFilter) SharedDriveChange(change *couchdb.Change) *couchdb.
 	sharedDirPath := utils.EnsureHasSuffix(filter.SharedDir.Fullpath, "/")
 	if change.DocID == filter.SharedDir.DocID || strings.HasPrefix(path, sharedDirPath) {
 		change.Doc.M["driveId"] = filter.SharedDir.SharingID()
-		filter.relativizeChangePaths(change)
+		filter.scope.RelativeDoc(change.Doc.M)
 		return change
 	}
 	return couchdb.MakeChangeForDeletion(change.DocID, change.Doc.M["_rev"].(string), change.Seq)
-}
-
-func (filter *changesFilter) relativizeChangePaths(change *couchdb.Change) {
-	for _, key := range []string{"path", "restore_path"} {
-		if p, ok := change.Doc.M[key].(string); ok {
-			if rel := filter.scope.Relative(p); rel != "" {
-				change.Doc.M[key] = rel
-			} else {
-				delete(change.Doc.M, key)
-			}
-		}
-	}
 }
 
 // Stream writes the changes to the writer in JSON format, after hydrating.

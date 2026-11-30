@@ -62,6 +62,11 @@ func ListReferencesHandler(c echo.Context) error {
 		return err
 	}
 
+	scope, err := filePathScope(c, nil)
+	if err != nil {
+		return err
+	}
+
 	mu := config.Lock().ReadWrite(instance, "vfs")
 	_ = mu.RLock()
 	unlock := sync.OnceFunc(mu.RUnlock)
@@ -159,8 +164,10 @@ func ListReferencesHandler(c echo.Context) error {
 			}
 			switch doc := docs[i].(type) {
 			case *dir:
+				doc.paths = scope
 				err = middlewares.AllowVFS(c, permission.GET, doc.doc)
 			case *file:
+				doc.paths = scope
 				err = middlewares.AllowVFS(c, permission.GET, doc.doc)
 				if doc.doc.Class == "image" || doc.doc.Class == "pdf" {
 					thumbIDs = append(thumbIDs, doc.ID())
