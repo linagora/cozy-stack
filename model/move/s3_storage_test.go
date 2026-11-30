@@ -201,5 +201,6 @@ func (i *s3StorageIndexer) InitIndex() error                            { return
 func (i *s3StorageIndexer) DiskQuota() int64                            { return 0 }
 func (i *s3StorageIndexer) FilePath(doc *vfs.FileDoc) (string, error)   { return "/" + doc.DocName, nil }
 func (i *s3StorageIndexer) DirChildExists(string, string) (bool, error) { return false, nil }
+func (i *s3StorageIndexer) CheckParentNotInTrash(string) error          { return nil }
 func (i *s3StorageIndexer) CreateNamedFileDoc(*vfs.FileDoc) error       { return nil }
 func (i *s3StorageIndexer) CreateVersion(*vfs.Version) error            { return nil }

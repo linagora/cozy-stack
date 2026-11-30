@@ -375,7 +375,7 @@ func TestVfs(t *testing.T) {
 			})
 
 			t.Run("NoWriteIntoATrashedDir", func(t *testing.T) {
-				createTree(t, fs, H{"intotrash/": H{"dest/": H{}, "livedir/": H{}, "livefile": nil}}, consts.RootDirID)
+				createTree(t, fs, H{"intotrash/": H{"dest/": H{"sub/": H{}}, "livedir/": H{}, "livefile": nil}}, consts.RootDirID)
 				dest, err := fs.DirByPath("/intotrash/dest")
 				require.NoError(t, err)
 				liveDir, err := fs.DirByPath("/intotrash/livedir")
@@ -386,23 +386,88 @@ func TestVfs(t *testing.T) {
 				require.NoError(t, err)
 				trashedID := trashed.ID()
 
-				trashRootID := consts.TrashDirID
-				for _, id := range []string{trashedID, trashRootID} {
+				sub, err := fs.DirByPath(trashed.Fullpath + "/sub")
+				require.NoError(t, err)
+				for _, id := range []string{consts.TrashDirID, trashedID, sub.ID()} {
 					subdir, err := vfs.NewDirDoc(fs, "subdir", id, nil)
 					require.NoError(t, err)
 					assert.Equal(t, vfs.ErrParentInTrash, fs.CreateDir(subdir))
+					assert.NoError(t, fs.CreateDir(subdir, vfs.AllowCreationInTrash))
+					copied, err := vfs.CreateFileDocCopy(liveFile, id, "copied")
+					require.NoError(t, err)
+					assert.Equal(t, vfs.ErrParentInTrash, fs.CopyFile(liveFile, copied))
 					_, err = vfs.ModifyDirMetadata(fs, liveDir, &vfs.DocPatch{DirID: &id})
 					assert.Equal(t, vfs.ErrParentInTrash, err)
 					_, err = vfs.ModifyFileMetadata(fs, liveFile, &vfs.DocPatch{DirID: &id})
 					assert.Equal(t, vfs.ErrParentInTrash, err)
 				}
-				_, err = vfs.Mkdir(fs, trashed.Fullpath+"/subdir", nil)
+				_, err = vfs.Mkdir(fs, trashed.Fullpath+"/other", nil)
 				assert.Equal(t, vfs.ErrParentInTrash, err)
 
 				file, err := fs.FileByPath("/intotrash/livefile")
 				require.NoError(t, err)
 				assert.Equal(t, liveFile.DirID, file.DirID)
 			})
+
+			t.Run("NoWriteIntoAMissingDir", func(t *testing.T) {
+				createTree(t, fs, H{"missing/": H{"dest/": H{}, "livedir/": H{}}}, consts.RootDirID)
+				dest, err := fs.DirByPath("/missing/dest")
+				require.NoError(t, err)
+				liveDir, err := fs.DirByPath("/missing/livedir")
+				require.NoError(t, err)
+				newDir, err := vfs.NewDirDoc(fs, "subdir", dest.ID(), nil)
+				require.NoError(t, err)
+				movedDir := liveDir.Clone().(*vfs.DirDoc)
+				movedDir.DirID = dest.ID()
+				movedDir.Fullpath = dest.Fullpath + "/" + liveDir.DocName
+				require.NoError(t, fs.DestroyDirAndContent(dest, fs.EnsureErased))
+
+				assert.Equal(t, vfs.ErrParentDoesNotExist, fs.CreateDir(newDir))
+				assert.Equal(t, vfs.ErrParentDoesNotExist, fs.UpdateDirDoc(liveDir, movedDir))
+			})
+
+			t.Run("ImportRepairsTheTrashedAttribute", func(t *testing.T) {
+				file, err := vfs.NewFileDoc("imported", consts.TrashDirID, 0, nil, "text/plain", "text", time.Now(), false, false, false, nil)
+				require.NoError(t, err)
+				f, err := fs.CreateFile(file, nil, vfs.AllowCreationInTrash)
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+				file, err = fs.FileByID(file.ID())
+				require.NoError(t, err)
+				assert.True(t, file.Trashed)
+			})
+
+			for _, state := range []string{"trashed", "restored", "destroyed"} {
+				t.Run("RestoreFileTrashedInATrashedDir_"+state, func(t *testing.T) {
+					createTree(t, fs, H{state + "/": H{"A/": H{"file": nil}}}, consts.RootDirID)
+					dir, err := fs.DirByPath("/" + state + "/A")
+					require.NoError(t, err)
+					dir, err = vfs.TrashDir(fs, dir)
+					require.NoError(t, err)
+					file, err := fs.FileByPath(dir.Fullpath + "/file")
+					require.NoError(t, err)
+
+					// A live file in a trashed folder, like #5420 left them
+					live := file.Clone().(*vfs.FileDoc)
+					live.Trashed = false
+					require.NoError(t, fs.GetIndexer().UpdateFileDoc(file, live))
+					file, err = vfs.TrashFile(fs, live)
+					require.NoError(t, err)
+					assert.Equal(t, dir.Fullpath, file.RestorePath)
+
+					switch state {
+					case "restored":
+						_, err = vfs.RestoreDir(fs, dir)
+					case "destroyed":
+						err = fs.DestroyDirAndContent(dir, fs.EnsureErased)
+					}
+					require.NoError(t, err)
+					file, err = vfs.RestoreFile(fs, file)
+					require.NoError(t, err)
+					assert.Equal(t, consts.RootDirID, file.DirID)
+					assert.False(t, file.Trashed)
+				})
+			}
 
 			t.Run("MoveInsideTheTrashThenRestore", func(t *testing.T) {
 				createTree(t, fs, H{"restoretrash/": H{"dest/": H{}, "file": nil}}, consts.RootDirID)

@@ -298,6 +298,11 @@ func (sfs *s3VFS) CopyFile(olddoc, newdoc *vfs.FileDoc) error {
 		return lockerr
 	}
 	defer sfs.mu.Unlock()
+	if !newdoc.Trashed {
+		if err := sfs.Indexer.CheckParentNotInTrash(newdoc.DirID); err != nil {
+			return err
+		}
+	}
 
 	exists, err := sfs.Indexer.DirChildExists(newdoc.DirID, newdoc.DocName)
 	if err != nil {

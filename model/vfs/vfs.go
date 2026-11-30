@@ -255,8 +255,9 @@ type Indexer interface {
 	DirLength(*DirDoc) (int, error)
 	DirChildExists(dirID, filename string) (bool, error)
 	// CheckParentNotInTrash returns ErrParentInTrash if the directory is the
-	// trash or is inside it. The VFS calls it under its write lock, as the
-	// directory may have been trashed since the caller read it.
+	// trash or is inside it, and ErrParentDoesNotExist if it is gone. The VFS
+	// calls it under its write lock, as the directory may have been trashed or
+	// destroyed since the caller read it.
 	CheckParentNotInTrash(dirID string) error
 	BatchDelete([]couchdb.Doc) error
 
@@ -841,7 +842,14 @@ func getRestoreDir(fs VFS, name, restorePath string) (*DirDoc, error) {
 	// For instance, when trying the restore the baz file inside
 	// TrashDirName/foo/bar/baz/quz, it should extract the "foo" (root) and
 	// "bar/baz" (rest) parts of the path.
-	if restorePath == "" {
+	//
+	// A restore path inside the trash, for a live file that was trashed from a
+	// trashed folder, is ignored: nothing can be restored there.
+	//
+	// XXX sharing.RestoreFolder must be kept in sync, as the members of a drive
+	// are authorized on it.
+	if restorePath == "" || IsInTrash(restorePath) {
+		restorePath = ""
 		name = strings.TrimPrefix(name, TrashDirName+"/")
 		split := strings.Index(name, "/")
 		if split >= 0 {
@@ -851,7 +859,7 @@ func getRestoreDir(fs VFS, name, restorePath string) (*DirDoc, error) {
 			if err != nil {
 				return nil, err
 			}
-			if doc.RestorePath != "" {
+			if doc.RestorePath != "" && !IsInTrash(doc.RestorePath) {
 				restorePath = path.Join(doc.RestorePath, doc.DocName, rest)
 			}
 		}

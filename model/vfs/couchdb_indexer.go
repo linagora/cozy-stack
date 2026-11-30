@@ -664,7 +664,7 @@ func (c *couchdbIndexer) CheckParentNotInTrash(dirID string) error {
 	}
 	parent, err := c.DirByID(dirID)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return ErrParentDoesNotExist
 	}
 	if err != nil {
 		return err
