@@ -618,6 +618,45 @@ func TestFiles(t *testing.T) {
 			Expect().Status(404)
 	})
 
+	t.Run("CreateOrMoveToTrashedFolder", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		create := func(typ, name string) string {
+			return e.POST("/files/").
+				WithQuery("Name", name).
+				WithQuery("Type", typ).
+				WithHeader("Content-Type", "text/plain").
+				WithHeader("Authorization", "Bearer "+token).
+				Expect().Status(201).
+				JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+				Object().Path("$.data.id").String().NotEmpty().Raw()
+		}
+		trashedID := create("directory", "trashed-destination")
+		dirID := create("directory", "live-dir-to-move")
+		fileID := create("file", "live-file-to-move")
+		e.DELETE("/files/"+trashedID).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200)
+
+		e.POST("/files/"+trashedID).
+			WithQuery("Name", "subdir").
+			WithQuery("Type", "directory").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(404)
+		for _, destID := range []string{trashedID, consts.TrashDirID} {
+			for typ, id := range map[string]string{"directory": dirID, "file": fileID} {
+				e.PATCH("/files/"+id).
+					WithHeader("Content-Type", "application/json").
+					WithHeader("Authorization", "Bearer "+token).
+					WithJSON(echo.Map{"data": echo.Map{
+						"type":       typ,
+						"id":         id,
+						"attributes": echo.Map{"dir_id": destID},
+					}}).
+					Expect().Status(404)
+			}
+		}
+	})
+
 	t.Run("UploadBadSize", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 

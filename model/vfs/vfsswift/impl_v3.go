@@ -15,6 +15,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/lock"
 	"github.com/cozy/cozy-stack/pkg/logger"
@@ -166,13 +167,15 @@ func (sfs *swiftVFSV3) Delete() error {
 	return DeleteContainer(sfs.ctx, sfs.c, sfs.container)
 }
 
-func (sfs *swiftVFSV3) CreateDir(doc *vfs.DirDoc) error {
+func (sfs *swiftVFSV3) CreateDir(doc *vfs.DirDoc, opts ...vfs.CreateOptions) error {
 	if lockerr := sfs.mu.Lock(); lockerr != nil {
 		return lockerr
 	}
 	defer sfs.mu.Unlock()
-	if err := vfs.CheckParentNotInTrash(sfs.Indexer, doc.DirID); err != nil {
-		return err
+	if !vfs.OptionsAllowCreationInTrash(opts) {
+		if err := sfs.Indexer.CheckParentNotInTrash(doc.DirID); err != nil {
+			return err
+		}
 	}
 	exists, err := sfs.Indexer.DirChildExists(doc.DirID, doc.DocName)
 	if err != nil {
@@ -751,7 +754,7 @@ func (sfs *swiftVFSV3) UpdateFileDoc(olddoc, newdoc *vfs.FileDoc) error {
 	}
 	defer sfs.mu.Unlock()
 	if newdoc.DirID != olddoc.DirID && !newdoc.Trashed {
-		if err := vfs.CheckParentNotInTrash(sfs.Indexer, newdoc.DirID); err != nil {
+		if err := sfs.Indexer.CheckParentNotInTrash(newdoc.DirID); err != nil {
 			return err
 		}
 	}
@@ -779,8 +782,8 @@ func (sfs *swiftVFSV3) UpdateDirDoc(olddoc, newdoc *vfs.DirDoc) error {
 		return lockerr
 	}
 	defer sfs.mu.Unlock()
-	if newdoc.DirID != olddoc.DirID {
-		if err := vfs.CheckParentNotInTrash(sfs.Indexer, newdoc.DirID); err != nil {
+	if newdoc.DirID != olddoc.DirID && newdoc.DirID != consts.TrashDirID {
+		if err := sfs.Indexer.CheckParentNotInTrash(newdoc.DirID); err != nil {
 			return err
 		}
 	}

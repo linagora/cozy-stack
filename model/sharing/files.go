@@ -278,7 +278,7 @@ func (s *Sharing) CreateDirForSharing(inst *instance.Instance, rule *Rule, paren
 	dir.CozyMetadata = vfs.NewCozyMetadata(inst.PageURL("/", nil))
 	basename := dir.DocName
 	for i := 2; i < 20; i++ {
-		if err = fs.CreateDir(dir); err == nil {
+		if err = fs.CreateDir(dir, vfs.AllowCreationInTrash); err == nil {
 			return dir, nil
 		}
 		if couchdb.IsConflictError(err) || errors.Is(err, os.ErrExist) {
@@ -1136,7 +1136,7 @@ func (s *Sharing) recreateParent(inst *instance.Instance, dirID string) (*vfs.Di
 	doc.DirID = parent.DocID
 	doc.Fullpath = path.Join(parent.Fullpath, doc.DocName)
 	doc.SetRev("")
-	err = fs.CreateDir(doc)
+	err = fs.CreateDir(doc, vfs.AllowCreationInTrash)
 	if err != nil {
 		// Maybe the directory has been created concurrently, so let's try
 		// again to fetch it from the database

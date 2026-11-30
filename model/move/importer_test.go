@@ -112,3 +112,49 @@ func TestImportResetsOAuthClientTrust(t *testing.T) {
 	assert.False(t, client.CreatedAtOnboarding)
 	assert.Empty(t, client.OIDCSessionID)
 }
+
+func TestImportTrashedFolders(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	config.UseTestFile(t)
+	setup := testutils.NewSetup(t, t.Name())
+	inst := setup.GetTestInstance()
+
+	// The export writes the parents first, and the content after its document.
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	docs := ExportDataDir + "/" + consts.Files + "/"
+	for _, entry := range [][2]string{
+		{docs + "dir-a.json", `{"_id": "dir-a", "_rev": "1-abc", "type": "directory", "name": "A",
+			"dir_id": "` + consts.TrashDirID + `", "path": "/.cozy_trash/A", "restore_path": "/"}`},
+		{docs + "dir-b.json", `{"_id": "dir-b", "_rev": "1-abc", "type": "directory", "name": "B",
+			"dir_id": "dir-a", "path": "/.cozy_trash/A/B"}`},
+		{docs + "file-c.json", `{"_id": "file-c", "_rev": "1-abc", "type": "file", "name": "c.txt",
+			"dir_id": "dir-b", "size": "3", "trashed": true, "mime": "text/plain", "class": "text"}`},
+		{ExportFilesDir + "/.cozy_trash/A/B/c.txt", "foo"},
+	} {
+		w, err := zw.Create(entry[0])
+		require.NoError(t, err)
+		_, err = w.Write([]byte(entry[1]))
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+
+	im := &importer{
+		inst:            inst,
+		fs:              inst.VFS(),
+		servicesInError: make(map[string]bool),
+	}
+	require.NoError(t, im.importZip(zr))
+
+	dir, err := inst.VFS().DirByPath("/.cozy_trash/A/B")
+	require.NoError(t, err)
+	assert.Equal(t, "dir-b", dir.ID())
+	file, err := inst.VFS().FileByPath("/.cozy_trash/A/B/c.txt")
+	require.NoError(t, err)
+	assert.True(t, file.Trashed)
+}

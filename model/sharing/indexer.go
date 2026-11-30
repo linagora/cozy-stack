@@ -421,6 +421,12 @@ func (s *sharingIndexer) DirLength(doc *vfs.DirDoc) (int, error) {
 	return s.indexer.DirLength(doc)
 }
 
+// CheckParentNotInTrash accepts every directory: the replication follows the
+// other members, even inside a directory trashed on this instance.
+func (s *sharingIndexer) CheckParentNotInTrash(dirID string) error {
+	return nil
+}
+
 func (s *sharingIndexer) DirChildExists(dirID, name string) (bool, error) {
 	return s.indexer.DirChildExists(dirID, name)
 }

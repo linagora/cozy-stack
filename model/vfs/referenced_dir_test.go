@@ -30,7 +30,7 @@ func (fs *referencedDirFS) DirByPath(path string) (*vfs.DirDoc, error) {
 	return fs.dir, nil
 }
 func (fs *referencedDirFS) UpdateDirDoc(_, _ *vfs.DirDoc) error { return fs.updateErr }
-func (fs *referencedDirFS) CreateDir(dir *vfs.DirDoc) error {
+func (fs *referencedDirFS) CreateDir(dir *vfs.DirDoc, _ ...vfs.CreateOptions) error {
 	if fs.createErr == nil {
 		dir.DocID = "created"
 	}

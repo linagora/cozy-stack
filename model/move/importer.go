@@ -419,7 +419,7 @@ func (im *importer) importFile(zdoc, zcontent *zip.File) error {
 		if dirDoc.DocID == consts.RootDirID || dirDoc.DocID == consts.TrashDirID {
 			return nil
 		}
-		return im.fs.CreateDir(dirDoc)
+		return im.fs.CreateDir(dirDoc, vfs.AllowCreationInTrash)
 	}
 
 	if zcontent == nil {

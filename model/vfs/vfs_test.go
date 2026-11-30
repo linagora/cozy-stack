@@ -386,16 +386,45 @@ func TestVfs(t *testing.T) {
 				require.NoError(t, err)
 				trashedID := trashed.ID()
 
-				_, err = vfs.NewDirDoc(fs, "subdir", trashedID, nil)
-				assert.Equal(t, vfs.ErrParentInTrash, err)
-				_, err = vfs.ModifyDirMetadata(fs, liveDir, &vfs.DocPatch{DirID: &trashedID})
-				assert.Equal(t, vfs.ErrParentInTrash, err)
-				_, err = vfs.ModifyFileMetadata(fs, liveFile, &vfs.DocPatch{DirID: &trashedID})
+				trashRootID := consts.TrashDirID
+				for _, id := range []string{trashedID, trashRootID} {
+					subdir, err := vfs.NewDirDoc(fs, "subdir", id, nil)
+					require.NoError(t, err)
+					assert.Equal(t, vfs.ErrParentInTrash, fs.CreateDir(subdir))
+					_, err = vfs.ModifyDirMetadata(fs, liveDir, &vfs.DocPatch{DirID: &id})
+					assert.Equal(t, vfs.ErrParentInTrash, err)
+					_, err = vfs.ModifyFileMetadata(fs, liveFile, &vfs.DocPatch{DirID: &id})
+					assert.Equal(t, vfs.ErrParentInTrash, err)
+				}
+				_, err = vfs.Mkdir(fs, trashed.Fullpath+"/subdir", nil)
 				assert.Equal(t, vfs.ErrParentInTrash, err)
 
 				file, err := fs.FileByPath("/intotrash/livefile")
 				require.NoError(t, err)
 				assert.Equal(t, liveFile.DirID, file.DirID)
+			})
+
+			t.Run("MoveInsideTheTrashThenRestore", func(t *testing.T) {
+				createTree(t, fs, H{"restoretrash/": H{"dest/": H{}, "file": nil}}, consts.RootDirID)
+				dest, err := fs.DirByPath("/restoretrash/dest")
+				require.NoError(t, err)
+				file, err := fs.FileByPath("/restoretrash/file")
+				require.NoError(t, err)
+				dest, err = vfs.TrashDir(fs, dest)
+				require.NoError(t, err)
+				file, err = vfs.TrashFile(fs, file)
+				require.NoError(t, err)
+
+				moved := file.Clone().(*vfs.FileDoc)
+				moved.DirID = dest.ID()
+				moved.ResetFullpath()
+				require.NoError(t, fs.UpdateFileDoc(file, moved))
+
+				_, err = vfs.RestoreDir(fs, dest)
+				require.NoError(t, err)
+				file, err = fs.FileByPath("/restoretrash/dest/" + moved.DocName)
+				require.NoError(t, err)
+				assert.False(t, file.Trashed)
 			})
 
 			t.Run("NoWriteIntoADirTrashedMeanwhile", func(t *testing.T) {

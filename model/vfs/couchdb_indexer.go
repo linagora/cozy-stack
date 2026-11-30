@@ -658,6 +658,23 @@ func (c *couchdbIndexer) DirLength(doc *DirDoc) (int, error) {
 	return int(f64), nil
 }
 
+func (c *couchdbIndexer) CheckParentNotInTrash(dirID string) error {
+	if dirID == "" || dirID == consts.RootDirID {
+		return nil
+	}
+	parent, err := c.DirByID(dirID)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if IsInTrash(parent.Fullpath) {
+		return ErrParentInTrash
+	}
+	return nil
+}
+
 func (c *couchdbIndexer) DirChildExists(dirID, name string) (bool, error) {
 	var res couchdb.ViewResponse
 
