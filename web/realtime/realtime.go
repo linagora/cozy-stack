@@ -184,9 +184,7 @@ func readPump(ctx context.Context, c echo.Context, i *instance.Instance, ws *web
 			sendErr(ctx, errc, unauthorized(auth))
 			return
 		}
-		if paths.restricted() {
-			link.Store(paths)
-		}
+		link.Store(paths)
 	}
 
 	for {
@@ -308,7 +306,7 @@ func Ws(c echo.Context) error {
 		case e := <-ds.Channel:
 			doc := e.Doc
 			if paths := link.Load(); paths != nil {
-				doc = paths.rewrite(doc)
+				doc = paths.rewrite(e.Verb, doc)
 			}
 			res := wsResponse{
 				Event: e.Verb,

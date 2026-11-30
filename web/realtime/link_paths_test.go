@@ -34,7 +34,7 @@ func TestLinkPathsRewrite(t *testing.T) {
 
 	t.Run("DirDoc", func(t *testing.T) {
 		dir := &vfs.DirDoc{DocID: "sub", Fullpath: "/Private/Clients/Docs/Sub", RestorePath: "/Private/Clients/Docs"}
-		res := l.rewrite(dir).(*vfs.DirDoc)
+		res := l.rewrite(realtime.EventUpdate, dir).(*vfs.DirDoc)
 		assert.Equal(t, "/Docs/Sub", res.Fullpath)
 		assert.Equal(t, "/Docs", res.RestorePath)
 		assert.Equal(t, "/Private/Clients/Docs/Sub", dir.Fullpath)
@@ -42,35 +42,38 @@ func TestLinkPathsRewrite(t *testing.T) {
 
 	t.Run("FileDoc", func(t *testing.T) {
 		file := &vfs.FileDoc{DocID: "f", RestorePath: "/Private/Other"}
-		assert.Empty(t, l.rewrite(file).(*vfs.FileDoc).RestorePath)
+		assert.Empty(t, l.rewrite(realtime.EventUpdate, file).(*vfs.FileDoc).RestorePath)
 	})
 
 	t.Run("JSONDoc", func(t *testing.T) {
 		doc := &realtime.JSONDoc{Type: consts.Files, M: map[string]interface{}{
 			"_id": "sub", "path": "/Private/Clients/Docs/Sub", "restore_path": "/Private/Other",
 		}}
-		res := l.rewrite(doc).(*realtime.JSONDoc)
+		res := l.rewrite(realtime.EventUpdate, doc).(*realtime.JSONDoc)
 		assert.Equal(t, "/Docs/Sub", res.M["path"])
 		assert.NotContains(t, res.M, "restore_path")
 		assert.Equal(t, "/Private/Other", doc.M["restore_path"])
 	})
 
 	t.Run("Notification", func(t *testing.T) {
-		doc := &couchdb.JSONDoc{Type: consts.Files, M: map[string]interface{}{
+		m := map[string]interface{}{
 			"_id": "sub", "path": "/Private/Clients/Docs/Sub", "restore_path": "/Private/Other",
-		}}
-		res := l.rewrite(doc).(*couchdb.JSONDoc)
-		assert.Equal(t, "/Docs/Sub", res.M["path"])
-		assert.NotContains(t, res.M, "restore_path")
+		}
+		// The roots are not read: no instance is needed
+		none := &linkPaths{}
+		res := none.rewrite(realtime.EventNotify, &couchdb.JSONDoc{Type: consts.Files, M: m})
+		assert.Equal(t, map[string]interface{}{"_id": "sub"}, res.(*couchdb.JSONDoc).M)
 		assert.Equal(t, consts.Files, res.DocType())
+		res = none.rewrite(realtime.EventNotify, &realtime.JSONDoc{Type: consts.Files, M: m})
+		assert.Equal(t, map[string]interface{}{"_id": "sub"}, res.(*realtime.JSONDoc).M)
 	})
 
 	t.Run("NoPath", func(t *testing.T) {
 		// With no path to rewrite, the roots are not read: no instance is needed
 		none := &linkPaths{}
 		assert.NotPanics(t, func() {
-			none.rewrite(&vfs.FileDoc{DocID: "f"})
-			none.rewrite(&realtime.JSONDoc{Type: consts.Files, M: map[string]interface{}{"_id": "f"}})
+			none.rewrite(realtime.EventUpdate, &vfs.FileDoc{DocID: "f"})
+			none.rewrite(realtime.EventUpdate, &realtime.JSONDoc{Type: consts.Files, M: map[string]interface{}{"_id": "f"}})
 		})
 	})
 
@@ -78,7 +81,7 @@ func TestLinkPathsRewrite(t *testing.T) {
 		doc := &realtime.JSONDoc{Type: "io.cozy.todos", M: map[string]interface{}{
 			"_id": "todo", "path": "/Private/Other", "restore_path": "/Private/Other",
 		}}
-		res := l.rewrite(doc).(*realtime.JSONDoc)
+		res := l.rewrite(realtime.EventUpdate, doc).(*realtime.JSONDoc)
 		assert.Equal(t, "/Private/Other", res.M["path"])
 		assert.Equal(t, "/Private/Other", res.M["restore_path"])
 	})
@@ -89,9 +92,9 @@ func TestLinkPathsRewrite(t *testing.T) {
 		}}}
 		g, err := newLinkPaths(inst, gone)
 		require.NoError(t, err)
-		assert.True(t, g.restricted())
+		require.NotNil(t, g)
 		dir := &vfs.DirDoc{DocID: "sub", Fullpath: "/Private/Clients/Docs/Sub"}
-		assert.Empty(t, g.rewrite(dir).(*vfs.DirDoc).Fullpath)
+		assert.Empty(t, g.rewrite(realtime.EventUpdate, dir).(*vfs.DirDoc).Fullpath)
 	})
 
 	t.Run("WholeDoctype", func(t *testing.T) {
@@ -100,7 +103,7 @@ func TestLinkPathsRewrite(t *testing.T) {
 		}}}
 		w, err := newLinkPaths(inst, whole)
 		require.NoError(t, err)
-		assert.False(t, w.restricted())
+		assert.Nil(t, w)
 	})
 
 	t.Run("AncestorRenamed", func(t *testing.T) {
@@ -111,9 +114,9 @@ func TestLinkPathsRewrite(t *testing.T) {
 		require.NoError(t, err)
 
 		root := &vfs.DirDoc{DocID: docs.ID(), Fullpath: "/Private/Renamed/Docs"}
-		assert.Equal(t, "/Docs", l.rewrite(root).(*vfs.DirDoc).Fullpath)
+		assert.Equal(t, "/Docs", l.rewrite(realtime.EventUpdate, root).(*vfs.DirDoc).Fullpath)
 		sub := &vfs.DirDoc{DocID: "sub", Fullpath: "/Private/Renamed/Docs/Sub"}
-		assert.Equal(t, "/Docs/Sub", l.rewrite(sub).(*vfs.DirDoc).Fullpath)
+		assert.Equal(t, "/Docs/Sub", l.rewrite(realtime.EventUpdate, sub).(*vfs.DirDoc).Fullpath)
 	})
 
 	t.Run("NestedRootMoved", func(t *testing.T) {
@@ -130,12 +133,12 @@ func TestLinkPathsRewrite(t *testing.T) {
 		name := "Reviewed"
 		child, err = vfs.ModifyDirMetadata(fs, child, &vfs.DocPatch{Name: &name})
 		require.NoError(t, err)
-		assert.Equal(t, "/Meetings/Reviewed", n.rewrite(child).(*vfs.DirDoc).Fullpath)
+		assert.Equal(t, "/Meetings/Reviewed", n.rewrite(realtime.EventUpdate, child).(*vfs.DirDoc).Fullpath)
 
 		child, err = vfs.TrashDir(fs, child)
 		require.NoError(t, err)
 		require.Equal(t, "/.cozy_trash/Reviewed", child.Fullpath)
-		assert.Equal(t, "/.cozy_trash/Reviewed", n.rewrite(child).(*vfs.DirDoc).Fullpath)
+		assert.Equal(t, "/.cozy_trash/Reviewed", n.rewrite(realtime.EventUpdate, child).(*vfs.DirDoc).Fullpath)
 	})
 
 	readLink := func(t *testing.T, ids ...string) *linkPaths {
@@ -159,9 +162,9 @@ func TestLinkPathsRewrite(t *testing.T) {
 
 		// Only the event of a document under the root comes
 		sub := &vfs.DirDoc{DocID: "sub", Fullpath: "/.cozy_trash/Old/Reports/Sub"}
-		assert.Equal(t, "/.cozy_trash/Reports/Sub", a.rewrite(sub).(*vfs.DirDoc).Fullpath)
+		assert.Equal(t, "/.cozy_trash/Reports/Sub", a.rewrite(realtime.EventUpdate, sub).(*vfs.DirDoc).Fullpath)
 		left := &vfs.DirDoc{DocID: "left", Fullpath: "/.cozy_trash/Other/Left"}
-		assert.Empty(t, a.rewrite(left).(*vfs.DirDoc).Fullpath)
+		assert.Empty(t, a.rewrite(realtime.EventUpdate, left).(*vfs.DirDoc).Fullpath)
 	})
 
 	t.Run("InnerRootRenamed", func(t *testing.T) {
@@ -179,7 +182,7 @@ func TestLinkPathsRewrite(t *testing.T) {
 		draft, err = fs.DirByID(draft.ID())
 		require.NoError(t, err)
 		// Only the event of Draft comes, as for a subscription to it alone
-		assert.Equal(t, "/Renamed/Draft", o.rewrite(draft).(*vfs.DirDoc).Fullpath)
+		assert.Equal(t, "/Renamed/Draft", o.rewrite(realtime.EventUpdate, draft).(*vfs.DirDoc).Fullpath)
 	})
 
 	t.Run("RootNameReused", func(t *testing.T) {
@@ -201,6 +204,6 @@ func TestLinkPathsRewrite(t *testing.T) {
 		require.NoError(t, err)
 		draft, err = fs.DirByID(draft.ID())
 		require.NoError(t, err)
-		assert.Equal(t, "/Office/Docs/Draft", r.rewrite(draft).(*vfs.DirDoc).Fullpath)
+		assert.Equal(t, "/Office/Docs/Draft", r.rewrite(realtime.EventUpdate, draft).(*vfs.DirDoc).Fullpath)
 	})
 }
