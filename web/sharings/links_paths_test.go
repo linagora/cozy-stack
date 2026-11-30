@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/assets/dynamic"
@@ -138,6 +139,27 @@ func TestPublicLinkOnASharedDriveFolder(t *testing.T) {
 		byPath(member, memberPath+"/"+name).ValueEqual("id", fileID)
 		e.GET("/files/download/"+fileID).WithHeader("Authorization", "Bearer "+member).
 			Expect().Status(http.StatusOK).Body().IsEqual("new agenda")
+	})
+
+	t.Run("DriveRealtimeWithTwoRoots", func(t *testing.T) {
+		e := newSharingExpect(t, tsA.URL)
+		payload := makeSharedDrivePermissionPayloadWithVerbs(t, consts.Files, []string{driveRootID, clientsID}, []string{"GET"}, nil)
+		twoRoots := e.POST("/permissions").WithQuery("codes", "link").
+			WithHeader("Authorization", "Bearer "+acmeToken).
+			WithHeader("Content-Type", jsonAPIContentType).
+			WithBytes(payload).Expect().Status(http.StatusOK).
+			JSON(httpexpect.ContentOpts{MediaType: jsonAPIContentType}).
+			Object().Path("$.data.attributes.codes.link").String().NotEmpty().Raw()
+		ws := e.GET("/sharings/drives/" + sharingID + "/realtime").
+			WithWebsocketUpgrade().Expect().Status(http.StatusSwitchingProtocols).Websocket()
+		defer ws.Disconnect()
+		ws.WriteText(fmt.Sprintf(`{"method":"AUTH","payload":%q}`, twoRoots))
+		time.Sleep(50 * time.Millisecond)
+		patchDirName(t, e, acmeToken, notesID, "Reports")
+
+		msg := ws.Expect().TextMessage().JSON().Object()
+		msg.Path("$.payload.id").String().IsEqual(notesID)
+		msg.Path("$.payload.doc").Object().NotContainsKey("path")
 	})
 
 	t.Run("Realtime", func(t *testing.T) {
