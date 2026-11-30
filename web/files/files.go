@@ -1409,7 +1409,7 @@ func ArchiveDownloadCreateHandler(c echo.Context) error {
 	return ArchiveDownload(c, nil)
 }
 
-// FileDownload stores the required path into a secret
+// FileDownload stores the required file into a secret
 // usable for download handler below.
 func FileDownload(c echo.Context, sharedDrive *sharing.Sharing) error {
 	instance := middlewares.GetInstance(c)
@@ -1452,7 +1452,7 @@ func FileDownload(c echo.Context, sharedDrive *sharing.Sharing) error {
 
 	var secret string
 	if versionID == "" {
-		secret, err = vfs.GetStore().AddFile(instance, doc.ID())
+		secret, err = vfs.GetStore().AddFile(instance, vfs.FileIDPrefix+doc.ID())
 	} else {
 		secret, err = vfs.GetStore().AddVersion(instance, versionID)
 		secret = "v-" + secret
@@ -1524,13 +1524,15 @@ func FileDownloadHandler(c echo.Context) error {
 		return versionDownloadHandler(c, strings.TrimPrefix(secret, "v-"))
 	}
 	instance := middlewares.GetInstance(c)
-	fileID, err := vfs.GetStore().GetFile(instance, secret)
+	fileRef, err := vfs.GetStore().GetFile(instance, secret)
 	if err != nil {
 		return WrapVfsError(err)
 	}
-	// The secrets made by an older version of the stack have a path
-	if strings.HasPrefix(fileID, "/") {
-		return sendFileFromPath(c, fileID, false)
+	fileID, ok := strings.CutPrefix(fileRef, vfs.FileIDPrefix)
+	if !ok {
+		// A path, from an older version of the stack. The other secrets have
+		// no path, and are refused.
+		return sendFileFromPath(c, fileRef, false)
 	}
 	doc, err := instance.VFS().FileByID(fileID)
 	if err != nil {
