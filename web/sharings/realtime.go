@@ -229,6 +229,9 @@ func filterMapEvents(ctx context.Context, ds *realtime.Subscriber, ch chan *wsRe
 		if notified {
 			return nil, false
 		}
+		if place.path == "" {
+			log.Warnf("filterMapEvents: %s event with no path for %s", e.Verb, e.Doc.ID())
+		}
 		if place.in(dir.Fullpath) {
 			return forward(e), false
 		}
