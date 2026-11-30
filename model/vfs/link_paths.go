@@ -137,15 +137,20 @@ func RewriteEventPaths(doc realtime.Doc, relative func(id, name, p string) strin
 		c.RestorePath = relative("", "", c.RestorePath)
 		return c
 	case *realtime.JSONDoc:
-		return &realtime.JSONDoc{Type: d.Type, M: rewriteJSONPaths(d.M, relative)}
+		m := maps.Clone(d.M)
+		RewriteJSONPaths(m, relative)
+		return &realtime.JSONDoc{Type: d.Type, M: m}
 	case *couchdb.JSONDoc: // a notification with the memory hub
-		return &couchdb.JSONDoc{Type: d.Type, M: rewriteJSONPaths(d.M, relative)}
+		m := maps.Clone(d.M)
+		RewriteJSONPaths(m, relative)
+		return &couchdb.JSONDoc{Type: d.Type, M: m}
 	}
 	return doc
 }
 
-func rewriteJSONPaths(doc map[string]interface{}, relative func(id, name, p string) string) map[string]interface{} {
-	m := maps.Clone(doc)
+// RewriteJSONPaths changes the path and restore_path of the JSON of a file or
+// folder, and removes the ones with no relative path.
+func RewriteJSONPaths(m map[string]interface{}, relative func(id, name, p string) string) {
 	for _, key := range []string{"path", "restore_path"} {
 		p, ok := m[key].(string)
 		if !ok {
@@ -162,5 +167,4 @@ func rewriteJSONPaths(doc map[string]interface{}, relative func(id, name, p stri
 			delete(m, key)
 		}
 	}
-	return m
 }
