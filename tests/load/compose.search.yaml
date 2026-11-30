@@ -11,6 +11,8 @@ services:
       DISABLE_SECURITY_PLUGIN: "true"
       DISABLE_INSTALL_DEMO_CONFIG: "true"
       OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
     healthcheck:
       test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health"]
       interval: 5s
@@ -25,3 +27,7 @@ services:
     depends_on:
       opensearch:
         condition: service_healthy
+
+# As the other stateful services: make up removes this container, which compose.yaml does not know.
+volumes:
+  opensearch-data:

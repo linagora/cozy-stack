@@ -331,6 +331,7 @@ search-load-run: observability-up
 		-e SEARCH_RATE="$(SEARCH_RATE)" \
 		-e SEARCH_DURATION="$(SEARCH_DURATION)" \
 		-e SEARCH_MAX_VUS="$(SEARCH_MAX_VUS)" \
+		-e MIN_SUCCESS_RATE="$(MIN_SUCCESS_RATE)" \
 		-e EXECUTION_ID="$(EXECUTION_ID)" \
 		k6 run -o experimental-prometheus-rw \
 		--tag executionid="$(EXECUTION_ID)" \
@@ -357,7 +358,7 @@ cozy-logs:
 	@$(COZY_COMPOSE) logs --tail=200 couchdb redis rabbitmq minio cozy-stack
 
 cozy-down:
-	@$(COZY_COMPOSE) stop cozy-stack minio rabbitmq redis couchdb
+	@$(SEARCH_COMPOSE) stop cozy-stack minio rabbitmq redis couchdb opensearch
 
 upload-binaries: $(NODE_MODULES_MARKER)
 	@$(NODE_BIN)/tsx src/scripts/generate-upload-binaries.ts all
