@@ -16,6 +16,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/cozy/cozy-stack/pkg/mail"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/cozy/gomail"
@@ -411,57 +412,72 @@ func mailServer(t *testing.T, serverString string, clientStrings []string, expec
 }
 
 func TestComposeMailChecksRecipients(t *testing.T) {
-	compose := func(to, name string) (*gomail.Message, error) {
-		return composeMail(nil, &mail.Options{
-			Mode:    mail.ModeFromUser,
+	var logs bytes.Buffer
+	require.NoError(t, logger.Init(logger.Options{Level: "warn", Output: &logs}))
+	t.Cleanup(func() { _ = logger.Init(logger.Options{Level: "info", Output: os.Stderr}) })
+	ctx, cancel := job.NewTaskContext("0", &job.Job{JobID: "1", Domain: "cozy.localhost"}, nil)
+	defer cancel()
+
+	compose := func(to ...*mail.Address) (*gomail.Message, error) {
+		return composeMail(ctx, &mail.Options{
+			Mode:    mail.ModeFromStack,
 			Subject: "o",
-			From:    &mail.Address{Email: "me@me"},
-			To:      []*mail.Address{{Email: to, Name: name}},
+			From:    &mail.Address{Email: "noreply@cozy.localhost"},
+			To:      to,
 			Parts:   []*mail.Part{{Type: "text/plain", Body: "x"}},
-		}, "cozy.example")
-	}
-	to := func(email, name string) string {
-		m, err := compose(email, name)
-		require.NoError(t, err, email)
-		return m.GetHeader("To")[0]
+		}, "cozy.localhost")
 	}
 
-	assert.Equal(t, `"Alice" <alice@example.com>`, to(`"Alice" <alice@example.com>`, "Bob"))
-	assert.Equal(t, `"Bob" <bob@example.com>`, to("bob@example.com", "Bob"))
-	assert.Equal(t, `bob@example.com`, to("bob@example.com", ""))
-
-	// No line of the message is over 998 octets (RFC 5322 §2.1.1) with a long
-	// display name that gomail can fold at its spaces.
-	m, err := compose("x@example.com", strings.Repeat("ab ", 700))
-	require.NoError(t, err)
-	var buf bytes.Buffer
-	_, err = m.WriteTo(&buf)
-	require.NoError(t, err)
-	for _, line := range strings.Split(buf.String(), "\r\n") {
-		assert.LessOrEqual(t, len(line), 998)
-	}
-
-	// RFC 5321: at most 64 octets for the local part and 254 for the address.
-	// An unbroken display name could not be folded under 998 octets.
 	long := strings.Repeat("a", 2000)
-	for _, bad := range []struct{ email, name string }{
-		{`"" <b@` + strings.Repeat("-", 1000) + `example.com>`, "Bob"},
-		{"b@" + strings.Repeat("a", 250) + ".com", "Bob"},
-		{strings.Repeat("a", 65) + "@example.com", "Bob"},
-		{`"` + strings.Repeat("a", 63) + ` "@example.com`, "Bob"},
-		{"Dupont, Jean <j@example.com>", "Bob"},
-		{"not an address", "Bob"},
-		{`"` + long + `" <x@example.com>`, ""},
-		{"x@example.com", long},
-		// gomail folds only at spaces, not at tabs.
-		{"x@example.com", strings.Repeat("ab\t", 700)},
-		// gomail sends the address unquoted in RCPT TO.
-		{`"john doe"@example.com`, "John"},
+	local64 := strings.Repeat("a", 64) + "@example.com"
+	addr254 := "b@" + strings.Repeat("a", 248) + ".com"
+	require.Len(t, addr254, 254)
+	for _, tc := range []struct{ email, name, header string }{
+		{`"Alice" <alice@example.com>`, "Bob", `"Alice" <alice@example.com>`},
+		{"bob@example.com", "Bob", `"Bob" <bob@example.com>`},
+		{"bob@example.com", "", "bob@example.com"},
+		{"bob@example.com", "\u00c9lodie", "=?utf-8?q?=C3=89lodie?= <bob@example.com>"},
+		{local64, "Bob", `"Bob" <` + local64 + ">"},
+		{addr254, "Bob", `"Bob" <` + addr254 + ">"},
+		// A name that gomail cannot fold, as it folds only at spaces, is dropped.
+		{"x@example.com", long, "x@example.com"},
+		{`"` + long + `" <x@example.com>`, "", "x@example.com"},
+		{"x@example.com", strings.Repeat("ab\t", 700), "x@example.com"},
+		{"x@example.com", strings.Repeat("ab ", 700), `"` + strings.Repeat("ab ", 700) + `" <x@example.com>`},
 	} {
-		_, err := compose(bad.email, bad.name)
-		if assert.Error(t, err, bad.email) {
-			// The error is logged and saved in the job: no recipient data in it.
-			assert.NotContains(t, err.Error(), "example.com")
+		m, err := compose(&mail.Address{Email: tc.email, Name: tc.name})
+		require.NoError(t, err, tc.email)
+		assert.Equal(t, []string{tc.header}, m.GetHeader("To"))
+		// No line of the message is over 998 octets (RFC 5322 §2.1.1).
+		var buf bytes.Buffer
+		_, err = m.WriteTo(&buf)
+		require.NoError(t, err)
+		for _, line := range strings.Split(buf.String(), "\r\n") {
+			assert.LessOrEqual(t, len(line), 998)
 		}
+	}
+	assert.Empty(t, logs.String())
+
+	for _, bad := range []struct{ email, reason string }{
+		{`"" <b@` + strings.Repeat("-", 1000) + `example.com>`, "too long"},
+		{"b@" + strings.Repeat("a", 249) + ".com", "too long"},
+		{strings.Repeat("a", 65) + "@example.com", "too long"},
+		{"Dupont, Jean <j@example.com>", "cannot be parsed"},
+		{"not an address", "cannot be parsed"},
+		{`"john doe"@example.com`, "quoted local part"},
+	} {
+		// Alone, it fails the mail. After another one, it is only skipped.
+		// The recipient is neither in the error nor in the log.
+		_, err := compose(&mail.Address{Email: bad.email})
+		assert.EqualError(t, err, "Invalid mail recipient #0: "+bad.reason, bad.email)
+
+		logs.Reset()
+		m, err := compose(&mail.Address{Email: "ok@example.com"}, &mail.Address{Email: bad.email})
+		if assert.NoError(t, err, bad.email) {
+			assert.Equal(t, []string{"ok@example.com"}, m.GetHeader("To"))
+		}
+		assert.Contains(t, logs.String(), "Invalid mail recipient #1: "+bad.reason)
+		assert.NotContains(t, logs.String(), bad.email)
+		assert.NotContains(t, logs.String(), "example.com")
 	}
 }
