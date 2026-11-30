@@ -1,6 +1,7 @@
 package data
 
 import (
+	"net/http"
 	"net/url"
 	"testing"
 
@@ -167,6 +168,27 @@ func TestNot(t *testing.T) {
 		doc9, err := testInstance.VFS().DirByID(d9)
 		assert.NoError(t, err)
 		assert.Len(t, doc9.NotSynchronizedOn, 1)
+	})
+
+	t.Run("NotSynchronizingWithoutType", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		doc := getDocForTest(Type, testInstance)
+		dir := makeNotSynchronzedOnTestDir(t, testInstance, nil, "test_not_sync_on_no_type")
+		path := "/data/" + doc.DocType() + "/" + doc.ID() + "/relationships/not_synchronizing"
+		// The desktop client sends its directories without a type.
+		body := M{"data": []M{{"id": dir.ID()}}}
+
+		e.POST(path).WithHeader("Authorization", "Bearer "+token).
+			WithJSON(body).Expect().Status(http.StatusNoContent)
+		dirdoc, err := testInstance.VFS().DirByID(dir.ID())
+		require.NoError(t, err)
+		assert.Len(t, dirdoc.NotSynchronizedOn, 1)
+
+		e.DELETE(path).WithHeader("Authorization", "Bearer "+token).
+			WithJSON(body).Expect().Status(http.StatusNoContent)
+		dirdoc, err = testInstance.VFS().DirByID(dir.ID())
+		require.NoError(t, err)
+		assert.Empty(t, dirdoc.NotSynchronizedOn)
 	})
 }
 

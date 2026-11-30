@@ -264,17 +264,28 @@ func BindCompound(body io.Reader) ([]*ObjectMarshalling, error) {
 
 // BindRelations extracts a Relationships request ( a list of ResourceIdentifier)
 func BindRelations(req *http.Request) ([]couchdb.DocReference, error) {
-	return bindRelations(req, false)
+	return bindRelations(req, func(ref *couchdb.DocReference) bool {
+		return ref.Type != "" && ref.ID != ""
+	})
+}
+
+// BindFileTargets is BindRelations for a handler where the references are the
+// files to update: only their ids are used, and clients like Cozy Desktop don't
+// send their types.
+func BindFileTargets(req *http.Request) ([]couchdb.DocReference, error) {
+	return bindRelations(req, func(ref *couchdb.DocReference) bool {
+		return ref.ID != ""
+	})
 }
 
 // BindRelationsToRemove is BindRelations for a handler that removes the given
 // references from a document: it also accepts an identifier with an empty type
 // or id, so that such a reference stored by an older version can be removed.
 func BindRelationsToRemove(req *http.Request) ([]couchdb.DocReference, error) {
-	return bindRelations(req, true)
+	return bindRelations(req, func(*couchdb.DocReference) bool { return true })
 }
 
-func bindRelations(req *http.Request, allowIncomplete bool) ([]couchdb.DocReference, error) {
+func bindRelations(req *http.Request, isValid func(*couchdb.DocReference) bool) ([]couchdb.DocReference, error) {
 	decoder := json.NewDecoder(req.Body)
 	var doc Document
 	if err := decoder.Decode(&doc); err != nil {
@@ -297,7 +308,7 @@ func bindRelations(req *http.Request, allowIncomplete bool) ([]couchdb.DocRefere
 	}
 	out := make([]couchdb.DocReference, 0, len(refs))
 	for _, ref := range refs {
-		if ref == nil || (!allowIncomplete && (ref.Type == "" || ref.ID == "")) {
+		if ref == nil || !isValid(ref) {
 			return nil, BadJSON()
 		}
 		out = append(out, *ref)

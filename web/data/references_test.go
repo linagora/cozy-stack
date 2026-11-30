@@ -242,6 +242,26 @@ func TestReferences(t *testing.T) {
 		assert.Equal(t, []couchdb.DocReference{{Type: doc.DocType(), ID: doc.ID()}}, fdoc.ReferencedBy)
 	})
 
+	t.Run("ReferencesWithoutType", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		doc := getDocForTest(Type, testInstance)
+		fileID := makeReferencedTestFile(t, testInstance, doc, "testtorefnotype.txt")
+		path := "/data/" + doc.DocType() + "/" + doc.ID() + "/relationships/references"
+		body := M{"data": []M{{"id": fileID}}}
+
+		e.DELETE(path).WithHeader("Authorization", "Bearer "+token).
+			WithJSON(body).Expect().Status(http.StatusNoContent)
+		file, err := testInstance.VFS().FileByID(fileID)
+		require.NoError(t, err)
+		assert.Empty(t, file.ReferencedBy)
+
+		e.POST(path).WithHeader("Authorization", "Bearer "+token).
+			WithJSON(body).Expect().Status(http.StatusNoContent)
+		file, err = testInstance.VFS().FileByID(fileID)
+		require.NoError(t, err)
+		assert.Len(t, file.ReferencedBy, 1)
+	})
+
 	t.Run("RemoveReferencesHandler", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 

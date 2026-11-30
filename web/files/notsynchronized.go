@@ -157,7 +157,7 @@ func AddBulkNotSynchronizedOn(c echo.Context) error {
 	doctype := c.Param("doctype")
 	id := getDocID(c)
 
-	references, err := jsonapi.BindRelations(c.Request())
+	references, err := jsonapi.BindFileTargets(c.Request())
 	if err != nil {
 		return WrapVfsError(err)
 	}
@@ -207,7 +207,7 @@ func RemoveBulkNotSynchronizedOn(c echo.Context) error {
 	doctype := c.Param("doctype")
 	id := getDocID(c)
 
-	references, err := jsonapi.BindRelations(c.Request())
+	references, err := jsonapi.BindFileTargets(c.Request())
 	if err != nil {
 		return WrapVfsError(err)
 	}

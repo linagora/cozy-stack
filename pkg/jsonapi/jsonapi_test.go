@@ -49,6 +49,15 @@ func TestBindRelationsMalformed(t *testing.T) {
 	assert.Equal(t, []couchdb.DocReference{{}}, refs)
 	_, err = BindRelationsToRemove(httptest.NewRequest(http.MethodDelete, "/", strings.NewReader(`{"data":[null]}`)))
 	assert.Equal(t, BadJSON(), err)
+
+	// The type of a target file can be omitted, but not its id.
+	refs, err = BindFileTargets(httptest.NewRequest(http.MethodDelete, "/", strings.NewReader(`{"data":[{"id":"a"}]}`)))
+	assert.NoError(t, err)
+	assert.Equal(t, []couchdb.DocReference{{ID: "a"}}, refs)
+	for _, body := range []string{empty, `{"data":{"type":"io.cozy.files"}}`, `{"data":[null]}`} {
+		_, err = BindFileTargets(httptest.NewRequest(http.MethodDelete, "/", strings.NewReader(body)))
+		assert.Equal(t, BadJSON(), err, body)
+	}
 }
 
 func TestJsonapi(t *testing.T) {
