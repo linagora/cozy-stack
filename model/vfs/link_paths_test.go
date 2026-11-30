@@ -49,6 +49,10 @@ func TestLinkPaths(t *testing.T) {
 	assert.Equal(t, "/.cozy_trash/Docs/a.txt", RelativeToLink(trashed, "/.cozy_trash/Private/Clients/Docs/a.txt"))
 	assert.Equal(t, "/.cozy_trash/Private/Clients/Docs/a.txt", AbsoluteFromLink(trashed, "/.cozy_trash/Docs/a.txt"))
 
+	homonymInTrash := []LinkRoot{{ID: "live", Path: "/Private/Docs"}, {ID: "trashed", Path: "/.cozy_trash/Docs"}}
+	assert.Equal(t, "/Private/Docs/a.txt", AbsoluteFromLink(homonymInTrash, "/Docs/a.txt"))
+	assert.Equal(t, "/.cozy_trash/Docs/a.txt", AbsoluteFromLink(homonymInTrash, "/.cozy_trash/Docs/a.txt"))
+
 	repeated := []LinkRoot{{ID: "docs", Path: "/Private/Docs"}, {ID: "docs", Path: "/Private/Docs"}}
 	assert.Equal(t, "/Private/Docs/Sub", AbsoluteFromLink(repeated, "/Docs/Sub"))
 
