@@ -226,7 +226,10 @@ konnectors:
 # search. Search is off when the url is empty.
 search:
   opensearch:
-    # The cluster URL can include a path prefix. Omit the query string.
+    # The cluster URL can include a path prefix. Omit the query string. For
+    # several nodes, separate their URLs with commas: the stack uses one, and
+    # takes the next one when it fails. With https, each certificate must match
+    # the host of its URL.
     url: http://localhost:9200
     username: admin
     password: $3cr3t

@@ -123,6 +123,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: the feed read from its start also has the deleted files, so the job overwrites or deletes the documents; the purge is a background task, so it could delete files that the job had just indexed, and a failed one pushed no job. The document of a file that CouchDB has forgotten (no tombstone, as after a restored database) stays until the instance is destroyed.
 - Scope: `model/search`, `cozy-stack search reset`.
 
+## 2026-11-30, [Tech] Search takes a list of OpenSearch nodes, with its own failover
+
+- Decision: `search.opensearch.url` takes several URLs separated by commas; a stack process uses one node, taken at random, and moves to the next one when it fails. A request is only tried on the next node when it could not connect.
+- Decided by: Anton Shepilov (author)
+- Why: a DNS name with all the addresses makes many searches wait 5 to 10 s or time out while a host is silent (measured); the official client adds the AWS SDK modules and background health checks, and by default sends a write again after a dropped connection. A node that accepts the connections but does not answer costs one 10 s timeout.
+- Scope: `pkg/opensearch`, `search` config.
+
 ## 2026-12-01, [Product] Contact suggestions search the databases when the calendar side service finds nobody
 
 - Decision: `GET /contacts/suggest` searches people in the databases also when the calendar side service answers an empty list, and not only when the call fails.

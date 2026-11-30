@@ -747,13 +747,24 @@ func TestSearchConfig(t *testing.T) {
 		require.NoError(t, search.CreateIndex(t.Context(), "files%20old", nil))
 	})
 
-	t.Run("invalid url makes UseViper fail", func(t *testing.T) {
+	t.Run("several nodes", func(t *testing.T) {
+		down := httptest.NewServer(http.NotFoundHandler())
+		down.Close()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		t.Cleanup(srv.Close)
 		cfg := viper.New()
-		cfg.Set("search.opensearch.url", "opensearch:9200")
-		err := UseViper(cfg)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "invalid search.opensearch.url config")
+		cfg.Set("search.opensearch.url", down.URL+", "+srv.URL)
+		require.NoError(t, UseViper(cfg))
+		require.NoError(t, GetConfig().Search.CreateIndex(t.Context(), "files", nil))
 	})
+
+	for _, invalid := range []string{"opensearch:9200", "https://10.0.0.1:9200,10.0.0.2:9200", "https://10.0.0.1:9200,"} {
+		t.Run("invalid url makes UseViper fail: "+invalid, func(t *testing.T) {
+			cfg := viper.New()
+			cfg.Set("search.opensearch.url", invalid)
+			require.ErrorContains(t, UseViper(cfg), "invalid search.opensearch.url config")
+		})
+	}
 
 	for _, query := range []string{"?route=search", "?"} {
 		t.Run("reject URL with query "+query, func(t *testing.T) {

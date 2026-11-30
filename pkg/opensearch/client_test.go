@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,7 +36,7 @@ func newTestClient(t *testing.T, status int, answer string) (*Client, *recorded)
 	u, err := url.Parse(srv.URL)
 	require.NoError(t, err)
 	return NewClient(Options{
-		URL:         u,
+		URLs:        []*url.URL{u},
 		HTTPClient:  srv.Client(),
 		Username:    "admin",
 		Password:    "secret",
@@ -171,8 +172,76 @@ func TestErrors(t *testing.T) {
 		srv.Close()
 		u, err := url.Parse(srv.URL)
 		require.NoError(t, err)
-		err = NewClient(Options{URL: u}).CreateIndex(context.Background(), "files_v1", map[string]any{})
+		err = NewClient(Options{URLs: []*url.URL{u}}).CreateIndex(context.Background(), "files_v1", map[string]any{})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "opensearch:")
+	})
+}
+
+func TestNodes(t *testing.T) {
+	parse := func(raw string) *url.URL {
+		u, err := url.Parse(raw)
+		require.NoError(t, err)
+		return u
+	}
+	node := func(h http.HandlerFunc) *url.URL {
+		srv := httptest.NewServer(h)
+		t.Cleanup(srv.Close)
+		return parse(srv.URL)
+	}
+	var sent atomic.Int32
+	alive := node(func(w http.ResponseWriter, r *http.Request) {
+		sent.Add(1)
+		_, _ = w.Write([]byte(`{}`))
+	})
+	// Reads the request, and closes the connection instead of answering
+	broken := node(func(w http.ResponseWriter, r *http.Request) {
+		panic(http.ErrAbortHandler)
+	})
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	down := parse(closed.URL)
+
+	newClient := func(urls ...*url.URL) *Client {
+		sent.Store(0)
+		c := NewClient(Options{URLs: urls})
+		c.node.Store(0)
+		return c
+	}
+	create := func(c *Client) error {
+		return c.CreateIndex(context.Background(), "files_v1", map[string]any{})
+	}
+
+	t.Run("the next nodes are tried when it cannot connect", func(t *testing.T) {
+		c := newClient(down, down, alive)
+		require.NoError(t, create(c))
+		assert.EqualValues(t, 1, sent.Load())
+		assert.EqualValues(t, 2, c.node.Load())
+	})
+
+	t.Run("the nodes after the last one are the first ones", func(t *testing.T) {
+		c := newClient(alive, down)
+		c.node.Store(1)
+		require.NoError(t, create(c))
+	})
+
+	t.Run("a request that was sent is not sent again", func(t *testing.T) {
+		c := newClient(broken, alive)
+		require.Error(t, create(c))
+		assert.EqualValues(t, 0, sent.Load())
+		// But the next one goes to the next node
+		require.NoError(t, create(c))
+	})
+
+	t.Run("no node answers", func(t *testing.T) {
+		require.ErrorContains(t, create(newClient(down, down)), "opensearch:")
+	})
+
+	t.Run("a canceled request keeps the node", func(t *testing.T) {
+		c := newClient(alive, down)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		require.ErrorIs(t, c.CreateIndex(ctx, "files_v1", map[string]any{}), context.Canceled)
+		assert.EqualValues(t, 0, c.node.Load())
 	})
 }

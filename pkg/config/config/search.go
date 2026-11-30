@@ -2,8 +2,11 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/cozy/cozy-stack/pkg/opensearch"
@@ -18,12 +21,16 @@ func makeSearch(v *viper.Viper) (*opensearch.Client, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("invalid search.opensearch.url config: %q", raw)
-	}
-	if u.RawQuery != "" || u.ForceQuery {
-		return nil, fmt.Errorf("invalid search.opensearch.url config: query strings are unsupported")
+	var urls []*url.URL
+	for node := range strings.SplitSeq(raw, ",") {
+		u, err := url.Parse(strings.TrimSpace(node))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("invalid search.opensearch.url config: %q", node)
+		}
+		if u.RawQuery != "" || u.ForceQuery {
+			return nil, fmt.Errorf("invalid search.opensearch.url config: query strings are unsupported")
+		}
+		urls = append(urls, u)
 	}
 	prefix := v.GetString("search.opensearch.index_prefix")
 	if prefix != "" && !indexPrefixPattern.MatchString(prefix) {
@@ -36,8 +43,12 @@ func makeSearch(v *viper.Viper) (*opensearch.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A node that does not answer must leave time to try the next ones
+	if t, ok := client.Transport.(*http.Transport); ok {
+		t.DialContext = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
+	}
 	return opensearch.NewClient(opensearch.Options{
-		URL:         u,
+		URLs:        urls,
 		Username:    v.GetString("search.opensearch.username"),
 		Password:    v.GetString("search.opensearch.password"),
 		IndexPrefix: prefix,
