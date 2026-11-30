@@ -286,8 +286,8 @@ func (s *Sharing) driveRoot() string {
 }
 
 // DriveRelativePath rewrites a path of the owner's instance to start at the
-// drive root. A path outside of the drive, or any path when the root has not
-// been loaded, gives an empty string.
+// drive root. It gives an empty string when the root has not been loaded, and
+// for a path outside of the drive, except in the trash: it is kept as it is.
 func (s *Sharing) DriveRelativePath(p string) string {
 	root := s.driveRoot()
 	if root == "" {
