@@ -32,8 +32,8 @@ type Store interface {
 }
 
 // FileIDPrefix is put before the file ID given to AddFile, as a bare ID is what
-// the secret of a thumbnail has.
-const FileIDPrefix = "id:"
+// the secret of a thumbnail has. No document ID can start with an underscore.
+const FileIDPrefix = "_id:"
 
 // storeTTL is time after which the data in the store will be considered stale.
 var storeTTL = 10 * time.Minute
