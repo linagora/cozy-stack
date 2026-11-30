@@ -480,6 +480,39 @@ func TestSharedDriveLinkAndChildrenPaths(t *testing.T) {
 		}
 	})
 
+	// The paths of the feed are the ones that the metadata route accepts
+	t.Run("LinkOnTheDriveChanges", func(t *testing.T) {
+		eA, _, _ := env.createClients(t)
+		drive := "/sharings/drives/" + env.firstSharingID
+		for name, tc := range map[string]struct {
+			values []string
+			paths  bool
+		}{
+			"DriveRoot":     {[]string{env.firstRootDirID}, true},
+			"OneMoreTarget": {[]string{env.firstRootDirID, privateID}, false},
+		} {
+			payload := makeSharedDrivePermissionPayload(t, "io.cozy.files", tc.values, "", nil)
+			link := eA.POST("/permissions").WithQuery("codes", "link").
+				WithHeader("Authorization", "Bearer "+env.acmeToken).
+				WithHeader("Content-Type", jsonAPIContentType).
+				WithBytes(payload).Expect().Status(200).
+				JSON(httpexpect.ContentOpts{MediaType: jsonAPIContentType}).
+				Object().Path("$.data.attributes.codes.link").String().NotEmpty().Raw()
+			feed := eA.GET(drive+"/_changes").WithHeader("Authorization", "Bearer "+link).
+				Expect().Status(200).JSON().Object().Value("results").Array()
+			found := false
+			for _, row := range feed.Iter() {
+				doc, _ := row.Object().Raw()["doc"].(map[string]interface{})
+				if p, ok := doc["path"].(string); ok {
+					found = true
+					eA.GET(drive+"/metadata").WithQuery("Path", p).
+						WithHeader("Authorization", "Bearer "+link).Expect().Status(200)
+				}
+			}
+			assert.Equal(t, tc.paths, found, name)
+		}
+	})
+
 	// A parent the link can only write to does not change where its paths start
 	t.Run("WriteOnlyParent", func(t *testing.T) {
 		eA, _, _ := env.createClients(t)

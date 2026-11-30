@@ -247,7 +247,8 @@ func (s *Sharing) loadDriveRootPath(inst *instance.Instance) error {
 }
 
 func pathByID(inst *instance.Instance, id string) (string, error) {
-	p, err := vfs.PathByID(inst.VFS(), id)
+	// Without the VFS lock, which another request can hold during a feed
+	p, err := vfs.PathByID(inst.VFS().GetIndexer(), id)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", ErrDriveRootNotFound
 	}

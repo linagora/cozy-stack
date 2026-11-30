@@ -2085,6 +2085,7 @@ var allowedChangesParams = map[string]bool{
 func changesFeed(
 	c echo.Context,
 	inst *instance.Instance,
+	drive *sharing.Sharing,
 	sharedDir *vfs.DirDoc,
 	sharedFile *vfs.FileDoc,
 ) error {
@@ -2104,11 +2105,11 @@ func changesFeed(
 	}
 
 	// Drop a clear error for parameters not supported by stack
-	scope, err := filePathScope(c, nil)
+	scope, err := filePathScope(c, drive)
 	if err != nil {
 		return err
 	}
-	filter := &changesFilter{roots: scope.Roots}
+	filter := &changesFilter{scope: scope}
 	for key := range c.QueryParams() {
 		if byCouch, ok := allowedChangesParams[key]; !ok {
 			return jsonapi.Errorf(http.StatusBadRequest, "Unsupported query parameter '%s'", key)
@@ -2182,27 +2183,28 @@ func changesFeed(
 
 // ChangesFeed is the handler for GET /files/_changes, and indirectly, the
 // directory-root shared-drive changes feed.
-func ChangesFeed(c echo.Context, inst *instance.Instance, sharedDir *vfs.DirDoc) error {
-	return changesFeed(c, inst, sharedDir, nil)
+func ChangesFeed(c echo.Context, inst *instance.Instance, drive *sharing.Sharing, sharedDir *vfs.DirDoc) error {
+	return changesFeed(c, inst, drive, sharedDir, nil)
 }
 
 // ChangesFeedForSharedFile is the file-root shared-drive changes feed.
 func ChangesFeedForSharedFile(
 	c echo.Context,
 	inst *instance.Instance,
+	drive *sharing.Sharing,
 	sharedFile *vfs.FileDoc,
 ) error {
-	return changesFeed(c, inst, nil, sharedFile)
+	return changesFeed(c, inst, drive, nil, sharedFile)
 }
 
 func ChangesFeedForFiles(c echo.Context) error {
 	inst := middlewares.GetInstance(c)
 
-	return changesFeed(c, inst, nil, nil)
+	return changesFeed(c, inst, nil, nil, nil)
 }
 
 type changesFilter struct {
-	roots       []vfs.LinkRoot
+	scope       sharing.FilePathScope
 	Fields      []string
 	IncludePath bool
 	SkipDeleted bool
@@ -2254,8 +2256,8 @@ func (filter *changesFilter) Reject(change *couchdb.Change) *couchdb.Change {
 // from a shared drive.
 func (filter *changesFilter) SharedDriveChange(change *couchdb.Change) *couchdb.Change {
 	if filter.SharedDir == nil && filter.SharedFile == nil {
-		if filter.roots != nil && !change.Deleted {
-			filter.relativizeChangePaths(change, filter.roots)
+		if filter.scope.Roots != nil && !change.Deleted {
+			filter.relativizeChangePaths(change)
 		}
 		return change
 	}
@@ -2265,12 +2267,7 @@ func (filter *changesFilter) SharedDriveChange(change *couchdb.Change) *couchdb.
 		}
 		if !change.Deleted {
 			change.Doc.M["driveId"] = filter.SharedFile.SharingID()
-			if filter.roots != nil {
-				filter.relativizeChangePaths(change, filter.roots)
-			} else if _, ok := change.Doc.M["path"]; ok {
-				name, _ := change.Doc.M["name"].(string)
-				change.Doc.M["path"] = "/" + name
-			}
+			filter.relativizeChangePaths(change)
 			delete(change.Doc.M, "restore_path")
 		}
 		return change
@@ -2288,20 +2285,16 @@ func (filter *changesFilter) SharedDriveChange(change *couchdb.Change) *couchdb.
 	sharedDirPath := utils.EnsureHasSuffix(filter.SharedDir.Fullpath, "/")
 	if change.DocID == filter.SharedDir.DocID || strings.HasPrefix(path, sharedDirPath) {
 		change.Doc.M["driveId"] = filter.SharedDir.SharingID()
-		roots := filter.roots
-		if roots == nil {
-			roots = []vfs.LinkRoot{{Path: filter.SharedDir.Fullpath}}
-		}
-		filter.relativizeChangePaths(change, roots)
+		filter.relativizeChangePaths(change)
 		return change
 	}
 	return couchdb.MakeChangeForDeletion(change.DocID, change.Doc.M["_rev"].(string), change.Seq)
 }
 
-func (filter *changesFilter) relativizeChangePaths(change *couchdb.Change, roots []vfs.LinkRoot) {
+func (filter *changesFilter) relativizeChangePaths(change *couchdb.Change) {
 	for _, key := range []string{"path", "restore_path"} {
 		if p, ok := change.Doc.M[key].(string); ok {
-			if rel := vfs.RelativeToLink(roots, p); rel != "" {
+			if rel := filter.scope.Relative(p); rel != "" {
 				change.Doc.M[key] = rel
 			} else {
 				delete(change.Doc.M, key)
