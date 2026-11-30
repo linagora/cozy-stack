@@ -669,7 +669,7 @@ accept on their own; the runner, which turns search on first, waits, up to
 its drives and its own files. A fixture is recorded in
 `data/results/search-load-<prefix>.json` and is not prepared again: after a
 prepare that fails half-way, remove the organization (`make seed-org-cleanup`)
-and seed another one.
+and this file, and seed another one.
 
 `make search-load` mints the members' tokens and runs k6 with one
 `constant-arrival-rate` scenario per group, one group after another
