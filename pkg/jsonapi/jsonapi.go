@@ -29,6 +29,12 @@ type Document struct {
 	Included []interface{}    `json:"included,omitempty"`
 }
 
+// response is a Document where Data is encoded with the rest of the document.
+type response struct {
+	Data interface{} `json:"data"`
+	Document
+}
+
 // WriteData can be called to write an answer with a JSON-API document
 // containing a single object as data into an io.Writer.
 func WriteData(w io.Writer, o Object, links *LinksList) error {
@@ -37,41 +43,24 @@ func WriteData(w io.Writer, o Object, links *LinksList) error {
 	if inc := o.Included(); inc != nil {
 		included = make([]interface{}, len(inc))
 		for i, o := range inc {
-			data, err := MarshalObject(o)
+			data, err := newObjectMarshalling(o)
 			if err != nil {
 				return err
 			}
-			included[i] = &data
+			included[i] = data
 		}
 	}
 
-	data, err := MarshalObject(o)
+	data, err := newObjectMarshalling(o)
 	if err != nil {
 		return err
 	}
 
-	return writeDocument(w, data, Document{Links: links, Included: included})
-}
-
-// writeDocument writes doc with data as its data member, like
-// json.NewEncoder(w).Encode(doc) would, without scanning data again: it is
-// already compact and escaped.
-func writeDocument(w io.Writer, data []byte, doc Document) error {
-	rest, err := json.Marshal(doc) // doc.Data is nil, so omitted
-	if err != nil {
-		return err
+	doc := Document{
+		Links:    links,
+		Included: included,
 	}
-	if len(rest) > 2 {
-		rest[0] = ','
-	} else {
-		rest = rest[1:]
-	}
-	for _, b := range [][]byte{[]byte(`{"data":`), data, append(rest, '\n')} {
-		if _, err := w.Write(b); err != nil {
-			return err
-		}
-	}
-	return nil
+	return json.NewEncoder(w).Encode(response{data, doc})
 }
 
 // Data can be called to send an answer with a JSON-API document containing a
@@ -109,11 +98,11 @@ func DataListWithIncluded(c echo.Context, statusCode int, objs []Object, links *
 	var included []interface{}
 	for _, o := range objs {
 		for _, inc := range o.Included() {
-			data, err := MarshalObject(inc)
+			data, err := newObjectMarshalling(inc)
 			if err != nil {
 				return InternalServerError(err)
 			}
-			included = append(included, &data)
+			included = append(included, data)
 		}
 	}
 	count := len(objs)
@@ -121,24 +110,14 @@ func DataListWithIncluded(c echo.Context, statusCode int, objs []Object, links *
 }
 
 func writeDataList(c echo.Context, statusCode int, meta Meta, objs []Object, links *LinksList, included []interface{}) error {
-	objsMarshaled := make([]json.RawMessage, len(objs))
-	size := 2 + len(objs)
+	data := make([]*ObjectMarshalling, len(objs))
 	for i, o := range objs {
-		j, err := MarshalObject(o)
+		obj, err := newObjectMarshalling(o)
 		if err != nil {
 			return InternalServerError(err)
 		}
-		objsMarshaled[i] = j
-		size += len(j)
+		data[i] = obj
 	}
-	data := append(make([]byte, 0, size), '[')
-	for i, j := range objsMarshaled {
-		if i > 0 {
-			data = append(data, ',')
-		}
-		data = append(data, j...)
-	}
-	data = append(data, ']')
 
 	doc := Document{
 		Meta:     &meta,
@@ -152,7 +131,7 @@ func writeDataList(c echo.Context, statusCode int, meta Meta, objs []Object, lin
 		_ = w.Close()
 	}()
 	resp.WriteHeader(statusCode)
-	return writeDocument(w, data, doc)
+	return json.NewEncoder(w).Encode(response{data, doc})
 }
 
 func compressedWriter(req *http.Request, resp *echo.Response) io.WriteCloser {

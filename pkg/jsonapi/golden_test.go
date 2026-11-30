@@ -18,6 +18,11 @@ func (p *plain) Links() *LinksList              { return nil }
 func (p *plain) Relationships() RelationshipMap { return nil }
 func (p *plain) Included() []Object             { return nil }
 
+// marshaler is a plain with a MarshalJSON that does not compact nor escape.
+type marshaler struct{ plain }
+
+func (m *marshaler) MarshalJSON() ([]byte, error) { return []byte(`{ "bar": "<b>" }`), nil }
+
 func goldenOutputs(t testing.TB) map[string]string {
 	out := map[string]string{}
 	foo := &Foo{FID: "a<b", FRev: "1-abc", Bar: "<b>&\"é "}
@@ -40,6 +45,13 @@ func goldenOutputs(t testing.TB) map[string]string {
 		t.Fatal(err)
 	}
 	out["data-only"] = rec.Body.String()
+
+	rec = httptest.NewRecorder()
+	c = echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
+	if err := Data(c, http.StatusOK, &marshaler{plain{Foo{FID: "m"}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	out["marshaler"] = rec.Body.String()
 
 	list := func(name string, objs []Object, links *LinksList) {
 		rec := httptest.NewRecorder()
@@ -67,6 +79,7 @@ func TestGoldenBytes(t *testing.T) {
 	want := map[string]string{
 		"empty":     "{\"data\":[],\"meta\":{\"count\":0}}\n",
 		"data-only": "{\"data\":{\"type\":\"io.cozy.foos\",\"id\":\"p\",\"attributes\":{\"bar\":\"x\"},\"meta\":{}}}\n",
+		"marshaler": "{\"data\":{\"type\":\"io.cozy.foos\",\"id\":\"m\",\"attributes\":{\"bar\":\"\\u003cb\\u003e\"},\"meta\":{}}}\n",
 		"included":  "{\"data\":[{\"type\":\"io.cozy.foos\",\"id\":\"a\\u003cb\",\"attributes\":{\"bar\":\"\\u003cb\\u003e\\u0026\\\"é\\u2028\"},\"meta\":{\"rev\":\"1-abc\"},\"links\":{\"self\":\"/foos/a\\u003cb\"},\"relationships\":{\"multiple\":{\"links\":{\"related\":\"/foos/a\\u003cb/multiple\"},\"data\":[{\"id\":\"qux\",\"type\":\"io.cozy.foos\"}]},\"single\":{\"links\":{\"related\":\"/foos/a\\u003cb/single\"},\"data\":{\"id\":\"qux\",\"type\":\"io.cozy.foos\"}}}}],\"meta\":{\"count\":1},\"included\":[{\"type\":\"io.cozy.foos\",\"id\":\"qux\",\"attributes\":{\"bar\":\"quux\"},\"meta\":{\"rev\":\"42-xyz\"},\"links\":{\"self\":\"/foos/qux\"},\"relationships\":{\"multiple\":{\"links\":{\"related\":\"/foos/qux/multiple\"},\"data\":[{\"id\":\"qux\",\"type\":\"io.cozy.foos\"}]},\"single\":{\"links\":{\"related\":\"/foos/qux/single\"},\"data\":{\"id\":\"qux\",\"type\":\"io.cozy.foos\"}}}}]}\n",
 		"object":    "{\"type\":\"io.cozy.foos\",\"id\":\"a\\u003cb\",\"attributes\":{\"bar\":\"\\u003cb\\u003e\\u0026\\\"é\\u2028\"},\"meta\":{\"rev\":\"1-abc\"},\"links\":{\"self\":\"/foos/a\\u003cb\"},\"relationships\":{\"multiple\":{\"links\":{\"related\":\"/foos/a\\u003cb/multiple\"},\"data\":[{\"id\":\"qux\",\"type\":\"io.cozy.foos\"}]},\"single\":{\"links\":{\"related\":\"/foos/a\\u003cb/single\"},\"data\":{\"id\":\"qux\",\"type\":\"io.cozy.foos\"}}}}",
 		"data":      "{\"data\":{\"type\":\"io.cozy.foos\",\"id\":\"a\\u003cb\",\"attributes\":{\"bar\":\"\\u003cb\\u003e\\u0026\\\"é\\u2028\"},\"meta\":{\"rev\":\"1-abc\"},\"links\":{\"self\":\"/foos/a\\u003cb\"},\"relationships\":{\"multiple\":{\"links\":{\"related\":\"/foos/a\\u003cb/multiple\"},\"data\":[{\"id\":\"qux\",\"type\":\"io.cozy.foos\"}]},\"single\":{\"links\":{\"related\":\"/foos/a\\u003cb/single\"},\"data\":{\"id\":\"qux\",\"type\":\"io.cozy.foos\"}}}},\"links\":{\"self\":\"/foos/a\"},\"included\":[{\"type\":\"io.cozy.foos\",\"id\":\"qux\",\"attributes\":{\"bar\":\"quux\"},\"meta\":{\"rev\":\"42-xyz\"},\"links\":{\"self\":\"/foos/qux\"},\"relationships\":{\"multiple\":{\"links\":{\"related\":\"/foos/qux/multiple\"},\"data\":[{\"id\":\"qux\",\"type\":\"io.cozy.foos\"}]},\"single\":{\"links\":{\"related\":\"/foos/qux/single\"},\"data\":{\"id\":\"qux\",\"type\":\"io.cozy.foos\"}}}}]}\n",

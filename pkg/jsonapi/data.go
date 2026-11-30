@@ -108,6 +108,16 @@ func (o *ObjectMarshalling) GetRelationship(name string) (*Relationship, bool) {
 // MarshalObject serializes an Object to JSON.
 // It returns a json.RawMessage that can be used a in Document.
 func MarshalObject(o Object) (json.RawMessage, error) {
+	data, err := newObjectMarshalling(o)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(data)
+}
+
+// newObjectMarshalling encodes only the attributes of the Object, to let the
+// caller encode the whole document in a single pass.
+func newObjectMarshalling(o Object) (*ObjectMarshalling, error) {
 	id := o.ID()
 	rev := o.Rev()
 	links := o.Links()
@@ -120,32 +130,26 @@ func MarshalObject(o Object) (json.RawMessage, error) {
 		o.SetRev(rev)
 	}()
 
-	b, err := json.Marshal(o)
+	b, err := marshalAttributes(o)
 	if err != nil {
 		return nil, err
 	}
 
-	// The same bytes as json.Marshal(ObjectMarshalling{...}), without scanning
-	// and copying the attributes again: they are already compact and escaped.
-	head, err := json.Marshal(struct {
-		Type string `json:"type"`
-		ID   string `json:"id"`
-	}{o.DocType(), id})
-	if err != nil {
-		return nil, err
+	return &ObjectMarshalling{
+		Type:          o.DocType(),
+		ID:            id,
+		Attributes:    (*json.RawMessage)(&b),
+		Meta:          Meta{Rev: rev},
+		Links:         links,
+		Relationships: rels,
+	}, nil
+}
+
+// marshalAttributes calls MarshalJSON directly when there is one: its output
+// is validated and compacted later, when the document is encoded.
+func marshalAttributes(o Object) ([]byte, error) {
+	if m, ok := o.(json.Marshaler); ok {
+		return m.MarshalJSON()
 	}
-	tail, err := json.Marshal(struct {
-		Meta          Meta            `json:"meta"`
-		Links         *LinksList      `json:"links,omitempty"`
-		Relationships RelationshipMap `json:"relationships,omitempty"`
-	}{Meta{Rev: rev}, links, rels})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]byte, 0, len(head)+len(b)+len(tail)+16)
-	out = append(out, head[:len(head)-1]...)
-	out = append(out, `,"attributes":`...)
-	out = append(out, b...)
-	out = append(out, ',')
-	return append(out, tail[1:]...), nil
+	return json.Marshal(o)
 }
