@@ -96,6 +96,7 @@ func ResolveFilePaths(inst *instance.Instance, perm *permission.Permission) (Fil
 			return scope, err
 		}
 		if s.Drive {
+			// Some routes only use the drive, which must give the same paths
 			scope.Drive = s
 			s.driveRootLoaded = true
 			if root, err := s.DriveRootID(); err != nil || root != id {

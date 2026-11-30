@@ -48,6 +48,16 @@ func TestPreviewDrivePathRoot(t *testing.T) {
 		assert.Equal(t, "nested", *s.visibleRootID)
 	}
 
+	// Two roots leave no path
+	for _, typ := range []string{permission.TypeSharePreview, permission.TypeShareByLink} {
+		s = &Sharing{Drive: true, Rules: []Rule{{DocType: consts.Files, Values: []string{"drive"}}}}
+		s.LimitDrivePaths(&permission.Permission{
+			Type:        typ,
+			Permissions: permission.Set{{Type: consts.Files, Values: []string{"nested", "other"}}},
+		})
+		assert.True(t, s.DrivePathsHidden(), typ)
+	}
+
 	// A parent the link can only write to does not count as a root
 	s = &Sharing{Drive: true, Rules: []Rule{{DocType: consts.Files, Values: []string{"drive"}}}}
 	s.LimitDrivePaths(&permission.Permission{
