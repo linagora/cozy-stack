@@ -1,14 +1,16 @@
 package main
 
 import (
+	"go/build"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
 func TestTimeZonesAreEmbedded(t *testing.T) {
-	// Debian only has this old name in tzdata-legacy.
-	_, err := time.LoadLocation("Europe/Kiev")
+	// The import is checked, as loading a zone also works with the zones of the
+	// host or of the Go installation.
+	pkg, err := build.ImportDir(".", 0)
 	require.NoError(t, err)
+	require.Contains(t, pkg.Imports, "time/tzdata")
 }

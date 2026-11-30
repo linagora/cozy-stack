@@ -321,6 +321,8 @@ func TestSettings(t *testing.T) {
 			`"tz": "Local"`:        token,
 			`"tz": {"name": "x"}`:  token,
 			`"locale": 1`:          token,
+			// The CLI does not load the stored settings before the check.
+			`"tz": "Mars/Phobos"`:  cliToken,
 			`"context": "no-such"`: cliToken,
 			`"context": 1`:         cliToken,
 		} {
@@ -338,7 +340,13 @@ func TestSettings(t *testing.T) {
 			stored.M["tz"] = legacy
 			require.NoError(t, couchdb.UpdateDoc(testInstance, stored))
 			put(t, fmt.Sprintf(`"tz": %#v, "public_name": "Legacy TZ"`, legacy), token).Status(200)
+			put(t, fmt.Sprintf(`"tz": %#v, "public_name": "Legacy TZ"`, legacy), cliToken).Status(200)
 		}
+		// The CLI replaces the whole document: put back what it dropped.
+		replaced, err := testInstance.SettingsDocument()
+		require.NoError(t, err)
+		before.SetRev(replaced.Rev())
+		require.NoError(t, couchdb.UpdateDoc(testInstance, before))
 		put(t, fmt.Sprintf(`"tz": %q`, before.M["tz"]), token).Status(200)
 
 		// Once the zone is unset, an empty one is not taken for the stored one.

@@ -56,8 +56,7 @@ func TestExpiredLinkReportRendering(t *testing.T) {
 		"de": "Melden Sie sich bei der Twake-Instanz an, auf der der Link gehostet wird, um den Bericht zu öffnen.",
 		"it": "Accedi all'istanza Twake che ospita il link per aprire il report.",
 	}
-	// The report is not translated in ru and vi yet: they fall back to English.
-	for locale, label := range labels {
+	for _, locale := range consts.SupportedLocales {
 		t.Run(locale, func(t *testing.T) {
 			file, err := assets.Open("/locales/"+locale+".po", config.DefaultInstanceContext)
 			require.NoError(t, err)
@@ -74,6 +73,8 @@ func TestExpiredLinkReportRendering(t *testing.T) {
 				}
 			}
 			require.Greater(t, keys, 0)
+			label, ok := labels[locale]
+			require.True(t, ok)
 			scope, ok := removedScope[locale]
 			require.True(t, ok)
 			authentication, ok := removedAuthentication[locale]

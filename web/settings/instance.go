@@ -185,12 +185,16 @@ func (h *HTTPHandler) updateInstance(c echo.Context) error {
 	return jsonapi.Data(c, http.StatusOK, &apiInstance{doc}, nil)
 }
 
+// settingsOnlyLocales are offered by the Settings app, but the stack itself
+// speaks English to their users: its catalogs are not complete in them.
+var settingsOnlyLocales = []string{"ru", "vi"}
+
 // checkInstanceSettings refuses a new locale, time zone or context that the
 // stack cannot use. current is the stored settings document, or nil if not
 // loaded yet.
 func checkInstanceSettings(inst *instance.Instance, doc, current *couchdb.JSONDoc) error {
 	if same, err := checkSetting(doc, "locale", inst.Locale, func(l string) bool {
-		return slices.Contains(consts.SupportedLocales, l)
+		return slices.Contains(consts.SupportedLocales, l) || slices.Contains(settingsOnlyLocales, l)
 	}); err != nil {
 		return err
 	} else if same {
