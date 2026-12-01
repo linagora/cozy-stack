@@ -60,7 +60,7 @@ func TestRate(t *testing.T) {
 
 			t.Run("2FAGenerationExceeded", func(t *testing.T) {
 				// Take into account the call above
-				for i := 1; i < 20; i++ {
+				for i := 1; i < 100; i++ {
 					require.NoError(t, limiter.CheckRateLimit(testInstance, TwoFactorGenerationType))
 				}
 

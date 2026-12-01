@@ -24,8 +24,8 @@ const (
 	AuthType CounterType = iota
 	// OIDCLoginType is used for counting the number of logins by OIDC
 	OIDCLoginType
-	// TwoFactorGenerationType is used for counting the number of times a 2FA
-	// is generated.
+	// TwoFactorGenerationType is used for counting the wrong 2FA passcodes over a
+	// month (the name is historical).
 	TwoFactorGenerationType
 	// TwoFactorType is used for counting the number of 2FA attempts.
 	TwoFactorType
@@ -106,14 +106,14 @@ var configs = []counterConfig{
 	// TwoFactorGenerationType
 	{
 		Prefix: "two-factor-generation",
-		Limit:  20,
-		Period: 1 * time.Hour,
+		Limit:  100,
+		Period: 30 * 24 * time.Hour,
 	},
 	// TwoFactorType
 	{
 		Prefix: "two-factor",
 		Limit:  10,
-		Period: 5 * time.Minute,
+		Period: 1 * time.Hour,
 	},
 	// OAuthClientType
 	{

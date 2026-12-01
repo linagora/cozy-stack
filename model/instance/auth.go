@@ -111,19 +111,26 @@ func (i *Instance) countFailedPassphrase() {
 	}
 }
 
-// countFailedTwoFactor counts a wrong 2FA passcode. Each time the limit is
-// passed, the count restarts, and too many restarts block the logins.
+// countFailedTwoFactor counts a wrong 2FA passcode. Too many in an hour block
+// the logins for one hour. Too many in a month block the instance until an
+// admin unblocks it: only someone who has the passphrase can send them.
 func (i *Instance) countFailedTwoFactor() {
 	limiter := config.GetRateLimiter()
-	if limiter.CheckRateLimit(i, limits.TwoFactorType) != limits.ErrRateLimitExceeded {
+	if limits.IsLimitReachedOrExceeded(limiter.CheckRateLimit(i, limits.TwoFactorGenerationType)) {
+		i.Logger().WithNamespace("rate_limiting").
+			Warnf("The instance was blocked because of too many wrong 2FA passcodes")
+		i.Blocked = true
+		i.BlockingReason = BlockedLoginFailed.Code
+		if err := Update(i); err != nil {
+			i.Logger().WithNamespace("rate_limiting").Errorf("Cannot block the instance: %s", err)
+			i.BlockLogin("wrong 2FA passcodes")
+		}
 		return
 	}
-	err := limiter.CheckRateLimit(i, limits.TwoFactorGenerationType)
-	if limits.IsLimitReachedOrExceeded(err) {
+	if limits.IsLimitReachedOrExceeded(limiter.CheckRateLimit(i, limits.TwoFactorType)) {
+		limiter.ResetCounter(i, limits.TwoFactorType)
 		i.BlockLogin("wrong 2FA passcodes")
-		return
 	}
-	limiter.ResetCounter(i, limits.TwoFactorType)
 }
 
 // BlockLogin makes the instance refuse every passphrase and 2FA passcode for
@@ -135,9 +142,13 @@ func (i *Instance) BlockLogin(reason string) {
 	config.GetConfig().CacheStorage.Set(i.loginBlockKey(), []byte("1"), loginBlockTTL)
 }
 
-// UnblockLogin ends a block of the logins.
+// UnblockLogin ends a block of the logins, and restarts the counts of failures.
 func (i *Instance) UnblockLogin() {
 	config.GetConfig().CacheStorage.Clear(i.loginBlockKey())
+	limiter := config.GetRateLimiter()
+	for _, ct := range []limits.CounterType{limits.AuthType, limits.TwoFactorType, limits.TwoFactorGenerationType} {
+		limiter.ResetCounter(i, ct)
+	}
 }
 
 // IsLoginBlocked returns true when the logins are blocked after too many
