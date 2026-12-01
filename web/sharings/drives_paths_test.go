@@ -3,6 +3,8 @@ package sharings_test
 import (
 	"testing"
 
+	"github.com/cozy/cozy-stack/model/sharing"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/gavv/httpexpect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,6 +62,30 @@ func TestSharedDriveRecipientsOfANestedDrive(t *testing.T) {
 		assert.Contains(t, body, "betty@example.net")
 	})
 
+	t.Run("ParentMemberWithTheInteractCode", func(t *testing.T) {
+		code := getSharedDriveInteractCode(t, env.acme, d1ID, "dave@example.net")
+		body := eA.GET("/sharings/recipients/"+childID).
+			WithHeader("Authorization", "Bearer "+code).
+			Expect().Status(200).Body().Raw()
+		assert.Contains(t, body, parentName)
+		assert.Contains(t, body, "dave@example.net")
+		assert.Contains(t, body, "betty@example.net")
+	})
+
+	t.Run("MemberWhoHasNotAcceptedAClassicSharing", func(t *testing.T) {
+		classicID := createDirectory(t, eA, env.outsideOfShareID, "Classic", env.acmeToken)
+		s := createTestSharing(t, env.acme, classicID, false)
+		s.Members[1].Status = sharing.MemberStatusSeen
+		require.NoError(t, couchdb.UpdateDoc(env.acme, s))
+		code, err := s.GetInteractCode(env.acme, &s.Members[1], 1)
+		require.NoError(t, err)
+		eA.GET("/sharings/recipients/"+classicID).
+			WithHeader("Authorization", "Bearer "+code).
+			Expect().Status(200).
+			JSON(httpexpect.ContentOpts{MediaType: jsonAPIContentType}).
+			Object().Value("data").Array().IsEmpty()
+	})
+
 	t.Run("OwnerSeesEveryone", func(t *testing.T) {
 		res := eA.GET("/sharings/drives/"+d2ID+"/recipients/"+childID).
 			WithHeader("Authorization", "Bearer "+env.acmeToken).
@@ -77,15 +103,15 @@ func TestSharedDriveRecipientsManageableByTheCaller(t *testing.T) {
 	}
 
 	env := setupSharedDrivesEnv(t)
-	_, eB, eD := env.createClients(t)
+	eA, eB, eD := env.createClients(t)
 	// Betty can write, Dave can only read
 	driveID, rootID, _ := createSharedDrive(t, DriveCreationMethodFromFolder,
 		env.acme, env.acmeToken, env.tsA.URL, "Manageable Drive", "dm", nil)
 	acceptSharedDrive(t, env.acme, env.betty, "Betty", env.tsA.URL, env.tsB.URL, driveID)
 	acceptSharedDrive(t, env.acme, env.dave, "Dave", env.tsA.URL, env.tsD.URL, driveID)
 
-	manageable := func(e *httpexpect.Expect, token, email string) bool {
-		data := e.GET("/sharings/drives/"+driveID+"/recipients/"+rootID).
+	manageable := func(e *httpexpect.Expect, route, token, email string) bool {
+		data := e.GET(route+rootID).
 			WithHeader("Authorization", "Bearer "+token).
 			Expect().Status(200).
 			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
@@ -100,6 +126,9 @@ func TestSharedDriveRecipientsManageableByTheCaller(t *testing.T) {
 		return false
 	}
 
-	assert.False(t, manageable(eD, env.daveToken, "betty@example.net"))
-	assert.True(t, manageable(eB, env.bettyToken, "dave@example.net"))
+	driveRoute := "/sharings/drives/" + driveID + "/recipients/"
+	assert.False(t, manageable(eD, driveRoute, env.daveToken, "betty@example.net"))
+	assert.True(t, manageable(eB, driveRoute, env.bettyToken, "dave@example.net"))
+	code := getSharedDriveInteractCode(t, env.acme, driveID, "dave@example.net")
+	assert.False(t, manageable(eA, "/sharings/recipients/", code, "betty@example.net"))
 }
