@@ -2,6 +2,7 @@ package jsonapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,29 @@ func TestBindNullInput(t *testing.T) {
 	}
 	_, err := BindRelations(httptest.NewRequest(http.MethodPost, "/", strings.NewReader("null")))
 	assert.Equal(t, BadJSON(), err)
+}
+
+var errPrecise = InvalidAttribute("name", errors.New("must be a boolean"))
+
+type preciseAttrs struct{}
+
+func (*preciseAttrs) UnmarshalJSON([]byte) error { return errPrecise }
+
+func TestBindMalformed(t *testing.T) {
+	var attrs struct {
+		Name string `json:"name"`
+	}
+	for _, body := range []string{"", "[]", `{"data":"x"}`, `{"data":{"attributes":{"name":1}}}`} {
+		_, err := Bind(strings.NewReader(body), &attrs)
+		assert.Equal(t, BadJSON(), err, body)
+	}
+	var precise preciseAttrs
+	_, err := Bind(strings.NewReader(`{"data":{"attributes":{}}}`), &precise)
+	assert.Equal(t, errPrecise, err)
+	for _, body := range []string{"", "[]", `{"data":"x"}`} {
+		_, err := BindCompound(strings.NewReader(body))
+		assert.Equal(t, BadJSON(), err, body)
+	}
 }
 
 func TestBindRelationsMalformed(t *testing.T) {

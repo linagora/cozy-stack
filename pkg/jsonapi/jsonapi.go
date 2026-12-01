@@ -5,6 +5,7 @@ package jsonapi
 import (
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -223,18 +224,24 @@ func Bind(body io.Reader, attrs interface{}) (*ObjectMarshalling, error) {
 	decoder := json.NewDecoder(body)
 	var doc *Document
 	if err := decoder.Decode(&doc); err != nil {
-		return nil, err
+		return nil, BadJSON()
 	}
 	if doc == nil || doc.Data == nil {
 		return nil, BadJSON()
 	}
 	var obj *ObjectMarshalling
 	if err := json.Unmarshal(*doc.Data, &obj); err != nil {
-		return nil, err
+		return nil, BadJSON()
 	}
 	if obj != nil && obj.Attributes != nil && attrs != nil {
 		if err := json.Unmarshal(*obj.Attributes, &attrs); err != nil {
-			return nil, err
+			// A custom decoder can give a more precise error.
+			var apiErr *Error
+			var httpErr *echo.HTTPError
+			if errors.As(err, &apiErr) || errors.As(err, &httpErr) {
+				return nil, err
+			}
+			return nil, BadJSON()
 		}
 	}
 	return obj, nil
@@ -245,14 +252,14 @@ func BindCompound(body io.Reader) ([]*ObjectMarshalling, error) {
 	decoder := json.NewDecoder(body)
 	var doc Document
 	if err := decoder.Decode(&doc); err != nil {
-		return nil, err
+		return nil, BadJSON()
 	}
 	if doc.Data == nil {
 		return nil, BadJSON()
 	}
 	var objs []*ObjectMarshalling
 	if err := json.Unmarshal(*doc.Data, &objs); err != nil {
-		return nil, err
+		return nil, BadJSON()
 	}
 	for _, obj := range objs {
 		if obj == nil {
