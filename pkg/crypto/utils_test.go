@@ -13,6 +13,14 @@ func TestGenerateRandomBytes(t *testing.T) {
 	assert.NotEmpty(t, string(val))
 }
 
+func TestGenerateRandomSixDigits(t *testing.T) {
+	for range 500 {
+		code := GenerateRandomSixDigits()
+		assert.Regexp(t, `^\d{6}$`, code)
+		assert.NotEqual(t, "000000", code)
+	}
+}
+
 func TestEncoding(t *testing.T) {
 	for _, value := range testStrings {
 		encoded := Base64Encode([]byte(value))
