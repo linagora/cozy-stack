@@ -105,7 +105,7 @@ func TestSettings(t *testing.T) {
 		OrgID:       "test-org-id-456",
 	})
 	scope := consts.Settings + " " + consts.OAuthClients
-	testClient, token := setup.GetTestClient(scope)
+	_, token := setup.GetTestClient(scope)
 	sessCookie := session.CookieName(testInstance)
 
 	svc := csettings.NewServiceMock(t)
@@ -596,35 +596,32 @@ func TestSettings(t *testing.T) {
 				Expect()
 		}
 
-		setDefined := func(defined *bool) { testInstance.PasswordDefined = defined }
-		isFalse := false
+		notDefined := false
 
 		force(appToken(consts.PassSlug)).Status(400)
 
-		setDefined(&isFalse)
+		testInstance.PasswordDefined = &notDefined
 		force(token).Status(403)
 		force(appToken(consts.HomeSlug)).Status(403)
 		require.False(t, *testInstance.PasswordDefined)
 		force(appToken(consts.PassSlug)).Status(204)
 
 		// An older instance
-		setDefined(nil)
+		testInstance.PasswordDefined = nil
 		testInstance.MagicLink = true
 		t.Cleanup(func() { testInstance.MagicLink = false })
 		force(appToken(consts.HomeSlug)).Status(403)
 		require.Nil(t, testInstance.PasswordDefined)
 		force(appToken(consts.PassSlug)).Status(204)
 
-		setDefined(&isFalse)
-		oauthClient, err := oauth.FindClient(testInstance, testClient.ClientID)
+		testInstance.PasswordDefined = &notDefined
+		flagship, flagshipToken := setup.GetTestClient(scope)
+		force(flagshipToken).Status(403)
+		oauthClient, err := oauth.FindClient(testInstance, flagship.ClientID)
 		require.NoError(t, err)
 		require.NoError(t, oauthClient.SetFlagship(testInstance))
-		t.Cleanup(func() {
-			oauthClient.Flagship = false
-			oauthClient.ClientID = ""
-			require.NoError(t, couchdb.UpdateDoc(testInstance, oauthClient))
-		})
-		force(token).Status(204)
+		force(flagshipToken).Status(204)
+		require.Nil(t, oauthClient.Delete(testInstance))
 
 		cliToken, err := testInstance.MakeJWT(consts.CLIAudience, "CLI", consts.Settings, "", time.Now())
 		require.NoError(t, err)
