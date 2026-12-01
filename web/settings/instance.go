@@ -89,8 +89,9 @@ func (h *HTTPHandler) getInstance(c echo.Context) error {
 	case permission.TypeShareByLink, permission.TypeSharePreview, permission.TypeShareInteract:
 		return middlewares.ErrForbidden
 	case permission.TypeOauth:
-		// The stack of another member of a sharing
-		if client, ok := middlewares.GetOAuthClient(c); ok && client.ClientKind == "sharing" {
+		// The stack of another member of a sharing: its token is only for that
+		// sharing, and unlike the kind of its client, it can't be changed.
+		if !pdoc.Permissions.Some(func(r permission.Rule) bool { return r.Type != consts.Sharings }) {
 			return middlewares.ErrForbidden
 		}
 	}

@@ -776,6 +776,12 @@ func TestSettings(t *testing.T) {
 		})
 		access, err := sharing.CreateAccessToken(testInstance, client, s.SID, permission.ALL)
 		require.NoError(t, err)
+		// The member can change the kind of their client.
+		stored, err := oauth.FindClient(testInstance, client.ClientID)
+		require.NoError(t, err)
+		stored.ClientKind = ""
+		stored.ClientID = ""
+		require.NoError(t, couchdb.UpdateDoc(testInstance, stored))
 
 		for name, token := range map[string]string{
 			"link":     link,
@@ -788,9 +794,11 @@ func TestSettings(t *testing.T) {
 				WithHeader("Authorization", "Bearer "+token).
 				Expect().Status(403)
 			// The public pages still need the configuration.
-			e.GET("/settings/capabilities").
-				WithHeader("Authorization", "Bearer "+token).
-				Expect().Status(200)
+			for _, route := range []string{"capabilities", "context", "flags"} {
+				e.GET("/settings/"+route).
+					WithHeader("Authorization", "Bearer "+token).
+					Expect().Status(200)
+			}
 		}
 	})
 
@@ -809,7 +817,24 @@ func TestSettings(t *testing.T) {
 			Expect().Status(200)
 
 		testInstance.RegisterToken = []byte{}
-		svc.On("GetLegalNoticeUrl", testInstance).Return("https://testmanager.cozycloud.cc/tos/12345.pdf", nil).Once()
+		svc.On("GetLegalNoticeUrl", testInstance).Return("https://testmanager.cozycloud.cc/tos/12345.pdf", nil).Times(4)
+
+		rules := permission.Set{{Type: consts.Files, Verbs: permission.Verbs(permission.GET)}}
+		_, err := permission.CreateWebappSet(testInstance, "some-app", rules, "1.0.0")
+		require.NoError(t, err)
+		_, err = permission.CreateKonnectorSet(testInstance, "some-konnector", rules, "1.0.0")
+		require.NoError(t, err)
+		for audience, subject := range map[string]string{
+			consts.AppAudience:       "some-app",
+			consts.KonnectorAudience: "some-konnector",
+			consts.CLIAudience:       "CLI",
+		} {
+			tok, err := testInstance.MakeJWT(audience, subject, consts.Files, "", time.Now())
+			require.NoError(t, err)
+			e.GET("/settings/instance").
+				WithHeader("Authorization", "Bearer "+tok).
+				Expect().Status(200)
+		}
 
 		obj := e.GET("/settings/instance").
 			WithCookie(sessCookie, "connected").
