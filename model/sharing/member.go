@@ -621,15 +621,18 @@ func (s *Sharing) SendDelegated(inst *instance.Instance, api *APIDelegateAddCont
 				if m.Email == "" {
 					found = m.Instance == member.Instance
 				} else {
-					found = m.Email == member.Email
+					found = strings.EqualFold(m.Email, member.Email)
 				}
-				if found && member.Status != MemberStatusReady {
+				if !found {
+					continue
+				}
+				if member.Status != MemberStatusReady {
 					s.Members[i].Status = m.Status
 					s.Members[i].Name = m.Name
 					s.Members[i].Instance = m.Instance
 					s.Members[i].ReadOnly = m.ReadOnly
-					break
 				}
+				break
 			}
 			if !found {
 				s.Members = append(s.Members, m)

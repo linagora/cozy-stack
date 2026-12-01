@@ -448,54 +448,27 @@ func (p people) find(email, cozyURL string) int {
 
 // RemoveMemberFromGroup removes a member of a group.
 func (s *Sharing) RemoveMemberFromGroup(inst *instance.Instance, groupIndex int, contact *contact.Contact) error {
-	var email string
-	if addr, err := contact.ToMailAddress(); err == nil {
-		email = addr.Email
+	i := s.groupMemberIndex(groupIndex, contact)
+	if i < 0 {
+		return nil
 	}
-	cozyURL := contact.PrimaryCozyURL()
-
-	matchMember := func(m Member) bool {
-		if m.Email != "" && m.Email == email {
-			return true
-		}
-		if m.Instance != "" && m.Instance == cozyURL {
-			return true
-		}
-		return false
-	}
-
-	for i, m := range s.Members {
-		if !matchMember(m) {
-			continue
-		}
-
-		removeGroupFromMember(&s.Members[i], groupIndex)
-
-		if m.OnlyInGroups && len(s.Members[i].Groups) == 0 {
-			s.Members[i].Groups = m.Groups
-			return s.revokeRecipientAfterRemovingGroup(inst, i, groupIndex)
-		} else {
-			return couchdb.UpdateDoc(inst, s)
-		}
-	}
-
-	return nil
+	return s.DelegatedRemoveMemberFromGroup(inst, groupIndex, i)
 }
 
 // DelegateRemoveMemberFromGroup removes a member from a sharing group (on a recipient).
 func (s *Sharing) DelegateRemoveMemberFromGroup(inst *instance.Instance, groupIndex int, contact *contact.Contact) error {
-	var email string
-	if addr, err := contact.ToMailAddress(); err == nil {
-		email = addr.Email
+	i := s.groupMemberIndex(groupIndex, contact)
+	if i < 0 {
+		// The sharer may not have replicated the group of the member yet.
+		c := buildMemberFromContact(contact, false)
+		i = slices.IndexFunc(s.Members, func(m Member) bool {
+			return (m.Email != "" && strings.EqualFold(m.Email, c.Email)) || (m.Instance != "" && m.Instance == c.Instance)
+		})
 	}
-	cozyURL := contact.PrimaryCozyURL()
-
-	for i, m := range s.Members {
-		if (m.Email != "" && m.Email == email) || (m.Instance != "" && m.Instance == cozyURL) {
-			return s.sendDelegationRequest(inst, http.MethodDelete, fmt.Sprintf("/sharings/%s/groups/%d/%d", s.SID, groupIndex, i))
-		}
+	if i < 0 {
+		return ErrMemberNotFound
 	}
-	return ErrMemberNotFound
+	return s.sendDelegationRequest(inst, http.MethodDelete, fmt.Sprintf("/sharings/%s/groups/%d/%d", s.SID, groupIndex, i))
 }
 
 // DelegateRevokeGroup is used by a recipient to ask the sharer to revoke a

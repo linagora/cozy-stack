@@ -409,6 +409,49 @@ func TestGroups(t *testing.T) {
 		assert.Equal(t, "Updated concurrently", stored.Description)
 	})
 
+	t.Run("RemoveMemberFromGroupIgnoresEmailCase", func(t *testing.T) {
+		teamA := createGroup(t, inst, "Case Team A")
+		teamB := createGroup(t, inst, "Case Team B")
+		lower := createContactInGroups(t, inst, "CaseBob", []string{teamA.ID()})
+		upper := createContactInGroups(t, inst, "CaseBob", []string{teamB.ID()})
+		upper.M["email"] = []interface{}{map[string]interface{}{"address": "CaseBob@Cozy.Tools"}}
+		require.NoError(t, couchdb.UpdateDoc(inst, upper))
+
+		s := createDriveSharingForGroupTest(t, inst, "Email case in groups")
+		require.NoError(t, s.AddGroup(inst, teamA.ID(), false))
+		require.NoError(t, s.AddGroup(inst, teamB.ID(), false))
+		require.NoError(t, couchdb.UpdateDoc(inst, s))
+		require.Len(t, s.Members, 2)
+		require.Equal(t, []int{0, 1}, s.Members[1].Groups)
+
+		require.NoError(t, s.RemoveMemberFromGroup(inst, 1, upper))
+		assert.Equal(t, []int{0}, s.Members[1].Groups)
+		assert.NotEqual(t, MemberStatusRevoked, s.Members[1].Status)
+
+		require.NoError(t, s.RemoveMemberFromGroup(inst, 0, lower))
+		assert.Empty(t, s.Members[1].Groups)
+		assert.Equal(t, MemberStatusRevoked, s.Members[1].Status)
+	})
+
+	t.Run("RemoveMemberFromGroupWithDuplicateMembers", func(t *testing.T) {
+		team := createGroup(t, inst, "Duplicate Team")
+		bob := createContactInGroups(t, inst, "DuplicateBob", []string{team.ID()})
+
+		// Sharings can have duplicates from when the emails were case-sensitive.
+		s := createDriveSharingForGroupTest(t, inst, "Duplicate members")
+		s.Groups = []Group{{ID: team.ID(), Name: "Duplicate Team"}}
+		s.Members = append(s.Members,
+			Member{Status: MemberStatusPendingInvitation, Email: "DuplicateBob@Cozy.Tools"},
+			Member{Status: MemberStatusPendingInvitation, Email: "duplicatebob@cozy.tools", OnlyInGroups: true, Groups: []int{0}})
+		s.Credentials = []Credentials{{}, {}}
+		require.NoError(t, couchdb.UpdateDoc(inst, s))
+
+		require.NoError(t, s.RemoveMemberFromGroup(inst, 0, bob))
+		assert.Equal(t, MemberStatusPendingInvitation, s.Members[1].Status, "the direct member is kept")
+		assert.Equal(t, MemberStatusRevoked, s.Members[2].Status)
+		assert.Empty(t, s.Members[2].Groups)
+	})
+
 	t.Run("RevokeLastDriveGroupDeletesSharing", func(t *testing.T) {
 		team := createGroup(t, inst, "Drive Group")
 		_ = createContactInGroups(t, inst, "DriveGroupAlice", []string{team.ID()})
@@ -783,6 +826,51 @@ func TestDelegateRevokeGroup(t *testing.T) {
 // is broadcast to every org instance (SyncGroupDeleted), including the owner,
 // so the recipient must not delegate the revocation: the owner revokes the
 // group on its own and propagates it.
+func TestDelegateRemoveMemberFromGroup(t *testing.T) {
+	config.UseTestFile(t)
+
+	// safehttp blocks loopback addresses outside dev mode; enable it so the
+	// in-memory httptest server is reachable.
+	oldBuildMode := build.BuildMode
+	build.BuildMode = build.ModeDev
+	t.Cleanup(func() { build.BuildMode = oldBuildMode })
+
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+
+	s := &Sharing{
+		SID: "sid",
+		Members: []Member{
+			{Status: MemberStatusOwner, Instance: srv.URL},
+			{Status: MemberStatusReady, Email: "Bob@Cozy.Tools"},
+			{Status: MemberStatusReady, Email: "bob@cozy.tools", OnlyInGroups: true, Groups: []int{0}},
+			{Status: MemberStatusReady, Email: "Charlie@Cozy.Tools"},
+		},
+		Credentials: []Credentials{{
+			AccessToken: &auth.AccessToken{AccessToken: "test-token"},
+		}},
+	}
+	remove := func(email string) error {
+		path = ""
+		c := contact.New()
+		c.M["email"] = []interface{}{map[string]interface{}{"address": email}}
+		return s.DelegateRemoveMemberFromGroup(&instance.Instance{}, 0, c)
+	}
+
+	require.NoError(t, remove("BOB@cozy.tools"))
+	assert.Equal(t, "/sharings/sid/groups/0/2", path, "the duplicate in the group is removed")
+
+	require.NoError(t, remove("charlie@cozy.tools"))
+	assert.Equal(t, "/sharings/sid/groups/0/3", path, "the group may not be replicated yet")
+
+	require.ErrorIs(t, remove("dave@cozy.tools"), ErrMemberNotFound)
+	assert.Empty(t, path)
+}
+
 func TestRevokeDeletedGroupFromRecipient(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")

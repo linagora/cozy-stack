@@ -159,7 +159,7 @@ func (s *Sharing) SendInvitationsToMembers(
 				continue
 			}
 			for _, key := range keys {
-				if member.Email == key || member.Instance == key {
+				if strings.EqualFold(member.Email, key) || member.Instance == key {
 					s.Members[j].Status = MemberStatusPendingInvitation
 					break
 				}
