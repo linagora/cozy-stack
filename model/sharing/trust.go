@@ -94,5 +94,5 @@ func isTrustedContact(inst *instance.Instance, member *Member) bool {
 		return false
 	}
 
-	return c.TrustsInstance(utils.ExtractInstanceHost(member.Instance))
+	return c.TrustsInstance(member.Instance)
 }

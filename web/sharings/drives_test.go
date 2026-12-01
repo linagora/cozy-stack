@@ -718,7 +718,8 @@ func setupDriveAutoAcceptEnv(t *testing.T, ownerAnswerDelay time.Duration) *driv
 		config.DefaultInstanceContext: map[string]interface{}{
 			"sharing": map[string]interface{}{
 				"auto_accept_trusted": true,
-				"trusted_domains":     []interface{}{"cozy.local", "example.com"},
+				// 127.0.0.1 as the tests give the URL of the server to the sender
+				"trusted_domains": []interface{}{"cozy.local", "example.com", "127.0.0.1"},
 			},
 		},
 	}

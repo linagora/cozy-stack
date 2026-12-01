@@ -50,5 +50,13 @@ func HandleAutoAccept(inst *instance.Instance, msg *AutoAcceptMsg) error {
 	}
 	defer unlock()
 
+	// The request can have been replaced by another one since the trust was
+	// checked, and the answer goes to the sender of the current one.
+	if !s.Drive || len(s.Members) == 0 || !IsTrustedMember(inst, &s.Members[0]) {
+		inst.Logger().WithNamespace("sharing").
+			Warnf("Auto-accept of %s ignored, its sender is not trusted", s.SID)
+		return nil
+	}
+
 	return s.sendAnswerIfInactive(inst, msg.State)
 }

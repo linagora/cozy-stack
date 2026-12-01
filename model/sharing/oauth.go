@@ -24,7 +24,6 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
 	"github.com/cozy/cozy-stack/pkg/safehttp"
-	"github.com/cozy/cozy-stack/pkg/utils"
 	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
 )
@@ -577,9 +576,8 @@ func markSenderContactTrusted(inst *instance.Instance, sender *Member) {
 		}
 	}
 
-	host := utils.ExtractInstanceHost(sender.Instance)
-	if c != nil && !c.TrustsInstance(host) {
-		if err := c.MarkAsTrusted(inst, host); err != nil {
+	if c != nil && !c.TrustsInstance(sender.Instance) {
+		if err := c.MarkAsTrusted(inst, sender.Instance); err != nil {
 			inst.Logger().WithNamespace("sharing").
 				Warnf("Could not mark contact as trusted: %s", err)
 		} else {
@@ -681,16 +679,18 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 // instance to a new URL and the other members of the sharing are informed of
 // the new URL.
 func (s *Sharing) ChangeOwnerAddress(inst *instance.Instance, params APIMoved) error {
+	oldInstance := s.Members[0].Instance
 	s.Members[0].Instance = params.NewInstance
 	s.Credentials[0].AccessToken.AccessToken = params.AccessToken
 	s.Credentials[0].AccessToken.RefreshToken = params.RefreshToken
-	updateContactAddress(inst, s.Members[0].Email, params.NewInstance)
+	updateContactAddress(inst, s.Members[0].Email, oldInstance, params.NewInstance)
 	return couchdb.UpdateDoc(inst, s)
 }
 
 // ChangeMemberAddress is used when a recipient of the sharing has moved their
 // instance to a new URL and the owner if informed of the new URL.
 func (s *Sharing) ChangeMemberAddress(inst *instance.Instance, m *Member, params APIMoved) error {
+	oldInstance := m.Instance
 	m.Instance = params.NewInstance
 	for i := range s.Members {
 		if i == 0 {
@@ -701,11 +701,11 @@ func (s *Sharing) ChangeMemberAddress(inst *instance.Instance, m *Member, params
 			s.Credentials[i-1].AccessToken.RefreshToken = params.RefreshToken
 		}
 	}
-	updateContactAddress(inst, m.Email, params.NewInstance)
+	updateContactAddress(inst, m.Email, oldInstance, params.NewInstance)
 	return couchdb.UpdateDoc(inst, s)
 }
 
-func updateContactAddress(inst *instance.Instance, email, newInstance string) {
+func updateContactAddress(inst *instance.Instance, email, oldInstance, newInstance string) {
 	if email == "" {
 		return
 	}
@@ -713,7 +713,7 @@ func updateContactAddress(inst *instance.Instance, email, newInstance string) {
 	if err != nil {
 		return
 	}
-	_ = c.ChangeCozyURL(inst, newInstance)
+	_ = c.ChangeCozyURL(inst, oldInstance, newInstance)
 }
 
 // RefreshToken is used after a failed request with a 4xx error code.

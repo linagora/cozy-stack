@@ -744,7 +744,8 @@ A member is considered trusted if **any** of these holds:
 - Their contact has been marked as trusted (contact-based trust)
 
 The contact's `trustedForSharing` field is set to `true` when a sharing is accepted,
-and the host of the sender is added to its `trustedInstances`.
+and the instance of the sender (scheme, host and port) is added to its
+`trustedInstances`.
 
 Organization trust needs `common_contacts` or `centralized_org_directory`, and the
 sender's instance on the same stack. Accepting a sharing from a member of the

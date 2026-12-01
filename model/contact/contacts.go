@@ -4,6 +4,7 @@ package contact
 
 import (
 	"encoding/json"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -13,7 +14,6 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
 	"github.com/cozy/cozy-stack/pkg/mail"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
-	"github.com/cozy/cozy-stack/pkg/utils"
 )
 
 // Contact is a struct containing all the informations about a contact.
@@ -226,9 +226,13 @@ func (c *Contact) AddCozyURL(db prefixer.Prefixer, cozyURL string) error {
 }
 
 // ChangeCozyURL is used when a contact has moved their Cozy to a new URL.
-func (c *Contact) ChangeCozyURL(db prefixer.Prefixer, cozyURL string) error {
+func (c *Contact) ChangeCozyURL(db prefixer.Prefixer, oldURL, cozyURL string) error {
 	cozy := map[string]interface{}{"url": cozyURL}
 	c.M["cozy"] = []interface{}{cozy}
+	origins, _ := c.M[trustedInstancesKey].([]interface{})
+	if i := slices.Index(origins, interface{}(instanceOrigin(oldURL))); i >= 0 {
+		origins[i] = instanceOrigin(cozyURL)
+	}
 	return couchdb.UpdateDoc(db, c)
 }
 
@@ -448,28 +452,39 @@ func (c *Contact) IsTrusted() bool {
 	return false
 }
 
-// TrustedInstancesKey is the key for the hosts of the instances from which a
+// trustedInstancesKey is the key for the origins of the instances from which a
 // sharing of this contact has been accepted
-const TrustedInstancesKey = "trustedInstances"
+const trustedInstancesKey = "trustedInstances"
+
+// instanceOrigin returns the scheme, host and port of an instance URL, or a
+// blank string if it is invalid.
+func instanceOrigin(instanceURL string) string {
+	u, err := url.Parse(instanceURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
+}
 
 // TrustsInstance returns true if this contact is trusted for the sharings that
-// come from the instance with the given host: one from which a sharing has
-// been accepted, or the known Cozy of the contact.
-func (c *Contact) TrustsInstance(host string) bool {
-	if !c.IsTrusted() || host == "" {
+// come from the given instance: one from which a sharing has been accepted, or
+// the known Cozy of the contact.
+func (c *Contact) TrustsInstance(instanceURL string) bool {
+	origin := instanceOrigin(instanceURL)
+	if !c.IsTrusted() || origin == "" {
 		return false
 	}
-	hosts, _ := c.M[TrustedInstancesKey].([]interface{})
-	return slices.Contains(hosts, interface{}(host)) ||
-		utils.ExtractInstanceHost(c.PrimaryCozyURL()) == host
+	origins, _ := c.M[trustedInstancesKey].([]interface{})
+	return slices.Contains(origins, interface{}(origin)) ||
+		instanceOrigin(c.PrimaryCozyURL()) == origin
 }
 
 // MarkAsTrusted marks this contact as trusted for auto-accepting sharings that
-// come from the instance with the given host
-func (c *Contact) MarkAsTrusted(inst *instance.Instance, host string) error {
+// come from the given instance
+func (c *Contact) MarkAsTrusted(inst *instance.Instance, instanceURL string) error {
 	c.M[TrustedForSharingKey] = true
-	hosts, _ := c.M[TrustedInstancesKey].([]interface{})
-	c.M[TrustedInstancesKey] = append(hosts, host)
+	origins, _ := c.M[trustedInstancesKey].([]interface{})
+	c.M[trustedInstancesKey] = append(origins, instanceOrigin(instanceURL))
 	return couchdb.UpdateDoc(inst, c)
 }
 
