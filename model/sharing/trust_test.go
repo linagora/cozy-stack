@@ -165,11 +165,8 @@ func TestIsTrustedMember(t *testing.T) {
 			c.M["email"] = []interface{}{
 				map[string]interface{}{"address": "charlie@external.com"},
 			}
-			c.M["cozy"] = []interface{}{
-				map[string]interface{}{"url": "https://charlie.external.com"},
-			}
 			require.NoError(t, couchdb.CreateDoc(inst, c))
-			require.NoError(t, c.MarkAsTrusted(inst))
+			require.NoError(t, c.MarkAsTrusted(inst, "charlie.external.com"))
 
 			inst.Domain = "alice.example.com"
 			member := &Member{
@@ -185,16 +182,26 @@ func TestIsTrustedMember(t *testing.T) {
 			require.False(t, IsTrustedMember(inst, spoofed))
 		})
 
-		t.Run("trusted contact without a known instance", func(t *testing.T) {
+		t.Run("trusted before the instances were kept", func(t *testing.T) {
 			c := contact.New()
 			c.M["email"] = []interface{}{
 				map[string]interface{}{"address": "erin@external.com"},
 			}
+			c.M[contact.TrustedForSharingKey] = true
 			require.NoError(t, couchdb.CreateDoc(inst, c))
-			require.NoError(t, c.MarkAsTrusted(inst))
-
 			member := &Member{Email: "erin@external.com", Instance: "https://erin.external.com"}
 			require.False(t, IsTrustedMember(inst, member))
+
+			// The known Cozy of the contact is enough
+			require.NoError(t, c.AddCozyURL(inst, "https://erin.external.com/"))
+			require.True(t, IsTrustedMember(inst, member))
+
+			// And so is accepting a sharing from another address
+			other := &Member{Email: "erin@external.com", Instance: "https://files.erin.example:8443"}
+			require.False(t, IsTrustedMember(inst, other))
+			markSenderContactTrusted(inst, other)
+			require.True(t, IsTrustedMember(inst, other))
+			require.True(t, IsTrustedMember(inst, member))
 		})
 
 		t.Run("member without email cannot be contact-trusted", func(t *testing.T) {

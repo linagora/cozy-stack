@@ -4,6 +4,7 @@ package contact
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/cozy/cozy-stack/model/instance"
@@ -12,6 +13,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
 	"github.com/cozy/cozy-stack/pkg/mail"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
+	"github.com/cozy/cozy-stack/pkg/utils"
 )
 
 // Contact is a struct containing all the informations about a contact.
@@ -446,9 +448,28 @@ func (c *Contact) IsTrusted() bool {
 	return false
 }
 
-// MarkAsTrusted marks this contact as trusted for auto-accepting sharings
-func (c *Contact) MarkAsTrusted(inst *instance.Instance) error {
+// TrustedInstancesKey is the key for the hosts of the instances from which a
+// sharing of this contact has been accepted
+const TrustedInstancesKey = "trustedInstances"
+
+// TrustsInstance returns true if this contact is trusted for the sharings that
+// come from the instance with the given host: one from which a sharing has
+// been accepted, or the known Cozy of the contact.
+func (c *Contact) TrustsInstance(host string) bool {
+	if !c.IsTrusted() || host == "" {
+		return false
+	}
+	hosts, _ := c.M[TrustedInstancesKey].([]interface{})
+	return slices.Contains(hosts, interface{}(host)) ||
+		utils.ExtractInstanceHost(c.PrimaryCozyURL()) == host
+}
+
+// MarkAsTrusted marks this contact as trusted for auto-accepting sharings that
+// come from the instance with the given host
+func (c *Contact) MarkAsTrusted(inst *instance.Instance, host string) error {
 	c.M[TrustedForSharingKey] = true
+	hosts, _ := c.M[TrustedInstancesKey].([]interface{})
+	c.M[TrustedInstancesKey] = append(hosts, host)
 	return couchdb.UpdateDoc(inst, c)
 }
 

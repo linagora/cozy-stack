@@ -24,6 +24,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
 	"github.com/cozy/cozy-stack/pkg/safehttp"
+	"github.com/cozy/cozy-stack/pkg/utils"
 	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
 )
@@ -576,8 +577,9 @@ func markSenderContactTrusted(inst *instance.Instance, sender *Member) {
 		}
 	}
 
-	if c != nil && !c.IsTrusted() {
-		if err := c.MarkAsTrusted(inst); err != nil {
+	host := utils.ExtractInstanceHost(sender.Instance)
+	if c != nil && !c.TrustsInstance(host) {
+		if err := c.MarkAsTrusted(inst, host); err != nil {
 			inst.Logger().WithNamespace("sharing").
 				Warnf("Could not mark contact as trusted: %s", err)
 		} else {

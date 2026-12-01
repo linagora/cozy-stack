@@ -721,7 +721,8 @@ accept a sharing from them. This provides a more granular trust model:
 
 - **First sharing**: User manually accepts, sender's contact is automatically marked as trusted
 - **Subsequent sharings**: Automatically accepted because the contact is trusted,
-  when they come from the Cozy URL of this contact
+  when they come from an instance from which a sharing of this contact has been
+  accepted, or from the Cozy URL of this contact
 
 Contact-based trust works independently of domain-based trust (and can be
 disabled via `sharing.auto_accept_trusted_contacts` or the corresponding
@@ -742,7 +743,8 @@ A member is considered trusted if **any** of these holds:
 - Their instance has the same `OrgID` as the recipient (organization trust)
 - Their contact has been marked as trusted (contact-based trust)
 
-The contact's `trustedForSharing` field is set to `true` when a sharing is accepted.
+The contact's `trustedForSharing` field is set to `true` when a sharing is accepted,
+and the host of the sender is added to its `trustedInstances`.
 
 Organization trust needs `common_contacts` or `centralized_org_directory`, and the
 sender's instance on the same stack. Accepting a sharing from a member of the
