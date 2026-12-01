@@ -312,12 +312,24 @@ func TestRealtime(t *testing.T) {
 				// and these events are the only ones it receives.
 				h := realtime.GetHub()
 				h.Publish(inst, realtime.EventUpdate, &testDoc{doctype: consts.FilesRecents, id: "recents-row"}, nil)
-				h.Publish(inst, realtime.EventUpdate, &testDoc{doctype: consts.Files, id: shared.ID()}, nil)
+				h.Publish(inst, realtime.EventUpdate, shared, nil)
 				obj := ws.Expect().TextMessage().JSON().Object()
 				obj.ValueEqual("event", "UPDATED")
 				payload := obj.Value("payload").Object()
 				payload.ValueEqual("type", consts.Files)
 				payload.ValueEqual("id", shared.ID())
+				payload.Value("doc").Object().ValueEqual("name", shared.DocName).NotContainsKey("path")
+
+				paths := map[string]interface{}{"_id": shared.ID(), "path": "/Private/a", "restore_path": "/Private"}
+				for _, doc := range []realtime.Doc{
+					&realtime.JSONDoc{Type: consts.Files, M: paths}, // through Redis
+					&couchdb.JSONDoc{Type: consts.Files, M: paths},
+				} {
+					h.Publish(inst, realtime.EventNotify, doc, nil)
+					ws.Expect().TextMessage().JSON().Object().Value("payload").Object().Value("doc").Object().
+						NotContainsKey("path").NotContainsKey("restore_path")
+				}
+				require.Equal(t, "/Private/a", paths["path"], "the event is shared with the other subscribers")
 			})
 		}
 	})

@@ -147,6 +147,10 @@ func (t *AntivirusTrigger) setPendingStatus(inst *instance.Instance, doc *vfs.Fi
 	}
 
 	newdoc := file.Clone().(*vfs.FileDoc)
+	// Ensure that fullpath is filled because it's used in realtime/@events
+	if _, err := newdoc.Path(fs); err != nil {
+		log.Warnf("trigger antivirus: No path for the event of file %s: %s", doc.DocID, err)
+	}
 	newdoc.AntivirusScan = &vfs.AntivirusScan{
 		Status: vfs.AVStatusPending,
 	}

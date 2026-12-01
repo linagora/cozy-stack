@@ -1,6 +1,7 @@
 package realtime
 
 import (
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var testingDB = prefixer.NewPrefixer(0, "testing", "testing")
@@ -319,4 +321,45 @@ func TestRedisRealtime(t *testing.T) {
 	})
 
 	wg.Wait()
+}
+
+type testPathDoc struct {
+	testDoc
+	path string
+}
+
+func (t *testPathDoc) EventPath() string { return t.path }
+
+func TestRedisEventPath(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a redis is required for this test: test skipped due to the use of --short flag")
+	}
+
+	opt, err := redis.ParseURL("redis://localhost:6379/6")
+	require.NoError(t, err)
+	h := newRedisHub(redis.NewClient(opt))
+	sub := h.Subscriber(testingDB)
+	defer sub.Close()
+	sub.Subscribe("io.cozy.testpath")
+
+	doc := func(path string) *testPathDoc {
+		return &testPathDoc{testDoc{id: "foo", doctype: "io.cozy.testpath"}, path}
+	}
+	// The hub may not be connected yet for the first events
+	var e *Event
+	require.Eventually(t, func() bool {
+		h.Publish(testingDB, EventUpdate, doc("/new/foo"), doc("/old/foo"))
+		select {
+		case e = <-sub.Channel:
+			return true
+		case <-time.After(50 * time.Millisecond):
+			return false
+		}
+	}, 5*time.Second, time.Millisecond)
+
+	assert.Equal(t, "/new/foo", e.Doc.(*JSONDoc).Path)
+	assert.Equal(t, "/old/foo", e.OldDoc.(*JSONDoc).Path)
+	buf, err := json.Marshal(e.Doc)
+	require.NoError(t, err)
+	assert.NotContains(t, string(buf), "/new/foo")
 }

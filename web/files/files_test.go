@@ -25,6 +25,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/i18n"
 	"github.com/cozy/cozy-stack/pkg/limits"
+	"github.com/cozy/cozy-stack/pkg/realtime"
 	"github.com/cozy/cozy-stack/pkg/safehttp"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/cozy/cozy-stack/web/errors"
@@ -4540,6 +4541,10 @@ func TestFileCreationTriggersAntivirusScan(t *testing.T) {
 	setup := testutils.NewSetup(t, t.Name())
 	inst := setup.GetTestInstance(&lifecycle.Options{})
 
+	sub := realtime.GetHub().Subscriber(inst)
+	defer sub.Close()
+	sub.Subscribe(consts.Files)
+
 	// Create file via VFS
 	fs := inst.VFS()
 	parent, err := fs.DirByPath("/")
@@ -4571,6 +4576,19 @@ func TestFileCreationTriggersAntivirusScan(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, updatedDoc.AntivirusScan)
 	assert.Equal(t, vfs.AVStatusPending, updatedDoc.AntivirusScan.Status)
+
+	// The members of a drive get the event by its path
+	for pending := false; !pending; {
+		select {
+		case e := <-sub.Channel:
+			f, ok := e.Doc.(*vfs.FileDoc)
+			if pending = ok && f.AntivirusScan != nil; pending {
+				assert.Equal(t, "/test-av.txt", f.EventPath())
+			}
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "no event for the pending status")
+		}
+	}
 
 	// Cleanup
 	_ = fs.DestroyFile(updatedDoc)

@@ -95,6 +95,9 @@ below), or `error`. The `payload` will be a map with `type`, `id`, and `doc`.
 The `payload` can also contain an optional `old` with the old values for the
 document in case of `UPDATED` or `DELETED`.
 
+With a sharing token, such as a public link, the files have no `path` and no
+`restore_path`: they can be fetched on the files routes.
+
 ## Synthetic types
 
 The stack an inject some synthetic events for documents that are not persisted
