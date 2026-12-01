@@ -1,6 +1,7 @@
 package realtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -169,7 +170,9 @@ func withoutSecrets(doc realtime.Doc) interface{} {
 		return nil
 	}
 	var m map[string]interface{}
-	if err := json.Unmarshal(buf, &m); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(buf))
+	dec.UseNumber() // a revision of a reference can be over 2^53
+	if err := dec.Decode(&m); err != nil {
 		return nil
 	}
 	for _, field := range fields {

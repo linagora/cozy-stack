@@ -189,7 +189,9 @@ func TestRealtime(t *testing.T) {
 		// The HTTP API hides the same fields.
 		clients, _, err := oauth.GetAll(inst, 100, "")
 		require.NoError(t, err)
-		for _, c := range clients {
+		connected, _, err := oauth.GetConnectedUserClients(inst, 100, "")
+		require.NoError(t, err)
+		for _, c := range append(clients, connected...) {
 			require.Empty(t, c.ClientSecret)
 			require.Empty(t, c.RegistrationToken)
 		}
@@ -199,10 +201,13 @@ func TestRealtime(t *testing.T) {
 		// With Redis, the documents of the events are JSON objects.
 		buf, err := json.Marshal(withoutSecrets(&realtime.JSONDoc{
 			Type: consts.Sharings,
-			M:    map[string]interface{}{"_id": "id", "credentials": []string{"secret"}, "description": "kept"},
+			M: map[string]interface{}{"_id": "id", "credentials": []string{"secret"}, "description": "kept",
+				"reference": map[string]interface{}{"revision": int64(1<<53 + 1)}},
 		}))
 		require.NoError(t, err)
-		require.JSONEq(t, `{"_id":"id","_type":"io.cozy.sharings","description":"kept"}`, string(buf))
+		require.JSONEq(t, `{"_id":"id","_type":"io.cozy.sharings","description":"kept","reference":{"revision":9007199254740993}}`, string(buf))
+		// JSONEq compares the numbers as float64
+		require.Contains(t, string(buf), "9007199254740993")
 	})
 
 	t.Run("WSRecentsWithPermission", func(t *testing.T) {
