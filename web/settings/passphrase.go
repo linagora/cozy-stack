@@ -232,6 +232,17 @@ func (h *HTTPHandler) registerPassphraseFlagship(c echo.Context) error {
 	return c.JSON(http.StatusOK, out)
 }
 
+// setsFirstPassphrase tells if the request comes from an app that asks the user
+// for their first passphrase: the flagship app and Cozy Pass.
+func setsFirstPassphrase(c echo.Context) bool {
+	if actor, ok := middlewares.GetActor(c); ok && actor.Flagship {
+		return true
+	}
+	pdoc, err := middlewares.GetPermission(c)
+	return err == nil && pdoc.Type == permission.TypeWebapp &&
+		pdoc.SourceID == consts.Apps+"/"+consts.PassSlug
+}
+
 func (h *HTTPHandler) updatePassphrase(c echo.Context) error {
 	inst := middlewares.GetInstance(c)
 	currentSession, hasSession := middlewares.GetSession(c)
@@ -268,6 +279,8 @@ func (h *HTTPHandler) updatePassphrase(c echo.Context) error {
 		// CLI can force the passphrase
 		if _, ok := middlewares.GetCLIPermission(c); ok {
 			canForce = true
+		} else if !setsFirstPassphrase(c) {
+			return middlewares.ErrForbidden
 		}
 
 		// On cozy with OIDC and empty vault, the password can be forced to

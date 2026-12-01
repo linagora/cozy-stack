@@ -367,7 +367,8 @@ route is necessary to actually update the passphrase. See below.
 A `"force": true` parameter can be added in the JSON to force a passphrase on a
 Cozy where authentication by password is disabled and the vault is empty. It
 allows to use Cozy Pass when the authentication on the Cozy is delegated via
-OIDC. When forcing a password reset, you need to regenerate the
+OIDC. Only Cozy Pass, the flagship app and the CLI can use it. When forcing a
+password reset, you need to regenerate the
 
 * public and private keys
 * encryption key

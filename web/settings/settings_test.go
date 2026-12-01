@@ -14,6 +14,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/oauth"
+	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/session"
 	csettings "github.com/cozy/cozy-stack/model/settings"
 	cscommon "github.com/cozy/cozy-stack/model/settings/common"
@@ -104,7 +105,7 @@ func TestSettings(t *testing.T) {
 		OrgID:       "test-org-id-456",
 	})
 	scope := consts.Settings + " " + consts.OAuthClients
-	_, token := setup.GetTestClient(scope)
+	testClient, token := setup.GetTestClient(scope)
 	sessCookie := session.CookieName(testInstance)
 
 	svc := csettings.NewServiceMock(t)
@@ -574,31 +575,50 @@ func TestSettings(t *testing.T) {
 	t.Run("UpdatePassphraseWithForce", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, tsURL)
 
-		e.PUT("/settings/passphrase").
-			WithCookie(sessCookie, "connected").
-			WithHeader("Authorization", "Bearer "+token).
-			WithHeader("Content-Type", "application/json").
-			WithBytes([]byte(`{
+		appToken := func(slug string) string {
+			_, err := permission.CreateWebappSet(testInstance, slug, permission.Set{
+				{Type: consts.Settings, Verbs: permission.Verbs(permission.GET, permission.PUT)},
+			}, "1.0.0")
+			require.NoError(t, err)
+			tok, err := testInstance.MakeJWT(consts.AppAudience, slug, "", "", time.Now())
+			require.NoError(t, err)
+			return tok
+		}
+		passToken := appToken(consts.PassSlug)
+		homeToken := appToken(consts.HomeSlug)
+		force := func(token string) *httpexpect.Response {
+			return e.PUT("/settings/passphrase").
+				WithCookie(sessCookie, "connected").
+				WithHeader("Authorization", "Bearer "+token).
+				WithHeader("Content-Type", "application/json").
+				WithBytes([]byte(`{
         "new_passphrase": "MyPassphrase",
         "iterations":     50000,
         "force":          true
       }`)).
-			Expect().Status(400)
+				Expect()
+		}
+
+		force(passToken).Status(400)
 
 		passwordDefined := false
 		testInstance.PasswordDefined = &passwordDefined
 
-		e.PUT("/settings/passphrase").
-			WithCookie(sessCookie, "connected").
-			WithQuery("Force", true).
-			WithHeader("Authorization", "Bearer "+token).
-			WithHeader("Content-Type", "application/json").
-			WithBytes([]byte(`{
-        "new_passphrase": "MyPassphrase",
-        "iterations":     50000,
-        "force":          true
-      }`)).
-			Expect().Status(204)
+		force(token).Status(403)
+		force(homeToken).Status(403)
+		require.False(t, *testInstance.PasswordDefined)
+
+		force(passToken).Status(204)
+
+		passwordDefined = false
+		testInstance.PasswordDefined = &passwordDefined
+		oauthClient, err := oauth.FindClient(testInstance, testClient.ClientID)
+		require.NoError(t, err)
+		oauthClient.Flagship = true
+		require.NoError(t, couchdb.UpdateDoc(testInstance, oauthClient))
+		force(token).Status(204)
+		oauthClient.Flagship = false
+		require.NoError(t, couchdb.UpdateDoc(testInstance, oauthClient))
 	})
 
 	t.Run("CheckPassphrase", func(t *testing.T) {
