@@ -55,7 +55,7 @@ func CreateSessionCode(c echo.Context) error {
 		})
 	default:
 		return c.JSON(http.StatusUnauthorized, echo.Map{
-			"error": "Not authorized",
+			"error": LoginError(inst, "Not authorized"),
 		})
 	}
 }
