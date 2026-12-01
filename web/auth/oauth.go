@@ -660,10 +660,9 @@ func (a *AuthorizeHTTPHandler) authorizeSharing(c echo.Context) error {
 		return renderInvalidAuthorizeSharing(c)
 	}
 
-	if !s.Active {
-		if err = s.SendAnswer(instance, params.state); err != nil {
-			return handleAuthorizeSharingError(c, err)
-		}
+	// Two submissions of the form must not send two answers.
+	if err = s.Accept(instance, params.state); err != nil {
+		return handleAuthorizeSharingError(c, err)
 	}
 	redirect := s.RedirectAfterAuthorizeURL(instance)
 	return c.Redirect(http.StatusSeeOther, redirect.String())

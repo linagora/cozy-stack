@@ -2620,7 +2620,7 @@ func TestSendAnswerIsIdempotentAfterStaleConflict(t *testing.T) {
 		attempt := attempt
 		go func() {
 			<-start
-			errs <- attempt.SendAnswer(env.betty, state)
+			errs <- attempt.Accept(env.betty, state)
 		}()
 	}
 	close(start)

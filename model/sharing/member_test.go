@@ -28,6 +28,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
+	"github.com/cozy/cozy-stack/pkg/safehttp"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -428,6 +429,132 @@ func TestProcessAnswerRejectsBrokenPayloads(t *testing.T) {
 			require.Nil(t, s.Credentials[0].AccessToken)
 		})
 	}
+}
+
+func TestProcessAnswerTwice(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+	require.NoError(t, safehttp.SetTrustedPrivateNetworks([]string{"127.0.0.0/8"}))
+	t.Cleanup(func() { _ = safehttp.SetTrustedPrivateNetworks(nil) })
+
+	// The instance of the member refreshes the tokens that it has issued.
+	scopes := map[string]string{}
+	member := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := scopes[r.FormValue("client_id")]
+		if r.URL.Path != "/auth/access_token" || !ok {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "refreshed", "scope": scope})
+	}))
+	t.Cleanup(member.Close)
+
+	answer := func(name string) *APICredentials {
+		return &APICredentials{Credentials: &Credentials{
+			State:       "state",
+			Client:      &auth.Client{ClientID: name},
+			AccessToken: &auth.AccessToken{AccessToken: name, RefreshToken: name},
+		}}
+	}
+	newSharing := func() *Sharing {
+		s := &Sharing{
+			Owner: true,
+			Members: []Member{
+				{Status: MemberStatusOwner},
+				{Status: MemberStatusPendingInvitation, Email: "bob@example.net", Instance: member.URL},
+			},
+			Credentials: []Credentials{{State: "state", XorKey: MakeXorKey()}},
+		}
+		require.NoError(t, couchdb.CreateDoc(inst, s))
+		return s
+	}
+	find := func(s *Sharing) *Sharing {
+		found, err := FindSharing(inst, s.SID)
+		require.NoError(t, err)
+		return found
+	}
+	checkKept := func(s *Sharing, name string) {
+		found := find(s)
+		require.Equal(t, MemberStatusReady, found.Members[1].Status)
+		require.Equal(t, name, found.Credentials[0].Client.ClientID)
+		require.Equal(t, name, found.Credentials[0].AccessToken.AccessToken)
+	}
+
+	t.Run("by someone else", func(t *testing.T) {
+		s := newSharing()
+		_, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+
+		scopes["other-scope"] = consts.Sharings + ":ALL:another-sharing"
+		for _, name := range []string{"forged", "other-scope"} {
+			ac, err := find(s).ProcessAnswer(inst, answer(name))
+			require.ErrorIs(t, err, ErrAlreadyAccepted, name)
+			require.Nil(t, ac)
+			checkKept(s, "first")
+		}
+	})
+
+	t.Run("by the member", func(t *testing.T) {
+		s := newSharing()
+		_, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+		lost := find(s).Credentials[0].InboundClientID
+
+		scopes["retry"] = consts.Sharings + ":ALL:" + s.SID
+		ac, err := find(s).ProcessAnswer(inst, answer("retry"))
+		require.NoError(t, err)
+		checkKept(s, "retry")
+		require.Equal(t, ac.Client.ClientID, find(s).Credentials[0].InboundClientID)
+		_, err = oauth.FindClient(inst, lost)
+		require.True(t, couchdb.IsNotFoundError(err))
+	})
+
+	t.Run("in parallel", func(t *testing.T) {
+		s := newSharing()
+		stale := find(s)
+		_, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+
+		ac, err := stale.ProcessAnswer(inst, answer("second"))
+		require.ErrorIs(t, err, ErrAlreadyAccepted)
+		require.Nil(t, ac)
+		checkKept(s, "first")
+	})
+
+	t.Run("revoked then invited again", func(t *testing.T) {
+		s := newSharing()
+		_, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+		revoked := find(s)
+		require.NoError(t, revoked.RevokeMember(inst, 1))
+
+		_, err = find(s).ProcessAnswer(inst, answer("old link"))
+		require.ErrorIs(t, err, ErrMemberNotFound)
+
+		again := find(s)
+		state, _, err := again.addMember(inst, Member{Status: MemberStatusPendingInvitation, Email: "bob@example.net", Instance: member.URL})
+		require.NoError(t, err)
+		require.NoError(t, couchdb.UpdateDoc(inst, again))
+		creds := answer("new link")
+		creds.State = state
+		_, err = find(s).ProcessAnswer(inst, creds)
+		require.NoError(t, err)
+		checkKept(s, "new link")
+	})
+
+	t.Run("ready by a delegated invitation", func(t *testing.T) {
+		s := newSharing()
+		s.Members[1].Status = MemberStatusReady
+		require.NoError(t, couchdb.UpdateDoc(inst, s))
+		_, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+		checkKept(s, "first")
+	})
 }
 
 func TestDowngradeToReadOnlyRejectsBrokenPayload(t *testing.T) {

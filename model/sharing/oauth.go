@@ -420,6 +420,17 @@ func (s *Sharing) lockAcceptance(inst *instance.Instance) (func(), error) {
 	return mu.Unlock, nil
 }
 
+// Accept sends the answer to the owner, unless the sharing is already active.
+func (s *Sharing) Accept(inst *instance.Instance, state string) error {
+	unlock, err := s.lockAcceptance(inst)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	return s.sendAnswerIfInactive(inst, state)
+}
+
 // sendAnswerIfInactive sends the answer unless the sharing is already active.
 // It must be called under lockAcceptance.
 func (s *Sharing) sendAnswerIfInactive(inst *instance.Instance, state string) error {
@@ -587,6 +598,18 @@ func markSenderContactTrusted(inst *instance.Instance, sender *Member) {
 	}
 }
 
+// issuedByMember checks that the credentials of an answer come from the known
+// instance of the member: this instance must accept to refresh their token.
+func (s *Sharing) issuedByMember(m *Member, creds *APICredentials) bool {
+	u, ok := m.InstanceURL()
+	if !ok {
+		return false
+	}
+	r := &auth.Request{Scheme: u.Scheme, Domain: u.Host}
+	token, err := r.RefreshToken(creds.Client, creds.AccessToken)
+	return err == nil && token.Scope == consts.Sharings+":"+permission.ALL.String()+":"+s.SID
+}
+
 // ProcessAnswer takes somes credentials and update the sharing with those.
 func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) (*APICredentials, error) {
 	if !s.Owner || len(s.Members) != len(s.Credentials)+1 {
@@ -600,6 +623,11 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 	}
 	for i, c := range s.Credentials {
 		if c.State == creds.State {
+			// The member can answer again if they have lost our response. But
+			// the state is sent by mail: someone else must not take their place.
+			if c.Client != nil && !s.issuedByMember(&s.Members[i+1], creds) {
+				return nil, ErrAlreadyAccepted
+			}
 			// Stage member changes on a local copy and only write them back
 			// once OAuth client + access token are minted, so a failure mid-way
 			// leaves the sharing untouched instead of partially mutated.
@@ -648,12 +676,12 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 			}
 
 			s.Active = true
+			alreadyAccepted := false
 			if err := updateSharingWithConflictRetry(inst, s, 1, func(latest *Sharing) bool {
-				if latest.Members[i+1].Status == MemberStatusReady &&
-					latest.Credentials[i].Client != nil &&
-					latest.Credentials[i].AccessToken != nil {
-					ac.Credentials.Client = latest.Credentials[i].Client
-					ac.Credentials.AccessToken = latest.Credentials[i].AccessToken
+				// Another answer, or a revocation, has been saved meanwhile
+				if latest.Credentials[i].State != c.State ||
+					latest.Credentials[i].InboundClientID != c.InboundClientID {
+					alreadyAccepted = true
 					return true
 				}
 				latest.Members[i+1] = s.Members[i+1]
@@ -662,6 +690,14 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 				return false
 			}); err != nil {
 				return nil, err
+			}
+			if alreadyAccepted {
+				return nil, ErrAlreadyAccepted
+			}
+			// A revocation deletes only the last client of the member
+			if err := DeleteOAuthClient(inst, &s.Members[i+1], &c); err != nil {
+				inst.Logger().WithNamespace("sharing").
+					Warnf("Cannot delete the previous OAuth client: %s", err)
 			}
 			if creds.Bitwarden != nil {
 				if err := s.SaveBitwarden(inst, &s.Members[i+1], creds.Bitwarden); err != nil {
