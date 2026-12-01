@@ -193,13 +193,13 @@ func TestIsTrustedMember(t *testing.T) {
 				require.False(t, IsTrustedMember(inst, &Member{Email: "charlie@external.com", Instance: spoofed}), spoofed)
 			}
 
-			// The trust follows a move of the contact, and the others are kept.
+			// After a move, the old instance is no longer trusted, and the new one
+			// is not trusted yet. The others are kept.
 			require.NoError(t, c.MarkAsTrusted(inst, "https://second.example.org"))
 			updateContactAddress(inst, "charlie@external.com", "https://charlie.external.com", "https://moved.example.org")
 			require.False(t, IsTrustedMember(inst, member))
-			for _, known := range []string{"https://moved.example.org", "https://second.example.org"} {
-				require.True(t, IsTrustedMember(inst, &Member{Email: "charlie@external.com", Instance: known}), known)
-			}
+			require.False(t, IsTrustedMember(inst, &Member{Email: "charlie@external.com", Instance: "https://moved.example.org"}))
+			require.True(t, IsTrustedMember(inst, &Member{Email: "charlie@external.com", Instance: "https://second.example.org"}))
 		})
 
 		t.Run("trusted before the instances were kept", func(t *testing.T) {
@@ -212,16 +212,16 @@ func TestIsTrustedMember(t *testing.T) {
 			member := &Member{Email: "erin@external.com", Instance: "https://erin.external.com"}
 			require.False(t, IsTrustedMember(inst, member))
 
-			// The known Cozy of the contact is enough
-			require.NoError(t, c.AddCozyURL(inst, "https://erin.external.com/"))
-			require.True(t, IsTrustedMember(inst, member))
+			// The Cozy URL of the contact can be set by other people.
+			PersistInstanceURL(inst, "erin@external.com", "https://erin.external.com")
+			require.False(t, IsTrustedMember(inst, member))
 
-			// And so is accepting a sharing from another address
+			// Accepting a sharing is enough, whatever the address
 			other := &Member{Email: "erin@external.com", Instance: "https://files.erin.example:8443"}
-			require.False(t, IsTrustedMember(inst, other))
+			markSenderContactTrusted(inst, member)
 			markSenderContactTrusted(inst, other)
-			require.True(t, IsTrustedMember(inst, other))
 			require.True(t, IsTrustedMember(inst, member))
+			require.True(t, IsTrustedMember(inst, other))
 		})
 
 		t.Run("member without email cannot be contact-trusted", func(t *testing.T) {

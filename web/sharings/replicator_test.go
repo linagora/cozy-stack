@@ -469,6 +469,30 @@ func TestReplicator(t *testing.T) {
 			driveSharing.Credentials[0].AccessToken = token
 			require.NoError(t, couchdb.UpdateDoc(replInstance, &driveSharing))
 
+			// A drive is not replicated, whatever its rules are.
+			driveSharing.Rules = append(driveSharing.Rules, sharing.Rule{
+				Title: "contacts", DocType: consts.Contacts, Selector: "tag", Values: []string{"x"}, Add: sharing.ActionRulePush,
+			})
+			require.NoError(t, couchdb.UpdateDoc(replInstance, &driveSharing))
+			revisions := echo.Map{"start": 1, "ids": []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+			for _, doc := range []echo.Map{
+				{consts.Contacts: []echo.Map{{"_id": "injected", "_rev": "1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "_revisions": revisions, "tag": "x"}}},
+				{consts.Files: []echo.Map{{"_id": rootID, "_rev": "1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "_revisions": revisions, "type": "directory"}}},
+			} {
+				e.POST("/sharings/"+driveSharing.SID+"/_bulk_docs").
+					WithHeader("Authorization", "Bearer "+token.AccessToken).
+					WithJSON(doc).
+					Expect().Status(403)
+			}
+			var injected couchdb.JSONDoc
+			require.Error(t, couchdb.GetDoc(replInstance, consts.Contacts, "injected", &injected))
+			for _, path := range []string{"/io.cozy.files/some-file/metadata", "/io.cozy.files/some-key"} {
+				e.PUT("/sharings/"+driveSharing.SID+path).
+					WithHeader("Authorization", "Bearer "+token.AccessToken).
+					WithJSON(echo.Map{"_id": "some-file"}).
+					Expect().Status(403)
+			}
+
 			newDescription := "New root name"
 			e.PUT("/sharings/"+driveSharing.SID+"/metadata").
 				WithHeader("Content-Type", "application/json").

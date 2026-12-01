@@ -418,7 +418,8 @@ func UpsertManagedContact(inst *instance.Instance, input ContactPatch) (*contact
 	_, feedOwned := c.M[contact.CardDAVPathKey]
 	if feedOwned && inst.HasCommonContacts() {
 		// The feed owns the fields of this contact, it only joins the directory.
-		c.M[contact.TrustedForSharingKey] = true
+		// Not input.CozyURL: it can come from the contact, where it can be forged
+		c.Trust(cozyURLFromWorkplaceFQDN(input.WorkplaceFQDN))
 		setContactDirectoryMetadata(&c.JSONDoc, input, input.Email)
 		// The cozy URL belongs to the stack, as in applyCard.
 		if c.PrimaryCozyURL() == "" && input.CozyURL != "" {
@@ -470,7 +471,7 @@ func applyManagedContactFields(c *contact.Contact, input ContactPatch) {
 		}
 	}
 	c.M["metadata"] = map[string]interface{}{"external": true}
-	c.M[contact.TrustedForSharingKey] = true
+	c.Trust(cozyURLFromWorkplaceFQDN(input.WorkplaceFQDN))
 	setContactDirectoryMetadata(&c.JSONDoc, input, email)
 	index := email
 	if input.CozyURL != "" {

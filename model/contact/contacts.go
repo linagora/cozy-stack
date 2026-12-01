@@ -225,13 +225,15 @@ func (c *Contact) AddCozyURL(db prefixer.Prefixer, cozyURL string) error {
 	return couchdb.UpdateDoc(db, c)
 }
 
-// ChangeCozyURL is used when a contact has moved their Cozy to a new URL.
+// ChangeCozyURL is used when a contact has moved their Cozy to a new URL. The
+// old one is no longer trusted, and neither is the new one until a sharing from
+// it is accepted: nothing proves that it is the Cozy of the contact.
 func (c *Contact) ChangeCozyURL(db prefixer.Prefixer, oldURL, cozyURL string) error {
 	cozy := map[string]interface{}{"url": cozyURL}
 	c.M["cozy"] = []interface{}{cozy}
-	origins, _ := c.M[trustedInstancesKey].([]interface{})
-	if i := slices.Index(origins, interface{}(instanceOrigin(oldURL))); i >= 0 {
-		origins[i] = instanceOrigin(cozyURL)
+	if origins, ok := c.M[trustedInstancesKey].([]interface{}); ok {
+		old := instanceOrigin(oldURL)
+		c.M[trustedInstancesKey] = slices.DeleteFunc(origins, func(o interface{}) bool { return o == old })
 	}
 	return couchdb.UpdateDoc(db, c)
 }
@@ -424,7 +426,7 @@ func Create(db prefixer.Prefixer, opts CreateOptions) (*Contact, error) {
 		}
 	}
 	if opts.TrustedForSharing {
-		doc.JSONDoc.M[TrustedForSharingKey] = true
+		doc.Trust(cozyURL)
 	}
 
 	index := email
@@ -453,7 +455,8 @@ func (c *Contact) IsTrusted() bool {
 }
 
 // trustedInstancesKey is the key for the origins of the instances from which a
-// sharing of this contact has been accepted
+// sharing of this contact has been accepted. The Cozy URLs of the contact can't
+// be used for that, as other people can change them.
 const trustedInstancesKey = "trustedInstances"
 
 // instanceOrigin returns the scheme, host and port of an instance URL, or a
@@ -467,24 +470,28 @@ func instanceOrigin(instanceURL string) string {
 }
 
 // TrustsInstance returns true if this contact is trusted for the sharings that
-// come from the given instance: one from which a sharing has been accepted, or
-// the known Cozy of the contact.
+// come from the given instance.
 func (c *Contact) TrustsInstance(instanceURL string) bool {
 	origin := instanceOrigin(instanceURL)
-	if !c.IsTrusted() || origin == "" {
-		return false
-	}
 	origins, _ := c.M[trustedInstancesKey].([]interface{})
-	return slices.Contains(origins, interface{}(origin)) ||
-		instanceOrigin(c.PrimaryCozyURL()) == origin
+	return c.IsTrusted() && origin != "" && slices.Contains(origins, interface{}(origin))
+}
+
+// Trust makes the contact trusted for auto-accepting the sharings that come
+// from the given instance. It doesn't save the contact.
+func (c *Contact) Trust(instanceURL string) {
+	c.M[TrustedForSharingKey] = true
+	origin := instanceOrigin(instanceURL)
+	origins, _ := c.M[trustedInstancesKey].([]interface{})
+	if origin != "" && !slices.Contains(origins, interface{}(origin)) {
+		c.M[trustedInstancesKey] = append(origins, origin)
+	}
 }
 
 // MarkAsTrusted marks this contact as trusted for auto-accepting sharings that
 // come from the given instance
 func (c *Contact) MarkAsTrusted(inst *instance.Instance, instanceURL string) error {
-	c.M[TrustedForSharingKey] = true
-	origins, _ := c.M[trustedInstancesKey].([]interface{})
-	c.M[trustedInstancesKey] = append(origins, instanceOrigin(instanceURL))
+	c.Trust(instanceURL)
 	return couchdb.UpdateDoc(inst, c)
 }
 

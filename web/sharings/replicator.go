@@ -41,6 +41,10 @@ func RevsDiff(c echo.Context) error {
 	return c.JSON(http.StatusOK, missings)
 }
 
+// errDriveNotReplicated is sent when someone tries to write with the replicator
+// in a drive: its files stay on the owner's instance, and nothing else is shared.
+var errDriveNotReplicated = echo.NewHTTPError(http.StatusForbidden, "a drive is not replicated")
+
 // BulkDocs is part of the replicator
 func BulkDocs(c echo.Context) error {
 	inst := middlewares.GetInstance(c)
@@ -49,6 +53,9 @@ func BulkDocs(c echo.Context) error {
 	if err != nil {
 		inst.Logger().WithNamespace("replicator").Infof("Sharing was not found: %s", err)
 		return wrapErrors(err)
+	}
+	if s.Drive {
+		return errDriveNotReplicated
 	}
 	var docs sharing.DocsByDoctype
 	if err = json.NewDecoder(c.Request().Body).Decode(&docs); err != nil {
@@ -101,6 +108,9 @@ func SyncFile(c echo.Context) error {
 		inst.Logger().WithNamespace("replicator").Infof("Sharing was not found: %s", err)
 		return wrapErrors(err)
 	}
+	if s.Drive {
+		return errDriveNotReplicated
+	}
 	var fileDoc sharing.FileDocWithRevisions
 	if err = c.Bind(&fileDoc); err != nil {
 		inst.Logger().WithNamespace("replicator").Infof("File cannot be bound: %s", err)
@@ -129,6 +139,10 @@ func FileHandler(c echo.Context) error {
 	if err != nil {
 		inst.Logger().WithNamespace("replicator").Infof("Sharing was not found: %s", err)
 		return wrapErrors(err)
+	}
+
+	if s.Drive {
+		return errDriveNotReplicated
 	}
 
 	create := func(fs vfs.VFS, newdoc, olddoc *vfs.FileDoc) error {

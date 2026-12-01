@@ -722,7 +722,8 @@ accept a sharing from them. This provides a more granular trust model:
 - **First sharing**: User manually accepts, sender's contact is automatically marked as trusted
 - **Subsequent sharings**: Automatically accepted because the contact is trusted,
   when they come from an instance from which a sharing of this contact has been
-  accepted, or from the Cozy URL of this contact
+  accepted. After a move, the first sharing from the new instance has to be
+  accepted manually
 
 Contact-based trust works independently of domain-based trust (and can be
 disabled via `sharing.auto_accept_trusted_contacts` or the corresponding
