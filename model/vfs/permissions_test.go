@@ -13,6 +13,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAllowsIgnoresNonWildcardPrefixDoctype(t *testing.T) {
+	root := &vfs.DirDoc{DocID: consts.RootDirID, Fullpath: "/"}
+	for _, typ := range []string{"io", "io.cozy"} {
+		set := permission.Set{permission.Rule{Type: typ, Verbs: permission.ALL}}
+		assert.Error(t, vfs.Allows(nil, set, permission.GET, root), typ)
+	}
+	for _, typ := range []string{consts.Files, consts.Files + ".*"} {
+		set := permission.Set{permission.Rule{Type: typ, Verbs: permission.ALL}}
+		assert.NoError(t, vfs.Allows(nil, set, permission.GET, root), typ)
+	}
+}
+
 func TestPermissions(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")

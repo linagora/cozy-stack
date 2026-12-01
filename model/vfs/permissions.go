@@ -30,8 +30,7 @@ func Allows(fs Indexer, pset permission.Set, v permission.Verb, fd Fetcher) erro
 	// First pass, we iterate over the rules, check if we have an easy match
 	// keep a short list of useful rules and allowed IDs.
 	for _, r := range pset {
-		typ := permission.TrimWildcard(r.Type)
-		if typ != consts.Files && !strings.HasPrefix(consts.Files, typ+".") {
+		if !permission.MatchType(r, consts.Files) {
 			continue
 		}
 		if !r.Verbs.Contains(v) {
