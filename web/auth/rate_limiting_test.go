@@ -82,7 +82,9 @@ func TestSessionCodeCountsFailures(t *testing.T) {
 		config.GetRateLimiter().ResetCounter(inst, limits.AuthType)
 		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "wrong", ""))
 		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "wrong", ""))
-		config.GetConfig().CacheStorage.Clear("login-blocked:" + inst.Domain)
+		// An admin can end the block.
+		unblocked := false
+		require.NoError(t, lifecycle.Patch(inst, &lifecycle.Options{Blocked: &unblocked}))
 		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "wrong", ""))
 		assert.False(t, isBlocked(inst))
 

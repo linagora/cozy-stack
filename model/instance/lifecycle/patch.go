@@ -63,6 +63,10 @@ func Patch(i *instance.Instance, opts *Options) error {
 			i.Blocked = *opts.Blocked
 			needUpdate = true
 		}
+		// The block of the logins is not saved in the instance
+		if opts.Blocked != nil && !*opts.Blocked {
+			i.UnblockLogin()
+		}
 
 		if opts.BlockingReason != "" && opts.BlockingReason != i.BlockingReason {
 			i.BlockingReason = opts.BlockingReason
