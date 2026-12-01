@@ -776,7 +776,7 @@ func getPatches(c echo.Context) ([]*docPatch, error) {
 			return nil, jsonapi.BadJSON()
 		}
 		if err = json.Unmarshal(*obj.Attributes, &patch); err != nil {
-			return nil, err
+			return nil, jsonapi.BadJSON()
 		}
 		patch.docID = obj.ID
 		patch.docPath = ""

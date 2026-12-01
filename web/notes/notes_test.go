@@ -309,6 +309,17 @@ func TestNotes(t *testing.T) {
 				WithBytes(body).
 				Expect().Status(409)
 		})
+
+		t.Run("WithMalformedAttributes", func(t *testing.T) {
+			e := testutils.CreateTestClient(t, ts.URL)
+
+			e.PATCH("/notes/"+noteID).
+				WithHeader("Authorization", "Bearer "+token).
+				WithHeader("Content-Type", "application/vnd.api+json").
+				WithHeader("If-Match", fmt.Sprintf("%d", version)).
+				WithBytes([]byte(`{"data":[{"type":"io.cozy.notes.steps","attributes":"x"}]}`)).
+				Expect().Status(400)
+		})
 	})
 
 	t.Run("GetSteps", func(t *testing.T) {

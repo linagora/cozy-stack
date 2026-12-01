@@ -107,7 +107,7 @@ func createIntent(c echo.Context) error {
 	}
 	intent := &intent.Intent{}
 	if _, err = jsonapi.Bind(c.Request().Body, intent); err != nil {
-		return jsonapi.BadRequest(err)
+		return err
 	}
 	if intent.Action == "" {
 		return jsonapi.InvalidParameter("action", errors.New("Action is missing"))

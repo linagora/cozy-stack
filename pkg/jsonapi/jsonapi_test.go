@@ -24,11 +24,9 @@ func TestBindNullInput(t *testing.T) {
 	assert.Equal(t, BadJSON(), err)
 }
 
-var errPrecise = InvalidAttribute("name", errors.New("must be a boolean"))
+type errorAttrs struct{ err error }
 
-type preciseAttrs struct{}
-
-func (*preciseAttrs) UnmarshalJSON([]byte) error { return errPrecise }
+func (a *errorAttrs) UnmarshalJSON([]byte) error { return a.err }
 
 func TestBindMalformed(t *testing.T) {
 	var attrs struct {
@@ -37,14 +35,25 @@ func TestBindMalformed(t *testing.T) {
 	for _, body := range []string{"", "[]", `{"data":"x"}`, `{"data":{"attributes":{"name":1}}}`} {
 		_, err := Bind(strings.NewReader(body), &attrs)
 		assert.Equal(t, BadJSON(), err, body)
+		_, err = BindResponse(strings.NewReader(body), &attrs)
+		assert.Error(t, err, body)
+		assert.NotEqual(t, BadJSON(), err, body)
 	}
-	var precise preciseAttrs
-	_, err := Bind(strings.NewReader(`{"data":{"attributes":{}}}`), &precise)
-	assert.Equal(t, errPrecise, err)
 	for _, body := range []string{"", "[]", `{"data":"x"}`} {
 		_, err := BindCompound(strings.NewReader(body))
 		assert.Equal(t, BadJSON(), err, body)
 	}
+
+	// The errors of a custom decoder that have a status are kept.
+	for _, precise := range []error{
+		InvalidAttribute("name", errors.New("must be a boolean")),
+		echo.NewHTTPError(http.StatusBadRequest, "bad scope"),
+	} {
+		_, err := Bind(strings.NewReader(`{"data":{"attributes":{}}}`), &errorAttrs{precise})
+		assert.Equal(t, precise, err)
+	}
+	_, err := Bind(strings.NewReader(`{"data":{"attributes":{}}}`), &errorAttrs{errors.New("other")})
+	assert.Equal(t, BadJSON(), err)
 }
 
 func TestBindRelationsMalformed(t *testing.T) {

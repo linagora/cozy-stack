@@ -119,7 +119,7 @@ func fetchManifest(manifestURL string) (*ExportDoc, error) {
 		return nil, ErrExportNotFound
 	}
 	doc := &ExportDoc{}
-	if _, err = jsonapi.Bind(res.Body, doc); err != nil {
+	if _, err = jsonapi.BindResponse(res.Body, doc); err != nil {
 		return nil, err
 	}
 	if doc.State != ExportStateDone {

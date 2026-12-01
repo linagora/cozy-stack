@@ -4000,6 +4000,15 @@ func TestFiles(t *testing.T) {
 		ref.ValueEqual("type", "io.cozy.photos.albums")
 	})
 
+	t.Run("PatchManyWithMalformedAttributes", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		e.PATCH("/files/").
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "application/json").
+			WithBytes([]byte(`{"data":[{"type":"io.cozy.files","id":"x","attributes":{"name":1}}]}`)).
+			Expect().Status(http.StatusBadRequest)
+	})
+
 	t.Run("RemoveIncompleteReferencedBy", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 		// An older version could store a reference with an empty type or id.

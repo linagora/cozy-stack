@@ -254,7 +254,7 @@ func PatchNote(c echo.Context) error {
 			return jsonapi.BadJSON()
 		}
 		if err = json.Unmarshal(*obj.Attributes, &steps[i]); err != nil {
-			return wrapError(err)
+			return jsonapi.BadJSON()
 		}
 	}
 

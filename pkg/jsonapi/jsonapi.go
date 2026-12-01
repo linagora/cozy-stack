@@ -5,7 +5,6 @@ package jsonapi
 import (
 	"compress/gzip"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -221,27 +220,32 @@ func DataErrorList(c echo.Context, errs ...*Error) error {
 // Bind is used to unmarshal an input JSONApi document. It binds an
 // incoming request to a attribute type.
 func Bind(body io.Reader, attrs interface{}) (*ObjectMarshalling, error) {
+	obj, err := BindResponse(body, attrs)
+	switch err.(type) {
+	case nil, *Error, *echo.HTTPError:
+		return obj, err
+	}
+	return nil, BadJSON()
+}
+
+// BindResponse is Bind for the response of another server: the cause of an
+// error is kept, as the client of the stack can do nothing about it.
+func BindResponse(body io.Reader, attrs interface{}) (*ObjectMarshalling, error) {
 	decoder := json.NewDecoder(body)
 	var doc *Document
 	if err := decoder.Decode(&doc); err != nil {
-		return nil, BadJSON()
+		return nil, err
 	}
 	if doc == nil || doc.Data == nil {
 		return nil, BadJSON()
 	}
 	var obj *ObjectMarshalling
 	if err := json.Unmarshal(*doc.Data, &obj); err != nil {
-		return nil, BadJSON()
+		return nil, err
 	}
 	if obj != nil && obj.Attributes != nil && attrs != nil {
 		if err := json.Unmarshal(*obj.Attributes, &attrs); err != nil {
-			// A custom decoder can give a more precise error.
-			var apiErr *Error
-			var httpErr *echo.HTTPError
-			if errors.As(err, &apiErr) || errors.As(err, &httpErr) {
-				return nil, err
-			}
-			return nil, BadJSON()
+			return nil, err
 		}
 	}
 	return obj, nil

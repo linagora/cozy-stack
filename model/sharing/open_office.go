@@ -271,7 +271,7 @@ func (o *OfficeOpener) openSharedDocument(prepared *PreparedRequest) (*apiOffice
 		return nil, ErrInternalServerError
 	}
 	var doc apiOfficeURL
-	if _, err := jsonapi.Bind(res.Body, &doc); err != nil {
+	if _, err := jsonapi.BindResponse(res.Body, &doc); err != nil {
 		return nil, err
 	}
 	publicName, _ := settings.PublicName(o.Inst)
