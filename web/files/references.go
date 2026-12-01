@@ -295,8 +295,8 @@ func RemoveReferencesHandler(c echo.Context) error {
 		if err := checkPerm(c, permission.PATCH, dir, file); err != nil {
 			return err
 		}
-		if err := sharing.CheckProvisionedReferences(instance, dir, []couchdb.DocReference{docRef}); err != nil {
-			return wrapProvisioned(err)
+		if err := sharing.CheckProvisionedReferences(instance, dir, docRef); err != nil {
+			return WrapVfsError(err)
 		}
 		if dir != nil {
 			oldDir := dir.Clone()

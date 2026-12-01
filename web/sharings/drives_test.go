@@ -1497,14 +1497,29 @@ func runCoreSharedDrivesTests(t *testing.T, method DriveCreationMethod) {
 			WithJSON(echo.Map{"data": []couchdb.DocReference{album, incomplete, deleted}}).
 			Expect().Status(200)
 
-		// The same reference on another folder doesn't lock it.
+		// Only the stack can put this reference, on a folder or on a file.
 		other, err := vfs.Mkdir(ownerInstance.VFS(), "/Not the root "+sharingID, nil)
 		require.NoError(t, err)
+		otherFile := createFile(t, eOwner, other.ID(), "with-ref.txt", ownerAppToken)
+		for _, id := range []string{other.ID(), otherFile} {
+			eOwner.POST("/files/"+id+"/relationships/referenced_by").
+				WithHeader("Authorization", "Bearer "+ownerAppToken).
+				WithJSON(echo.Map{"data": []couchdb.DocReference{s.DocReference()}}).
+				Expect().Status(403)
+		}
+		// A folder that has it anyway is locked, as trashing it would revoke the
+		// drive, but the reference can be removed from it.
 		other.AddReferencedBy(s.DocReference(), incomplete)
 		require.NoError(t, couchdb.UpdateDoc(ownerInstance, other))
+		eOwner.DELETE("/files/"+other.ID()).
+			WithHeader("Authorization", "Bearer "+ownerAppToken).
+			Expect().Status(403)
 		eOwner.DELETE("/files/"+other.ID()+"/relationships/referenced_by").
 			WithHeader("Authorization", "Bearer "+ownerAppToken).
 			WithJSON(echo.Map{"data": []couchdb.DocReference{s.DocReference(), incomplete}}).
+			Expect().Status(200)
+		eOwner.DELETE("/files/"+other.ID()).
+			WithHeader("Authorization", "Bearer "+ownerAppToken).
 			Expect().Status(200)
 
 		dir, err = ownerInstance.VFS().DirByID(productID)

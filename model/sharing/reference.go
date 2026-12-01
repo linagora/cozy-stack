@@ -37,20 +37,27 @@ func (s *Sharing) Provisioned() bool {
 // CheckProvisionedRoot returns ErrProvisionedDrive when dir is the root of a
 // provisioned drive, removed ones included: trashing the root of a drive
 // deletes its sharing, and with it the revision that keeps late commands
-// from bringing it back.
+// from bringing it back. A folder that carries the reference of a provisioned
+// drive is locked too, as trashing it would revoke the drive.
 func CheckProvisionedRoot(db prefixer.Prefixer, dir *vfs.DirDoc) error {
 	if dir == nil {
 		return nil
 	}
-	return CheckProvisionedReferences(db, dir, dir.ReferencedBy)
+	return checkProvisioned(db, dir.ReferencedBy, "")
 }
 
 // CheckProvisionedReferences returns ErrProvisionedDrive when one of the
-// references is the one that makes dir the root of a provisioned drive.
-func CheckProvisionedReferences(db prefixer.Prefixer, dir *vfs.DirDoc, refs []couchdb.DocReference) error {
-	if dir == nil {
-		return nil
+// references is the one that makes dir the root of a provisioned drive. With
+// no dir, any reference to a provisioned drive is refused.
+func CheckProvisionedReferences(db prefixer.Prefixer, dir *vfs.DirDoc, refs ...couchdb.DocReference) error {
+	rootID := ""
+	if dir != nil {
+		rootID = dir.ID()
 	}
+	return checkProvisioned(db, refs, rootID)
+}
+
+func checkProvisioned(db prefixer.Prefixer, refs []couchdb.DocReference, rootID string) error {
 	for _, ref := range refs {
 		// An older version could store an invalid ID
 		if ref.Type != consts.Sharings || ref.ID == "" || strings.HasPrefix(ref.ID, "_") {
@@ -66,7 +73,7 @@ func CheckProvisionedReferences(db prefixer.Prefixer, dir *vfs.DirDoc, refs []co
 		if !s.Owner || !s.Provisioned() {
 			continue
 		}
-		if rootID, err := s.DriveRootID(); err == nil && rootID != dir.ID() {
+		if driveRoot, err := s.DriveRootID(); rootID != "" && err == nil && driveRoot != rootID {
 			continue
 		}
 		return ErrProvisionedDrive
