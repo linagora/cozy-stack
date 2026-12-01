@@ -492,6 +492,9 @@ func TestReplicator(t *testing.T) {
 					WithJSON(echo.Map{"_id": "some-file"}).
 					Expect().Status(403)
 			}
+			e.DELETE("/sharings/"+driveSharing.SID+"/initial").
+				WithHeader("Authorization", "Bearer "+token.AccessToken).
+				Expect().Status(403)
 
 			newDescription := "New root name"
 			e.PUT("/sharings/"+driveSharing.SID+"/metadata").

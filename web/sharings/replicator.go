@@ -184,6 +184,9 @@ func EndInitial(c echo.Context) error {
 	if err != nil {
 		return wrapErrors(err)
 	}
+	if s.Drive {
+		return errDriveNotReplicated
+	}
 	if err := s.EndInitial(inst); err != nil {
 		return wrapErrors(err)
 	}
