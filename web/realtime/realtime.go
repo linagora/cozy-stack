@@ -154,7 +154,7 @@ func authorized(i *instance.Instance, perms permission.Set, verb permission.Verb
 }
 
 func readPump(ctx context.Context, c echo.Context, i *instance.Instance, ws *websocket.Conn,
-	ds *realtime.Subscriber, errc chan *wsError, withAuthentication bool, link *atomic.Pointer[linkPaths]) {
+	ds *realtime.Subscriber, errc chan *wsError, withAuthentication bool, hidePaths *atomic.Bool) {
 	defer close(errc)
 
 	var err error
@@ -179,12 +179,10 @@ func readPump(ctx context.Context, c echo.Context, i *instance.Instance, ws *web
 			sendErr(ctx, errc, unauthorized(auth))
 			return
 		}
-		paths, err := newLinkPaths(i, pdoc)
-		if err != nil {
-			sendErr(ctx, errc, unauthorized(auth))
-			return
+		switch pdoc.Type {
+		case permission.TypeShareByLink, permission.TypeSharePreview, permission.TypeShareInteract:
+			hidePaths.Store(true)
 		}
-		link.Store(paths)
 	}
 
 	for {
@@ -285,8 +283,8 @@ func Ws(c echo.Context) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errc := make(chan *wsError)
-	var link atomic.Pointer[linkPaths]
-	go readPump(ctx, c, inst, ws, ds, errc, withAuthentication, &link)
+	var hidePaths atomic.Bool
+	go readPump(ctx, c, inst, ws, ds, errc, withAuthentication, &hidePaths)
 
 	ticker := time.NewTicker(pingPeriod)
 	defer ticker.Stop()
@@ -304,9 +302,12 @@ func Ws(c echo.Context) error {
 				return nil
 			}
 		case e := <-ds.Channel:
+			if err := ws.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
+				return err
+			}
 			doc := e.Doc
-			if paths := link.Load(); paths != nil {
-				doc = paths.rewrite(e.Verb, doc)
+			if hidePaths.Load() && doc.DocType() == consts.Files {
+				doc = vfs.RewriteEventPaths(doc, func(_, _, _ string) string { return "" })
 			}
 			res := wsResponse{
 				Event: e.Verb,
@@ -315,9 +316,6 @@ func Ws(c echo.Context) error {
 					ID:   e.Doc.ID(),
 					Doc:  doc,
 				},
-			}
-			if err := ws.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
-				return err
 			}
 			if err := ws.WriteJSON(res); err != nil {
 				return nil

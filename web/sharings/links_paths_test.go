@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/assets/dynamic"
 	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -172,18 +171,10 @@ func TestPublicLinkOnASharedDriveFolder(t *testing.T) {
 		assert.NotContains(t, msg.Body().Raw(), "Private")
 		assert.NotContains(t, msg.Body().Raw(), "Renamed")
 		assert.NotContains(t, msg.Body().Raw(), driveName)
-		msg.JSON().Object().Path("$.payload.doc.path").String().IsEqual("/Meetings")
+		msg.JSON().Object().Path("$.payload.doc").Object().NotContainsKey("path")
 		msg = memberWS.Expect().TextMessage()
 		assert.NotContains(t, msg.Body().Raw(), "Private")
 		assert.NotContains(t, msg.Body().Raw(), "Renamed")
-		msg.JSON().Object().Path("$.payload.doc.path").String().IsEqual("/" + driveName + "/Meetings")
-
-		meetings, err := acme.VFS().DirByID(meetingsID)
-		require.NoError(t, err)
-		_, err = vfs.ModifyDirMetadata(acme.VFS(), meetings, &vfs.DocPatch{DirID: &privateID})
-		require.NoError(t, err)
-		msg = memberWS.Expect().TextMessage()
-		assert.NotContains(t, msg.Body().Raw(), "Private")
 		msg.JSON().Object().Path("$.payload.doc").Object().NotContainsKey("path")
 	})
 }
@@ -258,7 +249,7 @@ func TestSharingCodesPaths(t *testing.T) {
 				msg := ws.Expect().TextMessage()
 				assert.NotContains(t, msg.Body().Raw(), "Private")
 				assert.NotContains(t, msg.Body().Raw(), newName)
-				msg.JSON().Object().Path("$.payload.doc.path").String().IsEqual("/Docs")
+				msg.JSON().Object().Path("$.payload.doc").Object().NotContainsKey("path")
 			})
 		})
 	}

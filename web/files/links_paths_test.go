@@ -230,7 +230,7 @@ func TestPublicLinkPaths(t *testing.T) {
 		msg := ws.Expect().TextMessage()
 		assert.NotContains(t, msg.Body().Raw(), "Private")
 		assert.NotContains(t, msg.Body().Raw(), "Renamed")
-		msg.JSON().Object().Path("$.payload.doc.path").String().IsEqual("/Docs")
+		msg.JSON().Object().Path("$.payload.doc").Object().NotContainsKey("path")
 	})
 
 	t.Run("RenameTheRootByPath", func(t *testing.T) {
