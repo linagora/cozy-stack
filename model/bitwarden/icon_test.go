@@ -3,7 +3,7 @@ package bitwarden
 import (
 	"bytes"
 	"compress/gzip"
-	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,28 +54,25 @@ func TestDownloadIconIsBounded(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// endlessHref is an HTML page with an href that never ends.
-type endlessHref struct{ read int }
-
-func (r *endlessHref) Read(p []byte) (int, error) {
-	n := 0
-	if r.read == 0 {
-		n = copy(p, `<link href="`)
-	}
-	for i := n; i < len(p); i++ {
-		p[i] = 'x'
-	}
-	r.read += len(p)
-	if r.read > 2*maxPage {
-		return 0, errors.New("too much was read")
-	}
-	return len(p), nil
-}
-
 func TestCandidateIconsIsBounded(t *testing.T) {
-	r := &endlessHref{}
+	// A page that is too long
+	page := strings.Repeat("<p>"+strings.Repeat("x", 4096), 1000)
+	r := strings.NewReader(page)
 	assert.Empty(t, getCandidateIcons("example.com", r))
-	assert.LessOrEqual(t, r.read, maxPage)
+	assert.GreaterOrEqual(t, r.Len(), len(page)-maxPage)
+
+	// A token that is too long, after an icon
+	page = `<link rel="icon" href="/ok.png"><link href="` + strings.Repeat("x", 2*maxPage)
+	r = strings.NewReader(page)
+	assert.Equal(t, []string{"https://example.com/ok.png"}, getCandidateIcons("example.com", r))
+	assert.GreaterOrEqual(t, r.Len(), len(page)-2*maxToken)
+
+	// Too many icons
+	var icons strings.Builder
+	for i := range 100 {
+		fmt.Fprintf(&icons, `<link rel="icon" href="/%d.png">`, i)
+	}
+	assert.Len(t, getCandidateIcons("example.com", strings.NewReader(icons.String())), maxIcons)
 }
 
 func TestValidateDomain(t *testing.T) {

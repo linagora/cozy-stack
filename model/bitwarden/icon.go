@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +23,8 @@ const (
 	maxSize  = 100000             // 100kb
 	maxPage  = 1 << 20            // 1MB
 	maxMime  = 100
+	maxToken = 64 << 10 // 64kb
+	maxIcons = 5
 )
 
 var (
@@ -120,6 +123,7 @@ func getPage(domain string) (io.ReadCloser, error) {
 
 func getCandidateIcons(domain string, r io.Reader) []string {
 	tokenizer := html.NewTokenizer(io.LimitReader(r, maxPage))
+	tokenizer.SetMaxBuf(maxToken)
 	candidates := make(map[string]int)
 
 	// Consider only the first 1000 tokens, as the candidates icons must be in
@@ -148,7 +152,8 @@ func getCandidateIcons(domain string, r io.Reader) []string {
 	sort.SliceStable(sorted, func(i, j int) bool {
 		return candidates[sorted[i]] > candidates[sorted[j]]
 	})
-	return sorted
+	// The clone frees the other candidates
+	return slices.Clone(sorted[:min(len(sorted), maxIcons)])
 }
 
 // getLinkIcon returns the href and the priority for the link.
