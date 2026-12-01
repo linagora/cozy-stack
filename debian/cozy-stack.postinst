@@ -2,6 +2,10 @@
 set -e
 . /usr/share/debconf/confmodule
 
+random_password() {
+	head -c 32 /dev/urandom | base64 | tr -d '/+=\n'
+}
+
 case $1 in
 configure)
 	db_get cozy-stack/couchdb/address && COUCH_ADDRESS="${RET}"
@@ -11,6 +15,11 @@ configure)
 	db_get cozy-stack/port && PORT="${RET}"
 	db_get cozy-stack/admin/address && ADMIN_ADDRESS="${RET}"
 	db_get cozy-stack/admin/port && ADMIN_PORT="${RET}"
+	# No answer, as in a non-interactive install, must not give a known password
+	if [ -z "$2" ] && [ -z "${COUCH_PASS}" ]; then
+		COUCH_PASS="$(random_password)"
+		echo "A CouchDB password was generated for cozy, see /etc/cozy/cozy.yml.local" >&2
+	fi
 	COUCH_URL="http://${COUCH_USER}:${COUCH_PASS}@${COUCH_ADDRESS}/"
 
 	if [ -z "$2" ]; then
@@ -40,6 +49,10 @@ configure)
 
 		if [ ! -f /etc/cozy/cozy-admin-passphrase ]; then
 			db_get cozy-stack/cozy/password && COZY_PASS="${RET}"
+			if [ -z "${COZY_PASS}" ]; then
+				COZY_PASS="$(random_password)"
+				echo "An admin passphrase was generated, see /etc/cozy/.cozy-admin-passphrase" >&2
+			fi
 			COZY_ADMIN_PASSPHRASE="${COZY_PASS}" cozy-stack -c /dev/null config passwd /etc/cozy/cozy-admin-passphrase
 			printf "%s" "${COZY_PASS}" > /etc/cozy/.cozy-admin-passphrase
 			chmod u=rw,og= /etc/cozy/.cozy-admin-passphrase

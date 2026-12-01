@@ -53,15 +53,15 @@ Description: CouchDB cozy user:
 
 Template: cozy-stack/couchdb/cozy/password
 Type: password
-Default: cozy
 Description: CouchDB cozy password:
  Please enter the CouchDB cozy password
+ .
+ Leave it empty to generate a random password
  .
  This will be used to create a Cozy administrator on the cluster
 
 Template: cozy-stack/couchdb/cozy/password_again
 Type: password
-Default: cozy
 Description: CouchDB cozy password (confirmation):
  Please confirm the CouchDB cozy password
  .
@@ -74,13 +74,13 @@ Description: Password input error:
 
 Template: cozy-stack/cozy/password
 Type: password
-Default: admin
 Description: Cozy stack admin password:
  Please enter the Cozy admin password
+ .
+ Leave it empty to generate a random password
 
 Template: cozy-stack/cozy/password_again
 Type: password
-Default: admin
 Description: Cozy stack admin password:
  Please confirm the Cozy admin password
 
