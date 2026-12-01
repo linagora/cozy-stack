@@ -72,6 +72,9 @@ func TestSyncGroupCreatedAdoptsExistingExternalContact(t *testing.T) {
 	require.Equal(t, existing.ID(), stored.ID())
 	require.True(t, stored.IsExternal())
 	require.True(t, stored.IsTrusted())
+	// Trusted for the instance of its workplace only
+	require.True(t, stored.TrustsInstance("https://"+alice.Domain))
+	require.False(t, stored.TrustsInstance("https://"+bob.Domain))
 	require.True(t, IsManagedDirectoryDoc(&stored.JSONDoc))
 	require.Equal(t, alice.PageURL("", nil), stored.PrimaryCozyURL())
 	require.Contains(t, stored.GroupIDs(), groupID)

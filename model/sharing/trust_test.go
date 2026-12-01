@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync/atomic"
 	"testing"
 
+	"github.com/cozy/cozy-stack/client/request"
 	"github.com/cozy/cozy-stack/model/contact"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -197,7 +199,13 @@ func TestIsTrustedMember(t *testing.T) {
 			// After a move, the old instance is no longer trusted, and the new one
 			// is not trusted yet. The others are kept.
 			require.NoError(t, c.MarkAsTrusted(inst, "https://second.example.org"))
-			updateContactAddress(inst, "charlie@external.com", "https://charlie.external.com", "https://moved.example.org")
+			// The move is learned from a redirect, before the token is refreshed
+			moved := &Member{Email: "charlie@external.com", Instance: "https://charlie.external.com"}
+			res := &http.Response{StatusCode: http.StatusUnauthorized, Request: &http.Request{URL: &url.URL{Scheme: "https", Host: "moved.example.org"}}}
+			opts := &request.Options{Domain: "charlie.external.com", Headers: request.Headers{}}
+			_, err := RefreshToken(inst, res, nil, &Sharing{}, moved, &Credentials{}, opts, nil)
+			require.ErrorIs(t, err, ErrNoOAuthClient)
+			require.Equal(t, "https://moved.example.org", moved.Instance)
 			require.False(t, IsTrustedMember(inst, member))
 			require.False(t, IsTrustedMember(inst, &Member{Email: "charlie@external.com", Instance: "https://moved.example.org"}))
 			require.True(t, IsTrustedMember(inst, &Member{Email: "charlie@external.com", Instance: "https://second.example.org"}))
