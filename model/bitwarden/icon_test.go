@@ -67,6 +67,10 @@ func TestCandidateIconsIsBounded(t *testing.T) {
 	assert.Equal(t, []string{"https://example.com/ok.png"}, getCandidateIcons("example.com", r))
 	assert.GreaterOrEqual(t, r.Len(), len(page)-2*maxToken)
 
+	// A long inline script before the icon
+	page = "<script>" + strings.Repeat("x", 200<<10) + `</script><link rel="icon" href="/ok.png">`
+	assert.Equal(t, []string{"https://example.com/ok.png"}, getCandidateIcons("example.com", strings.NewReader(page)))
+
 	// Too many icons
 	var icons strings.Builder
 	for i := range 100 {

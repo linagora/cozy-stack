@@ -23,7 +23,7 @@ const (
 	maxSize  = 100000             // 100kb
 	maxPage  = 1 << 20            // 1MB
 	maxMime  = 100
-	maxToken = 64 << 10 // 64kb
+	maxToken = 256 << 10 // 256kb, more than most inline scripts and styles
 	maxIcons = 5
 )
 
