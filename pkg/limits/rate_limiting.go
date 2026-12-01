@@ -253,7 +253,7 @@ var configs = []counterConfig{
 	// TinyCodeType
 	{
 		Prefix: "tiny-code",
-		Limit:  1000,
+		Limit:  100,
 		Period: 1 * time.Hour,
 	},
 }
