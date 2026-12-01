@@ -1117,9 +1117,9 @@ func TestPermissions(t *testing.T) {
 			expiresAt interface{}
 			status    int
 		}{
-			{nil, 403},
-			{"", 403},
-			{time.Now().Add(2 * time.Hour), 403},
+			{nil, 400},
+			{"", 400},
+			{time.Now().Add(2 * time.Hour), 400},
 			{time.Now().Add(45 * time.Minute), 200},
 		} {
 			perm.ExpiresAt = tc.expiresAt

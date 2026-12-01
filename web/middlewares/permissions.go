@@ -267,9 +267,10 @@ func TransformShortcodeToJWT(inst *instance.Instance, token string) (string, err
 		return "", errTooManyTinyCodes
 	}
 	fullToken, perm, err := permission.GetTokenAndPermissionsFromShortcode(inst, token)
-	// The expiration may have been removed or extended since the code was given
+	// The expiration may have been removed or extended since the code was given.
+	// It is not a guess, so it is not counted.
 	if err == nil && !perm.ExpiresWithin(TinyCodeTTL) {
-		err = ErrForbidden
+		return "", permission.ErrExpiredToken
 	}
 	if err == nil {
 		// The block can have started since the first check
