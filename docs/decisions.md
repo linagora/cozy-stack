@@ -122,3 +122,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov (author), [review comment](https://github.com/linagora/cozy-stack/pull/5267#discussion_r4739476286)
 - Why: the feed read from its start also has the deleted files, so the job overwrites or deletes the documents; the purge is a background task, so it could delete files that the job had just indexed, and a failed one pushed no job. The document of a file that CouchDB has forgotten (no tombstone, as after a restored database) stays until the instance is destroyed.
 - Scope: `model/search`, `cozy-stack search reset`.
+
+## 2026-12-01, [Product] A member who has not accepted a sharing sees no recipients
+
+- Decision: with a share-interact code, `GET /sharings/recipients/:file-id` gives an empty list to a member who has not accepted, of a drive or of a classic sharing.
+- Decided by: Anton Shepilov (author), [review comment](https://github.com/linagora/cozy-stack/pull/5341#discussion_r4742271946)
+- Why: the drive routes already answer 404 to them, and no client makes this call with a code today.
+- Scope: `web/sharings`, `model/sharing` (`EffectiveRecipientsForMember`).

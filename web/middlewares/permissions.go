@@ -444,9 +444,9 @@ func ForcePermission(c echo.Context, pdoc *permission.Permission) {
 	c.Set(contextPermissionDoc, pdoc)
 }
 
-// getShareMember returns the sharing member to whom the share-preview or
+// GetShareMember returns the sharing member to whom the share-preview or
 // share-interact code given to the last ParseJWT call belongs, or nil.
-func getShareMember(c echo.Context) *sharing.Member {
+func GetShareMember(c echo.Context) *sharing.Member {
 	member, _ := c.Get(contextShareMember).(*sharing.Member)
 	return member
 }

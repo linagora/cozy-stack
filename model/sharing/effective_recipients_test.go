@@ -516,3 +516,31 @@ func addMemberToSharing(t *testing.T, inst *instance.Instance, s *Sharing, m Mem
 	s.Members = append(s.Members, m)
 	require.NoError(t, couchdb.UpdateDoc(inst, s))
 }
+
+func TestSharingsVisibleTo(t *testing.T) {
+	ready := func(email string) Member { return Member{Email: email, Status: MemberStatusReady} }
+	parent := &Sharing{SID: "parent", Members: []Member{
+		ready("owner@example.net"), ready("dave@example.net"),
+		{Email: "betty@example.net", Status: MemberStatusPendingInvitation},
+	}}
+	nested := &Sharing{SID: "nested", Members: []Member{ready("owner@example.net"), ready("betty@example.net")}}
+	same := &Sharing{SID: "same", Members: []Member{ready("owner@example.net"), ready("carol@example.net")}}
+	file := &Sharing{SID: "file", Members: []Member{ready("owner@example.net"), ready("fred@example.net")}}
+	sharings := []*Sharing{file, same, parent, nested}
+	roots := map[string]rootInfo{
+		"parent": {RootPath: "/Team"},
+		"nested": {RootPath: "/Team/Clients"},
+		"same":   {RootPath: "/Team/Clients"},
+		"file":   {RootPath: "/Team/Clients/list.txt"},
+	}
+	visible := func(email string) []*Sharing {
+		return sharingsVisibleTo(sharings, roots, &Member{Email: email})
+	}
+
+	assert.Equal(t, sharings, visible("dave@example.net"))
+	assert.Equal(t, []*Sharing{file, same, nested}, visible("betty@example.net"), "pending in the parent")
+	assert.Equal(t, []*Sharing{file, same, nested}, visible("carol@example.net"))
+	assert.Equal(t, []*Sharing{file}, visible("fred@example.net"))
+	assert.Empty(t, visible("eve@example.net"))
+	assert.Empty(t, sharingsVisibleTo(sharings, roots, nil))
+}

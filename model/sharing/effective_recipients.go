@@ -44,7 +44,51 @@ func (r *AccessResolver) EffectiveRecipients(targetID string) ([]EffectiveRecipi
 	if err != nil {
 		return nil, err
 	}
+	return effectiveRecipients(targetID, sharings, rootBySharing, func(s *Sharing) *Member {
+		return s.MemberFor(r.inst)
+	}), nil
+}
 
+// EffectiveRecipientsForMember is EffectiveRecipients as seen by a member, on
+// the instance of the owner. The sharings above the topmost root of the member
+// are left out: a member of a nested drive learns nothing about the drive
+// above. The list is empty for a member who has not accepted.
+func (r *AccessResolver) EffectiveRecipientsForMember(targetID string, member *Member) ([]EffectiveRecipient, error) {
+	sharings, rootBySharing, err := r.applicableSharings(targetID)
+	if err != nil {
+		return nil, err
+	}
+	visible := sharingsVisibleTo(sharings, rootBySharing, member)
+	return effectiveRecipients(targetID, visible, rootBySharing, func(s *Sharing) *Member {
+		return s.MemberMatching(member)
+	}), nil
+}
+
+// sharingsVisibleTo keeps the sharings from the topmost root of the member
+// down. The roots are all on the path of the target, so the shorter is above.
+func sharingsVisibleTo(sharings []*Sharing, rootBySharing map[string]rootInfo, member *Member) []*Sharing {
+	scopes := matchScopes(sharings, rootBySharing, func(s *Sharing) *Member {
+		return s.MemberMatching(member)
+	})
+	if len(scopes) == 0 {
+		return nil
+	}
+	top := len(scopes[0].RootPath)
+	for _, sc := range scopes[1:] {
+		top = min(top, len(sc.RootPath))
+	}
+	var visible []*Sharing
+	for _, s := range sharings {
+		if info, ok := rootBySharing[s.SID]; ok && len(info.RootPath) >= top {
+			visible = append(visible, s)
+		}
+	}
+	return visible
+}
+
+// effectiveRecipients merges the members of the sharings. The caller is found
+// in each sharing with selfIn, to say what they can manage.
+func effectiveRecipients(targetID string, sharings []*Sharing, rootBySharing map[string]rootInfo, selfIn func(*Sharing) *Member) []EffectiveRecipient {
 	var recipients []EffectiveRecipient
 	index := make(map[string]int)
 	dropped := make(map[int]bool)
@@ -57,10 +101,8 @@ func (r *AccessResolver) EffectiveRecipients(targetID string) ([]EffectiveRecipi
 		if info.RootID == targetID {
 			kind = "self"
 		}
-		canManage := false
-		if self := s.MemberFor(r.inst); self != nil && !self.ReadOnly {
-			canManage = true
-		}
+		self := selfIn(s)
+		canManage := self != nil && !self.ReadOnly
 		for i := range s.Members {
 			m := &s.Members[i]
 			if m.Status == MemberStatusRevoked {
@@ -138,7 +180,7 @@ func (r *AccessResolver) EffectiveRecipients(targetID string) ([]EffectiveRecipi
 		}
 		recipients = kept
 	}
-	return recipients, nil
+	return recipients
 }
 
 // absorb merges another occurrence of the same person into the recipient:
