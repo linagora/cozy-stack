@@ -1024,21 +1024,26 @@ func (s *Sharing) FindCredentials(m *Member) *Credentials {
 	return nil
 }
 
+// refreshToken asks the instance of the member for a new access token.
+func (m *Member) refreshToken(client *auth.Client, token *auth.AccessToken) (*auth.AccessToken, error) {
+	u, ok := m.InstanceURL()
+	if !ok {
+		return nil, ErrInvalidSharing
+	}
+	r := &auth.Request{
+		Scheme: u.Scheme,
+		Domain: u.Host,
+	}
+	return r.RefreshToken(client, token)
+}
+
 // Refresh will refresh the access token, and persist the new access token in
 // the sharing
 func (c *Credentials) Refresh(inst *instance.Instance, s *Sharing, m *Member) error {
 	if c.Client == nil || c.AccessToken == nil {
 		return ErrNoOAuthClient
 	}
-	u, ok := m.InstanceURL()
-	if !ok {
-		return ErrInvalidSharing
-	}
-	r := &auth.Request{
-		Scheme: u.Scheme,
-		Domain: u.Host,
-	}
-	token, err := r.RefreshToken(c.Client, c.AccessToken)
+	token, err := m.refreshToken(c.Client, c.AccessToken)
 	if err != nil {
 		return err
 	}

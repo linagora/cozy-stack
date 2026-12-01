@@ -447,6 +447,7 @@ func TestProcessAnswerTwice(t *testing.T) {
 		scope, ok := scopes[r.FormValue("client_id")]
 		if r.URL.Path != "/auth/access_token" || !ok {
 			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid refresh token"}`))
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -514,15 +515,65 @@ func TestProcessAnswerTwice(t *testing.T) {
 		require.True(t, couchdb.IsNotFoundError(err))
 	})
 
+	countClients := func() int {
+		clients, _, err := oauth.GetAll(inst, 100, "")
+		require.NoError(t, err)
+		return len(clients)
+	}
+
 	t.Run("in parallel", func(t *testing.T) {
 		s := newSharing()
 		stale := find(s)
 		_, err := s.ProcessAnswer(inst, answer("first"))
 		require.NoError(t, err)
 
+		before := countClients()
 		ac, err := stale.ProcessAnswer(inst, answer("second"))
 		require.ErrorIs(t, err, ErrAlreadyAccepted)
 		require.Nil(t, ac)
+		checkKept(s, "first")
+		require.Equal(t, before, countClients(), "the client of the refused answer is deleted")
+	})
+
+	t.Run("revoked meanwhile", func(t *testing.T) {
+		s := newSharing()
+		stale := find(s)
+		require.NoError(t, find(s).RevokeMember(inst, 1))
+
+		_, err := stale.ProcessAnswer(inst, answer("first"))
+		require.ErrorIs(t, err, ErrAlreadyAccepted)
+		require.Equal(t, MemberStatusRevoked, find(s).Members[1].Status)
+		require.Equal(t, Credentials{}, find(s).Credentials[0])
+	})
+
+	t.Run("two members in parallel", func(t *testing.T) {
+		s := newSharing()
+		s.Members = append(s.Members, Member{Status: MemberStatusPendingInvitation, Email: "carol@example.net", Instance: member.URL})
+		s.Credentials = append(s.Credentials, Credentials{State: "other-state", XorKey: MakeXorKey()})
+		require.NoError(t, couchdb.UpdateDoc(inst, s))
+		stale := find(s)
+		_, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+
+		other := answer("carol")
+		other.State = "other-state"
+		_, err = stale.ProcessAnswer(inst, other)
+		require.NoError(t, err)
+		checkKept(s, "first")
+		require.Equal(t, MemberStatusReady, find(s).Members[2].Status)
+		require.Equal(t, "carol", find(s).Credentials[1].Client.ClientID)
+	})
+
+	t.Run("member out of reach", func(t *testing.T) {
+		s := newSharing()
+		_, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+		unreachable := find(s)
+		unreachable.Members[1].Instance = "http://127.0.0.1:1"
+		require.NoError(t, couchdb.UpdateDoc(inst, unreachable))
+
+		_, err = find(s).ProcessAnswer(inst, answer("retry"))
+		require.ErrorIs(t, err, ErrRequestFailed)
 		checkKept(s, "first")
 	})
 

@@ -2583,7 +2583,7 @@ func TestInvalidSharingDiscoveryShowsErrorPage(t *testing.T) {
 	assertInvalidSharingUnavailableErrorPage(t, body)
 }
 
-func TestSendAnswerIsIdempotentAfterStaleConflict(t *testing.T) {
+func TestConcurrentAcceptsSendOneAnswer(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
 	}
@@ -2635,6 +2635,7 @@ func TestSendAnswerIsIdempotentAfterStaleConflict(t *testing.T) {
 	require.True(t, recipientSharing.Active)
 	require.Len(t, recipientSharing.Members, 2)
 	require.Equal(t, sharing.MemberStatusReady, recipientSharing.Members[1].Status)
+	requireSameDriveCredentials(t, env.acme, recipientSharing)
 }
 
 func TestDriveAutoAcceptAfterDiscoveryAuthorizeDoesNotConflict(t *testing.T) {

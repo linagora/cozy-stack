@@ -307,6 +307,12 @@ func DeleteOAuthClient(inst *instance.Instance, m *Member, cred *Credentials) er
 	if clientID == "" {
 		return nil
 	}
+	// The same lock as for a refresh of the token, which updates the client
+	mu := config.Lock().ReadWrite(inst, "oauth/"+clientID)
+	if err := mu.Lock(); err != nil {
+		return err
+	}
+	defer mu.Unlock()
 	client, err := oauth.FindClient(inst, clientID)
 	if err != nil {
 		if couchdb.IsNotFoundError(err) {
@@ -437,15 +443,16 @@ func (s *Sharing) sendAnswerIfInactive(inst *instance.Instance, state string) er
 	if s.Active {
 		return nil
 	}
-	if err := s.SendAnswer(inst, state); err != nil && !errors.Is(err, ErrAlreadyAccepted) {
+	if err := s.sendAnswer(inst, state); err != nil && !errors.Is(err, ErrAlreadyAccepted) {
 		return err
 	}
 	return nil
 }
 
-// SendAnswer says to the sharer's Cozy that the sharing has been accepted, and
-// materialize that by an exchange of credentials.
-func (s *Sharing) SendAnswer(inst *instance.Instance, state string) error {
+// sendAnswer says to the sharer's Cozy that the sharing has been accepted, and
+// materialize that by an exchange of credentials. It must be called under
+// lockAcceptance.
+func (s *Sharing) sendAnswer(inst *instance.Instance, state string) error {
 	if s.Owner || len(s.Members) < 2 || len(s.Credentials) != 1 {
 		return ErrInvalidSharing
 	}
@@ -598,16 +605,22 @@ func markSenderContactTrusted(inst *instance.Instance, sender *Member) {
 	}
 }
 
-// issuedByMember checks that the credentials of an answer come from the known
-// instance of the member: this instance must accept to refresh their token.
-func (s *Sharing) issuedByMember(m *Member, creds *APICredentials) bool {
-	u, ok := m.InstanceURL()
-	if !ok {
-		return false
+// checkIssuedByMember checks that the credentials of an answer come from the
+// known instance of the member: this instance must accept to refresh their
+// token.
+func (s *Sharing) checkIssuedByMember(m *Member, creds *APICredentials) error {
+	token, err := m.refreshToken(creds.Client, creds.AccessToken)
+	var refused *auth.Error
+	if errors.As(err, &refused) {
+		return ErrAlreadyAccepted
 	}
-	r := &auth.Request{Scheme: u.Scheme, Domain: u.Host}
-	token, err := r.RefreshToken(creds.Client, creds.AccessToken)
-	return err == nil && token.Scope == consts.Sharings+":"+permission.ALL.String()+":"+s.SID
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrRequestFailed, err)
+	}
+	if token.Scope != consts.Sharings+":"+permission.ALL.String()+":"+s.SID {
+		return ErrAlreadyAccepted
+	}
+	return nil
 }
 
 // ProcessAnswer takes somes credentials and update the sharing with those.
@@ -625,8 +638,10 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 		if c.State == creds.State {
 			// The member can answer again if they have lost our response. But
 			// the state is sent by mail: someone else must not take their place.
-			if c.Client != nil && !s.issuedByMember(&s.Members[i+1], creds) {
-				return nil, ErrAlreadyAccepted
+			if c.Client != nil {
+				if err := s.checkIssuedByMember(&s.Members[i+1], creds); err != nil {
+					return nil, err
+				}
 			}
 			// Stage member changes on a local copy and only write them back
 			// once OAuth client + access token are minted, so a failure mid-way
@@ -660,6 +675,11 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 			}
 			ac.Credentials.AccessToken = token
 
+			// A revocation deletes only the last client of the member
+			if err := DeleteOAuthClient(inst, &member, &c); err != nil {
+				return nil, err
+			}
+
 			s.Members[i+1] = member
 			s.Credentials[i].Client = creds.Client
 			s.Credentials[i].AccessToken = creds.AccessToken
@@ -676,12 +696,10 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 			}
 
 			s.Active = true
-			alreadyAccepted := false
 			if err := updateSharingWithConflictRetry(inst, s, 1, func(latest *Sharing) bool {
 				// Another answer, or a revocation, has been saved meanwhile
 				if latest.Credentials[i].State != c.State ||
 					latest.Credentials[i].InboundClientID != c.InboundClientID {
-					alreadyAccepted = true
 					return true
 				}
 				latest.Members[i+1] = s.Members[i+1]
@@ -691,13 +709,13 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 			}); err != nil {
 				return nil, err
 			}
-			if alreadyAccepted {
+			if s.Credentials[i].InboundClientID != cli.ClientID {
+				refused := &Credentials{InboundClientID: cli.ClientID}
+				if err := DeleteOAuthClient(inst, &member, refused); err != nil {
+					inst.Logger().WithNamespace("sharing").
+						Warnf("Cannot delete the client of a refused answer: %s", err)
+				}
 				return nil, ErrAlreadyAccepted
-			}
-			// A revocation deletes only the last client of the member
-			if err := DeleteOAuthClient(inst, &s.Members[i+1], &c); err != nil {
-				inst.Logger().WithNamespace("sharing").
-					Warnf("Cannot delete the previous OAuth client: %s", err)
 			}
 			if creds.Bitwarden != nil {
 				if err := s.SaveBitwarden(inst, &s.Members[i+1], creds.Bitwarden); err != nil {

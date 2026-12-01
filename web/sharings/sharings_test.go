@@ -16,6 +16,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/pkg/assets/dynamic"
@@ -231,14 +232,39 @@ func TestSharings(t *testing.T) {
 		matches := body.Match(`<input type="hidden" name="csrf_token" value="(\w+)"`)
 		matches.Length().IsEqual(2)
 
-		eB.POST("/auth/authorize/sharing").
-			WithFormField("state", state).
-			WithFormField("sharing_id", sharingID).
-			WithFormField("csrf_token", token).
-			WithFormField("synchronize", true).
-			WithRedirectPolicy(httpexpect.DontFollowRedirects).
-			Expect().Status(303).
-			Header("Location").Contains("testapp." + bobInstance.Domain)
+		// A double click on the button must send one answer.
+		countClients := func() int {
+			n := 0
+			for _, inst := range []*instance.Instance{aliceInstance, bobInstance} {
+				clients, _, err := oauth.GetAll(inst, 100, "")
+				require.NoError(t, err)
+				for _, c := range clients {
+					if c.ClientKind == "sharing" {
+						n++
+					}
+				}
+			}
+			return n
+		}
+		before := countClients()
+		responses := make(chan *http.Response, 2)
+		for range 2 {
+			go func() {
+				responses <- eB.POST("/auth/authorize/sharing").
+					WithFormField("state", state).
+					WithFormField("sharing_id", sharingID).
+					WithFormField("csrf_token", token).
+					WithFormField("synchronize", true).
+					WithRedirectPolicy(httpexpect.DontFollowRedirects).
+					Expect().Raw()
+			}()
+		}
+		for range 2 {
+			res := <-responses
+			assert.Equal(t, http.StatusSeeOther, res.StatusCode)
+			assert.Contains(t, res.Header.Get("Location"), "testapp."+bobInstance.Domain)
+		}
+		assert.Equal(t, before+2, countClients(), "one client on each side")
 
 		assertCredentialsHasBeenExchanged(t, aliceInstance, bobInstance, tsA.URL, tsB.URL)
 	})
