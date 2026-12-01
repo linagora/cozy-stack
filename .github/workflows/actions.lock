@@ -26,6 +26,7 @@ workflows:
     '.github/workflows/go-tests.yml':
         - 'actions/checkout@v4'
         - 'actions/setup-go@v5'
+        - 'actions/upload-artifact@v4'
     '.github/workflows/js-lint.yml':
         - 'actions/checkout@v4'
         - 'actions/setup-node@v4'
