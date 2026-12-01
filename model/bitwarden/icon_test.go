@@ -1,11 +1,35 @@
 package bitwarden
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/cozy/cozy-stack/pkg/safehttp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestDownloadIconIsBounded(t *testing.T) {
+	require.NoError(t, safehttp.SetTrustedPrivateNetworks([]string{"127.0.0.0/8"}))
+	t.Cleanup(func() { _ = safehttp.SetTrustedPrivateNetworks(nil) })
+
+	// The body never ends: it must not be read until the timeout.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		chunk := make([]byte, 32*1024)
+		for {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(ts.Close)
+
+	_, err := downloadIcon(ts.URL)
+	assert.EqualError(t, err, "Max size exceeded")
+}
 
 func TestValidateDomain(t *testing.T) {
 	err := validateDomain("")

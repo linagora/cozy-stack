@@ -20,6 +20,7 @@ import (
 const (
 	cacheTTL = 7 * 24 * time.Hour // 1 week
 	maxSize  = 100000             // 100kb
+	maxPage  = 1 << 20            // 1MB
 )
 
 var (
@@ -84,7 +85,7 @@ func validateDomain(domain string) error {
 
 func fetchIcon(domain string) (*Icon, error) {
 	if html, err := getPage(domain); err == nil {
-		candidates := getCandidateIcons(domain, html)
+		candidates := getCandidateIcons(domain, io.LimitReader(html, maxPage))
 		html.Close()
 		for _, candidate := range candidates {
 			if icon, err := downloadIcon(candidate); err == nil {
@@ -245,7 +246,7 @@ func downloadIcon(u string) (*Icon, error) {
 	if res.StatusCode != http.StatusOK {
 		return nil, errors.New("Not status OK")
 	}
-	b, err := io.ReadAll(res.Body)
+	b, err := io.ReadAll(io.LimitReader(res.Body, maxSize+1))
 	if err != nil {
 		return nil, err
 	}
