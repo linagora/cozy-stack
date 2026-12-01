@@ -114,19 +114,7 @@ configure)
 			;;
 		esac
 
-		if [ ! -f /etc/cozy/cozy-admin-passphrase ] || grep -qsx admin /etc/cozy/.cozy-admin-passphrase; then
-			db_get cozy-stack/cozy/password && COZY_PASS="${RET}"
-			if [ -z "${COZY_PASS}" ] || [ "${COZY_PASS}" = admin ]; then
-				COZY_PASS="$(random_password)"
-				echo "An admin passphrase was generated, see /etc/cozy/.cozy-admin-passphrase" >&2
-			fi
-			( umask 077; printf "%s" "${COZY_PASS}" > /etc/cozy/.cozy-admin-passphrase )
-			chmod u=rw,og= /etc/cozy/.cozy-admin-passphrase
-			COZY_ADMIN_PASSPHRASE="${COZY_PASS}" cozy-stack -c /dev/null config passwd /etc/cozy/cozy-admin-passphrase
-		fi
-
 		chown cozy-stack: /etc/cozy/cozy.yml
-		chown cozy-stack: /etc/cozy/cozy-admin-passphrase
 		chown -R cozy-stack: /usr/share/cozy
 
 		install -o cozy-stack -g cozy -m u=rwX,g=rwX,o= -d /var/lib/cozy
@@ -151,10 +139,21 @@ configure)
 		fi
 	fi
 
-	# The defaults of the previous versions
-	if grep -qsx admin /etc/cozy/.cozy-admin-passphrase; then
-		echo "WARNING: the admin passphrase is still the old default, please change it" >&2
+	# A new install, or the default passphrase of the previous versions
+	if [ ! -f /etc/cozy/cozy-admin-passphrase ] || [ ! -f /etc/cozy/.cozy-admin-passphrase ] || grep -qsx admin /etc/cozy/.cozy-admin-passphrase; then
+		db_get cozy-stack/cozy/password && COZY_PASS="${RET}"
+		if [ -z "${COZY_PASS}" ] || [ "${COZY_PASS}" = admin ]; then
+			COZY_PASS="$(random_password)"
+			echo "An admin passphrase was generated, see /etc/cozy/.cozy-admin-passphrase" >&2
+		fi
+		# The hash first: if it fails, the next try still finds the old passphrase
+		COZY_ADMIN_PASSPHRASE="${COZY_PASS}" cozy-stack -c /dev/null config passwd /etc/cozy/cozy-admin-passphrase
+		chown cozy-stack: /etc/cozy/cozy-admin-passphrase
+		( umask 077; printf "%s" "${COZY_PASS}" > /etc/cozy/.cozy-admin-passphrase )
+		chmod u=rw,og= /etc/cozy/.cozy-admin-passphrase
 	fi
+
+	# The CouchDB password of the previous versions
 	if grep -Eqs 'http://[^:@]*:cozy@' /etc/cozy/cozy.yml.local; then
 		echo "WARNING: the CouchDB password of cozy is still the old default, please change it" >&2
 	fi
