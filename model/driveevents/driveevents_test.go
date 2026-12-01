@@ -198,7 +198,7 @@ const pointerMime = "application/vnd.twake.docs"
 
 // The event of a move to another instance is published in the stream of the
 // organisation it left: the members of a drive of another organisation stay
-// out of it (MOV-22)
+// out of it
 func TestAMoveToAnotherInstanceCarriesTheMembersOfTheSameOrganisationOnly(t *testing.T) {
 	var got []*File
 	emit = func(_ prefixer.Prefixer, _ string, data any) { got = append(got, data.(*File)) }
@@ -261,7 +261,7 @@ func TestOnlyADeclaredPointerMimeMakesAPointer(t *testing.T) {
 }
 
 // The event of a link names the files it shares and the rights it gives on
-// them, and nothing of its other rules (fuzz of 30/11, 13)
+// them, and nothing of its other rules
 func TestALinkEventNamesOnlyTheSharedFilesAndTheirVerbs(t *testing.T) {
 	var got []*Link
 	emit = func(_ prefixer.Prefixer, _ string, data any) { got = append(got, data.(*Link)) }

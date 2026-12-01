@@ -169,7 +169,7 @@ func TestAFolderMovedAcrossDrivesTellsItsPointers(t *testing.T) {
 		require.Len(t, events, 2)
 		assert.Equal(t, "drive-other", events["doc-1"].From.DriveID)
 		assert.Equal(t, "drive-team", events["doc-1"].DriveID)
-		// The members of the drive entered come with the move (MOV-22)
+		// The members of the drive entered come with the move
 		for _, id := range []string{"doc-1", "doc-2"} {
 			assert.Contains(t, events[id].DriveMembers, driveevents.DriveMember{Member: "https://bob.example", Status: sharing.MemberStatusReady}, id)
 			assert.NotNil(t, events[id].DriveMembersAt, id)

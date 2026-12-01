@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Review repro 3: a folder carrying an externalId (written by a client through
-// the folder routes) must never be taken for a pointer.
-func TestReviewAFolderIsNoPointer(t *testing.T) {
+// A folder carrying an externalId (written by a client through the folder
+// routes) must never be taken for a pointer.
+func TestAFolderIsNoPointer(t *testing.T) {
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
 	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()

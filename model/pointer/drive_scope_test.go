@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Review repro: a person (B2C) owns a shared drive holding the pointer of a
+// A person (B2C) owns a shared drive holding the pointer of a
 // document. Commands addressed to her personal pointer by externalId hit the
 // drive pointer instead.
-func TestReviewDrivePointerHitByPersonalCommands(t *testing.T) {
+func TestPersonalCommandsLeaveTheDrivePointerAlone(t *testing.T) {
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
 	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()

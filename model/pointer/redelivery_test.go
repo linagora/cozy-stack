@@ -11,7 +11,7 @@ import (
 
 // A remove that names its file by fileId, redelivered after the file is gone
 // (its batch was rejected for another item), leaves the other pointers of the
-// same document alone (review of the fuzz lot, 30/11)
+// same document alone
 func TestARedeliveredRemoveByFileIdLeavesTheOtherPointer(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")

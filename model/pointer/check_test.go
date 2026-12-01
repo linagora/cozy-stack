@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The entries of the fuzz of 30/11 that reached the check of an item
+// Malformed items that reach the check of an item
 
 func checkedEnsure(folder string, asOf time.Time, fallback *Fallback) error {
 	b := &Batch{App: "docs-side-service", Mime: "application/vnd.twake.docs", Folder: folder}
@@ -21,7 +21,7 @@ func checkedEnsure(folder string, asOf time.Time, fallback *Fallback) error {
 	return it.check(b)
 }
 
-// 16: the folder of a batch, and the one of a fallback, is one name under the root
+// The folder of a batch, and the one of a fallback, is one name under the root
 func TestTheFolderOfABatchIsOneNameUnderTheRoot(t *testing.T) {
 	asOf := time.Now().UTC().Add(-time.Minute)
 	for _, folder := range []string{"Docs/Sub", ".", "..", "Docs/..", ".cozy_trash", "/.cozy_trash", ".cozy_apps", "Docs\x00"} {
@@ -57,7 +57,7 @@ func TestTheFolderCheckedIsTheOneUsed(t *testing.T) {
 	}
 }
 
-// 15 and 08: an asOf is a read time of the service: never far ahead of the
+// An asOf is a read time of the service: never far ahead of the
 // clock, and always one the stack can write and read back
 func TestAnAsOfIsARecentReadTime(t *testing.T) {
 	now := time.Now().UTC()
@@ -73,7 +73,7 @@ func TestAnAsOfIsARecentReadTime(t *testing.T) {
 	assert.NoError(t, checkedEnsure("Docs", now.Add(time.Minute), nil), "a skew of a minute between the clocks")
 }
 
-// 14: a sync wants each document once, its first entry kept
+// A sync wants each document once, its first entry kept
 func TestASyncWantsEachDocumentOnce(t *testing.T) {
 	for _, ids := range [][2]string{{"X", "X"}, {" X", "X"}} {
 		body := []byte(`{"app":"docs-side-service","mime":"application/vnd.twake.docs","folder":"Docs",
