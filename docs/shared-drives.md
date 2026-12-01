@@ -394,7 +394,8 @@ member:
   item; a move (the `parent` relationship) additionally requires effective
   write on the destination folder;
 - `POST /sharings/drives/:id/:file-id/copy` requires effective read on the
-  source file and effective write on the destination folder;
+  source file, which must be in the drive, and effective write on the
+  destination folder;
 - open routes (`GET /sharings/drives/:id/notes/:file-id/open`, `GET
   /sharings/drives/:id/office/:file-id/open`, `GET
   /sharings/drives/:id/editor/:file-id/open`) require effective read on the

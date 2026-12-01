@@ -5231,6 +5231,23 @@ func TestSharedDriveFileCopy(t *testing.T) {
 			WithBytes([]byte("")).
 			Expect().Status(404)
 	})
+
+	t.Run("CannotCopyFileOfAnotherSharing", func(t *testing.T) {
+		eA, eB, _ := env.createClients(t)
+
+		// The member is found in the other sharing by email, but the token of
+		// the drive gives no access to it.
+		other := createTestSharing(t, env.acme, env.outsideOfShareID, true)
+		other.Members[1].Email = "betty@example.net"
+		require.NoError(t, couchdb.UpdateDoc(env.acme, other))
+		fileID := createFile(t, eA, env.outsideOfShareID, "OtherSharing.txt", env.acmeToken)
+
+		eB.POST("/sharings/drives/"+env.firstSharingID+"/"+fileID+"/copy").
+			WithQuery("DirID", env.productDirID).
+			WithHeader("Authorization", "Bearer "+env.bettyToken).
+			WithBytes([]byte("")).
+			Expect().Status(403)
+	})
 }
 
 func TestSharedDriveMetadata(t *testing.T) {
