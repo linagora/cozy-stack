@@ -4003,12 +4003,16 @@ func TestFiles(t *testing.T) {
 	t.Run("FindFilesMangoInvalidBody", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
-		for _, body := range []string{"null", `{"selector":{"name":{"$gt":null}},"fields":[123]}`} {
+		for body, detail := range map[string]string{
+			"null": "JSON input is malformed",
+			`{"selector":{"type":"file"},"fields":[123]}`: "fields must be an array of strings",
+		} {
 			e.POST("/files/_find").
 				WithHeader("Content-Type", "application/json").
 				WithHeader("Authorization", "Bearer "+token).
 				WithBytes([]byte(body)).
-				Expect().Status(400)
+				Expect().Status(400).
+				Body().Contains(detail)
 		}
 	})
 

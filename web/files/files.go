@@ -1877,7 +1877,7 @@ func FindFilesMango(c echo.Context) error {
 		for _, v := range reqFields {
 			v, ok := v.(string)
 			if !ok {
-				return jsonapi.BadJSON()
+				return jsonapi.BadRequest(errors.New("fields must be an array of strings"))
 			}
 			if v == "path" {
 				// path is not stored in database, but added by the stack, and
