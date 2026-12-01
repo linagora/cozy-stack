@@ -18,6 +18,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/crypto"
+	"github.com/cozy/cozy-stack/pkg/limits"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/cozy/cozy-stack/web/errors"
@@ -1056,6 +1057,34 @@ func TestPermissions(t *testing.T) {
 
 		tok, _ := permission.GetTokenFromShortcode(testInstance, perm.ShortCodes["elise"])
 		assert.Equal(t, perm.Codes["elise"], tok)
+	})
+
+	t.Run("TinyShortCodeGuesses", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		limiter := config.GetRateLimiter()
+		t.Cleanup(func() {
+			limiter.ResetCounter(testInstance, limits.TinyCodeType)
+			config.GetConfig().CacheStorage.Clear("tiny-codes-blocked:" + testInstance.DomainName())
+		})
+
+		_, codes, _ := createTestTinyCode(e, token, "gaston", "30m")
+		code := codes.Value("gaston").String().NotEmpty().Raw()
+		self := func(code string) *httpexpect.Response {
+			return e.GET("/permissions/self").WithHeader("Authorization", "Bearer "+code).Expect()
+		}
+
+		for i := int64(0); i < limits.GetMaximumLimit(limits.TinyCodeType); i++ {
+			require.NoError(t, limiter.CheckRateLimit(testInstance, limits.TinyCodeType))
+		}
+		// The right codes don't count.
+		self(code).Status(200)
+		self(code).Status(200)
+
+		self("000000").Status(403)
+		self("000000").Status(429)
+		self(code).Status(429)
+		// The long codes can't be guessed, they still work.
+		self("abcdefghijkl").Status(403)
 	})
 
 	t.Run("TinyShortCodeInvalid", func(t *testing.T) {

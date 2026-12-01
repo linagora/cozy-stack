@@ -82,6 +82,9 @@ const (
 	// SharePasswordType is used for counting the password attempts on a
 	// share by link protected by a password
 	SharePasswordType
+	// TinyCodeType is used for counting the wrong 6-digit codes of share by
+	// links
+	TinyCodeType
 )
 
 type counterConfig struct {
@@ -246,6 +249,12 @@ var configs = []counterConfig{
 		Prefix: "share-password",
 		Limit:  10,
 		Period: 15 * time.Minute,
+	},
+	// TinyCodeType
+	{
+		Prefix: "tiny-code",
+		Limit:  1000,
+		Period: 1 * time.Hour,
 	},
 }
 
