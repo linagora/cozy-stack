@@ -61,7 +61,10 @@ func (p *docPatch) movesOrDeletes() bool {
 // CheckProvisionedRoot refuses with a 403 to delete, move or rename the root
 // of a drive managed by another app.
 func CheckProvisionedRoot(c echo.Context, dir *vfs.DirDoc) error {
-	err := sharing.CheckProvisionedRoot(middlewares.GetInstance(c), dir)
+	return wrapProvisioned(sharing.CheckProvisionedRoot(middlewares.GetInstance(c), dir))
+}
+
+func wrapProvisioned(err error) error {
 	if errors.Is(err, sharing.ErrProvisionedDrive) {
 		return jsonapi.Forbidden(err)
 	}

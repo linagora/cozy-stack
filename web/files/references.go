@@ -10,6 +10,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -294,10 +295,8 @@ func RemoveReferencesHandler(c echo.Context) error {
 		if err := checkPerm(c, permission.PATCH, dir, file); err != nil {
 			return err
 		}
-		if doctype == consts.Sharings {
-			if err := CheckProvisionedRoot(c, dir); err != nil {
-				return err
-			}
+		if err := sharing.CheckProvisionedReferences(instance, dir, []couchdb.DocReference{docRef}); err != nil {
+			return wrapProvisioned(err)
 		}
 		if dir != nil {
 			oldDir := dir.Clone()

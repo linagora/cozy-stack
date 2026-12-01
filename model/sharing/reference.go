@@ -1,6 +1,8 @@
 package sharing
 
 import (
+	"strings"
+
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -40,8 +42,18 @@ func CheckProvisionedRoot(db prefixer.Prefixer, dir *vfs.DirDoc) error {
 	if dir == nil {
 		return nil
 	}
-	for _, ref := range dir.ReferencedBy {
-		if ref.Type != consts.Sharings {
+	return CheckProvisionedReferences(db, dir, dir.ReferencedBy)
+}
+
+// CheckProvisionedReferences returns ErrProvisionedDrive when one of the
+// references is the one that makes dir the root of a provisioned drive.
+func CheckProvisionedReferences(db prefixer.Prefixer, dir *vfs.DirDoc, refs []couchdb.DocReference) error {
+	if dir == nil {
+		return nil
+	}
+	for _, ref := range refs {
+		// An older version could store an invalid ID
+		if ref.Type != consts.Sharings || ref.ID == "" || strings.HasPrefix(ref.ID, "_") {
 			continue
 		}
 		s, err := FindSharing(db, ref.ID)
@@ -51,9 +63,13 @@ func CheckProvisionedRoot(db prefixer.Prefixer, dir *vfs.DirDoc) error {
 		if err != nil {
 			return err
 		}
-		if s.Owner && s.Provisioned() {
-			return ErrProvisionedDrive
+		if !s.Owner || !s.Provisioned() {
+			continue
 		}
+		if rootID, err := s.DriveRootID(); err == nil && rootID != dir.ID() {
+			continue
+		}
+		return ErrProvisionedDrive
 	}
 	return nil
 }

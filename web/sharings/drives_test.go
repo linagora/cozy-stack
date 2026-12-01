@@ -1472,13 +1472,15 @@ func runCoreSharedDrivesTests(t *testing.T, method DriveCreationMethod) {
 		dir, err := ownerInstance.VFS().DirByID(productID)
 		require.NoError(t, err)
 		album := couchdb.DocReference{Type: consts.PhotosAlbums, ID: "album"}
-		dir.AddReferencedBy(album)
+		incomplete := couchdb.DocReference{Type: consts.Sharings}
+		deleted := couchdb.DocReference{Type: consts.Sharings, ID: "deleted-sharing"}
+		dir.AddReferencedBy(album, incomplete, deleted)
 		require.NoError(t, couchdb.UpdateDoc(ownerInstance, dir))
-		dirToken, err := ownerInstance.CreateShareCode("provisioned-root", "provisioned-root-perm")
+		dirToken, err := ownerInstance.CreateShareCode("link", "")
 		require.NoError(t, err)
 		rules := permission.Set{permission.Rule{Type: consts.Files, Verbs: permission.ALL, Values: []string{productID}}}
-		_, err = permission.CreateShareSet(ownerInstance, &permission.Permission{Type: permission.TypeWebapp, Permissions: rules},
-			"", map[string]string{"link": dirToken}, nil, permission.Permission{PID: "provisioned-root-perm", Permissions: rules}, nil, false)
+		_, err = permission.CreateShareSet(ownerInstance, nil, "", map[string]string{"link": dirToken}, nil,
+			permission.Permission{Permissions: rules}, nil, true)
 		require.NoError(t, err)
 		for _, token := range []string{ownerAppToken, dirToken} {
 			eOwner.DELETE("/files/"+productID+"/relationships/referenced_by").
@@ -1492,7 +1494,17 @@ func runCoreSharedDrivesTests(t *testing.T, method DriveCreationMethod) {
 			Expect().Status(403)
 		eOwner.DELETE("/files/"+productID+"/relationships/referenced_by").
 			WithHeader("Authorization", "Bearer "+dirToken).
-			WithJSON(echo.Map{"data": []couchdb.DocReference{album}}).
+			WithJSON(echo.Map{"data": []couchdb.DocReference{album, incomplete, deleted}}).
+			Expect().Status(200)
+
+		// The same reference on another folder doesn't lock it.
+		other, err := vfs.Mkdir(ownerInstance.VFS(), "/Not the root "+sharingID, nil)
+		require.NoError(t, err)
+		other.AddReferencedBy(s.DocReference(), incomplete)
+		require.NoError(t, couchdb.UpdateDoc(ownerInstance, other))
+		eOwner.DELETE("/files/"+other.ID()+"/relationships/referenced_by").
+			WithHeader("Authorization", "Bearer "+ownerAppToken).
+			WithJSON(echo.Map{"data": []couchdb.DocReference{s.DocReference(), incomplete}}).
 			Expect().Status(200)
 
 		dir, err = ownerInstance.VFS().DirByID(productID)

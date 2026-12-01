@@ -5,6 +5,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -113,12 +114,9 @@ func RemoveReferencedHandler(c echo.Context) error {
 		return WrapVfsError(err)
 	}
 
-	for _, ref := range references {
-		if ref.Type == consts.Sharings {
-			if err := CheckProvisionedRoot(c, dir); err != nil {
-				return err
-			}
-		}
+	// The reference to its sharing locks the root of a provisioned drive
+	if err := sharing.CheckProvisionedReferences(instance, dir, references); err != nil {
+		return wrapProvisioned(err)
 	}
 
 	var oldFile *vfs.FileDoc
