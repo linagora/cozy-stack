@@ -97,13 +97,8 @@ func (i *Instance) HasAuthMode(authMode AuthMode) bool {
 	return i.AuthMode == authMode
 }
 
-// Anyone can send a wrong passphrase, so it blocks the logins for one hour
-// only. A wrong 2FA passcode needs the passphrase, and the 2FA token never
-// expires, so it blocks them for longer.
-const (
-	passphraseBlockTTL = time.Hour
-	twoFactorBlockTTL  = 24 * time.Hour
-)
+// loginBlockTTL is how long the logins are blocked after too many failures.
+const loginBlockTTL = time.Hour
 
 func (i *Instance) loginBlockKey() string { return "login-blocked:" + i.DomainName() }
 
@@ -112,7 +107,7 @@ func (i *Instance) loginBlockKey() string { return "login-blocked:" + i.DomainNa
 func (i *Instance) countFailedPassphrase() {
 	err := config.GetRateLimiter().CheckRateLimit(i, limits.AuthType)
 	if limits.IsLimitReachedOrExceeded(err) {
-		i.BlockLogin("failed login attempts", passphraseBlockTTL)
+		i.BlockLogin("failed login attempts")
 	}
 }
 
@@ -125,19 +120,19 @@ func (i *Instance) countFailedTwoFactor() {
 	}
 	err := limiter.CheckRateLimit(i, limits.TwoFactorGenerationType)
 	if limits.IsLimitReachedOrExceeded(err) {
-		i.BlockLogin("wrong 2FA passcodes", twoFactorBlockTTL)
+		i.BlockLogin("wrong 2FA passcodes")
 		return
 	}
 	limiter.ResetCounter(i, limits.TwoFactorType)
 }
 
 // BlockLogin makes the instance refuse every passphrase and 2FA passcode for
-// the given duration. The sessions and the tokens still work: anyone can send
-// failed attempts, so they must not block the whole instance.
-func (i *Instance) BlockLogin(reason string, ttl time.Duration) {
+// one hour. The sessions and the tokens still work: anyone can send failed
+// attempts, so they must not block the whole instance.
+func (i *Instance) BlockLogin(reason string) {
 	i.Logger().WithNamespace("rate_limiting").
 		Warnf("Logins were blocked because of too many %s", reason)
-	config.GetConfig().CacheStorage.Set(i.loginBlockKey(), []byte("1"), ttl)
+	config.GetConfig().CacheStorage.Set(i.loginBlockKey(), []byte("1"), loginBlockTTL)
 }
 
 // UnblockLogin ends a block of the logins.

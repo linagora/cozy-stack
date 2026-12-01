@@ -99,9 +99,8 @@ Several pre-included reasons are included, but you can define your owns if neede
 
 - `"LOGIN_FAILED"`: The instance was blocked because of too many login attempts.
   The stack no longer blocks an instance for that: after too many failures, it
-  refuses the passphrase and the 2FA passcodes for one hour, or for 24 hours
-  after too many wrong 2FA passcodes. `cozy-stack instances modify
-  --blocked=false` ends this block.
+  refuses the passphrase and the 2FA passcodes for one hour. `cozy-stack
+  instances modify --blocked=false` ends this block.
 - `"PAYMENT_FAILED"`: The instance waits for a payment to be done
 - `"UNKNOWN"`: The instance was blocked for an unknown reason
 
