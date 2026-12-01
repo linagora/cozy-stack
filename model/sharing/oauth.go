@@ -745,7 +745,8 @@ func RefreshToken(
 ) (*http.Response, error) {
 	if oldInstance := m.Instance; oldInstance != "" {
 		defer func() {
-			if m.Instance != oldInstance {
+			// A 410 with no new address leaves the instance empty
+			if m.Instance != oldInstance && m.Instance != "" {
 				updateContactAddress(inst, m.Email, oldInstance, m.Instance)
 			}
 		}()
