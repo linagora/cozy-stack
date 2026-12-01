@@ -139,9 +139,6 @@ func GetForOauth(instance *instance.Instance, claims *permission.Claims, client 
 	return pdoc, nil
 }
 
-// tinyCodeLen is the length of the 6-digit codes of share by links.
-const tinyCodeLen = 6
-
 // tinyCodesBlockTTL is how long the tiny codes of an instance are refused
 // after too many wrong ones. They live for one hour at most.
 const tinyCodesBlockTTL = time.Hour
@@ -257,7 +254,7 @@ func TransformShortcodeToJWT(inst *instance.Instance, token string) (string, err
 	// "." can be added to the token. So, it's better to accept a shortcode
 	// with a final ".", and clean it.
 	token = strings.TrimSuffix(token, ".")
-	if len(token) != tinyCodeLen {
+	if len(token) != consts.TinyCodeLen {
 		return permission.GetTokenFromShortcode(inst, token)
 	}
 
@@ -274,6 +271,10 @@ func TransformShortcodeToJWT(inst *instance.Instance, token string) (string, err
 	if errors.As(err, &httpErr) && httpErr.Code == http.StatusForbidden &&
 		limits.IsLimitReachedOrExceeded(config.GetRateLimiter().CheckRateLimit(inst, limits.TinyCodeType)) {
 		cache.Set(blockedKey, []byte("1"), tinyCodesBlockTTL)
+	}
+	// The block can have started since the first check
+	if _, blocked := cache.Get(blockedKey); blocked && err == nil {
+		return "", errTooManyTinyCodes
 	}
 	return fullToken, err
 }

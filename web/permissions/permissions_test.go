@@ -1082,7 +1082,13 @@ func TestPermissions(t *testing.T) {
 
 		self("000000").Status(403)
 		self("000000").Status(429)
+		self("000000.").Status(429)
 		self(code).Status(429)
+		self(code + ".").Status(429)
+		// The other instances are not blocked.
+		other := testutils.NewSetup(t, t.Name()).GetTestInstance()
+		_, err := middlewares.TransformShortcodeToJWT(other, "000000")
+		assert.Equal(t, http.StatusForbidden, err.(*echo.HTTPError).Code)
 		// The long codes can't be guessed, they still work.
 		self("abcdefghijkl").Status(403)
 	})
@@ -1090,10 +1096,27 @@ func TestPermissions(t *testing.T) {
 	t.Run("TinyShortCodeInvalid", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
-		_, codes, _ := createTestTinyCode(e, token, "fanny", "24h")
+		for _, ttl := range []string{"24h", "foo"} {
+			_, codes, _ := createTestTinyCode(e, token, "fanny", ttl)
 
-		code := codes.Value("fanny").String().NotEmpty().Raw()
-		assert.Len(t, code, 12)
+			code := codes.Value("fanny").String().NotEmpty().Raw()
+			assert.Len(t, code, 12, ttl)
+		}
+	})
+
+	t.Run("TinyShortCodeExpiration", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		id, _, _ := createTestTinyCode(e, token, "hugo", "30m")
+		patch := func(expiresAt string) *httpexpect.Response {
+			return e.PATCH("/permissions/"+id).
+				WithHeader("Authorization", "Bearer "+token).
+				WithHeader("Content-Type", "application/json").
+				WithBytes([]byte(`{"data":{"id":"` + id + `","type":"io.cozy.permissions","attributes":{"expires_at":"` + expiresAt + `"}}}`)).
+				Expect()
+		}
+		patch("").Status(422)
+		patch(time.Now().Add(45 * time.Minute).Format(time.RFC3339)).Status(422)
+		patch(time.Now().Add(10 * time.Minute).Format(time.RFC3339)).Status(200)
 	})
 
 	t.Run("GetForOauth", func(t *testing.T) {

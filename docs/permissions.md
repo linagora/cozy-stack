@@ -284,7 +284,9 @@ expires after a delay ([bigduration
 format](https://github.com/justincampbell/bigduration/blob/master/README.md)).
 
 If the `ttl` does not exceed 1 hour, it is possible to add a `tinycode=true`
-parameter to the query-string to have a shortcode of 6 digits.
+parameter to the query-string to have a shortcode of 6 digits. The expiration of such a
+link can't be extended. After too many wrong codes in an hour, the 6-digit codes
+of the instance are refused with a `429 Too Many Requests` for one hour.
 
 **Note**: it is only possible to create a strict subset of the permissions
 associated to the sent token.
