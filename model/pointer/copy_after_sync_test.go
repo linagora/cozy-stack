@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Review repro 2: a sync of the person between a copy made in Drive and the
-// handling of file.copied must not make the take-in of the copy stale.
-func TestReviewCopyTakenInAfterASync(t *testing.T) {
+// A sync of the person between a copy made in Drive and the handling of
+// file.copied must not make the take-in of the copy stale.
+func TestACopyIsTakenInAfterASync(t *testing.T) {
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
 	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()

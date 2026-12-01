@@ -182,7 +182,7 @@ func TestHandler(t *testing.T) {
 	})
 
 	// The fileId names a file of the first instance: on the fallback one it is
-	// no file, and the pointer is found by its externalId (fuzz of 30/11, 12)
+	// no file, and the pointer is found by its externalId
 	t.Run("AFallbackDoesNotDuplicateItsPointerOnARedelivery", func(t *testing.T) {
 		dir, err := vfs.MkdirAll(inst.VFS(), "/Not a drive either")
 		require.NoError(t, err)
@@ -260,7 +260,7 @@ func TestHandler(t *testing.T) {
 }
 
 // The Drive of a member creates a document in a shared drive with its own
-// instance and the id the folder has on the owner (C2 from Drive).
+// instance and the id the folder has on the owner.
 func TestEnsureFromTheDriveOfAMember(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")

@@ -99,7 +99,6 @@ func TestDriveStateOfAnOrganisationLeavesTheOrganisationOut(t *testing.T) {
 
 // A member invited by e-mail, pending or revoked, has no instance: the state
 // names her by her e-mail, with no empty member; one with neither is left out
-// (twake-qa of 01/12, RV-05)
 func TestDriveStateNamesAMemberWithoutInstanceByHerEmail(t *testing.T) {
 	var state *driveevents.DriveState
 	publishEvent = func(_ prefixer.Prefixer, _ string, data any) error {
@@ -127,7 +126,6 @@ func TestDriveStateNamesAMemberWithoutInstanceByHerEmail(t *testing.T) {
 
 // A recipient without instance is named by the e-mail she was invited with; a
 // member named by neither has no event, as nobody could tell whose it is
-// (fuzz of 30/11, 04)
 func TestMemberEventsNameARecipientWithoutInstance(t *testing.T) {
 	var got []*driveevents.Member
 	emitEvent = func(_ prefixer.Prefixer, _ string, data any) {

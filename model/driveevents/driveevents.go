@@ -237,7 +237,7 @@ type driveList struct {
 }
 
 // withArrivalMembers gives a file moved into another drive the members of
-// that drive, so that a consumer gives them the file at once (MOV-22). The
+// that drive, so that a consumer gives them the file at once. The
 // lists read are kept in known, when given, for the other files of a move.
 func withArrivalMembers(f *File, known map[string]driveList) {
 	if f.From == nil || f.DriveID == "" || f.DriveID == f.From.DriveID || DriveMembers == nil {

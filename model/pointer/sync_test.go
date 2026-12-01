@@ -180,7 +180,7 @@ func TestUnchanged(t *testing.T) {
 }
 
 // Only a suffix uniqueName writes is the one of the stack: any other is a
-// name a person gave (fuzz of 30/11, 09)
+// name a person gave
 func TestUnchangedOnlyTakesTheSuffixesOfUniqueName(t *testing.T) {
 	wanted := Wanted{Name: "A.docs-note", Role: "reader"}
 	for _, name := range []string{"A (2).docs-note", "A (99).docs-note"} {
