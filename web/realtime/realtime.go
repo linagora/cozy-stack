@@ -2,6 +2,7 @@ package realtime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -150,6 +151,31 @@ func authorized(i *instance.Instance, perms permission.Set, verb permission.Verb
 	} else {
 		return perms.AllowID(verb, permType, id)
 	}
+}
+
+// secretFields are the fields that the HTTP API hides, by doctype.
+var secretFields = map[string][]string{
+	consts.Sharings:     {"credentials"},
+	consts.OAuthClients: {"client_secret", "registration_access_token"},
+}
+
+func withoutSecrets(doc realtime.Doc) interface{} {
+	fields, ok := secretFields[doc.DocType()]
+	if !ok {
+		return doc
+	}
+	buf, err := json.Marshal(doc)
+	if err != nil {
+		return nil
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal(buf, &m); err != nil {
+		return nil
+	}
+	for _, field := range fields {
+		delete(m, field)
+	}
+	return m
 }
 
 func readPump(ctx context.Context, c echo.Context, i *instance.Instance, ws *websocket.Conn,
@@ -304,7 +330,7 @@ func Ws(c echo.Context) error {
 				Payload: wsResponsePayload{
 					Type: e.Doc.DocType(),
 					ID:   e.Doc.ID(),
-					Doc:  e.Doc,
+					Doc:  withoutSecrets(e.Doc),
 				},
 			}
 			if err := ws.WriteJSON(res); err != nil {

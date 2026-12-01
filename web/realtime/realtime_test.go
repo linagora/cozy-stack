@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/recents"
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -135,6 +136,36 @@ func TestRealtime(t *testing.T) {
 		obj := ws.Expect().TextMessage().JSON().Object()
 		obj.ValueEqual("event", "CREATED")
 		obj.Value("payload").Object().ValueEqual("id", "control")
+	})
+
+	t.Run("WSHidesSecrets", func(t *testing.T) {
+		_, err := permission.CreateWebappSet(inst, "secrets", permission.Set{
+			{Type: consts.Sharings, Verbs: permission.Verbs(permission.GET)},
+			{Type: consts.OAuthClients, Verbs: permission.Verbs(permission.GET)},
+		}, "1.0.0")
+		require.NoError(t, err)
+		tok, err := inst.MakeJWT(consts.AppAudience, "secrets", "", "", time.Now())
+		require.NoError(t, err)
+		e := testutils.CreateTestClient(t, ts.URL)
+		ws := e.GET("/realtime/").WithWebsocketUpgrade().Expect().Status(http.StatusSwitchingProtocols).Websocket()
+		defer ws.Disconnect()
+		ws.WriteText(fmt.Sprintf(`{"method":"AUTH","payload":"%s"}`, tok))
+		ws.WriteText(`{"method":"SUBSCRIBE","payload":{"type":"io.cozy.sharings"}}`)
+		ws.WriteText(`{"method":"SUBSCRIBE","payload":{"type":"io.cozy.oauth.clients"}}`)
+		time.Sleep(30 * time.Millisecond)
+
+		s := &sharing.Sharing{Description: "secrets", Credentials: []sharing.Credentials{{State: "the-state"}}}
+		client := &oauth.Client{ClientName: "secrets", ClientSecret: "the-secret", RegistrationToken: "the-token"}
+		for _, doc := range []couchdb.Doc{s, client} {
+			require.NoError(t, couchdb.CreateDoc(inst, doc))
+			obj := ws.Expect().TextMessage().JSON().Object()
+			obj.ValueEqual("event", "CREATED")
+			got := obj.Value("payload").Object().Value("doc").Object()
+			got.ValueEqual("_id", doc.ID())
+			got.NotContainsKey("credentials")
+			got.NotContainsKey("client_secret")
+			got.NotContainsKey("registration_access_token")
+		}
 	})
 
 	recentsAppToken := func(t *testing.T, slug string, set permission.Set) string {
