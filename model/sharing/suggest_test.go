@@ -64,6 +64,7 @@ func TestSuggest(t *testing.T) {
 
 	var calls atomic.Int32
 	status := http.StatusOK
+	findsNobody := false
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		var request struct {
@@ -79,6 +80,9 @@ func TestSuggest(t *testing.T) {
 			json.RawMessage(`{"names": [{"displayName": "Carol Durand"}], "emailAddresses": [{"value": "Carol@Friends.example"}]}`),
 			json.RawMessage(`{"names": [{"displayName": "Dave Durand"}], "emailAddresses": [{"value": "dave@unknown.example"}]}`),
 			json.RawMessage(`{"names": [{"displayName": "Bob"}], "emailAddresses": [{"value": "BOB@acme.example"}]}`),
+		}
+		if findsNobody {
+			people = people[:0]
 		}
 		assert.NoError(t, json.NewEncoder(w).Encode(people[:min(request.Limit, len(people))]))
 	}))
@@ -153,6 +157,18 @@ func TestSuggest(t *testing.T) {
 			{bob.ID(), SuggestionOrgMember, "Bob Durand", "bob@acme.example"},
 			{carol.ID(), SuggestionContact, "Carol Durand", "carol@friends.example"},
 		}, results(suggestions))
+	})
+	t.Run("FallsBackWhenTheServiceFindsNobody", func(t *testing.T) {
+		findsNobody = true
+		t.Cleanup(func() { findsNobody = false })
+		before := calls.Load()
+		suggestions, err := Suggest(alice, "DURAN", 20)
+		require.NoError(t, err)
+		assert.Equal(t, []result{
+			{bob.ID(), SuggestionOrgMember, "Bob Durand", "bob@acme.example"},
+			{carol.ID(), SuggestionContact, "Carol Durand", "carol@friends.example"},
+		}, results(suggestions))
+		assert.Equal(t, before+1, calls.Load(), "the side service is asked first")
 	})
 	t.Run("GroupLimitKeepsPeopleAfterFilteringSelf", func(t *testing.T) {
 		t.Cleanup(func() { conf.Contexts["suggest"] = centralizedContext })

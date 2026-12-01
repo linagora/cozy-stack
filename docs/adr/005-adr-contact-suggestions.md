@@ -133,6 +133,7 @@ No existing index helps: `contacts-by-email` is an exact lookup, `by-groups` and
 ## What to do when things fail
 
 - Calendar side service down or slow: on failure or after a 1-second timeout, the route falls back to the database search and logs it.
+- Calendar side service finding nobody, as for a user whose domain it does not know ([#1671](https://github.com/linagora/twake-calendar-side-service/issues/1671)): the route uses the database search too, without a log.
 - Org instance unreachable: members should come back without an `id` and be shared by email. Currently, errors reading the org contacts can still fail suggestions or sharing; this fallback is incomplete.
 
 ## Consequences
