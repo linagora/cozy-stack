@@ -294,6 +294,11 @@ func RemoveReferencesHandler(c echo.Context) error {
 		if err := checkPerm(c, permission.PATCH, dir, file); err != nil {
 			return err
 		}
+		if doctype == consts.Sharings {
+			if err := CheckProvisionedRoot(c, dir); err != nil {
+				return err
+			}
+		}
 		if dir != nil {
 			oldDir := dir.Clone()
 			dir.RemoveReferencedBy(docRef)

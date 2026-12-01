@@ -113,6 +113,14 @@ func RemoveReferencedHandler(c echo.Context) error {
 		return WrapVfsError(err)
 	}
 
+	for _, ref := range references {
+		if ref.Type == consts.Sharings {
+			if err := CheckProvisionedRoot(c, dir); err != nil {
+				return err
+			}
+		}
+	}
+
 	var oldFile *vfs.FileDoc
 	if file != nil {
 		oldFile = file.Clone().(*vfs.FileDoc)

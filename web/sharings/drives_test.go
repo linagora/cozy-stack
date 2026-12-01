@@ -24,6 +24,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/session"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
@@ -38,6 +39,7 @@ import (
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/cozy/cozy-stack/web"
 	"github.com/cozy/cozy-stack/web/auth"
+	"github.com/cozy/cozy-stack/web/data"
 	"github.com/cozy/cozy-stack/web/errors"
 	"github.com/cozy/cozy-stack/web/files"
 	"github.com/cozy/cozy-stack/web/middlewares"
@@ -1174,6 +1176,7 @@ func runCoreSharedDrivesTests(t *testing.T, method DriveCreationMethod) {
 	})
 	ownerAppToken := generateAppToken(ownerInstance, "drive", "io.cozy.files")
 	tsOwner := ownerSetup.GetTestServerMultipleRoutes(map[string]func(*echo.Group){
+		"/data":     data.Routes,
 		"/files":    files.Routes,
 		"/notes":    notes.Routes,
 		"/sharings": sharings.Routes,
@@ -1464,9 +1467,38 @@ func runCoreSharedDrivesTests(t *testing.T, method DriveCreationMethod) {
 			WithHeader("Authorization", "Bearer "+ownerAppToken).
 			Expect().Status(403)
 
+		// The reference to the sharing is what locks the root: a token limited
+		// to this folder must not remove it.
 		dir, err := ownerInstance.VFS().DirByID(productID)
 		require.NoError(t, err)
+		album := couchdb.DocReference{Type: consts.PhotosAlbums, ID: "album"}
+		dir.AddReferencedBy(album)
+		require.NoError(t, couchdb.UpdateDoc(ownerInstance, dir))
+		dirToken, err := ownerInstance.CreateShareCode("provisioned-root", "provisioned-root-perm")
+		require.NoError(t, err)
+		rules := permission.Set{permission.Rule{Type: consts.Files, Verbs: permission.ALL, Values: []string{productID}}}
+		_, err = permission.CreateShareSet(ownerInstance, &permission.Permission{Type: permission.TypeWebapp, Permissions: rules},
+			"", map[string]string{"link": dirToken}, nil, permission.Permission{PID: "provisioned-root-perm", Permissions: rules}, nil, false)
+		require.NoError(t, err)
+		for _, token := range []string{ownerAppToken, dirToken} {
+			eOwner.DELETE("/files/"+productID+"/relationships/referenced_by").
+				WithHeader("Authorization", "Bearer "+token).
+				WithJSON(echo.Map{"data": []couchdb.DocReference{s.DocReference()}}).
+				Expect().Status(403)
+		}
+		eOwner.DELETE("/data/"+consts.Sharings+"/"+sharingID+"/relationships/references").
+			WithHeader("Authorization", "Bearer "+ownerAppToken).
+			WithJSON(echo.Map{"data": []couchdb.DocReference{{Type: consts.Files, ID: productID}}}).
+			Expect().Status(403)
+		eOwner.DELETE("/files/"+productID+"/relationships/referenced_by").
+			WithHeader("Authorization", "Bearer "+dirToken).
+			WithJSON(echo.Map{"data": []couchdb.DocReference{album}}).
+			Expect().Status(200)
+
+		dir, err = ownerInstance.VFS().DirByID(productID)
+		require.NoError(t, err)
 		require.Equal(t, "/Product team", dir.Fullpath)
+		require.Equal(t, []couchdb.DocReference{s.DocReference()}, dir.ReferencedBy)
 		s, err = sharing.FindSharing(ownerInstance, sharingID)
 		require.NoError(t, err)
 		require.True(t, s.Active)
