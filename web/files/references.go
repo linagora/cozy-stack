@@ -208,6 +208,9 @@ func AddReferencesHandler(c echo.Context) error {
 			return err
 		}
 	}
+	if err := sharing.CheckProvisionedReferences(instance, nil, docRef); err != nil {
+		return WrapVfsError(err)
+	}
 	if err := validateClientReferences(docRef); err != nil {
 		return err
 	}

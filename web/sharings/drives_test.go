@@ -1507,6 +1507,10 @@ func runCoreSharedDrivesTests(t *testing.T, method DriveCreationMethod) {
 				WithJSON(echo.Map{"data": []couchdb.DocReference{s.DocReference()}}).
 				Expect().Status(403)
 		}
+		eOwner.POST("/data/"+consts.Sharings+"/"+sharingID+"/relationships/references").
+			WithHeader("Authorization", "Bearer "+ownerAppToken).
+			WithJSON(echo.Map{"data": []couchdb.DocReference{{Type: consts.Files, ID: otherFile}}}).
+			Expect().Status(403)
 		// A folder that has it anyway is locked, as trashing it would revoke the
 		// drive, but the reference can be removed from it.
 		other.AddReferencedBy(s.DocReference(), incomplete)
