@@ -79,11 +79,11 @@ func ResolveRequestActor(c echo.Context, inst *instance.Instance, pdoc *permissi
 			return nil
 		}
 
-		SetActor(c, actorFromMember(inst, getShareMember(c)))
+		SetActor(c, actorFromMember(inst, GetShareMember(c)))
 		return nil
 
 	case permission.TypeSharePreview:
-		member := getShareMember(c)
+		member := GetShareMember(c)
 		// A preview code stands for its member only once they have accepted
 		// the sharing.
 		if member == nil || member.Status != sharing.MemberStatusReady {

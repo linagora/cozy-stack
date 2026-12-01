@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
@@ -47,7 +46,7 @@ func GetEffectiveRecipients(c echo.Context) error {
 	if _, _, err := loadDirOrFileFromParam(c, inst, permission.GET); err != nil {
 		return err
 	}
-	member, err := interactCodeMember(c, inst)
+	member, err := interactCodeMember(c)
 	if err != nil {
 		return err
 	}
@@ -84,7 +83,13 @@ func respondEffectiveRecipients(c echo.Context, inst *instance.Instance, fileID 
 	case permission.TypeShareByLink, permission.TypeSharePreview:
 		return jsonapi.Forbidden(errors.New("public share token cannot list sharing members"))
 	}
-	recipients, err := sharing.NewAccessResolver(inst).EffectiveRecipients(fileID, member)
+	resolver := sharing.NewAccessResolver(inst)
+	var recipients []sharing.EffectiveRecipient
+	if member != nil {
+		recipients, err = resolver.EffectiveRecipientsForMember(fileID, member)
+	} else {
+		recipients, err = resolver.EffectiveRecipients(fileID)
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return jsonapi.NotFound(err)
@@ -101,19 +106,17 @@ func respondEffectiveRecipients(c echo.Context, inst *instance.Instance, fileID 
 
 // interactCodeMember gives the member a share-interact code belongs to, or nil
 // for any other token.
-func interactCodeMember(c echo.Context, inst *instance.Instance) (*sharing.Member, error) {
+func interactCodeMember(c echo.Context) (*sharing.Member, error) {
 	pdoc, err := middlewares.GetPermission(c)
-	if err != nil || pdoc.Type != permission.TypeShareInteract {
+	if err != nil {
+		return nil, err
+	}
+	if pdoc.Type != permission.TypeShareInteract {
 		return nil, nil
 	}
-	_, sharingID, _ := strings.Cut(pdoc.SourceID, "/")
-	s, err := sharing.FindSharing(inst, sharingID)
-	if err != nil {
-		return nil, wrapErrors(err)
-	}
-	member, err := s.FindMemberByInteractCode(inst, middlewares.GetRequestToken(c))
-	if err != nil {
-		return nil, wrapErrors(err)
+	member := middlewares.GetShareMember(c)
+	if member == nil {
+		return nil, jsonapi.Forbidden(errors.New("not a member of this sharing"))
 	}
 	return member, nil
 }

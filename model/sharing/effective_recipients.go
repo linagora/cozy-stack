@@ -3,8 +3,6 @@ package sharing
 import (
 	"fmt"
 	"strings"
-
-	"github.com/cozy/cozy-stack/pkg/utils"
 )
 
 // RecipientSource describes one sharing scope through which a recipient has
@@ -41,15 +39,56 @@ type EffectiveRecipient struct {
 // shares). Revoked members are excluded. Recipients are deduplicated by
 // instance, with an email fallback. It is a read-only view: no sharing
 // document is mutated and no inherited member is copied anywhere.
-//
-// When member is not nil, the scopes whose root the member cannot read are
-// left out: a member of a nested drive learns nothing about the drive above.
-func (r *AccessResolver) EffectiveRecipients(targetID string, member *Member) ([]EffectiveRecipient, error) {
+func (r *AccessResolver) EffectiveRecipients(targetID string) ([]EffectiveRecipient, error) {
 	sharings, rootBySharing, err := r.applicableSharings(targetID)
 	if err != nil {
 		return nil, err
 	}
+	return effectiveRecipients(targetID, sharings, rootBySharing, func(s *Sharing) *Member {
+		return s.MemberFor(r.inst)
+	}), nil
+}
 
+// EffectiveRecipientsForMember is EffectiveRecipients as seen by a member, on
+// the instance of the owner. The sharings above the topmost root of the member
+// are left out: a member of a nested drive learns nothing about the drive
+// above. The list is empty for a member who has not accepted.
+func (r *AccessResolver) EffectiveRecipientsForMember(targetID string, member *Member) ([]EffectiveRecipient, error) {
+	sharings, rootBySharing, err := r.applicableSharings(targetID)
+	if err != nil {
+		return nil, err
+	}
+	visible := sharingsVisibleTo(sharings, rootBySharing, member)
+	return effectiveRecipients(targetID, visible, rootBySharing, func(s *Sharing) *Member {
+		return s.MemberMatching(member)
+	}), nil
+}
+
+// sharingsVisibleTo keeps the sharings from the topmost root of the member
+// down. The roots are all on the path of the target, so the shorter is above.
+func sharingsVisibleTo(sharings []*Sharing, rootBySharing map[string]rootInfo, member *Member) []*Sharing {
+	scopes := matchScopes(sharings, rootBySharing, func(s *Sharing) *Member {
+		return s.MemberMatching(member)
+	})
+	if len(scopes) == 0 {
+		return nil
+	}
+	top := len(scopes[0].RootPath)
+	for _, sc := range scopes[1:] {
+		top = min(top, len(sc.RootPath))
+	}
+	var visible []*Sharing
+	for _, s := range sharings {
+		if info, ok := rootBySharing[s.SID]; ok && len(info.RootPath) >= top {
+			visible = append(visible, s)
+		}
+	}
+	return visible
+}
+
+// effectiveRecipients merges the members of the sharings. The caller is found
+// in each sharing with selfIn, to say what they can manage.
+func effectiveRecipients(targetID string, sharings []*Sharing, rootBySharing map[string]rootInfo, selfIn func(*Sharing) *Member) []EffectiveRecipient {
 	var recipients []EffectiveRecipient
 	index := make(map[string]int)
 	dropped := make(map[int]bool)
@@ -58,18 +97,11 @@ func (r *AccessResolver) EffectiveRecipients(targetID string, member *Member) ([
 		if !ok {
 			continue
 		}
-		if member != nil && !memberReadsRoot(sharings, rootBySharing, info.RootPath, member) {
-			continue
-		}
 		kind := "ancestor"
 		if info.RootID == targetID {
 			kind = "self"
 		}
-		self := s.MemberFor(r.inst)
-		if member != nil {
-			// On a drive route, the instance is the owner's: use the caller.
-			self = s.MemberMatching(member)
-		}
+		self := selfIn(s)
 		canManage := self != nil && !self.ReadOnly
 		for i := range s.Members {
 			m := &s.Members[i]
@@ -148,7 +180,7 @@ func (r *AccessResolver) EffectiveRecipients(targetID string, member *Member) ([
 		}
 		recipients = kept
 	}
-	return recipients, nil
+	return recipients
 }
 
 // absorb merges another occurrence of the same person into the recipient:
@@ -191,21 +223,4 @@ func recipientKeys(sharingID string, memberIndex int, m *Member) (string, []stri
 		return fmt.Sprintf("member:%s:%d", sharingID, memberIndex), nil
 	}
 	return keys[0], keys[1:]
-}
-
-// memberReadsRoot tells if the member belongs to one of the sharings whose
-// root is rootPath or above it. The sharings all apply to the same target, so
-// their roots are on its path and no other lookup is needed.
-func memberReadsRoot(sharings []*Sharing, rootBySharing map[string]rootInfo, rootPath string, member *Member) bool {
-	for _, s := range sharings {
-		info, ok := rootBySharing[s.SID]
-		if !ok {
-			continue
-		}
-		above := info.RootPath == rootPath || strings.HasPrefix(rootPath, utils.EnsureHasSuffix(info.RootPath, "/"))
-		if above && s.MemberMatching(member) != nil {
-			return true
-		}
-	}
-	return false
 }
