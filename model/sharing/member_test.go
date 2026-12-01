@@ -766,17 +766,87 @@ func TestMemberMatching(t *testing.T) {
 
 func TestAddMemberMatchesEmailsCaseInsensitively(t *testing.T) {
 	config.UseTestFile(t)
-	s := &Sharing{
-		Members: []Member{
-			{Status: MemberStatusOwner, Email: "alice@example.net"},
-			{Status: MemberStatusReady, Email: "Bob@Example.net"},
-		},
-		Credentials: []Credentials{{}},
+	newSharing := func(status string) *Sharing {
+		return &Sharing{
+			Members: []Member{
+				{Status: MemberStatusOwner, Email: "alice@example.net"},
+				{Status: status, Email: "Bob@Example.net"},
+			},
+			Credentials: []Credentials{{State: "old"}},
+		}
 	}
-	_, idx, err := s.addMember(&instance.Instance{}, Member{Status: MemberStatusMailNotSent, Email: "bob@example.net"})
-	require.NoError(t, err)
-	assert.Equal(t, 1, idx)
-	assert.Len(t, s.Members, 2, "the same person is not added twice")
+	bob := Member{Status: MemberStatusMailNotSent, Name: "Bob", Email: "bob@example.net", OnlyInGroups: true}
+
+	t.Run("Ready", func(t *testing.T) {
+		s := newSharing(MemberStatusReady)
+		state, idx, err := s.addMember(&instance.Instance{}, bob)
+		require.NoError(t, err)
+		assert.Empty(t, state)
+		assert.Equal(t, 1, idx)
+		assert.Len(t, s.Members, 2, "the same person is not added twice")
+	})
+
+	t.Run("Pending", func(t *testing.T) {
+		s := newSharing(MemberStatusPendingInvitation)
+		state, idx, err := s.addMember(&instance.Instance{}, bob)
+		require.NoError(t, err)
+		assert.Equal(t, 1, idx)
+		require.Len(t, s.Members, 2, "the same person is not added twice")
+		assert.Equal(t, Member{Status: MemberStatusMailNotSent, Name: "Bob", Email: "Bob@Example.net"}, s.Members[1],
+			"a direct member stays direct")
+		require.Len(t, s.Credentials, 1)
+		assert.Equal(t, state, s.Credentials[0].State)
+	})
+}
+
+func TestSendDelegatedMatchesEmailsCaseInsensitively(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	setup := testutils.NewSetup(t, t.Name())
+	inst := setup.GetTestInstance()
+
+	// safehttp blocks loopback addresses outside dev mode; enable it so the
+	// in-memory httptest server is reachable.
+	oldBuildMode := build.BuildMode
+	build.BuildMode = build.ModeDev
+	t.Cleanup(func() { build.BuildMode = oldBuildMode })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"charlie@example.net": "state"}`))
+	}))
+	defer srv.Close()
+
+	now := time.Now()
+	s := &Sharing{
+		Active: true,
+		Members: []Member{
+			{Status: MemberStatusOwner, Instance: srv.URL},
+			{Status: MemberStatusReady, Instance: "https://" + inst.Domain},
+			{Status: MemberStatusReady, Email: "Bob@Example.net"},
+			{Status: MemberStatusPendingInvitation, Email: "Charlie@Example.net"},
+		},
+		Credentials: []Credentials{{
+			AccessToken: &auth.AccessToken{AccessToken: "test-token"},
+		}},
+		Rules:     []Rule{{Title: "Test", DocType: "io.cozy.tests", Values: []string{uuidv7()}}},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	require.NoError(t, couchdb.CreateDoc(inst, s))
+
+	api := &APIDelegateAddContacts{members: []Member{
+		{Status: MemberStatusMailNotSent, Email: "bob@example.net"},
+		{Status: MemberStatusMailNotSent, Email: "charlie@example.net"},
+	}}
+	require.NoError(t, s.SendDelegated(inst, api))
+
+	require.Len(t, s.Members, 4, "the same person is not added twice")
+	assert.Equal(t, MemberStatusReady, s.Members[2].Status)
+	assert.Equal(t, MemberStatusPendingInvitation, s.Members[3].Status)
 }
 
 func TestFindOrgInstance(t *testing.T) {
