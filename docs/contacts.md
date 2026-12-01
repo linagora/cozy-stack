@@ -55,10 +55,10 @@ they are typing. It searches these sources:
   `common_contacts` is enabled and `contacts_search` is configured (see
   `cozy.example.yaml`). Each result is looked up by email on the organization
   instance in centralized mode, then locally.
-- Without that service, or when the call fails or times out, people are searched
-  by name and email in the same databases as groups: the organization instance
-  in centralized mode, then the local instance. This also works without an
-  organization.
+- Without that service, or when the call fails, times out or finds nobody, people
+  are searched by name and email in the same databases as groups: the
+  organization instance in centralized mode, then the local instance. This also
+  works without an organization.
 
 Trashed contacts, people without an email, and the user are left out.
 

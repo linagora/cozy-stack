@@ -30,7 +30,8 @@ type Suggestion struct {
 // Suggest returns matching groups followed by people. Groups come from the
 // local database, plus the organization one in centralized mode. People come
 // from the calendar side service when common_contacts is on, and from the same
-// databases as groups otherwise or when the service fails. The user is left out.
+// databases as groups otherwise or when the service fails or finds nobody. The
+// user is left out.
 func Suggest(inst *instance.Instance, q string, limit int) ([]Suggestion, error) {
 	log := inst.Logger().WithNamespace("contacts")
 	var orgInst *instance.Instance
@@ -48,10 +49,11 @@ func Suggest(inst *instance.Instance, q string, limit int) ([]Suggestion, error)
 	seen := map[string]bool{strings.ToLower(self): true}
 
 	people, err := contact.Search(inst, q, limit)
-	if err != nil {
-		if !errors.Is(err, contact.ErrNoSearch) {
-			log.Warnf("Cannot search the contacts, falling back to the databases: %s", err)
-		}
+	if err != nil && !errors.Is(err, contact.ErrNoSearch) {
+		log.Warnf("Cannot search the contacts, falling back to the databases: %s", err)
+	}
+	// The service also finds nobody for a user of a domain it does not know.
+	if err != nil || len(people) == 0 {
 		people, err := suggestFromDatabases(inst, orgInst, q, limit, seen)
 		suggestions = append(suggestions, people...)
 		return suggestions[:min(len(suggestions), limit)], err
