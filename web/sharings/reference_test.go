@@ -2,6 +2,7 @@ package sharings_test
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -74,10 +75,13 @@ func TestAutoAcceptOfTrustedContacts(t *testing.T) {
 	setup := testutils.NewSetup(t, t.Name())
 	inst := setup.GetTestInstance()
 	ts := setup.GetTestServer("/sharings", sharings.Routes)
+	// The queued job answers to this server, not to the network.
+	bob := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(bob.Close)
 	c := contact.New()
 	c.M["email"] = []interface{}{map[string]interface{}{"address": "bob@example.org"}}
 	require.NoError(t, couchdb.CreateDoc(inst, c))
-	require.NoError(t, c.MarkAsTrusted(inst, "https://bob.example.org"))
+	require.NoError(t, c.MarkAsTrusted(inst, bob.URL))
 
 	put := func(id, instanceURL string) {
 		httpexpect.Default(t, ts.URL).PUT("/sharings/"+id).
@@ -93,7 +97,7 @@ func TestAutoAcceptOfTrustedContacts(t *testing.T) {
 			}}).
 			Expect().Status(http.StatusCreated)
 	}
-	put("known", "https://bob.example.org")
+	put("known", bob.URL)
 	require.Eventually(t, func() bool { return hasAutoAcceptJobForSharing(inst, "known") }, 5*time.Second, 25*time.Millisecond)
 	put("spoofed", "https://evil.example.org")
 	assertNoAutoAcceptJobForSharing(t, inst, "spoofed")

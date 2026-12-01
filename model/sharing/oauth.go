@@ -743,6 +743,13 @@ func RefreshToken(
 	opts *request.Options,
 	body []byte,
 ) (*http.Response, error) {
+	if oldInstance := m.Instance; oldInstance != "" {
+		defer func() {
+			if m.Instance != oldInstance {
+				updateContactAddress(inst, m.Email, oldInstance, m.Instance)
+			}
+		}()
+	}
 	// Check if a redirect occurred (e.g., 302 redirect to new domain).
 	// When Go's http.Client follows a redirect to a different host, it strips
 	// the Authorization header for security. This causes 401 Unauthorized on

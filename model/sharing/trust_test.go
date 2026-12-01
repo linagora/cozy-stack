@@ -1,6 +1,7 @@
 package sharing
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -412,5 +413,54 @@ func TestAutoAcceptOfAReplacedRequest(t *testing.T) {
 	// The same request is answered when its sender is trusted.
 	cfg.Contexts[config.DefaultInstanceContext].(map[string]interface{})["sharing"].(map[string]interface{})["trusted_domains"] = []interface{}{"127.0.0.1"}
 	require.Error(t, HandleAutoAccept(inst, &AutoAcceptMsg{SharingID: "replaced", State: "state"}))
+	require.Equal(t, int32(1), requests.Load())
+}
+
+func TestAutoAcceptOfATrustedContact(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	require.NoError(t, safehttp.SetTrustedPrivateNetworks([]string{"127.0.0.0/8"}))
+	t.Cleanup(func() { _ = safehttp.SetTrustedPrivateNetworks(nil) })
+	cfg := config.GetConfig()
+	prevContexts := cfg.Contexts
+	cfg.Contexts = map[string]interface{}{
+		config.DefaultInstanceContext: map[string]interface{}{
+			"sharing": map[string]interface{}{"auto_accept_trusted": true, "auto_accept_trusted_contacts": true},
+		},
+	}
+	t.Cleanup(func() { cfg.Contexts = prevContexts })
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+
+	var requests atomic.Int32
+	newSender := func() *httptest.Server {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests.Add(1)
+			w.WriteHeader(http.StatusBadRequest)
+		}))
+		t.Cleanup(ts.Close)
+		return ts
+	}
+	known, other := newSender(), newSender()
+	c := contact.New()
+	c.M["email"] = []interface{}{map[string]interface{}{"address": "bob@example.org"}}
+	require.NoError(t, couchdb.CreateDoc(inst, c))
+	require.NoError(t, c.MarkAsTrusted(inst, known.URL))
+
+	for i, sender := range []string{other.URL, known.URL} {
+		id := fmt.Sprintf("from-contact-%d", i)
+		s := &Sharing{
+			SID:         id,
+			Drive:       true,
+			Rules:       []Rule{{Title: "drive", DocType: consts.Files, Values: []string{"dir"}}},
+			Members:     []Member{{Status: MemberStatusOwner, Email: "bob@example.org", Instance: sender}, {Status: MemberStatusReady}},
+			Credentials: []Credentials{{State: "state"}},
+		}
+		require.NoError(t, s.CreateRequest(inst))
+		_ = HandleAutoAccept(inst, &AutoAcceptMsg{SharingID: id, State: "state"})
+	}
+	// Only the known instance gets an answer.
 	require.Equal(t, int32(1), requests.Load())
 }

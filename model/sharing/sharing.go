@@ -23,6 +23,7 @@ import (
 	"github.com/cozy/cozy-stack/model/permission"
 	csettings "github.com/cozy/cozy-stack/model/settings"
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
@@ -647,6 +648,12 @@ func (s *Sharing) CreateRequest(inst *instance.Instance) error {
 
 	err := couchdb.CreateNamedDocWithDB(inst, s)
 	if couchdb.IsConflictError(err) {
+		// Not during an acceptance, which answers to the sender it has checked
+		mu := config.Lock().ReadWrite(inst, "sharings/"+s.SID+"/accept")
+		if err := mu.Lock(); err != nil {
+			return err
+		}
+		defer mu.Unlock()
 		old, errb := FindSharing(inst, s.SID)
 		if errb != nil {
 			return errb
