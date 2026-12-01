@@ -248,6 +248,48 @@ rabbitmq:
 - If queue-level `dlx_name`/`dlq_name` are not specified, exchange-level defaults are used.
 - Messages that exceed the `delivery_limit` or are rejected will be sent to the DLX and routed to the DLQ.
 
+#### Replaying a dead letter queue
+
+A failure of CouchDB or Redis that lasts a few seconds can send a whole series of
+messages to a dead letter queue, since a failed message is rejected and comes back at
+once until the `delivery_limit` of its queue. For the commands of the pointers
+(`stack.dead.letter.drive.pointers`), the sync of the night repairs the personal
+pointers, but not the commands on the pointers of a drive, nor `drive.sharing.describe`:
+replay the queue once the failure is over.
+
+```sh
+export RABBITMQ_API=http://rabbitmq:15672 RABBITMQ_USER=… RABBITMQ_PASSWORD=…
+scripts/replay-dead-letters.py --dry-run     # the origins, no change
+scripts/replay-dead-letters.py               # the backup is dead-letters-<date>.jsonl, or --backup FILE
+scripts/replay-dead-letters.py --from-backup dead-letters-20261129-101500.jsonl
+```
+
+The script goes through the management API and needs no other dependency than
+Python 3. It works on `stack.dead.letter.drive.pointers` only, and refuses any
+other queue: it publishes again on the exchange `drive` with the routing key
+the message first had (`drive.pointer.batch` or `drive.sharing.describe`), read
+in its `x-death` header, because the handler routes by this key. The routing
+key of the dead letter queue (`drive.pointers.dead`) is bound to nothing, and a
+message published by the default exchange into the queue of the stack would
+have the name of the queue for key. The exchange `drive` must therefore bind no
+queue but the one of the stack to these keys: any other would receive the replay.
+
+It takes at most the messages the queue holds when it starts. A message with no
+readable origin, or that the exchange does not route, goes back to the end of
+the dead letter queue, with its origin kept in a header.
+
+A message is never lost. The management API acknowledges a message when it hands
+it over, so the script writes it in full (body, properties, headers) in the
+backup file before it publishes it. If the publication fails, the message is
+also written in full on the error output, the script goes on with the next ones,
+and its exit code is not 0. `--from-backup FILE` publishes again the messages of
+a backup file, once the cause is fixed. It skips the ones with no readable
+origin, which the run already put back in the dead letter queue.
+
+What it does not do: it does not look at why a message failed, so a message that
+fails for good (a malformed one) goes to the dead letter queue again after its
+retries; and it must not run while a consumer takes the queue it fills.
+
 ### Publishers
 
 The Stack also publishes messages to RabbitMQ. Publishers do not declare any
