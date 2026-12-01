@@ -18,6 +18,7 @@ import (
 	"github.com/cozy/cozy-stack/model/session"
 	csettings "github.com/cozy/cozy-stack/model/settings"
 	cscommon "github.com/cozy/cozy-stack/model/settings/common"
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -748,21 +749,49 @@ func TestSettings(t *testing.T) {
 	t.Run("GetInstanceWithShareCode", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, tsURL)
 
-		code, err := testInstance.CreateShareCode("settings-link", "settings-link-perm")
+		link, err := testInstance.CreateShareCode("link", "")
 		require.NoError(t, err)
 		rules := permission.Set{{Type: consts.Files, Verbs: permission.Verbs(permission.GET), Values: []string{"some-file"}}}
-		parent := &permission.Permission{Type: permission.TypeWebapp, Permissions: rules}
-		_, err = permission.CreateShareSet(testInstance, parent, "", map[string]string{"link": code}, nil,
-			permission.Permission{PID: "settings-link-perm", Permissions: rules}, nil, false)
+		_, err = permission.CreateShareSet(testInstance, nil, "", map[string]string{"link": link}, nil,
+			permission.Permission{Permissions: rules}, nil, true)
 		require.NoError(t, err)
 
-		e.GET("/settings/instance").
-			WithHeader("Authorization", "Bearer "+code).
-			Expect().Status(403)
-		// The public pages still need the configuration.
-		e.GET("/settings/capabilities").
-			WithHeader("Authorization", "Bearer "+code).
-			Expect().Status(200)
+		member := sharing.Member{Status: sharing.MemberStatusReady, Email: "bob@example.net", Instance: "https://bob.example.net"}
+		s := &sharing.Sharing{
+			Active:  true,
+			Owner:   true,
+			Rules:   []sharing.Rule{{Title: "dir", DocType: consts.Files, Values: []string{"some-dir"}}},
+			Members: []sharing.Member{{Status: sharing.MemberStatusOwner}, member},
+		}
+		require.NoError(t, couchdb.CreateDoc(testInstance, s))
+		preview, err := s.CreatePreviewPermissions(testInstance)
+		require.NoError(t, err)
+		interact, err := s.GetInteractCode(testInstance, &s.Members[1], 1)
+		require.NoError(t, err)
+		client, err := sharing.CreateOAuthClient(testInstance, &member)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			creds := &sharing.Credentials{InboundClientID: client.ClientID}
+			require.NoError(t, sharing.DeleteOAuthClient(testInstance, &member, creds))
+		})
+		access, err := sharing.CreateAccessToken(testInstance, client, s.SID, permission.ALL)
+		require.NoError(t, err)
+
+		for name, token := range map[string]string{
+			"link":     link,
+			"preview":  preview.Codes["bob@example.net"],
+			"interact": interact,
+			"member":   access.AccessToken,
+		} {
+			require.NotEmpty(t, token, name)
+			e.GET("/settings/instance").
+				WithHeader("Authorization", "Bearer "+token).
+				Expect().Status(403)
+			// The public pages still need the configuration.
+			e.GET("/settings/capabilities").
+				WithHeader("Authorization", "Bearer "+token).
+				Expect().Status(200)
+		}
 	})
 
 	t.Run("GetInstance", func(t *testing.T) {

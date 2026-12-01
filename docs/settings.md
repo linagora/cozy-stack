@@ -682,7 +682,8 @@ made from an authenticated Web session or Webapp.
 
 ### GET /settings/instance
 
-If the user is logged in, display all instance settings.
+If the user is logged in, display all instance settings. Any token of an app is
+accepted, but not a share code, nor the token of another member of a sharing.
 
 #### Request
 

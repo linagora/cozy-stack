@@ -88,6 +88,11 @@ func (h *HTTPHandler) getInstance(c echo.Context) error {
 	switch pdoc.Type {
 	case permission.TypeShareByLink, permission.TypeSharePreview, permission.TypeShareInteract:
 		return middlewares.ErrForbidden
+	case permission.TypeOauth:
+		// The stack of another member of a sharing
+		if client, ok := middlewares.GetOAuthClient(c); ok && client.ClientKind == "sharing" {
+			return middlewares.ErrForbidden
+		}
 	}
 
 	if url, err := h.svc.GetLegalNoticeUrl(inst); err != nil {
