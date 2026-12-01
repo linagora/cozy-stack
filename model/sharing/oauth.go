@@ -513,7 +513,7 @@ func (s *Sharing) SendAnswer(inst *instance.Instance, state string) error {
 	}
 
 	var creds Credentials
-	if _, err = jsonapi.Bind(res.Body, &creds); err != nil {
+	if _, err = jsonapi.BindResponse(res.Body, &creds); err != nil {
 		return ErrRequestFailed
 	}
 	s.Credentials[0].XorKey = creds.XorKey

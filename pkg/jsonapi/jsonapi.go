@@ -228,8 +228,8 @@ func Bind(body io.Reader, attrs interface{}) (*ObjectMarshalling, error) {
 	return nil, BadJSON()
 }
 
-// BindResponse is Bind for the response of another server: the cause of an
-// error is kept, as the client of the stack can do nothing about it.
+// BindResponse is Bind for the response of another server: the cause of a
+// decoding error is kept, for the logs.
 func BindResponse(body io.Reader, attrs interface{}) (*ObjectMarshalling, error) {
 	decoder := json.NewDecoder(body)
 	var doc *Document
