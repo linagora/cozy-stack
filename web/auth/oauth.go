@@ -897,11 +897,7 @@ type AccessTokenReponse struct {
 }
 
 func LockOAuthClient(inst *instance.Instance, clientID string) (func(), error) {
-	mu := config.Lock().ReadWrite(inst, "oauth/"+clientID)
-	if err := mu.Lock(); err != nil {
-		return nil, err
-	}
-	return mu.Unlock, nil
+	return oauth.LockClient(inst, clientID)
 }
 
 func accessToken(c echo.Context) error {

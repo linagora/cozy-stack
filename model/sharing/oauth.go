@@ -308,11 +308,11 @@ func DeleteOAuthClient(inst *instance.Instance, m *Member, cred *Credentials) er
 		return nil
 	}
 	// The same lock as for a refresh of the token, which updates the client
-	mu := config.Lock().ReadWrite(inst, "oauth/"+clientID)
-	if err := mu.Lock(); err != nil {
+	unlock, err := oauth.LockClient(inst, clientID)
+	if err != nil {
 		return err
 	}
-	defer mu.Unlock()
+	defer unlock()
 	client, err := oauth.FindClient(inst, clientID)
 	if err != nil {
 		if couchdb.IsNotFoundError(err) {
@@ -611,7 +611,7 @@ func markSenderContactTrusted(inst *instance.Instance, sender *Member) {
 func (s *Sharing) checkIssuedByMember(m *Member, creds *APICredentials) error {
 	token, err := m.refreshToken(creds.Client, creds.AccessToken)
 	var refused *auth.Error
-	if errors.As(err, &refused) {
+	if errors.As(err, &refused) && refused.Value != "" {
 		return ErrAlreadyAccepted
 	}
 	if err != nil {

@@ -304,6 +304,11 @@ func AnswerSharing(c echo.Context) error {
 	}
 	ac, err := s.ProcessAnswer(inst, &creds)
 	if err != nil {
+		if errors.Is(err, sharing.ErrRequestFailed) {
+			inst.Logger().WithNamespace("sharing").
+				Warnf("Cannot check the answer for %s: %s", s.SID, err)
+			err = sharing.ErrRequestFailed
+		}
 		return wrapErrors(err)
 	}
 	return jsonapi.Data(c, http.StatusOK, ac, nil)

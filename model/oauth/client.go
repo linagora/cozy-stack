@@ -23,6 +23,7 @@ import (
 	oidcbinding "github.com/cozy/cozy-stack/model/oidc/binding"
 	oidcprovider "github.com/cozy/cozy-stack/model/oidc/provider"
 	"github.com/cozy/cozy-stack/model/permission"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
@@ -113,6 +114,16 @@ type Client struct {
 	OIDCSessionID string `json:"oidc_session_id,omitempty"`
 
 	Metadata *metadata.CozyMetadata `json:"cozyMetadata,omitempty"`
+}
+
+// LockClient takes the lock for the changes of an OAuth client, and returns the
+// function that releases it.
+func LockClient(inst *instance.Instance, clientID string) (func(), error) {
+	mu := config.Lock().ReadWrite(inst, "oauth/"+clientID)
+	if err := mu.Lock(); err != nil {
+		return nil, err
+	}
+	return mu.Unlock, nil
 }
 
 // ID returns the client qualified identifier
