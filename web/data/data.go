@@ -454,6 +454,9 @@ func findDocuments(c echo.Context) error {
 	if err := json.NewDecoder(c.Request().Body).Decode(&findRequest); err != nil {
 		return jsonapi.Errorf(http.StatusBadRequest, "%s", err)
 	}
+	if findRequest == nil {
+		return jsonapi.BadJSON()
+	}
 
 	if err := permission.CheckReadable(doctype); err != nil {
 		return err

@@ -1861,6 +1861,9 @@ func FindFilesMango(c echo.Context) error {
 	if err := json.NewDecoder(c.Request().Body).Decode(&findRequest); err != nil {
 		return jsonapi.Errorf(http.StatusBadRequest, "%s", err)
 	}
+	if findRequest == nil {
+		return jsonapi.BadJSON()
+	}
 
 	if err := middlewares.AllowWholeType(c, permission.GET, consts.Files); err != nil {
 		return err
@@ -1872,7 +1875,10 @@ func FindFilesMango(c echo.Context) error {
 		// Those fields are necessary for the JSON-API response
 		fields := []string{"_id", "_rev", "type", "class", "size", "trashed"}
 		for _, v := range reqFields {
-			v := v.(string)
+			v, ok := v.(string)
+			if !ok {
+				return jsonapi.BadJSON()
+			}
 			if v == "path" {
 				// path is not stored in database, but added by the stack, and
 				// it requires the dir_id

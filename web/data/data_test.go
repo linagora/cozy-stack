@@ -693,6 +693,16 @@ func TestData(t *testing.T) {
 			Value("execution_stats").Object().NotEmpty()
 	})
 
+	t.Run("FindDocumentsNullBody", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		e.POST("/data/"+Type+"/_find").
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "application/json").
+			WithBytes([]byte("null")).
+			Expect().Status(400)
+	})
+
 	t.Run("FindDocumentsPaginated", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 

@@ -4000,6 +4000,18 @@ func TestFiles(t *testing.T) {
 		ref.ValueEqual("type", "io.cozy.photos.albums")
 	})
 
+	t.Run("FindFilesMangoInvalidBody", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		for _, body := range []string{"null", `{"selector":{"name":{"$gt":null}},"fields":[123]}`} {
+			e.POST("/files/_find").
+				WithHeader("Content-Type", "application/json").
+				WithHeader("Authorization", "Bearer "+token).
+				WithBytes([]byte(body)).
+				Expect().Status(400)
+		}
+	})
+
 	t.Run("RemoveIncompleteReferencedBy", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 		// An older version could store a reference with an empty type or id.
