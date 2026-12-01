@@ -1,6 +1,7 @@
 package realtime
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -138,24 +139,36 @@ func TestRealtime(t *testing.T) {
 		obj.Value("payload").Object().ValueEqual("id", "control")
 	})
 
+	appToken := func(t *testing.T, slug string, set permission.Set) string {
+		_, err := permission.CreateWebappSet(inst, slug, set, "1.0.0")
+		require.NoError(t, err)
+		tok, err := inst.MakeJWT(consts.AppAudience, slug, "", "", time.Now())
+		require.NoError(t, err)
+		return tok
+	}
+
 	t.Run("WSHidesSecrets", func(t *testing.T) {
-		_, err := permission.CreateWebappSet(inst, "secrets", permission.Set{
+		tok := appToken(t, "secrets", permission.Set{
 			{Type: consts.Sharings, Verbs: permission.Verbs(permission.GET)},
 			{Type: consts.OAuthClients, Verbs: permission.Verbs(permission.GET)},
-		}, "1.0.0")
-		require.NoError(t, err)
-		tok, err := inst.MakeJWT(consts.AppAudience, "secrets", "", "", time.Now())
-		require.NoError(t, err)
+		})
 		e := testutils.CreateTestClient(t, ts.URL)
 		ws := e.GET("/realtime/").WithWebsocketUpgrade().Expect().Status(http.StatusSwitchingProtocols).Websocket()
 		defer ws.Disconnect()
+		ws.WithReadTimeout(5 * time.Second)
 		ws.WriteText(fmt.Sprintf(`{"method":"AUTH","payload":"%s"}`, tok))
 		ws.WriteText(`{"method":"SUBSCRIBE","payload":{"type":"io.cozy.sharings"}}`)
 		ws.WriteText(`{"method":"SUBSCRIBE","payload":{"type":"io.cozy.oauth.clients"}}`)
-		time.Sleep(30 * time.Millisecond)
+		// When this one is refused, the others are done.
+		ws.WriteText(`{"method":"SUBSCRIBE","payload":{"type":"io.cozy.foos"}}`).
+			Expect().TextMessage().JSON().Object().ValueEqual("event", "error")
 
-		s := &sharing.Sharing{Description: "secrets", Credentials: []sharing.Credentials{{State: "the-state"}}}
-		client := &oauth.Client{ClientName: "secrets", ClientSecret: "the-secret", RegistrationToken: "the-token"}
+		s := &sharing.Sharing{
+			Description: "kept",
+			Members:     []sharing.Member{{Status: sharing.MemberStatusOwner}},
+			Credentials: []sharing.Credentials{{State: "the-state"}},
+		}
+		client := &oauth.Client{ClientName: "kept", ClientSecret: "the-secret", RegistrationToken: "the-token"}
 		for _, doc := range []couchdb.Doc{s, client} {
 			require.NoError(t, couchdb.CreateDoc(inst, doc))
 			obj := ws.Expect().TextMessage().JSON().Object()
@@ -165,19 +178,35 @@ func TestRealtime(t *testing.T) {
 			got.NotContainsKey("credentials")
 			got.NotContainsKey("client_secret")
 			got.NotContainsKey("registration_access_token")
+			if doc == s {
+				got.ValueEqual("description", "kept")
+				got.Value("members").Array().Length().IsEqual(1)
+			} else {
+				got.ValueEqual("client_name", "kept")
+			}
+		}
+
+		// The HTTP API hides the same fields.
+		clients, _, err := oauth.GetAll(inst, 100, "")
+		require.NoError(t, err)
+		for _, c := range clients {
+			require.Empty(t, c.ClientSecret)
+			require.Empty(t, c.RegistrationToken)
 		}
 	})
 
-	recentsAppToken := func(t *testing.T, slug string, set permission.Set) string {
-		_, err := permission.CreateWebappSet(inst, slug, set, "1.0.0")
+	t.Run("SecretsWithRedis", func(t *testing.T) {
+		// With Redis, the documents of the events are JSON objects.
+		buf, err := json.Marshal(withoutSecrets(&realtime.JSONDoc{
+			Type: consts.Sharings,
+			M:    map[string]interface{}{"_id": "id", "credentials": []string{"secret"}, "description": "kept"},
+		}))
 		require.NoError(t, err)
-		tok, err := inst.MakeJWT(consts.AppAudience, slug, "", "", time.Now())
-		require.NoError(t, err)
-		return tok
-	}
+		require.JSONEq(t, `{"_id":"id","_type":"io.cozy.sharings","description":"kept"}`, string(buf))
+	})
 
 	t.Run("WSRecentsWithPermission", func(t *testing.T) {
-		tok := recentsAppToken(t, "recents-reader", permission.Set{
+		tok := appToken(t, "recents-reader", permission.Set{
 			{Type: consts.FilesRecents, Verbs: permission.Verbs(permission.GET)},
 		})
 		e := testutils.CreateTestClient(t, ts.URL)
@@ -239,7 +268,7 @@ func TestRealtime(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				tok := recentsAppToken(t, "recents-denied-"+strings.ToLower(tc.name), tc.set)
+				tok := appToken(t, "recents-denied-"+strings.ToLower(tc.name), tc.set)
 				e := testutils.CreateTestClient(t, ts.URL)
 				ws := e.GET("/realtime/").
 					WithWebsocketUpgrade().

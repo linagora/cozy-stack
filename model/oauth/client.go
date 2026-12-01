@@ -161,7 +161,7 @@ func (c *Client) TransformIDAndRev() {
 	c.CouchRev = ""
 }
 
-// GetAll loads all the clients from the database, without the secret
+// GetAll loads all the clients from the database, without the secrets
 func GetAll(inst *instance.Instance, limit int, bookmark string) ([]*Client, string, error) {
 	res, err := couchdb.NormalDocs(inst, consts.OAuthClients, 0, limit, bookmark, false)
 	if err != nil {
@@ -174,6 +174,7 @@ func GetAll(inst *instance.Instance, limit int, bookmark string) ([]*Client, str
 			return nil, "", err
 		}
 		client.ClientSecret = ""
+		client.RegistrationToken = ""
 		clients[i] = &client
 	}
 	return clients, res.Bookmark, nil
@@ -217,6 +218,7 @@ func GetConnectedUserClients(i *instance.Instance, limit int, bookmark string) (
 
 	for _, client := range clients {
 		client.ClientSecret = ""
+		client.RegistrationToken = ""
 	}
 
 	return clients, res.Bookmark, nil
