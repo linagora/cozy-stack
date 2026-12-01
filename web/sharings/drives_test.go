@@ -2970,6 +2970,17 @@ func TestSharedDriveDelegatedRecipientAddition(t *testing.T) {
 	})
 
 	t.Run("CredentialsArePersistedBeforeCozyAutoAccept", func(t *testing.T) {
+		cfg := config.GetConfig()
+		prevContexts := cfg.Contexts
+		cfg.Contexts = map[string]interface{}{
+			config.DefaultInstanceContext: map[string]interface{}{
+				"sharing": map[string]interface{}{
+					"auto_accept_trusted": true,
+					"trusted_domains":     []interface{}{"127.0.0.1"},
+				},
+			},
+		}
+		t.Cleanup(func() { cfg.Contexts = prevContexts })
 		sharingID := createAcceptedSharedDriveForRecipient(
 			t,
 			env,
@@ -6675,7 +6686,7 @@ func TestSharedDriveGroupDynamicMembership(t *testing.T) {
 			"sharing": map[string]interface{}{
 				"auto_accept_trusted_contacts": true,
 				"auto_accept_trusted":          true,
-				"trusted_domains":              []interface{}{"cozy.local", "example.com"},
+				"trusted_domains":              []interface{}{"cozy.local", "example.com", "127.0.0.1"},
 			},
 		},
 	}
