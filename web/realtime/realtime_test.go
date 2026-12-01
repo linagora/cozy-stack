@@ -168,7 +168,7 @@ func TestRealtime(t *testing.T) {
 			Members:     []sharing.Member{{Status: sharing.MemberStatusOwner}},
 			Credentials: []sharing.Credentials{{State: "the-state"}},
 		}
-		client := &oauth.Client{ClientName: "kept", ClientSecret: "the-secret", RegistrationToken: "the-token"}
+		client := &oauth.Client{ClientName: "kept", ClientKind: "desktop", ClientSecret: "the-secret", RegistrationToken: "the-token"}
 		for _, doc := range []couchdb.Doc{s, client} {
 			require.NoError(t, couchdb.CreateDoc(inst, doc))
 			obj := ws.Expect().TextMessage().JSON().Object()
@@ -191,6 +191,7 @@ func TestRealtime(t *testing.T) {
 		require.NoError(t, err)
 		connected, _, err := oauth.GetConnectedUserClients(inst, 100, "")
 		require.NoError(t, err)
+		require.NotEmpty(t, connected)
 		for _, c := range append(clients, connected...) {
 			require.Empty(t, c.ClientSecret)
 			require.Empty(t, c.RegistrationToken)
