@@ -575,17 +575,14 @@ func TestSettings(t *testing.T) {
 	t.Run("UpdatePassphraseWithForce", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, tsURL)
 
-		appToken := func(slug string) string {
+		for _, slug := range []string{consts.PassSlug, consts.HomeSlug} {
 			_, err := permission.CreateWebappSet(testInstance, slug, permission.Set{
 				{Type: consts.Settings, Verbs: permission.Verbs(permission.GET, permission.PUT)},
 			}, "1.0.0")
 			require.NoError(t, err)
-			tok, err := testInstance.MakeJWT(consts.AppAudience, slug, "", "", time.Now())
-			require.NoError(t, err)
-			return tok
 		}
-		passToken := appToken(consts.PassSlug)
-		homeToken := appToken(consts.HomeSlug)
+		// The tokens must be built again after a force.
+		appToken := func(slug string) string { return testInstance.BuildAppToken(slug, "") }
 		force := func(token string) *httpexpect.Response {
 			return e.PUT("/settings/passphrase").
 				WithCookie(sessCookie, "connected").
@@ -599,26 +596,39 @@ func TestSettings(t *testing.T) {
 				Expect()
 		}
 
-		force(passToken).Status(400)
+		setDefined := func(defined *bool) { testInstance.PasswordDefined = defined }
+		isFalse := false
 
-		passwordDefined := false
-		testInstance.PasswordDefined = &passwordDefined
+		force(appToken(consts.PassSlug)).Status(400)
 
+		setDefined(&isFalse)
 		force(token).Status(403)
-		force(homeToken).Status(403)
+		force(appToken(consts.HomeSlug)).Status(403)
 		require.False(t, *testInstance.PasswordDefined)
+		force(appToken(consts.PassSlug)).Status(204)
 
-		force(passToken).Status(204)
+		// An older instance
+		setDefined(nil)
+		testInstance.MagicLink = true
+		t.Cleanup(func() { testInstance.MagicLink = false })
+		force(appToken(consts.HomeSlug)).Status(403)
+		require.Nil(t, testInstance.PasswordDefined)
+		force(appToken(consts.PassSlug)).Status(204)
 
-		passwordDefined = false
-		testInstance.PasswordDefined = &passwordDefined
+		setDefined(&isFalse)
 		oauthClient, err := oauth.FindClient(testInstance, testClient.ClientID)
 		require.NoError(t, err)
-		oauthClient.Flagship = true
-		require.NoError(t, couchdb.UpdateDoc(testInstance, oauthClient))
+		require.NoError(t, oauthClient.SetFlagship(testInstance))
+		t.Cleanup(func() {
+			oauthClient.Flagship = false
+			oauthClient.ClientID = ""
+			require.NoError(t, couchdb.UpdateDoc(testInstance, oauthClient))
+		})
 		force(token).Status(204)
-		oauthClient.Flagship = false
-		require.NoError(t, couchdb.UpdateDoc(testInstance, oauthClient))
+
+		cliToken, err := testInstance.MakeJWT(consts.CLIAudience, "CLI", consts.Settings, "", time.Now())
+		require.NoError(t, err)
+		force(cliToken).Status(204)
 	})
 
 	t.Run("CheckPassphrase", func(t *testing.T) {
