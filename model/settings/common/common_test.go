@@ -93,7 +93,7 @@ func TestBuildRequest_Theme(t *testing.T) {
 	inst := &instance.Instance{Domain: "alice.example.com"}
 
 	t.Run("the color scheme is sent as the theme", func(t *testing.T) {
-		for _, v := range []string{"light", "dark", "auto"} {
+		for _, v := range []string{"light", "dark", "auto", "contrast"} {
 			settings := &couchdb.JSONDoc{M: map[string]interface{}{
 				"colorScheme": v,
 			}}
