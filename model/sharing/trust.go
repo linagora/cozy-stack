@@ -81,7 +81,9 @@ func isSameOrganizationMember(inst *instance.Instance, member *Member) bool {
 	return err == nil && sender.OrgID == inst.OrgID
 }
 
-// isTrustedContact checks if a member is marked as a trusted contact
+// isTrustedContact checks if a member is marked as a trusted contact. The
+// request is not authenticated: the answer, with its tokens, must only go to
+// the known Cozy of the contact.
 func isTrustedContact(inst *instance.Instance, member *Member) bool {
 	if member.Email == "" {
 		return false
@@ -92,5 +94,6 @@ func isTrustedContact(inst *instance.Instance, member *Member) bool {
 		return false
 	}
 
-	return c.IsTrusted()
+	return c.IsTrusted() &&
+		utils.ExtractInstanceHost(c.PrimaryCozyURL()) == utils.ExtractInstanceHost(member.Instance)
 }

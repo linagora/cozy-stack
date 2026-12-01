@@ -720,7 +720,8 @@ In addition to domain-based trust, contacts can be marked as trusted when you
 accept a sharing from them. This provides a more granular trust model:
 
 - **First sharing**: User manually accepts, sender's contact is automatically marked as trusted
-- **Subsequent sharings**: Automatically accepted because the contact is trusted
+- **Subsequent sharings**: Automatically accepted because the contact is trusted,
+  when they come from the Cozy URL of this contact
 
 Contact-based trust works independently of domain-based trust (and can be
 disabled via `sharing.auto_accept_trusted_contacts` or the corresponding

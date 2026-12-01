@@ -165,6 +165,9 @@ func TestIsTrustedMember(t *testing.T) {
 			c.M["email"] = []interface{}{
 				map[string]interface{}{"address": "charlie@external.com"},
 			}
+			c.M["cozy"] = []interface{}{
+				map[string]interface{}{"url": "https://charlie.external.com"},
+			}
 			require.NoError(t, couchdb.CreateDoc(inst, c))
 			require.NoError(t, c.MarkAsTrusted(inst))
 
@@ -176,6 +179,22 @@ func TestIsTrustedMember(t *testing.T) {
 
 			// No domain trust, but contact is trusted
 			require.True(t, IsTrustedMember(inst, member))
+
+			// The email is known, but not this instance
+			spoofed := &Member{Email: "charlie@external.com", Instance: "https://evil.example.org"}
+			require.False(t, IsTrustedMember(inst, spoofed))
+		})
+
+		t.Run("trusted contact without a known instance", func(t *testing.T) {
+			c := contact.New()
+			c.M["email"] = []interface{}{
+				map[string]interface{}{"address": "erin@external.com"},
+			}
+			require.NoError(t, couchdb.CreateDoc(inst, c))
+			require.NoError(t, c.MarkAsTrusted(inst))
+
+			member := &Member{Email: "erin@external.com", Instance: "https://erin.external.com"}
+			require.False(t, IsTrustedMember(inst, member))
 		})
 
 		t.Run("member without email cannot be contact-trusted", func(t *testing.T) {
