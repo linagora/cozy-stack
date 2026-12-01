@@ -21,6 +21,7 @@ const (
 	cacheTTL = 7 * 24 * time.Hour // 1 week
 	maxSize  = 100000             // 100kb
 	maxPage  = 1 << 20            // 1MB
+	maxMime  = 100
 )
 
 var (
@@ -85,7 +86,7 @@ func validateDomain(domain string) error {
 
 func fetchIcon(domain string) (*Icon, error) {
 	if html, err := getPage(domain); err == nil {
-		candidates := getCandidateIcons(domain, io.LimitReader(html, maxPage))
+		candidates := getCandidateIcons(domain, html)
 		html.Close()
 		for _, candidate := range candidates {
 			if icon, err := downloadIcon(candidate); err == nil {
@@ -118,7 +119,7 @@ func getPage(domain string) (io.ReadCloser, error) {
 }
 
 func getCandidateIcons(domain string, r io.Reader) []string {
-	tokenizer := html.NewTokenizer(r)
+	tokenizer := html.NewTokenizer(io.LimitReader(r, maxPage))
 	candidates := make(map[string]int)
 
 	// Consider only the first 1000 tokens, as the candidates icons must be in
@@ -260,7 +261,7 @@ func downloadIcon(u string) (*Icon, error) {
 		Mime: res.Header.Get(echo.HeaderContentType),
 		Body: b,
 	}
-	if strings.Split(ico.Mime, "/")[0] != "image" {
+	if len(ico.Mime) > maxMime || strings.Split(ico.Mime, "/")[0] != "image" {
 		return nil, errors.New("Invalid mime-type")
 	}
 	return &ico, nil

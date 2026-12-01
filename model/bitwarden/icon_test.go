@@ -1,6 +1,9 @@
 package bitwarden
 
 import (
+	"bytes"
+	"compress/gzip"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,20 +18,64 @@ func TestDownloadIconIsBounded(t *testing.T) {
 	require.NoError(t, safehttp.SetTrustedPrivateNetworks([]string{"127.0.0.0/8"}))
 	t.Cleanup(func() { _ = safehttp.SetTrustedPrivateNetworks(nil) })
 
-	// The body never ends: it must not be read until the timeout.
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "image/png")
-		chunk := make([]byte, 32*1024)
-		for {
-			if _, err := w.Write(chunk); err != nil {
-				return
+	icon := func(body []byte, headers map[string]string) (*Icon, error) {
+		// The body is too long, and it never ends: it must not be read until
+		// the timeout.
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for k, v := range headers {
+				w.Header().Set(k, v)
 			}
-		}
-	}))
-	t.Cleanup(ts.Close)
+			_, _ = w.Write(body)
+			w.(http.Flusher).Flush()
+			if len(body) > 1 {
+				<-r.Context().Done()
+			}
+		}))
+		defer ts.Close()
+		return downloadIcon(ts.URL)
+	}
 
-	_, err := downloadIcon(ts.URL)
+	_, err := icon([]byte("x"), map[string]string{"Content-Type": "image/png"})
+	assert.NoError(t, err)
+
+	_, err = icon(make([]byte, maxSize+1), map[string]string{"Content-Type": "image/png"})
 	assert.EqualError(t, err, "Max size exceeded")
+
+	var zipped bytes.Buffer
+	gw := gzip.NewWriter(&zipped)
+	_, err = gw.Write(make([]byte, 10*maxSize))
+	require.NoError(t, err)
+	require.NoError(t, gw.Flush())
+	require.Less(t, zipped.Len(), maxSize)
+	_, err = icon(zipped.Bytes(), map[string]string{"Content-Type": "image/png", "Content-Encoding": "gzip"})
+	assert.EqualError(t, err, "Max size exceeded")
+
+	_, err = icon([]byte("x"), map[string]string{"Content-Type": "image/png; " + strings.Repeat("x", maxMime)})
+	assert.Error(t, err)
+}
+
+// endlessHref is an HTML page with an href that never ends.
+type endlessHref struct{ read int }
+
+func (r *endlessHref) Read(p []byte) (int, error) {
+	n := 0
+	if r.read == 0 {
+		n = copy(p, `<link href="`)
+	}
+	for i := n; i < len(p); i++ {
+		p[i] = 'x'
+	}
+	r.read += len(p)
+	if r.read > 2*maxPage {
+		return 0, errors.New("too much was read")
+	}
+	return len(p), nil
+}
+
+func TestCandidateIconsIsBounded(t *testing.T) {
+	r := &endlessHref{}
+	assert.Empty(t, getCandidateIcons("example.com", r))
+	assert.LessOrEqual(t, r.read, maxPage)
 }
 
 func TestValidateDomain(t *testing.T) {
