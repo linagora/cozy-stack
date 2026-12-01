@@ -17,7 +17,7 @@ var (
 	ErrMissingPassphrase = errors.New("Missing new passphrase")
 	// ErrLoginBlocked is returned when the passphrase is not checked, because of
 	// too many failed logins
-	ErrLoginBlocked = errors.New("Too many failed logins, please try again in one hour")
+	ErrLoginBlocked = errors.New("Too many failed logins, please try again later")
 	// ErrInvalidPassphrase is returned when the passphrase is invalid
 	ErrInvalidPassphrase = errors.New("Invalid passphrase")
 	// ErrInvalidTwoFactor is returned when the two-factor authentication

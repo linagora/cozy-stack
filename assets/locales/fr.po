@@ -66,7 +66,7 @@ msgid "Back icon label"
 msgstr "Revenir à l'écran précédent"
 
 msgid "Login Blocked error"
-msgstr "Trop d'essais de connexion ont échoué. Veuillez réessayer dans une heure."
+msgstr "Trop d'essais de connexion ont échoué. Veuillez réessayer plus tard."
 
 msgid "Login Credentials error"
 msgstr ""

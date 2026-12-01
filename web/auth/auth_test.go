@@ -322,7 +322,7 @@ func TestAuth(t *testing.T) {
 		}
 		sess := login().Status(200).Cookie(session.CookieName(testInstance)).Value().NotEmpty().Raw()
 
-		testInstance.BlockLogin("test")
+		testInstance.BlockLogin("test", time.Hour)
 		t.Cleanup(func() { config.GetConfig().CacheStorage.Clear("login-blocked:" + testInstance.Domain) })
 		login().Status(401).JSON().Object().
 			ValueEqual("error", testInstance.Translate(auth.LoginBlockedErrorKey))

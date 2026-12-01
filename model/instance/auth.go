@@ -97,8 +97,13 @@ func (i *Instance) HasAuthMode(authMode AuthMode) bool {
 	return i.AuthMode == authMode
 }
 
-// loginBlockTTL is how long the logins are blocked after too many failures.
-const loginBlockTTL = time.Hour
+// Anyone can send a wrong passphrase, so it blocks the logins for one hour
+// only. A wrong 2FA passcode needs the passphrase, and the 2FA token never
+// expires, so it blocks them for longer.
+const (
+	passphraseBlockTTL = time.Hour
+	twoFactorBlockTTL  = 24 * time.Hour
+)
 
 func (i *Instance) loginBlockKey() string { return "login-blocked:" + i.DomainName() }
 
@@ -107,7 +112,7 @@ func (i *Instance) loginBlockKey() string { return "login-blocked:" + i.DomainNa
 func (i *Instance) countFailedPassphrase() {
 	err := config.GetRateLimiter().CheckRateLimit(i, limits.AuthType)
 	if limits.IsLimitReachedOrExceeded(err) {
-		i.BlockLogin("failed login attempts")
+		i.BlockLogin("failed login attempts", passphraseBlockTTL)
 	}
 }
 
@@ -120,19 +125,24 @@ func (i *Instance) countFailedTwoFactor() {
 	}
 	err := limiter.CheckRateLimit(i, limits.TwoFactorGenerationType)
 	if limits.IsLimitReachedOrExceeded(err) {
-		i.BlockLogin("wrong 2FA passcodes")
+		i.BlockLogin("wrong 2FA passcodes", twoFactorBlockTTL)
 		return
 	}
 	limiter.ResetCounter(i, limits.TwoFactorType)
 }
 
 // BlockLogin makes the instance refuse every passphrase and 2FA passcode for
-// one hour. The sessions and the tokens still work: anyone can send failed
-// attempts, so they must not block the whole instance.
-func (i *Instance) BlockLogin(reason string) {
+// the given duration. The sessions and the tokens still work: anyone can send
+// failed attempts, so they must not block the whole instance.
+func (i *Instance) BlockLogin(reason string, ttl time.Duration) {
 	i.Logger().WithNamespace("rate_limiting").
 		Warnf("Logins were blocked because of too many %s", reason)
-	config.GetConfig().CacheStorage.Set(i.loginBlockKey(), []byte("1"), loginBlockTTL)
+	config.GetConfig().CacheStorage.Set(i.loginBlockKey(), []byte("1"), ttl)
+}
+
+// UnblockLogin ends a block of the logins.
+func (i *Instance) UnblockLogin() {
+	config.GetConfig().CacheStorage.Clear(i.loginBlockKey())
 }
 
 // IsLoginBlocked returns true when the logins are blocked after too many
