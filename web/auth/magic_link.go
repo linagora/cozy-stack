@@ -122,7 +122,7 @@ func loginWithMagicLinkAndPassword(c echo.Context) error {
 	// Check passphrase
 	passphrase := []byte(c.FormValue("passphrase"))
 	if instance.CheckPassphrase(inst, passphrase) != nil {
-		errorMessage := CountFailedPassphrase(inst, inst.Translate(CredentialsErrorKey))
+		errorMessage := LoginError(inst, inst.Translate(CredentialsErrorKey))
 		return c.JSON(http.StatusUnauthorized, echo.Map{
 			"error": errorMessage,
 		})
@@ -172,7 +172,7 @@ func magicLinkFlagship(c echo.Context) error {
 	if inst.HasAuthMode(instance.TwoFactorMail) {
 		if instance.CheckPassphrase(inst, []byte(args.Passphrase)) != nil {
 			return c.JSON(http.StatusUnauthorized, echo.Map{
-				"error": CountFailedPassphrase(inst, "passphrase is required as second authentication factor"),
+				"error": LoginError(inst, "passphrase is required as second authentication factor"),
 			})
 		}
 	}

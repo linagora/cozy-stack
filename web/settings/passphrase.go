@@ -335,7 +335,6 @@ func (h *HTTPHandler) updatePassphrase(c echo.Context) error {
 				"two_factor_token": twoFactorToken,
 			})
 		}
-		auth.CountFailedPassphrase(inst, "")
 		if errors.Is(err, instance.ErrLoginBlocked) {
 			return jsonapi.BadRequest(err)
 		}
@@ -359,12 +358,6 @@ func (h *HTTPHandler) updatePassphrase(c echo.Context) error {
 			Key:        args.Key,
 		})
 	if err != nil {
-		switch {
-		case errors.Is(err, instance.ErrInvalidPassphrase):
-			auth.CountFailedPassphrase(inst, "")
-		case errors.Is(err, instance.ErrInvalidTwoFactor):
-			auth.CountFailedTwoFactor(inst, args.TwoFactorToken, "")
-		}
 		return jsonapi.BadRequest(err)
 	}
 
@@ -397,7 +390,6 @@ func (h *HTTPHandler) checkPassphrase(c echo.Context) error {
 	}
 
 	if err := instance.CheckPassphrase(inst, []byte(args.Passphrase)); err != nil {
-		auth.CountFailedPassphrase(inst, "")
 		if errors.Is(err, instance.ErrLoginBlocked) {
 			return jsonapi.Forbidden(err)
 		}
@@ -447,8 +439,6 @@ func (h *HTTPHandler) updateHint(c echo.Context) error {
 	if err := lifecycle.CheckHint(inst, setting, args.Hint); err != nil {
 		return jsonapi.InvalidParameter("hint", err)
 	}
-	// The hint was compared to the passphrase
-	auth.CountFailedPassphrase(inst, "")
 
 	setting.PassphraseHint = args.Hint
 	if err := setting.Save(inst); err != nil {

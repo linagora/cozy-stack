@@ -22,6 +22,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/limits"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/cozy/cozy-stack/tests/testutils"
@@ -33,6 +34,7 @@ import (
 	"github.com/gavv/httpexpect/v2"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	_ "github.com/cozy/cozy-stack/worker/mails"
@@ -698,6 +700,47 @@ func TestSettings(t *testing.T) {
 		setting, err := settings.Get(testInstance)
 		assert.NoError(t, err)
 		assert.Equal(t, "my updated hint", setting.PassphraseHint)
+	})
+
+	t.Run("HintsAndEmailsWhenLoginBlocked", func(t *testing.T) {
+		old := limits.GetMaximumLimit(limits.AuthType)
+		limits.SetMaximumLimit(limits.AuthType, 1)
+		limiter := config.GetRateLimiter()
+		limiter.ResetCounter(testInstance, limits.AuthType)
+		t.Cleanup(func() {
+			limits.SetMaximumLimit(limits.AuthType, old)
+			limiter.ResetCounter(testInstance, limits.AuthType)
+			config.GetConfig().CacheStorage.Clear("login-blocked:" + testInstance.Domain)
+		})
+		e := testutils.CreateTestClient(t, tsURL)
+		hint := func(hint string) *httpexpect.Response {
+			return e.PUT("/settings/hint").
+				WithCookie(sessCookie, "connected").
+				WithHeader("Authorization", "Bearer "+token).
+				WithHeader("Content-Type", "application/json").
+				WithBytes([]byte(`{"hint": "` + hint + `"}`)).
+				Expect()
+		}
+		// Each hint is compared to the passphrase.
+		hint("first guess").Status(204)
+		hint("my updated hint").Status(204)
+		require.True(t, testInstance.IsLoginBlocked())
+		hint("third guess").Status(422)
+		setting, err := settings.Get(testInstance)
+		require.NoError(t, err)
+		assert.Equal(t, "my updated hint", setting.PassphraseHint)
+
+		for _, cause := range []error{instance.ErrInvalidPassphrase, instance.ErrLoginBlocked} {
+			svc.On("StartEmailUpdate", testInstance, mock.Anything).
+				Return(fmt.Errorf("failed to check passphrase: %w", cause)).Once()
+			e.POST("/settings/email").
+				WithCookie(sessCookie, "connected").
+				WithHeader("Authorization", "Bearer "+token).
+				WithHeader("Content-Type", "application/json").
+				WithBytes([]byte(`{"passphrase": "MyPassphrase", "email": "new@example.com"}`)).
+				Expect().Status(400).
+				Body().Contains(cause.Error())
+		}
 	})
 
 	t.Run("GetPassphraseParameters", func(t *testing.T) {

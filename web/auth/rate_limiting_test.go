@@ -66,7 +66,6 @@ func TestSessionCodeCountsFailures(t *testing.T) {
 		inst := setup.GetTestInstance(&lifecycle.Options{Passphrase: "MyPassphrase", KdfIterations: 5000, Key: "xxx"})
 
 		assert.ErrorIs(t, instance.CheckPassphrase(inst, []byte("wrong")), instance.ErrInvalidPassphrase)
-		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "wrong", ""))
 		assert.False(t, isBlocked(inst))
 		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "wrong", ""))
 		assert.True(t, isBlocked(inst))
@@ -93,7 +92,7 @@ func TestSessionCodeCountsFailures(t *testing.T) {
 
 	t.Run("TwoFactor", func(t *testing.T) {
 		// The second wrong passcode exceeds the limit, and as no restart of the
-		// count is allowed, the instance is blocked.
+		// count is allowed, the logins are blocked.
 		setTestLimit(t, limits.TwoFactorType, 0)
 		setTestLimit(t, limits.TwoFactorGenerationType, 0)
 		setup := testutils.NewSetup(t, t.Name())
@@ -124,10 +123,10 @@ func TestSessionCodeCountsFailures(t *testing.T) {
 		// The failures during the block don't count.
 		config.GetRateLimiter().ResetCounter(inst, limits.TwoFactorType)
 		config.GetRateLimiter().ResetCounter(inst, limits.TwoFactorGenerationType)
-		CountFailedTwoFactor(inst, token, "")
-		CountFailedTwoFactor(inst, token, "")
+		inst.ValidateTwoFactorPasscode(token, wrong)
+		inst.ValidateTwoFactorPasscode(token, wrong)
 		config.GetConfig().CacheStorage.Clear("login-blocked:" + inst.Domain)
-		CountFailedTwoFactor(inst, token, "")
+		inst.ValidateTwoFactorPasscode(token, wrong)
 		assert.False(t, isBlocked(inst))
 
 		endBlock(inst)

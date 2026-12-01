@@ -520,8 +520,11 @@ func TestOidc(t *testing.T) {
 			WithRedirectPolicy(httpexpect.DontFollowRedirects).
 			WithQueryString(redirectURL.RawQuery).
 			Expect().Status(404)
-		// The logins by passphrase are not blocked.
-		assert.False(t, testInstance.IsLoginBlocked())
+		// Neither the instance nor the logins by passphrase are blocked.
+		reloaded, err := instance.Get(testInstance.Domain)
+		require.NoError(t, err)
+		assert.False(t, reloaded.Blocked)
+		assert.False(t, reloaded.IsLoginBlocked())
 	})
 
 	t.Run("RedirectOnlyToTheInstance", func(t *testing.T) {

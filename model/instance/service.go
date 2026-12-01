@@ -137,7 +137,8 @@ func (s *InstanceService) Delete(inst *Instance) error {
 	return couchdb.DeleteDoc(prefixer.GlobalPrefixer, inst)
 }
 
-// CheckPassphrase confirm an instance password
+// CheckPassphrase confirm an instance password. A wrong one is counted, and too
+// many of them block the logins.
 func (s *InstanceService) CheckPassphrase(inst *Instance, pass []byte) error {
 	if len(pass) == 0 {
 		return ErrMissingPassphrase
@@ -148,10 +149,15 @@ func (s *InstanceService) CheckPassphrase(inst *Instance, pass []byte) error {
 
 	needUpdate, err := crypto.CompareHashAndPassphrase(inst.PassphraseHash, pass)
 	if errors.Is(err, crypto.ErrMismatchedHashAndPassphrase) {
+		inst.countFailedPassphrase()
 		return ErrInvalidPassphrase
 	}
 	if err != nil {
 		return err
+	}
+	// The block can have started since the first check
+	if inst.IsLoginBlocked() {
+		return ErrLoginBlocked
 	}
 
 	if !needUpdate {

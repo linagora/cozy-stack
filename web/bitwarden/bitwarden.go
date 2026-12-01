@@ -180,7 +180,7 @@ func ChangeSecurityStamp(c echo.Context) error {
 
 	if err := instance.CheckPassphrase(inst, []byte(data.Hashed)); err != nil {
 		return c.JSON(http.StatusUnauthorized, echo.Map{
-			"error": auth.CountFailedPassphrase(inst, "invalid masterPasswordHash"),
+			"error": auth.LoginError(inst, "invalid masterPasswordHash"),
 		})
 	}
 
@@ -276,7 +276,7 @@ func getInitialCredentials(c echo.Context) error {
 	// Authentication
 	if err := instance.CheckPassphrase(inst, pass); err != nil {
 		return c.JSON(http.StatusUnauthorized, echo.Map{
-			"error": auth.CountFailedPassphrase(inst, "invalid password"),
+			"error": auth.LoginError(inst, "invalid password"),
 		})
 	}
 
@@ -388,7 +388,7 @@ func checkTwoFactor(c echo.Context, inst *instance.Instance) bool {
 			if inst.ValidateTwoFactorPasscode(token, passcode) {
 				return true
 			} else {
-				message := auth.CountFailedTwoFactor(inst, token, "Two-step token is invalid. Try again.")
+				message := auth.LoginError(inst, "Two-step token is invalid. Try again.")
 				_ = c.JSON(http.StatusBadRequest, echo.Map{
 					"error":             "invalid_grant",
 					"error_description": "invalid_username_or_password",

@@ -192,22 +192,18 @@ func UpdatePassphrase(
 	if len(params.Pass) == 0 {
 		return instance.ErrMissingPassphrase
 	}
+	if inst.IsLoginBlocked() {
+		return instance.ErrLoginBlocked
+	}
 	// With two factor authentication, we do not check the validity of the
 	// current passphrase, but the validity of the pair passcode/token which has
 	// been exchanged against the current passphrase.
 	if inst.HasAuthMode(instance.TwoFactorMail) {
-		if inst.IsLoginBlocked() {
-			return instance.ErrLoginBlocked
-		}
 		if !inst.ValidateTwoFactorPasscode(twoFactorToken, twoFactorPasscode) {
 			return instance.ErrInvalidTwoFactor
 		}
 	} else {
-		err := instance.CheckPassphrase(inst, current)
-		if errors.Is(err, instance.ErrLoginBlocked) {
-			return err
-		}
-		if err != nil {
+		if instance.CheckPassphrase(inst, current) != nil {
 			return instance.ErrInvalidPassphrase
 		}
 	}

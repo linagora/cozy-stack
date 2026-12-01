@@ -219,7 +219,7 @@ func BitwardenExchange(c echo.Context) error {
 	}
 	if err := instance.CheckPassphrase(inst, []byte(pass)); err != nil {
 		return c.JSON(http.StatusUnauthorized, echo.Map{
-			"error": auth.CountFailedPassphrase(inst, "invalid password"),
+			"error": auth.LoginError(inst, "invalid password"),
 		})
 	}
 
@@ -1077,7 +1077,7 @@ func AccessToken(c echo.Context) error {
 		}
 		if ok := inst.ValidateTwoFactorPasscode(token, reqBody.TwoFactorCode); !ok {
 			return c.JSON(http.StatusForbidden, echo.Map{
-				"error": auth.CountFailedTwoFactor(inst, token, inst.Translate(auth.TwoFactorErrorKey)),
+				"error": auth.LoginError(inst, inst.Translate(auth.TwoFactorErrorKey)),
 			})
 		}
 	}

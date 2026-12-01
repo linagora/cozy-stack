@@ -9,6 +9,7 @@ import (
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/crypto"
+	"github.com/cozy/cozy-stack/pkg/limits"
 	"github.com/mssola/user_agent"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
@@ -101,9 +102,36 @@ const loginBlockTTL = time.Hour
 
 func (i *Instance) loginBlockKey() string { return "login-blocked:" + i.DomainName() }
 
+// countFailedPassphrase counts a wrong passphrase, and blocks the logins past
+// the limit.
+func (i *Instance) countFailedPassphrase() {
+	err := config.GetRateLimiter().CheckRateLimit(i, limits.AuthType)
+	if limits.IsLimitReachedOrExceeded(err) {
+		i.BlockLogin("failed login attempts")
+	}
+}
+
+// countFailedTwoFactor counts a wrong 2FA passcode. Each time the limit is
+// passed, the count restarts, and too many restarts block the logins.
+func (i *Instance) countFailedTwoFactor() {
+	limiter := config.GetRateLimiter()
+	if limiter.CheckRateLimit(i, limits.TwoFactorType) != limits.ErrRateLimitExceeded {
+		return
+	}
+	err := limiter.CheckRateLimit(i, limits.TwoFactorGenerationType)
+	if limits.IsLimitReachedOrExceeded(err) {
+		i.BlockLogin("wrong 2FA passcodes")
+		return
+	}
+	limiter.ResetCounter(i, limits.TwoFactorType)
+}
+
 // BlockLogin makes the instance refuse every passphrase and 2FA passcode for
-// one hour. The sessions and the tokens still work.
-func (i *Instance) BlockLogin() {
+// one hour. The sessions and the tokens still work: anyone can send failed
+// attempts, so they must not block the whole instance.
+func (i *Instance) BlockLogin(reason string) {
+	i.Logger().WithNamespace("rate_limiting").
+		Warnf("Logins were blocked because of too many %s", reason)
 	config.GetConfig().CacheStorage.Set(i.loginBlockKey(), []byte("1"), loginBlockTTL)
 }
 
@@ -142,17 +170,12 @@ func (i *Instance) GenerateTwoFactorSecrets() (token []byte, passcode string, er
 	return
 }
 
-// IsTwoFactorToken returns true if the token was given by this instance, after
-// the check of the first factor.
-func (i *Instance) IsTwoFactorToken(token []byte) bool {
-	_, err := crypto.DecodeAuthMessage(totpMACConfig, i.SessionSecret(), token, nil)
-	return err == nil
-}
-
 // ValidateTwoFactorPasscode validates the given (token, passcode) pair for two
-// factor authentication.
+// factor authentication, and counts a wrong passcode. Nothing is counted during
+// a block, nor when no passcode could be right, as without the token that was
+// given after the first factor.
 func (i *Instance) ValidateTwoFactorPasscode(token []byte, passcode string) bool {
-	if i.IsLoginBlocked() {
+	if i.IsLoginBlocked() || passcode == "" {
 		return false
 	}
 	salt, err := crypto.DecodeAuthMessage(totpMACConfig, i.SessionSecret(), token, nil)
@@ -168,7 +191,12 @@ func (i *Instance) ValidateTwoFactorPasscode(token []byte, passcode string) bool
 	}
 	ok, err := totp.ValidateCustom(passcode, base32.StdEncoding.EncodeToString(key),
 		time.Now().UTC(), twoFactorTOTPOptions)
-	return ok && err == nil
+	if !ok || err != nil {
+		i.countFailedTwoFactor()
+		return false
+	}
+	// The block can have started since the first check
+	return !i.IsLoginBlocked()
 }
 
 // GenerateTwoFactorTrustedDeviceSecret generates a token that can be kept by the

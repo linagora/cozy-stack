@@ -338,6 +338,15 @@ func migrateToHashedPassphrase(inst *instance.Instance, settings *settings.Setti
 	}
 }
 
+// LoginError returns the message for a failed login: the given one, unless the
+// logins are blocked.
+func LoginError(inst *instance.Instance, message string) string {
+	if inst.IsLoginBlocked() {
+		return inst.Translate(LoginBlockedErrorKey)
+	}
+	return message
+}
+
 func login(c echo.Context) error {
 	inst := middlewares.GetInstance(c)
 
@@ -386,7 +395,7 @@ func login(c echo.Context) error {
 			return c.Redirect(http.StatusSeeOther, inst.PageURL("/auth/twofactor", v))
 		}
 	} else { // Bad login passphrase
-		errorMessage := CountFailedPassphrase(inst, inst.Translate(CredentialsErrorKey))
+		errorMessage := LoginError(inst, inst.Translate(CredentialsErrorKey))
 		if wantsJSON(c) {
 			return c.JSON(http.StatusUnauthorized, echo.Map{
 				"error": errorMessage,
