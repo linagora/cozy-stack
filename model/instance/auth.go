@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/crypto"
 	"github.com/mssola/user_agent"
 	"github.com/pquerna/otp"
@@ -95,6 +96,24 @@ func (i *Instance) HasAuthMode(authMode AuthMode) bool {
 	return i.AuthMode == authMode
 }
 
+// loginBlockTTL is how long the logins are blocked after too many failures.
+const loginBlockTTL = time.Hour
+
+func (i *Instance) loginBlockKey() string { return "login-blocked:" + i.DomainName() }
+
+// BlockLogin makes the instance refuse every passphrase and 2FA passcode for
+// one hour. The sessions and the tokens still work.
+func (i *Instance) BlockLogin() {
+	config.GetConfig().CacheStorage.Set(i.loginBlockKey(), []byte("1"), loginBlockTTL)
+}
+
+// IsLoginBlocked returns true when the logins are blocked after too many
+// failures.
+func (i *Instance) IsLoginBlocked() bool {
+	_, blocked := config.GetConfig().CacheStorage.Get(i.loginBlockKey())
+	return blocked
+}
+
 // GenerateTwoFactorSecrets generates a (token, passcode) pair that can be
 // used as a two factor authentication secret value. The token is used to allow
 // the two-factor form — meaning the user has correctly entered its passphrase
@@ -126,6 +145,9 @@ func (i *Instance) GenerateTwoFactorSecrets() (token []byte, passcode string, er
 // ValidateTwoFactorPasscode validates the given (token, passcode) pair for two
 // factor authentication.
 func (i *Instance) ValidateTwoFactorPasscode(token []byte, passcode string) bool {
+	if i.IsLoginBlocked() {
+		return false
+	}
 	salt, err := crypto.DecodeAuthMessage(totpMACConfig, i.SessionSecret(), token, nil)
 	if err != nil {
 		return false

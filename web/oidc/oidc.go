@@ -369,9 +369,6 @@ func Login(c echo.Context) error {
 
 	err = config.GetRateLimiter().CheckRateLimit(inst, limits.AuthType)
 	if limits.IsLimitReachedOrExceeded(err) {
-		if err = auth.LoginRateExceeded(inst); err != nil {
-			inst.Logger().WithNamespace("oidc").Warn(err.Error())
-		}
 		logOIDCSessionExpired(c, "oidc_login", "rate_limited", inst, stateID)
 		return renderError(c, nil, http.StatusNotFound, "Sorry, the session has expired.")
 	}

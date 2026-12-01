@@ -43,7 +43,8 @@ func TestWrongPassphrasesAreCounted(t *testing.T) {
 	isBlocked := func() bool {
 		reloaded, err := instance.Get(inst.Domain)
 		require.NoError(t, err)
-		return reloaded.Blocked
+		require.False(t, reloaded.Blocked)
+		return reloaded.IsLoginBlocked()
 	}
 
 	assert.Equal(t, http.StatusUnauthorized, connect())

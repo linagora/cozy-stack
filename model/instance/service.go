@@ -141,6 +141,9 @@ func (s *InstanceService) CheckPassphrase(inst *Instance, pass []byte) error {
 	if len(pass) == 0 {
 		return ErrMissingPassphrase
 	}
+	if inst.IsLoginBlocked() {
+		return ErrInvalidPassphrase
+	}
 
 	needUpdate, err := crypto.CompareHashAndPassphrase(inst.PassphraseHash, pass)
 	if err != nil {

@@ -44,10 +44,19 @@ func TestSessionCodeCountsFailures(t *testing.T) {
 	tryCode := func(inst *instance.Instance, passphrase, passcode string) canCreateSessionCodeResult {
 		return tryToken(inst, passphrase, "dG9rZW4=", passcode)
 	}
+	// Only the logins are blocked, never the instance.
 	isBlocked := func(inst *instance.Instance) bool {
 		reloaded, err := instance.Get(inst.Domain)
 		require.NoError(t, err)
-		return reloaded.Blocked
+		require.False(t, reloaded.Blocked)
+		return reloaded.IsLoginBlocked()
+	}
+	// endBlock does as if one hour has passed.
+	endBlock := func(inst *instance.Instance) {
+		config.GetConfig().CacheStorage.Clear("login-blocked:" + inst.Domain)
+		for _, ct := range []limits.CounterType{limits.AuthType, limits.TwoFactorType, limits.TwoFactorGenerationType} {
+			config.GetRateLimiter().ResetCounter(inst, ct)
+		}
 	}
 
 	t.Run("Passphrase", func(t *testing.T) {
@@ -59,6 +68,21 @@ func TestSessionCodeCountsFailures(t *testing.T) {
 		assert.False(t, isBlocked(inst))
 		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "wrong", ""))
 		assert.True(t, isBlocked(inst))
+
+		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "MyPassphrase", ""))
+		params := lifecycle.PassParameters{Pass: []byte("MyNewPassphrase"), Iterations: 5000, Key: "xxx"}
+		assert.ErrorIs(t, lifecycle.UpdatePassphrase(inst, []byte("MyPassphrase"), "", nil, params), instance.ErrInvalidPassphrase)
+
+		// The failures during the block don't count.
+		config.GetRateLimiter().ResetCounter(inst, limits.AuthType)
+		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "wrong", ""))
+		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "wrong", ""))
+		config.GetConfig().CacheStorage.Clear("login-blocked:" + inst.Domain)
+		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "wrong", ""))
+		assert.False(t, isBlocked(inst))
+
+		endBlock(inst)
+		assert.Equal(t, allowedToCreateSessionCode, tryCode(inst, "MyPassphrase", ""))
 	})
 
 	t.Run("TwoFactor", func(t *testing.T) {
@@ -76,6 +100,12 @@ func TestSessionCodeCountsFailures(t *testing.T) {
 		assert.False(t, isBlocked(inst))
 		assert.Equal(t, need2FAToCreateSessionCode, tryCode(inst, "MyPassphrase", "000000"))
 		assert.True(t, isBlocked(inst))
+
+		token, passcode, err := inst.GenerateTwoFactorSecrets()
+		require.NoError(t, err)
+		assert.False(t, inst.ValidateTwoFactorPasscode(token, passcode))
+		endBlock(inst)
+		assert.True(t, inst.ValidateTwoFactorPasscode(token, passcode))
 	})
 
 	t.Run("TwoFactorCodeStillValidAtThreshold", func(t *testing.T) {

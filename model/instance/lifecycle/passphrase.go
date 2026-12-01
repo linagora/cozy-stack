@@ -200,10 +200,7 @@ func UpdatePassphrase(
 			return instance.ErrInvalidTwoFactor
 		}
 	} else {
-		// the needUpdate flag is not checked against since the passphrase will be
-		// regenerated with updated parameters just after, if the passphrase match.
-		_, err := crypto.CompareHashAndPassphrase(inst.PassphraseHash, current)
-		if err != nil {
+		if instance.CheckPassphrase(inst, current) != nil {
 			return instance.ErrInvalidPassphrase
 		}
 	}

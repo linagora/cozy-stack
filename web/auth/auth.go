@@ -383,8 +383,11 @@ func login(c echo.Context) error {
 			return c.Redirect(http.StatusSeeOther, inst.PageURL("/auth/twofactor", v))
 		}
 	} else { // Bad login passphrase
-		errorMessage := inst.Translate(CredentialsErrorKey)
 		CountFailedPassphrase(inst)
+		errorMessage := inst.Translate(CredentialsErrorKey)
+		if inst.IsLoginBlocked() {
+			errorMessage = inst.Translate(instance.BlockedLoginFailed.Message)
+		}
 		if wantsJSON(c) {
 			return c.JSON(http.StatusUnauthorized, echo.Map{
 				"error": errorMessage,
