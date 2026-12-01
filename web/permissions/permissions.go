@@ -4,7 +4,6 @@ package permissions
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -208,7 +207,8 @@ func HandleCreateShareByLink(c echo.Context, inst *instance.Instance, opts Creat
 
 	names := strings.Split(c.QueryParam("codes"), ",")
 	ttl := c.QueryParam("ttl")
-	tiny, _ := strconv.ParseBool(c.QueryParam("tiny"))
+	wantsTiny, _ := strconv.ParseBool(c.QueryParam("tiny"))
+	tiny := false
 	permissionID, err := uuid.NewV7()
 	if err != nil {
 		return err
@@ -221,15 +221,12 @@ func HandleCreateShareByLink(c echo.Context, inst *instance.Instance, opts Creat
 		if d, errd := bigduration.ParseDuration(ttl); errd == nil {
 			ex := time.Now().Add(d)
 			expiresAt = &ex
-			if d.Hours() > 1.0 && tiny {
+			tiny = wantsTiny && d <= middlewares.TinyCodeTTL
+			if wantsTiny && !tiny {
 				inst.Logger().Info("Tiny can not be set to true since duration > 1h")
-				tiny = false
 			}
-		} else {
-			tiny = false
 		}
 	} else {
-		tiny = false
 		if at, ok := subdoc.ExpiresAt.(string); ok {
 			expires, err := time.Parse(time.RFC3339, at)
 			if err != nil {
@@ -303,28 +300,6 @@ func HandleCreateShareByLink(c echo.Context, inst *instance.Instance, opts Creat
 	}
 
 	return jsonapi.Data(c, http.StatusOK, &APIPermission{Permission: pdoc}, nil)
-}
-
-var errTinyCodeExpiration = errors.New("the expiration of a 6-digit code can't be extended")
-
-func hasTinyCode(perm *permission.Permission) bool {
-	for _, code := range perm.ShortCodes {
-		if len(code) == consts.TinyCodeLen {
-			return true
-		}
-	}
-	return false
-}
-
-// isLater returns true if the new expiration is after the current one. A zero
-// time means that there is no expiration.
-func isLater(expiresAt time.Time, current interface{}) bool {
-	if expiresAt.IsZero() {
-		return true
-	}
-	at, _ := current.(string)
-	currentAt, err := time.Parse(time.RFC3339, at)
-	return err != nil || expiresAt.After(currentAt)
 }
 
 func createShortCode(tiny bool) string {
@@ -532,19 +507,13 @@ func patchPermission(getPerms getPermsFunc, paramName string) echo.HandlerFunc {
 			}
 		}
 		if at, ok := patch.ExpiresAt.(string); ok {
-			var expiresAt time.Time
-			if at != "" {
-				expiresAt, err = time.Parse(time.RFC3339, at)
+			if patch.ExpiresAt == "" {
+				toPatch.ExpiresAt = nil
+			} else {
+				expiresAt, err := time.Parse(time.RFC3339, at)
 				if err != nil {
 					return jsonapi.InvalidAttribute("expires_at", err)
 				}
-			}
-			if hasTinyCode(toPatch) && isLater(expiresAt, toPatch.ExpiresAt) {
-				return jsonapi.InvalidAttribute("expires_at", errTinyCodeExpiration)
-			}
-			if at == "" {
-				toPatch.ExpiresAt = nil
-			} else {
 				toPatch.ExpiresAt = expiresAt
 			}
 		}

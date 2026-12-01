@@ -131,6 +131,14 @@ func (p *Permission) Expired() bool {
 	return true
 }
 
+// ExpiresWithin returns true if the permission has an expiration date, not
+// later than the given duration.
+func (p *Permission) ExpiresWithin(d time.Duration) bool {
+	expiresAt, _ := p.ExpiresAt.(string)
+	at, err := time.Parse(time.RFC3339, expiresAt)
+	return err == nil && !at.After(time.Now().Add(d))
+}
+
 // AddRules add some rules to the permission doc
 func (p *Permission) AddRules(rules ...Rule) {
 	newperms := append(p.Permissions, rules...)

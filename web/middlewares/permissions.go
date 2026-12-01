@@ -139,9 +139,9 @@ func GetForOauth(instance *instance.Instance, claims *permission.Claims, client 
 	return pdoc, nil
 }
 
-// tinyCodesBlockTTL is how long the tiny codes of an instance are refused
-// after too many wrong ones. They live for one hour at most.
-const tinyCodesBlockTTL = time.Hour
+// TinyCodeTTL is how long a 6-digit code can live, and how long the tiny codes
+// of an instance are refused after too many wrong ones.
+const TinyCodeTTL = time.Hour
 
 var errTooManyTinyCodes = echo.NewHTTPError(http.StatusTooManyRequests, "Too many requests")
 
@@ -266,17 +266,24 @@ func TransformShortcodeToJWT(inst *instance.Instance, token string) (string, err
 	if _, blocked := cache.Get(blockedKey); blocked {
 		return "", errTooManyTinyCodes
 	}
-	fullToken, err := permission.GetTokenFromShortcode(inst, token)
+	fullToken, perm, err := permission.GetTokenAndPermissionsFromShortcode(inst, token)
+	// The expiration may have been removed or extended since the code was given
+	if err == nil && !perm.ExpiresWithin(TinyCodeTTL) {
+		err = ErrForbidden
+	}
+	if err == nil {
+		// The block can have started since the first check
+		if _, blocked := cache.Get(blockedKey); blocked {
+			return "", errTooManyTinyCodes
+		}
+		return fullToken, nil
+	}
 	var httpErr *echo.HTTPError
 	if errors.As(err, &httpErr) && httpErr.Code == http.StatusForbidden &&
 		limits.IsLimitReachedOrExceeded(config.GetRateLimiter().CheckRateLimit(inst, limits.TinyCodeType)) {
-		cache.Set(blockedKey, []byte("1"), tinyCodesBlockTTL)
+		cache.Set(blockedKey, []byte("1"), TinyCodeTTL)
 	}
-	// The block can have started since the first check
-	if _, blocked := cache.Get(blockedKey); blocked && err == nil {
-		return "", errTooManyTinyCodes
-	}
-	return fullToken, err
+	return "", err
 }
 
 // ParseJWT parses a JSON Web Token, and returns the associated permissions.

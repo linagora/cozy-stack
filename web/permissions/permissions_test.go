@@ -1088,7 +1088,9 @@ func TestPermissions(t *testing.T) {
 		// The other instances are not blocked.
 		other := testutils.NewSetup(t, t.Name()).GetTestInstance()
 		_, err := middlewares.TransformShortcodeToJWT(other, "000000")
-		assert.Equal(t, http.StatusForbidden, err.(*echo.HTTPError).Code)
+		var httpErr *echo.HTTPError
+		require.ErrorAs(t, err, &httpErr)
+		assert.Equal(t, http.StatusForbidden, httpErr.Code)
 		// The long codes can't be guessed, they still work.
 		self("abcdefghijkl").Status(403)
 	})
@@ -1106,17 +1108,26 @@ func TestPermissions(t *testing.T) {
 
 	t.Run("TinyShortCodeExpiration", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
-		id, _, _ := createTestTinyCode(e, token, "hugo", "30m")
-		patch := func(expiresAt string) *httpexpect.Response {
-			return e.PATCH("/permissions/"+id).
-				WithHeader("Authorization", "Bearer "+token).
-				WithHeader("Content-Type", "application/json").
-				WithBytes([]byte(`{"data":{"id":"` + id + `","type":"io.cozy.permissions","attributes":{"expires_at":"` + expiresAt + `"}}}`)).
-				Expect()
+		id, codes, _ := createTestTinyCode(e, token, "hugo", "30m")
+		code := codes.Value("hugo").String().NotEmpty().Raw()
+		perm, err := permission.GetByID(testInstance, id)
+		require.NoError(t, err)
+		// Whatever route or older version has changed the expiration
+		for _, tc := range []struct {
+			expiresAt interface{}
+			status    int
+		}{
+			{nil, 403},
+			{"", 403},
+			{time.Now().Add(2 * time.Hour), 403},
+			{time.Now().Add(45 * time.Minute), 200},
+		} {
+			perm.ExpiresAt = tc.expiresAt
+			require.NoError(t, couchdb.UpdateDoc(testInstance, perm))
+			e.GET("/permissions/self").
+				WithHeader("Authorization", "Bearer "+code).
+				Expect().Status(tc.status)
 		}
-		patch("").Status(422)
-		patch(time.Now().Add(45 * time.Minute).Format(time.RFC3339)).Status(422)
-		patch(time.Now().Add(10 * time.Minute).Format(time.RFC3339)).Status(200)
 	})
 
 	t.Run("GetForOauth", func(t *testing.T) {
