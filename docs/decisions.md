@@ -255,3 +255,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: to be decided by the cozy-stack maintainers reviewing ADR 013; proposed by Anton Shepilov on 2026-12-03.
 - Why: several sharing fixes since October added a mode check that a handler had forgotten, such as a drive accepted by the replication routes.
 - Scope: `model/sharing`, `web/sharings`, `web/auth` (the authorize pages), `web/middlewares` and `web/permissions` (the permission docs of a sharing), `worker/share`, starting with the replication routes.
+
+## 2026-12-01, [Product] A member who has not accepted a sharing sees no recipients
+
+- Decision: with a share-interact code, `GET /sharings/recipients/:file-id` gives an empty list to a member who has not accepted, of a drive or of a classic sharing.
+- Decided by: Anton Shepilov (author), [review comment](https://github.com/linagora/cozy-stack/pull/5341#discussion_r4742271946)
+- Why: the drive routes already answer 404 to them, and no client makes this call with a code today.
+- Scope: `web/sharings`, `model/sharing` (`EffectiveRecipientsForMember`).
