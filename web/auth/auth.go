@@ -29,6 +29,9 @@ const (
 	// CredentialsErrorKey is the key for translating the message showed to the
 	// user when he/she enters incorrect credentials
 	CredentialsErrorKey = "Login Credentials error"
+	// LoginBlockedErrorKey is the key for translating the message showed to the
+	// user when the logins are blocked
+	LoginBlockedErrorKey = "Login Blocked error"
 	// TwoFactorErrorKey is the key for translating the message showed to the
 	// user when he/she enters incorrect two factor secret
 	TwoFactorErrorKey = "Login Two factor error"
@@ -383,11 +386,7 @@ func login(c echo.Context) error {
 			return c.Redirect(http.StatusSeeOther, inst.PageURL("/auth/twofactor", v))
 		}
 	} else { // Bad login passphrase
-		CountFailedPassphrase(inst)
-		errorMessage := inst.Translate(CredentialsErrorKey)
-		if inst.IsLoginBlocked() {
-			errorMessage = inst.Translate(instance.BlockedLoginFailed.Message)
-		}
+		errorMessage := CountFailedPassphrase(inst, inst.Translate(CredentialsErrorKey))
 		if wantsJSON(c) {
 			return c.JSON(http.StatusUnauthorized, echo.Map{
 				"error": errorMessage,

@@ -196,11 +196,18 @@ func UpdatePassphrase(
 	// current passphrase, but the validity of the pair passcode/token which has
 	// been exchanged against the current passphrase.
 	if inst.HasAuthMode(instance.TwoFactorMail) {
+		if inst.IsLoginBlocked() {
+			return instance.ErrLoginBlocked
+		}
 		if !inst.ValidateTwoFactorPasscode(twoFactorToken, twoFactorPasscode) {
 			return instance.ErrInvalidTwoFactor
 		}
 	} else {
-		if instance.CheckPassphrase(inst, current) != nil {
+		err := instance.CheckPassphrase(inst, current)
+		if errors.Is(err, instance.ErrLoginBlocked) {
+			return err
+		}
+		if err != nil {
 			return instance.ErrInvalidPassphrase
 		}
 	}
@@ -344,8 +351,12 @@ func CheckHint(inst *instance.Instance, setting *settings.Settings, hint string)
 	salt := inst.PassphraseSalt()
 	iterations := setting.PassphraseKdfIterations
 	hashed, _ := crypto.HashPassWithPBKDF2([]byte(hint), salt, iterations)
-	if err := instance.CheckPassphrase(inst, hashed); err == nil {
+	err := instance.CheckPassphrase(inst, hashed)
+	if err == nil {
 		return ErrHintSameAsPassword
+	}
+	if errors.Is(err, instance.ErrLoginBlocked) {
+		return err
 	}
 	return nil
 }

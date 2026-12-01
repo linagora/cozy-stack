@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cozy/cozy-stack/model/bitwarden/settings"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
@@ -64,6 +65,7 @@ func TestSessionCodeCountsFailures(t *testing.T) {
 		setup := testutils.NewSetup(t, t.Name())
 		inst := setup.GetTestInstance(&lifecycle.Options{Passphrase: "MyPassphrase", KdfIterations: 5000, Key: "xxx"})
 
+		assert.ErrorIs(t, instance.CheckPassphrase(inst, []byte("wrong")), instance.ErrInvalidPassphrase)
 		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "wrong", ""))
 		assert.False(t, isBlocked(inst))
 		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "wrong", ""))
@@ -71,7 +73,11 @@ func TestSessionCodeCountsFailures(t *testing.T) {
 
 		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "MyPassphrase", ""))
 		params := lifecycle.PassParameters{Pass: []byte("MyNewPassphrase"), Iterations: 5000, Key: "xxx"}
-		assert.ErrorIs(t, lifecycle.UpdatePassphrase(inst, []byte("MyPassphrase"), "", nil, params), instance.ErrInvalidPassphrase)
+		assert.ErrorIs(t, lifecycle.UpdatePassphrase(inst, []byte("MyPassphrase"), "", nil, params), instance.ErrLoginBlocked)
+		// The passphrase is not accepted as its own hint either.
+		setting, err := settings.Get(inst)
+		require.NoError(t, err)
+		assert.ErrorIs(t, lifecycle.CheckHint(inst, setting, "MyPassphrase"), instance.ErrLoginBlocked)
 
 		// The failures during the block don't count.
 		config.GetRateLimiter().ResetCounter(inst, limits.AuthType)
@@ -94,16 +100,36 @@ func TestSessionCodeCountsFailures(t *testing.T) {
 		inst := setup.GetTestInstance(&lifecycle.Options{Passphrase: "MyPassphrase", KdfIterations: 5000, Key: "xxx"})
 		require.NoError(t, lifecycle.UpdateAuthMode(inst, instance.TwoFactorMail))
 
-		// The request without a code only asks for one: it is not counted.
-		assert.Equal(t, need2FAToCreateSessionCode, tryCode(inst, "MyPassphrase", ""))
-		assert.Equal(t, need2FAToCreateSessionCode, tryCode(inst, "MyPassphrase", "000000"))
-		assert.False(t, isBlocked(inst))
-		assert.Equal(t, need2FAToCreateSessionCode, tryCode(inst, "MyPassphrase", "000000"))
-		assert.True(t, isBlocked(inst))
-
 		token, passcode, err := inst.GenerateTwoFactorSecrets()
 		require.NoError(t, err)
+		wrong := "000000"
+		if passcode == wrong {
+			wrong = "111111"
+		}
+		try := func(token, code string) {
+			assert.Equal(t, need2FAToCreateSessionCode, tryToken(inst, "MyPassphrase", token, code))
+		}
+
+		// The request without a code only asks for one: it is not counted. With a
+		// token that this instance has not given, no code can be right.
+		try(string(token), "")
+		try("dG9rZW4=", wrong)
+		try("dG9rZW4=", wrong)
+		try(string(token), wrong)
+		assert.False(t, isBlocked(inst))
+		try(string(token), wrong)
+		assert.True(t, isBlocked(inst))
 		assert.False(t, inst.ValidateTwoFactorPasscode(token, passcode))
+
+		// The failures during the block don't count.
+		config.GetRateLimiter().ResetCounter(inst, limits.TwoFactorType)
+		config.GetRateLimiter().ResetCounter(inst, limits.TwoFactorGenerationType)
+		CountFailedTwoFactor(inst, token, "")
+		CountFailedTwoFactor(inst, token, "")
+		config.GetConfig().CacheStorage.Clear("login-blocked:" + inst.Domain)
+		CountFailedTwoFactor(inst, token, "")
+		assert.False(t, isBlocked(inst))
+
 		endBlock(inst)
 		assert.True(t, inst.ValidateTwoFactorPasscode(token, passcode))
 	})

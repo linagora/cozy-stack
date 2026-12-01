@@ -15,6 +15,9 @@ var (
 	ErrInvalidToken = errors.New("Invalid register token")
 	// ErrMissingPassphrase is returned when the new passphrase is missing
 	ErrMissingPassphrase = errors.New("Missing new passphrase")
+	// ErrLoginBlocked is returned when the passphrase is not checked, because of
+	// too many failed logins
+	ErrLoginBlocked = errors.New("Too many failed logins, please try again in one hour")
 	// ErrInvalidPassphrase is returned when the passphrase is invalid
 	ErrInvalidPassphrase = errors.New("Invalid passphrase")
 	// ErrInvalidTwoFactor is returned when the two-factor authentication

@@ -51,6 +51,9 @@ msgstr "New note"
 msgid "Back icon label"
 msgstr "Back to previous screen"
 
+msgid "Login Blocked error"
+msgstr "Too many failed logins. Please try again in one hour."
+
 msgid "Login Credentials error"
 msgstr "The password you entered is incorrect, please try again."
 

@@ -142,6 +142,13 @@ func (i *Instance) GenerateTwoFactorSecrets() (token []byte, passcode string, er
 	return
 }
 
+// IsTwoFactorToken returns true if the token was given by this instance, after
+// the check of the first factor.
+func (i *Instance) IsTwoFactorToken(token []byte) bool {
+	_, err := crypto.DecodeAuthMessage(totpMACConfig, i.SessionSecret(), token, nil)
+	return err == nil
+}
+
 // ValidateTwoFactorPasscode validates the given (token, passcode) pair for two
 // factor authentication.
 func (i *Instance) ValidateTwoFactorPasscode(token []byte, passcode string) bool {

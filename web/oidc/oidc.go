@@ -218,9 +218,8 @@ func BitwardenExchange(c echo.Context) error {
 		})
 	}
 	if err := instance.CheckPassphrase(inst, []byte(pass)); err != nil {
-		auth.CountFailedPassphrase(inst)
 		return c.JSON(http.StatusUnauthorized, echo.Map{
-			"error": "invalid password",
+			"error": auth.CountFailedPassphrase(inst, "invalid password"),
 		})
 	}
 
@@ -367,7 +366,7 @@ func Login(c echo.Context) error {
 	confirm := c.QueryParam("confirm_state")
 	idToken := c.QueryParam("id_token")
 
-	err = config.GetRateLimiter().CheckRateLimit(inst, limits.AuthType)
+	err = config.GetRateLimiter().CheckRateLimit(inst, limits.OIDCLoginType)
 	if limits.IsLimitReachedOrExceeded(err) {
 		logOIDCSessionExpired(c, "oidc_login", "rate_limited", inst, stateID)
 		return renderError(c, nil, http.StatusNotFound, "Sorry, the session has expired.")
@@ -1077,9 +1076,8 @@ func AccessToken(c echo.Context) error {
 			})
 		}
 		if ok := inst.ValidateTwoFactorPasscode(token, reqBody.TwoFactorCode); !ok {
-			auth.CountFailedTwoFactor(inst)
 			return c.JSON(http.StatusForbidden, echo.Map{
-				"error": inst.Translate(auth.TwoFactorErrorKey),
+				"error": auth.CountFailedTwoFactor(inst, token, inst.Translate(auth.TwoFactorErrorKey)),
 			})
 		}
 	}

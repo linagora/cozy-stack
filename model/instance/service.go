@@ -2,6 +2,7 @@ package instance
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -142,10 +143,13 @@ func (s *InstanceService) CheckPassphrase(inst *Instance, pass []byte) error {
 		return ErrMissingPassphrase
 	}
 	if inst.IsLoginBlocked() {
-		return ErrInvalidPassphrase
+		return ErrLoginBlocked
 	}
 
 	needUpdate, err := crypto.CompareHashAndPassphrase(inst.PassphraseHash, pass)
+	if errors.Is(err, crypto.ErrMismatchedHashAndPassphrase) {
+		return ErrInvalidPassphrase
+	}
 	if err != nil {
 		return err
 	}

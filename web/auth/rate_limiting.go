@@ -6,56 +6,56 @@ import (
 	"github.com/cozy/cozy-stack/pkg/limits"
 )
 
-// LoginRateExceeded blocks the logins for one hour after too many failed
-// attempts. The instance is not blocked, as anyone can send these attempts.
-func LoginRateExceeded(i *instance.Instance) {
+// blockLogin blocks the logins for one hour. The instance is not blocked, as
+// anyone can send failed attempts.
+func blockLogin(i *instance.Instance, reason string) {
 	i.Logger().WithNamespace("rate_limiting").
-		Warn("Logins were blocked because of too many login failed attempts")
+		Warnf("Logins were blocked because of too many %s", reason)
 	i.BlockLogin()
+}
+
+// loginError returns the message for a failed login: the given one, unless the
+// logins are blocked.
+func loginError(i *instance.Instance, message string) string {
+	if i.IsLoginBlocked() {
+		return i.Translate(LoginBlockedErrorKey)
+	}
+	return message
 }
 
 // CountFailedPassphrase counts a wrong passphrase, and blocks the logins past
-// the limit. Every check of the passphrase must call it.
-func CountFailedPassphrase(i *instance.Instance) {
+// the limit. It returns the message to send: the given one, or that the logins
+// are blocked. Every check of the passphrase must call it.
+func CountFailedPassphrase(i *instance.Instance, message string) string {
 	// A failure during the block must not make it longer
-	if i.IsLoginBlocked() {
-		return
+	if !i.IsLoginBlocked() {
+		err := config.GetRateLimiter().CheckRateLimit(i, limits.AuthType)
+		if limits.IsLimitReachedOrExceeded(err) {
+			blockLogin(i, "failed login attempts")
+		}
 	}
-	err := config.GetRateLimiter().CheckRateLimit(i, limits.AuthType)
-	if limits.IsLimitReachedOrExceeded(err) {
-		LoginRateExceeded(i)
-	}
+	return loginError(i, message)
 }
 
 // CountFailedTwoFactor counts a wrong 2FA passcode. Each time the limit is
-// passed, the count restarts, and too many restarts block the logins. Every
-// check of a 2FA passcode must call it.
-func CountFailedTwoFactor(i *instance.Instance) {
-	if i.IsLoginBlocked() {
-		return
+// passed, the count restarts, and too many restarts block the logins. It sends
+// no new passcode: a passcode only validates with the token returned to the
+// client that asked for it, so only the handlers send them. It returns the
+// message to send, as CountFailedPassphrase. Every check of a 2FA passcode must
+// call it.
+func CountFailedTwoFactor(i *instance.Instance, token []byte, message string) string {
+	// Without the token given after the first factor, no passcode is right
+	if i.IsLoginBlocked() || !i.IsTwoFactorToken(token) {
+		return loginError(i, message)
 	}
-	if config.GetRateLimiter().CheckRateLimit(i, limits.TwoFactorType) == limits.ErrRateLimitExceeded {
-		TwoFactorRateExceeded(i)
+	limiter := config.GetRateLimiter()
+	if limiter.CheckRateLimit(i, limits.TwoFactorType) == limits.ErrRateLimitExceeded {
+		err := limiter.CheckRateLimit(i, limits.TwoFactorGenerationType)
+		if limits.IsLimitReachedOrExceeded(err) {
+			blockLogin(i, "wrong 2FA passcodes")
+		} else {
+			limiter.ResetCounter(i, limits.TwoFactorType)
+		}
 	}
-}
-
-// TwoFactorRateExceeded restarts the count of wrong 2FA passcodes, and blocks
-// the logins after too many restarts. It sends no new passcode: a passcode
-// only validates with the token returned to the client that asked for it, so
-// only the handlers send them.
-func TwoFactorRateExceeded(i *instance.Instance) {
-	err := config.GetRateLimiter().CheckRateLimit(i, limits.TwoFactorGenerationType)
-	if limits.IsLimitReachedOrExceeded(err) {
-		TwoFactorGenerationExceeded(i)
-		return
-	}
-	config.GetRateLimiter().ResetCounter(i, limits.TwoFactorType)
-}
-
-// TwoFactorGenerationExceeded blocks the logins for one hour after too many
-// wrong 2FA passcodes
-func TwoFactorGenerationExceeded(i *instance.Instance) {
-	i.Logger().WithNamespace("rate_limiting").
-		Warn("Logins were blocked because of too many 2FA passcode generations")
-	i.BlockLogin()
+	return loginError(i, message)
 }

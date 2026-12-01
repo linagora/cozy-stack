@@ -324,7 +324,8 @@ func (h *HTTPHandler) updatePassphrase(c echo.Context) error {
 
 	// Else, we keep going on the standard checks (2FA, current passphrase, ...)
 	if inst.HasAuthMode(instance.TwoFactorMail) && len(args.TwoFactorToken) == 0 {
-		if instance.CheckPassphrase(inst, currentPassphrase) == nil {
+		err = instance.CheckPassphrase(inst, currentPassphrase)
+		if err == nil {
 			var twoFactorToken []byte
 			twoFactorToken, err = lifecycle.SendTwoFactorPasscode(inst)
 			if err != nil {
@@ -334,7 +335,10 @@ func (h *HTTPHandler) updatePassphrase(c echo.Context) error {
 				"two_factor_token": twoFactorToken,
 			})
 		}
-		auth.CountFailedPassphrase(inst)
+		auth.CountFailedPassphrase(inst, "")
+		if errors.Is(err, instance.ErrLoginBlocked) {
+			return jsonapi.BadRequest(err)
+		}
 		return instance.ErrInvalidPassphrase
 	}
 
@@ -357,9 +361,9 @@ func (h *HTTPHandler) updatePassphrase(c echo.Context) error {
 	if err != nil {
 		switch {
 		case errors.Is(err, instance.ErrInvalidPassphrase):
-			auth.CountFailedPassphrase(inst)
+			auth.CountFailedPassphrase(inst, "")
 		case errors.Is(err, instance.ErrInvalidTwoFactor):
-			auth.CountFailedTwoFactor(inst)
+			auth.CountFailedTwoFactor(inst, args.TwoFactorToken, "")
 		}
 		return jsonapi.BadRequest(err)
 	}
@@ -392,8 +396,11 @@ func (h *HTTPHandler) checkPassphrase(c echo.Context) error {
 		return jsonapi.BadRequest(err)
 	}
 
-	if instance.CheckPassphrase(inst, []byte(args.Passphrase)) != nil {
-		auth.CountFailedPassphrase(inst)
+	if err := instance.CheckPassphrase(inst, []byte(args.Passphrase)); err != nil {
+		auth.CountFailedPassphrase(inst, "")
+		if errors.Is(err, instance.ErrLoginBlocked) {
+			return jsonapi.Forbidden(err)
+		}
 		return jsonapi.Forbidden(instance.ErrInvalidPassphrase)
 	}
 
@@ -440,6 +447,8 @@ func (h *HTTPHandler) updateHint(c echo.Context) error {
 	if err := lifecycle.CheckHint(inst, setting, args.Hint); err != nil {
 		return jsonapi.InvalidParameter("hint", err)
 	}
+	// The hint was compared to the passphrase
+	auth.CountFailedPassphrase(inst, "")
 
 	setting.PassphraseHint = args.Hint
 	if err := setting.Save(inst); err != nil {

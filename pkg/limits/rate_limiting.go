@@ -80,6 +80,8 @@ const (
 	// SharePasswordType is used for counting the password attempts on a
 	// share by link protected by a password
 	SharePasswordType
+	// OIDCLoginType is used for counting the number of logins by OIDC
+	OIDCLoginType
 )
 
 type counterConfig struct {
@@ -238,6 +240,12 @@ var configs = []counterConfig{
 		Prefix: "share-password",
 		Limit:  10,
 		Period: 15 * time.Minute,
+	},
+	// OIDCLoginType
+	{
+		Prefix: "oidc-login",
+		Limit:  1000,
+		Period: 1 * time.Hour,
 	},
 }
 

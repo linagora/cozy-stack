@@ -286,9 +286,8 @@ func DeleteOrganization(c echo.Context) error {
 		})
 	}
 	if err := instance.CheckPassphrase(inst, []byte(verification.Hash)); err != nil {
-		auth.CountFailedPassphrase(inst)
 		return c.JSON(http.StatusUnauthorized, echo.Map{
-			"error": "invalid password",
+			"error": auth.CountFailedPassphrase(inst, "invalid password"),
 		})
 	}
 

@@ -139,8 +139,10 @@ func (h *HTTPHandler) postEmail(c echo.Context) error {
 		c.NoContent(http.StatusNoContent)
 		return nil
 	case errors.Is(err, instance.ErrInvalidPassphrase):
-		auth.CountFailedPassphrase(inst)
+		auth.CountFailedPassphrase(inst, "")
 		return jsonapi.BadRequest(instance.ErrInvalidPassphrase)
+	case errors.Is(err, instance.ErrLoginBlocked):
+		return jsonapi.BadRequest(instance.ErrLoginBlocked)
 	default:
 		return jsonapi.InternalServerError(err)
 	}

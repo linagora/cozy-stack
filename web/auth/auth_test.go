@@ -307,6 +307,36 @@ func TestAuth(t *testing.T) {
 		assert.False(t, results[0].CreatedAt.IsZero())
 	})
 
+	t.Run("LoginBlocked", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		token := getLoginCSRFToken(e)
+		login := func() *httpexpect.Response {
+			return e.POST("/auth/login").
+				WithHost(domain).
+				WithRedirectPolicy(httpexpect.DontFollowRedirects).
+				WithHeader("Accept", "application/json").
+				WithCookie("__Host-_csrf", token).
+				WithFormField("csrf_token", token).
+				WithFormField("passphrase", "MyPassphrase").
+				Expect()
+		}
+		sess := login().Status(200).Cookie(session.CookieName(testInstance)).Value().NotEmpty().Raw()
+
+		testInstance.BlockLogin()
+		t.Cleanup(func() { config.GetConfig().CacheStorage.Clear("login-blocked:" + testInstance.Domain) })
+		login().Status(401).JSON().Object().
+			ValueEqual("error", testInstance.Translate(auth.LoginBlockedErrorKey))
+		require.NotEqual(t, auth.LoginBlockedErrorKey, testInstance.Translate(auth.LoginBlockedErrorKey))
+
+		// The session still works.
+		e.GET("/test").
+			WithHost(domain).
+			WithCookie(session.CookieName(testInstance), sess).
+			Expect().Status(200).
+			Text(httpexpect.ContentOpts{MediaType: "text/plain"}).
+			Equal("logged_in")
+	})
+
 	t.Run("LoginWithRedirect", func(t *testing.T) {
 		t.Run("success", func(t *testing.T) {
 			e := testutils.CreateTestClient(t, ts.URL)

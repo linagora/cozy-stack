@@ -779,8 +779,7 @@ func (a *AuthorizeHTTPHandler) authorizeMove(c echo.Context) error {
 		passcode := c.FormValue("two-factor-passcode")
 		correctPasscode := inst.ValidateTwoFactorPasscode(token, passcode)
 		if !correctPasscode {
-			CountFailedTwoFactor(inst)
-			errorMessage := inst.Translate(TwoFactorErrorKey)
+			errorMessage := CountFailedTwoFactor(inst, token, inst.Translate(TwoFactorErrorKey))
 			mail, _ := inst.SettingsEMail()
 			return c.Render(http.StatusOK, "move_delegated_auth.html", echo.Map{
 				"Domain":           inst.ContextualDomain(),
@@ -804,8 +803,7 @@ func (a *AuthorizeHTTPHandler) authorizeMove(c echo.Context) error {
 	// Check passphrase
 	passphrase := []byte(c.FormValue("passphrase"))
 	if instance.CheckPassphrase(inst, passphrase) != nil {
-		errorMessage := inst.Translate(CredentialsErrorKey)
-		CountFailedPassphrase(inst)
+		errorMessage := CountFailedPassphrase(inst, inst.Translate(CredentialsErrorKey))
 		return c.JSON(http.StatusUnauthorized, echo.Map{
 			"error": errorMessage,
 		})

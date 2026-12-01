@@ -65,6 +65,9 @@ msgstr "Nouvelle note"
 msgid "Back icon label"
 msgstr "Revenir à l'écran précédent"
 
+msgid "Login Blocked error"
+msgstr "Trop d'essais de connexion ont échoué. Veuillez réessayer dans une heure."
+
 msgid "Login Credentials error"
 msgstr ""
 "Les identifiants que vous avez saisis sont incorrects, veuillez ré-essayer."
