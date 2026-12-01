@@ -745,6 +745,26 @@ func TestSettings(t *testing.T) {
 		attrs.HasValue("can_auth_with_oidc", false)
 	})
 
+	t.Run("GetInstanceWithShareCode", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, tsURL)
+
+		code, err := testInstance.CreateShareCode("settings-link", "settings-link-perm")
+		require.NoError(t, err)
+		rules := permission.Set{{Type: consts.Files, Verbs: permission.Verbs(permission.GET), Values: []string{"some-file"}}}
+		parent := &permission.Permission{Type: permission.TypeWebapp, Permissions: rules}
+		_, err = permission.CreateShareSet(testInstance, parent, "", map[string]string{"link": code}, nil,
+			permission.Permission{PID: "settings-link-perm", Permissions: rules}, nil, false)
+		require.NoError(t, err)
+
+		e.GET("/settings/instance").
+			WithHeader("Authorization", "Bearer "+code).
+			Expect().Status(403)
+		// The public pages still need the configuration.
+		e.GET("/settings/capabilities").
+			WithHeader("Authorization", "Bearer "+code).
+			Expect().Status(200)
+	})
+
 	t.Run("GetInstance", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, tsURL)
 

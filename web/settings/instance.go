@@ -80,9 +80,14 @@ func (h *HTTPHandler) getInstance(c echo.Context) error {
 		doc.M["default_redirection"] = inst.DefaultAppAndPath()
 	}
 
-	// Allow any application with a token
-	if _, err = middlewares.GetPermission(c); err != nil {
+	// Allow any application with a token, but not the visitors of a share
+	pdoc, err := middlewares.GetPermission(c)
+	if err != nil {
 		return err
+	}
+	switch pdoc.Type {
+	case permission.TypeShareByLink, permission.TypeSharePreview, permission.TypeShareInteract:
+		return middlewares.ErrForbidden
 	}
 
 	if url, err := h.svc.GetLegalNoticeUrl(inst); err != nil {
