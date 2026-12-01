@@ -19,7 +19,7 @@ func TestAllowsIgnoresNonWildcardPrefixDoctype(t *testing.T) {
 		set := permission.Set{permission.Rule{Type: typ, Verbs: permission.ALL}}
 		assert.Error(t, vfs.Allows(nil, set, permission.GET, root), typ)
 	}
-	for _, typ := range []string{consts.Files, consts.Files + ".*"} {
+	for _, typ := range []string{consts.Files, consts.Files + ".*", "*"} {
 		set := permission.Set{permission.Rule{Type: typ, Verbs: permission.ALL}}
 		assert.NoError(t, vfs.Allows(nil, set, permission.GET, root), typ)
 	}
