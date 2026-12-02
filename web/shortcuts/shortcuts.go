@@ -71,6 +71,7 @@ func FromJSONAPI(c echo.Context) (*vfs.FileDoc, []byte, error) {
 	if _, err := jsonapi.Bind(c.Request().Body, doc); err != nil {
 		return nil, nil, err
 	}
+	doc.Metadata.DropPointerKeys()
 	if doc.URL == "" {
 		return nil, nil, jsonapi.InvalidAttribute("url", errors.New("No URL"))
 	}
