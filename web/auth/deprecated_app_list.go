@@ -12,7 +12,7 @@ import (
 	"github.com/mssola/user_agent"
 )
 
-const DefaultStoreURL = "https://cozy.io/fr/download/"
+const DefaultStoreURL = "https://twake.app/download/"
 
 // DeprecatedAppList lists and detects the deprecated apps.
 type DeprecatedAppList struct {

@@ -1385,7 +1385,7 @@ func TestSharings(t *testing.T) {
 		// Verify domain selector
 		body.Contains(`<select name="domain"`)
 		body.Contains(`class="form-select`)
-		body.Contains("mycozy.cloud") // Default domain
+		body.Contains(`<option value="twake.app">.twake.app</option>`) // Default domain
 		body.Contains("Other domain")
 
 		// Verify submit button

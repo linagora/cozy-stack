@@ -235,17 +235,17 @@ func (h *HTTPHandler) installFlagshipApp(c echo.Context) error {
 		return err
 	}
 
-	storeLink := "https://cozy.io/" + inst.Locale + "/download"
+	storeLink := "https://twake.app/download/"
 	if strings.Contains(platform, "iphone") || strings.Contains(platform, "ipad") {
 		id, ok := flags.M["flagship.appstore_id"].(string)
 		if !ok {
-			id = "id1600636174"
+			id = "id6787330995"
 		}
 		storeLink = fmt.Sprintf("https://apps.apple.com/%s/app/%s", inst.Locale, id)
 	} else if strings.Contains(platform, "android") || strings.Contains(os, "android") {
 		id, ok := flags.M["flagship.playstore_id"].(string)
 		if !ok {
-			id = "io.cozy.flagship.mobile"
+			id = "com.linagora.twakedrive"
 		}
 		storeLink = fmt.Sprintf("https://play.google.com/store/apps/details?id=%s&hl=%s", id, inst.Locale)
 	}

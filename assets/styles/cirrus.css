@@ -375,8 +375,8 @@
   mask-image: url("../icons/doctypes/cog.svg");
 }
 .perm[class^="io-cozy-konnectors"] {
-  -webkit-mask-image: url("../icons/doctypes/sync-cozy.svg");
-  mask-image: url("../icons/doctypes/sync-cozy.svg");
+  -webkit-mask-image: url("../icons/doctypes/konnectors.svg");
+  mask-image: url("../icons/doctypes/konnectors.svg");
 }
 .perm[class^="io-cozy-notifications"] {
   -webkit-mask-image: url("../icons/doctypes/bell.svg");
@@ -455,7 +455,7 @@ button.card-intent:hover {
   display: none;
 }
 .modal-icon .icon-cozy {
-  background: url(../icons/cozy-app-square.svg);
+  background: url(../icon.svg) center / contain no-repeat;
 }
 
 /* Override background only for share password page */
