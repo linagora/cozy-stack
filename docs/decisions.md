@@ -199,3 +199,24 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Erwan Guyader, in an agent session reviewing [#5472](https://github.com/linagora/cozy-stack/pull/5472) on 2026-12-02.
 - Why: twake.app instances are `<slug>.twake.app` with a slug of letters and digits, and their apps are `<slug>-<app>.twake.app`, so the part after the dash is always an app.
 - Scope: `ClearAppInURL` in `web/sharings`, the only user of the list.
+
+## 2026-12-01, [Architecture] Applicative accounts go through a stack proxy to LDAP-REST
+
+- Decision: `/settings/app-accounts` forwards the list, creation and revocation of the applicative accounts to LDAP-REST for the instance owner, signed with HMAC, for the Settings app only and behind the `settings.applicative-accounts.enabled` flag. The stack stores nothing about them.
+- Decided by: Quentin Valmori and Anton Shepilov, [ADR 011](adr/011-adr-applicative-accounts-proxy.md) and [linagora/cozy-settings#925](https://github.com/linagora/cozy-settings/issues/925#issuecomment-7305845734).
+- Why: Settings is already authenticated against the stack, which reads these accounts anyway for WebDAV.
+- Scope: `web/settings`, `model/appaccount`, `app_accounts` configuration per context.
+
+## 2026-12-02, [Architecture] The applicative accounts proxy hides the failures of LDAP-REST
+
+- Decision: the proxy returns the status and body of LDAP-REST as is, except a `401` or a `5xx` of LDAP-REST, which it answers with `502 Bad Gateway`.
+- Decided by: Julien Ficheux, in an agent session on 2026-12-02 ([#5491](https://github.com/linagora/cozy-stack/pull/5491)).
+- Why: a `401` of LDAP-REST means a wrong stack credential, which the client would take for an expired session of the user.
+- Scope: `/settings/app-accounts` routes.
+
+## 2026-12-02, [Architecture] The applicative accounts proxy finds the owner by the instance email
+
+- Decision: the LDAP-REST `:user` is `Instance.Email`, not the email of the settings document that ADR 011 names (`SettingsEMail`). An instance without it gets `404 Not Found`.
+- Decided by: Julien Ficheux, plan approved in an agent session on 2026-12-02 ([#5491](https://github.com/linagora/cozy-stack/pull/5491)).
+- Why: `Instance.Email` is unique across instances, the settings email is not.
+- Scope: `model/appaccount`.
