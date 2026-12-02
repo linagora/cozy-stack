@@ -2749,6 +2749,17 @@ func TestFiles(t *testing.T) {
 		secret, err := vfs.GetStore().AddVersion(testInstance, infectedVersion)
 		require.NoError(t, err)
 		e.GET("/files/downloads/v-" + secret + "/av-versioned").Expect().Status(451)
+
+		// A version saved before versions had a status keeps the check on the
+		// current content.
+		v, err := vfs.FindVersion(testInstance, cleanVersion)
+		require.NoError(t, err)
+		v.AntivirusScan = nil
+		require.NoError(t, couchdb.UpdateDoc(testInstance, v))
+		setStatus(id, vfs.AVStatusInfected)
+		e.GET("/files/download/"+cleanVersion).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(451)
 	})
 
 	t.Run("RevertVersion", func(t *testing.T) {
