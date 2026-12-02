@@ -1,6 +1,7 @@
 package vfs
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -9,6 +10,30 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 )
+
+// Runs before TestStore: the cleaner of an earlier store reads storeCleanInterval, so writing it after is a race.
+func TestMemStoreCleanerRace(t *testing.T) {
+	storeCleanInterval = time.Millisecond
+	wasStoreTTL := storeTTL
+	storeTTL = time.Millisecond
+	defer func() { storeTTL = wasStoreTTL }()
+	s := newMemStore()
+	db := prefixer.NewPrefixer(0, "alice.cozycloud.local", "alice.cozycloud.local")
+
+	var wg sync.WaitGroup
+	deadline := time.Now().Add(300 * time.Millisecond)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for time.Now().Before(deadline) {
+				key, _ := s.AddThumb(db, "img")
+				_, _ = s.GetThumb(db, key)
+			}
+		}()
+	}
+	wg.Wait()
+}
 
 func TestStore(t *testing.T) {
 	config.UseTestFile(t)
