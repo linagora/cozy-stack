@@ -375,7 +375,9 @@ func TestFiles(t *testing.T) {
 			WithQuery("Name", "iexist").
 			WithQuery("Type", "directory").
 			WithHeader("Authorization", "Bearer "+token).
-			Expect().Status(409)
+			Expect().Status(409).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.errors[0].detail").String().NotContains("/")
 	})
 
 	t.Run("CreateDirRootSuccess", func(t *testing.T) {

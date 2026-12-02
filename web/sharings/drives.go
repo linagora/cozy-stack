@@ -320,11 +320,10 @@ func createDriveForMember(c echo.Context, owner *instance.Instance, parent *shar
 }
 
 func wrapDriveNameErrors(err error) error {
-	switch {
-	case errors.Is(err, os.ErrExist):
-		// Not err: the *os.PathError of the VFS holds the storage path
-		return jsonapi.Conflict(os.ErrExist)
-	case err == vfs.ErrIllegalFilename, err == vfs.ErrIllegalPath:
+	switch err {
+	case os.ErrExist:
+		return jsonapi.Conflict(err)
+	case vfs.ErrIllegalFilename, vfs.ErrIllegalPath:
 		return jsonapi.InvalidParameter("name", err)
 	default:
 		return wrapErrors(err)
