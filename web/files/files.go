@@ -1117,13 +1117,13 @@ func ReadFileContentFromVersion(c echo.Context) error {
 		return err
 	}
 
-	if err = CheckAntivirusAction(instance, doc, ActionDownload); err != nil {
-		return err
-	}
-
 	version, err := vfs.FindVersion(instance, doc.DocID+"/"+c.Param("version-id"))
 	if err != nil {
 		return WrapVfsError(err)
+	}
+
+	if err = CheckAntivirusAction(instance, fileWithVersionScan(doc, version), ActionDownload); err != nil {
+		return err
 	}
 
 	disposition := "inline"
@@ -1443,7 +1443,15 @@ func FileDownload(c echo.Context, sharedDrive *sharing.Sharing) error {
 		return err
 	}
 
-	if err = CheckAntivirusAction(instance, doc, ActionShare); err != nil {
+	avDoc := doc
+	if versionID != "" {
+		version, err := vfs.FindVersion(instance, versionID)
+		if err != nil {
+			return WrapVfsError(err)
+		}
+		avDoc = fileWithVersionScan(doc, version)
+	}
+	if err = CheckAntivirusAction(instance, avDoc, ActionShare); err != nil {
 		return err
 	}
 
@@ -1541,13 +1549,13 @@ func versionDownloadHandler(c echo.Context, secret string) error {
 		return WrapVfsError(err)
 	}
 
-	if err = CheckAntivirusAction(instance, doc, ActionDownload); err != nil {
-		return err
-	}
-
 	version, err := vfs.FindVersion(instance, versionID)
 	if err != nil {
 		return WrapVfsError(err)
+	}
+
+	if err = CheckAntivirusAction(instance, fileWithVersionScan(doc, version), ActionDownload); err != nil {
+		return err
 	}
 
 	disposition := "inline"

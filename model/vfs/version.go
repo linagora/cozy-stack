@@ -31,6 +31,7 @@ type Version struct {
 			} `json:"data"`
 		} `json:"file"`
 	} `json:"relationships"`
+	AntivirusScan *AntivirusScan `json:"antivirus_scan,omitempty"`
 }
 
 // ID returns the version identifier
@@ -98,6 +99,7 @@ func NewVersion(file *FileDoc) *Version {
 	}
 	v.Rels.File.Data.ID = file.ID()
 	v.Rels.File.Data.Type = consts.Files
+	v.AntivirusScan = file.AntivirusScan
 	v.CozyMetadata.UploadedOn = instanceURL
 	at := file.UpdatedAt
 	if file.CozyMetadata != nil && file.CozyMetadata.UploadedAt != nil {

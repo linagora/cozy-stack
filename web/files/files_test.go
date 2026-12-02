@@ -2675,6 +2675,82 @@ func TestFiles(t *testing.T) {
 			Header("Content-Disposition").Equal(`inline; filename="direct-downloadme-versioned"`)
 	})
 
+	t.Run("AntivirusChecksTheVersionStatus", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		conf := config.GetConfig()
+		if conf.Contexts == nil {
+			conf.Contexts = make(map[string]interface{})
+		}
+		// The default actions forbid to download or share an infected file.
+		conf.Contexts[config.DefaultInstanceContext] = map[string]interface{}{
+			"antivirus": map[string]interface{}{"enabled": true},
+		}
+		t.Cleanup(func() { delete(conf.Contexts, config.DefaultInstanceContext) })
+		oldDelay := conf.Fs.Versioning.MinDelayBetweenTwoVersions
+		conf.Fs.Versioning.MinDelayBetweenTwoVersions = 10 * time.Millisecond
+		t.Cleanup(func() { conf.Fs.Versioning.MinDelayBetweenTwoVersions = oldDelay })
+
+		// setStatus writes the verdict of the current content, and returns the
+		// id of the version that this content becomes when it is overwritten.
+		setStatus := func(id, status string) string {
+			doc, err := testInstance.VFS().FileByID(id)
+			require.NoError(t, err)
+			doc.AntivirusScan = &vfs.AntivirusScan{Status: status}
+			require.NoError(t, couchdb.UpdateDoc(testInstance, doc))
+			return vfs.NewVersion(doc).DocID
+		}
+		put := func(id, content string) {
+			e.PUT("/files/"+id).
+				WithHeader("Authorization", "Bearer "+token).
+				WithHeader("Content-Type", "text/plain").
+				WithBytes([]byte(content)).
+				Expect().Status(200)
+		}
+
+		id := e.POST("/files/").
+			WithQuery("Name", "av-versioned").
+			WithQuery("Type", "file").
+			WithHeader("Content-Type", "text/plain").
+			WithHeader("Authorization", "Bearer "+token).
+			WithBytes([]byte("clean")).
+			Expect().Status(201).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.data.id").String().NotEmpty().Raw()
+		cleanVersion := setStatus(id, vfs.AVStatusClean)
+		put(id, "malware")
+		infectedVersion := setStatus(id, vfs.AVStatusInfected)
+
+		// A clean version of an infected file can be downloaded.
+		e.GET("/files/download/"+id).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(451)
+		e.GET("/files/download/"+cleanVersion).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200).Body().Equal("clean")
+		related := e.POST("/files/downloads").
+			WithQuery("VersionId", cleanVersion).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.links.related").String().NotEmpty().Raw()
+		e.GET(related).Expect().Status(200).Body().Equal("clean")
+
+		// An infected version of a clean file cannot.
+		time.Sleep(20 * time.Millisecond)
+		put(id, "clean again")
+		setStatus(id, vfs.AVStatusClean)
+		e.GET("/files/download/"+infectedVersion).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(451)
+		e.POST("/files/downloads").
+			WithQuery("VersionId", infectedVersion).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(451)
+		secret, err := vfs.GetStore().AddVersion(testInstance, infectedVersion)
+		require.NoError(t, err)
+		e.GET("/files/downloads/v-" + secret + "/av-versioned").Expect().Status(451)
+	})
+
 	t.Run("RevertVersion", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
