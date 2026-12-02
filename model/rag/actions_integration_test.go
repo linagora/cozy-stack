@@ -309,6 +309,27 @@ func TestQueryAnswersWhenTheCallCannotBeMadeAnAction(t *testing.T) {
 	}
 }
 
+func TestQueryAnswersWhenTheStreamedCallIsIgnored(t *testing.T) {
+	r := newRAGTest(t)
+	r.fake.Answer = func(call rag.LLMCall) rag.Reply {
+		if len(call.Tools) > 0 {
+			// The stream ignores a first call that is not at index 0
+			return rag.Reply{Tool: "draft_email", Arguments: `{"to": ["Paul"], "subject": "Point", "body": "Bonjour"}`, Index: 1}
+		}
+		return rag.Text("fake answer")
+	}
+	query := newActionsConversation(t, r, "conversation-ignored-call", "Écris un mail à Paul", testTools(t))
+	query.Stream = true
+
+	require.NoError(t, rag.Query(context.Background(), r.inst, rag.TestingLogger(), query))
+	queries := completions(t, r.fake, false)
+	require.Len(t, queries, 2, "the message is answered again")
+	assert.Empty(t, queries[1].Tools, "without the tools")
+	answer := lastMessage(t, r, query.DocID)
+	assert.Equal(t, "fake answer", answer.Content)
+	assert.Nil(t, answer.Action)
+}
+
 func TestQueryProposesAnActionWithoutParams(t *testing.T) {
 	r := newRAGTest(t)
 	r.fake.Answer = func(call rag.LLMCall) rag.Reply { return rag.Call("start_visio", "") }

@@ -188,6 +188,8 @@ type Reply struct {
 	// Tool is the name of the tool called, with its arguments as JSON.
 	Tool      string
 	Arguments string
+	// Index is the index of the streamed tool call, 0 by default.
+	Index int
 }
 
 // Text is a reply with a text.
@@ -602,7 +604,7 @@ func (f *FakeOpenRAG) handleCompletion(w http.ResponseWriter, req *http.Request)
 // toolCallsOf is the tool_calls of a reply, as the OpenAI API gives them.
 func toolCallsOf(reply Reply, arguments string) []map[string]interface{} {
 	return []map[string]interface{}{{
-		"index":    0,
+		"index":    reply.Index,
 		"id":       FakeCallID,
 		"type":     "function",
 		"function": map[string]string{"name": reply.Tool, "arguments": arguments},
@@ -628,7 +630,7 @@ func WriteStreamedReply(w http.ResponseWriter, reply Reply, extra interface{}) {
 	if reply.Tool != "" {
 		half := len(reply.Arguments) / 2
 		chunk(map[string]interface{}{"role": "assistant", "content": nil, "tool_calls": toolCallsOf(reply, reply.Arguments[:half])}, "")
-		chunk(map[string]interface{}{"tool_calls": []map[string]interface{}{{"index": 0, "function": map[string]string{"arguments": reply.Arguments[half:]}}}}, "")
+		chunk(map[string]interface{}{"tool_calls": []map[string]interface{}{{"index": reply.Index, "function": map[string]string{"arguments": reply.Arguments[half:]}}}}, "")
 		chunk(map[string]interface{}{}, "tool_calls")
 	} else {
 		chunk(map[string]interface{}{"content": reply.Content}, "")
