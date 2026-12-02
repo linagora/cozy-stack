@@ -1368,7 +1368,8 @@ func TestSharings(t *testing.T) {
 		body.Contains(`class="btn btn-primary`)
 
 		// Verify footer links
-		body.Contains("https://manager.cozycloud.cc/v2/cozy/remind")
+		body.NotContains("manager.cozycloud.cc")
+		body.Contains(`href="https://twake.app/"`)
 		body.Contains("Discover Twake now!") // Actual link text
 
 		// Verify scripts

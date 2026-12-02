@@ -336,7 +336,7 @@ msgstr ""
 "Hãy nhập mã này để xác nhận bạn muốn sử dụng ứng dụng."
 
 msgid "Authorize Confirm Flagship more link"
-msgstr "https://support.cozy.io/"
+msgstr "https://twake-academy.twake.app/en/"
 
 msgid "Authorize Confirm Flagship more text"
 msgstr "tìm hiểu thêm"
@@ -389,7 +389,7 @@ msgid "Move Confirm Box"
 msgstr "Một email đã được gửi tới %s để xác nhận việc di chuyển."
 
 msgid "Move Confirm Description"
-msgstr "Bạn không nhận được email? Hãy kiểm tra mục SPAM hoặc gửi email cho chúng tôi tại claude@cozycloud.cc."
+msgstr "Bạn không nhận được email? Hãy kiểm tra mục SPAM hoặc gửi email cho chúng tôi tại support@twake.app."
 
 msgid "Move Link Title"
 msgstr "%s đã thay đổi địa chỉ Twake của mình"
@@ -400,12 +400,6 @@ msgstr ""
 
 msgid "Move Link More"
 msgstr "Hãy sao chép và lưu trữ liên kết này trước khi bạn không thể truy cập trang này nữa."
-
-msgid "Move Link FAQ URL"
-msgstr "https://help.cozy.io/article/491-how-to-retrieve-a-share-link"
-
-msgid "Move Link FAQ Text"
-msgstr "Làm thế nào để tìm lại liên kết chia sẻ nếu địa chỉ bị thay đổi?"
 
 msgid "Move Vault Title"
 msgstr "Nhập khẩu mật khẩu của tôi"
@@ -1172,13 +1166,10 @@ msgid "Sharing No Cozy"
 msgstr "Bạn chưa có Twake?"
 
 msgid "Sharing Discover Cozy URL"
-msgstr "https://cozy.io/en/try-it/?from=sharing"
+msgstr "https://twake.app/"
 
 msgid "Sharing Discover Cozy"
 msgstr "Khám phá Twake ngay!"
-
-msgid "Sharing Forgotten URL"
-msgstr "Tôi đã quên địa chỉ của mình"
 
 msgid "Sharing Connect with Twake Account"
 msgstr "Login to Twake account"
@@ -1272,15 +1263,6 @@ msgstr "Cập nhật trình duyệt giúp bạn duyệt web an toàn hơn với 
 msgid "Compat Tip 2"
 msgstr "Trình duyệt của bạn sẽ nhanh hơn và trải nghiệm Twake sẽ được cải thiện."
 
-msgid "Compat Help"
-msgstr "Cần thêm trợ giúp?"
-
-msgid "Compat Guide"
-msgstr "Xem hướng dẫn hỗ trợ của chúng tôi."
-
-msgid "Compat Guide Link"
-msgstr "https://help.cozy.io/article/274-ie-11-not-supported"
-
 msgid "File copy Suffix"
 msgstr "bản sao"
 
@@ -1307,12 +1289,6 @@ msgstr "%s/%s thiết bị đã được kết nối"
 
 msgid "Too Many OAuth Clients Intro"
 msgstr "Gói hiện tại cho phép bạn kết nối đồng thời %s thiết bị"
-
-msgid "Too Many OAuth Clients More Text"
-msgstr "Tìm hiểu thêm"
-
-msgid "Too Many OAuth Clients More Link"
-msgstr "https://help.cozy.io/maximum-number-of-connected-devices-allowed/"
 
 msgid "Too Many OAuth Clients Available Actions"
 msgstr "Ngắt kết nối một thiết bị hoặc thay đổi gói Twake của bạn để truy cập Twake từ thiết bị này."

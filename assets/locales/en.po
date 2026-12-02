@@ -337,7 +337,7 @@ msgstr ""
 "Type the code to confirm your wish to use the application"
 
 msgid "Authorize Confirm Flagship more link"
-msgstr "https://support.cozy.io/"
+msgstr "https://twake-academy.twake.app/en/"
 
 msgid "Authorize Confirm Flagship more text"
 msgstr "learn more"
@@ -390,7 +390,7 @@ msgid "Move Confirm Box"
 msgstr "An e-mail has been sent to %s to accept the move."
 
 msgid "Move Confirm Description"
-msgstr "You haven't recevied this e-mail? Check your SPAM or send us an e-mail to claude@cozycloud.cc."
+msgstr "You haven't recevied this e-mail? Check your SPAM or send us an e-mail to support@twake.app."
 
 msgid "Move Link Title"
 msgstr "%s changed the address of his/her Twake"
@@ -401,12 +401,6 @@ msgstr ""
 
 msgid "Move Link More"
 msgstr "Copy/paste this new link to keep it preciously before you can no longer access this page."
-
-msgid "Move Link FAQ URL"
-msgstr "https://help.cozy.io/article/491-how-to-retrieve-a-share-link"
-
-msgid "Move Link FAQ Text"
-msgstr "How do I find a share link in case of a change of address?"
 
 msgid "Move Vault Title"
 msgstr "Import my passwords"
@@ -1118,13 +1112,10 @@ msgid "Sharing No Twake"
 msgstr "Don't have a Twake yet?"
 
 msgid "Sharing Discover Cozy URL"
-msgstr "https://cozy.io/en/try-it/?from=sharing"
+msgstr "https://twake.app/"
 
 msgid "Sharing Discover Cozy"
 msgstr "Discover Twake now!"
-
-msgid "Sharing Forgotten URL"
-msgstr "I have forgotten my address"
 
 msgid "Sharing Connect with Twake Account"
 msgstr "Login to Twake account"
@@ -1218,15 +1209,6 @@ msgstr "Upgrading your web browser impliers safer browsing with better security.
 msgid "Compat Tip 2"
 msgstr "Your web browser will be faster and your experience of your Twake will be improved."
 
-msgid "Compat Help"
-msgstr "Need more help?"
-
-msgid "Compat Guide"
-msgstr "Check out our support guide."
-
-msgid "Compat Guide Link"
-msgstr "https://help.cozy.io/article/274-ie-11-not-supported"
-
 msgid "File copy Suffix"
 msgstr "copy"
 
@@ -1253,12 +1235,6 @@ msgstr "%s/%s connected devices"
 
 msgid "Too Many OAuth Clients Intro"
 msgstr "Your current offer allows you to connect %s devices at the same time"
-
-msgid "Too Many OAuth Clients More Text"
-msgstr "Learn more"
-
-msgid "Too Many OAuth Clients More Link"
-msgstr "https://help.cozy.io/maximum-number-of-connected-devices-allowed/"
 
 msgid "Too Many OAuth Clients Available Actions"
 msgstr "Disconnect one of your devices or change your Twake offer to access your Twake from this device."

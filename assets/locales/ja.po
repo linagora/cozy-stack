@@ -630,13 +630,10 @@ msgid "Sharing No Cozy"
 msgstr "まだ Twake をお持ちではありませんか?"
 
 msgid "Sharing Discover Cozy URL"
-msgstr "https://cozy.io/en/try-it/?from=sharing"
+msgstr "https://twake.app/"
 
 msgid "Sharing Discover Cozy"
 msgstr "今すぐ Twake を見つけてください!"
-
-msgid "Sharing Forgotten URL"
-msgstr "URL をお忘れですか? 慌てないでください"
 
 msgid "Sharing Connect with Twake Account"
 msgstr "Login to Twake account"
@@ -736,15 +733,6 @@ msgstr "Web ブラウザーをアップグレードすると、さらに安全�
 msgid "Compat Tip 2"
 msgstr "お使いのウェブブラウザーがさらに速くなり、Twake の体験が改善されます。"
 
-msgid "Compat Help"
-msgstr "もっと助けが必要ですか?"
-
-msgid "Compat Guide"
-msgstr "サポートガイドをご覧ください。"
-
-msgid "Compat Guide Link"
-msgstr "https://help.cozy.io/article/274-ie-11-not-supported"
-
 msgid "File copy Suffix"
 msgstr "コピー"
 
@@ -753,12 +741,6 @@ msgstr "%s/%s connected devices"
 
 msgid "Too Many OAuth Clients Intro"
 msgstr "Your current offer allows you to connect %s devices at the same time"
-
-msgid "Too Many OAuth Clients More Text"
-msgstr "Learn more"
-
-msgid "Too Many OAuth Clients More Link"
-msgstr "https://help.cozy.io/maximum-number-of-connected-devices-allowed/"
 
 msgid "Too Many OAuth Clients Available Actions"
 msgstr "Disconnect one of your devices or change your Twake offer to access your Twake from this device."

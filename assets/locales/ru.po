@@ -364,7 +364,7 @@ msgstr ""
 "подтверждения вашего желания использовать приложение"
 
 msgid "Authorize Confirm Flagship more link"
-msgstr "https://support.cozy.io/"
+msgstr "https://twake-academy.twake.app/en/"
 
 msgid "Authorize Confirm Flagship more text"
 msgstr "узнать больше"
@@ -423,7 +423,7 @@ msgstr "Письмо было отправлено на %s для подтвер
 msgid "Move Confirm Description"
 msgstr ""
 "Не получили это письмо? Проверьте папку СПАМ и нежелательную почту или "
-"свяжитесь с нами по адресу claude@cozycloud.cc."
+"свяжитесь с нами по адресу support@twake.app."
 
 msgid "Move Link Title"
 msgstr "%s изменил адрес своего Twake"
@@ -435,14 +435,6 @@ msgid "Move Link More"
 msgstr ""
 "Скопируйте/вставьте эту новую ссылку, чтобы сохранить её, пока "
 "вы ещё можете получить доступ к этой странице."
-
-msgid "Move Link FAQ URL"
-msgstr ""
-"https://support.cozy.io/article/490-comment-retrouver-un-lien-de-partage"
-
-msgid "Move Link FAQ Text"
-msgstr ""
-"Как найти ссылку для совместного доступа при смене адреса?"
 
 msgid "Move Vault Title"
 msgstr "Импорт моих паролей"
@@ -487,7 +479,7 @@ msgstr "Упс..."
 msgid "Error Internal Server Error Message"
 msgstr ""
 "Похоже, что Twake под водой от сохранения, синхронизации и перекрёстной обработки ваших данных. Наша команда работает над восстановлением его суперспособностей.\\n"
-"Тем временем и особенно для поддержки, вы можете отправлять свои запросы на claude@cozycloud.cc. "
+"Тем временем и особенно для поддержки, вы можете отправлять свои запросы на support@twake.app. "
 
 msgid "Error Instance not found Title"
 msgstr "Адрес этого Twake не существует."
@@ -1187,13 +1179,10 @@ msgid "Sharing No Cozy"
 msgstr "Ещё нет Twake?"
 
 msgid "Sharing Discover Cozy URL"
-msgstr "https://cozy.io/fr/try-it/?from=sharing"
+msgstr "https://twake.app/"
 
 msgid "Sharing Discover Cozy"
 msgstr "Откройте Twake сейчас!"
-
-msgid "Sharing Forgotten URL"
-msgstr "Я забыл мой адрес"
 
 msgid "Sharing Connect with Twake Account"
 msgstr "Войти в учётную запись Twake"
@@ -1296,17 +1285,6 @@ msgstr ""
 msgid "Compat Tip 2"
 msgstr "Вы будете быстрее путешествовать и полностью наслаждаться вашим Twake."
 
-msgid "Compat Help"
-msgstr " Хотите узнать больше?"
-
-msgid "Compat Guide"
-msgstr "Посмотреть помощь."
-
-msgid "Compat Guide Link"
-msgstr ""
-"https://support.cozy.io/article/273-cozy-nest-pas-compatible-avec-internet-"
-"explorer-11"
-
 msgid "File copy Suffix"
 msgstr "копия"
 
@@ -1333,12 +1311,6 @@ msgstr "%s/%s подключённых устройств"
 
 msgid "Too Many OAuth Clients Intro"
 msgstr "Ваш текущий тариф позволяет подключать одновременно %s устройств"
-
-msgid "Too Many OAuth Clients More Text"
-msgstr "Узнать больше"
-
-msgid "Too Many OAuth Clients More Link"
-msgstr "https://support.cozy.io/nombre-maximum-dappareils-connectes-autorises/"
 
 msgid "Too Many OAuth Clients Available Actions"
 msgstr "Отключите устройство или измените тариф вашего Twake для доступа к вашему Twake с этого устройства."

@@ -323,7 +323,7 @@ msgid "Authorize Confirm Flagship help"
 msgstr "El origen de esta aplicación no está certificado. Se le ha enviado un código de 6 dígitos por correo electrónico a la dirección: %s. Introduzca el código para confirmar que desea usar la aplicación"
 
 msgid "Authorize Confirm Flagship more link"
-msgstr "https://support.cozy.io/"
+msgstr "https://twake-academy.twake.app/en/"
 
 msgid "Authorize Confirm Flagship more text"
 msgstr "más información"
@@ -374,7 +374,7 @@ msgid "Move Confirm Box"
 msgstr "Se ha enviado un correo electrónico a %s para aceptar la mudanza."
 
 msgid "Move Confirm Description"
-msgstr "¿No ha recibido este correo? Revise su carpeta de spam o escríbanos a claude@cozycloud.cc."
+msgstr "¿No ha recibido este correo? Revise su carpeta de spam o escríbanos a support@twake.app."
 
 msgid "Move Link Title"
 msgstr "%s ha cambiado la dirección de su Twake"
@@ -384,12 +384,6 @@ msgstr "Este enlace pronto dejará de estar disponible; se ha generado uno nuevo
 
 msgid "Move Link More"
 msgstr "Copie y pegue este nuevo enlace para conservarlo antes de que deje de poder acceder a esta página."
-
-msgid "Move Link FAQ URL"
-msgstr "https://help.cozy.io/article/491-how-to-retrieve-a-share-link"
-
-msgid "Move Link FAQ Text"
-msgstr "¿Cómo encuentro un enlace compartido en caso de cambio de dirección?"
 
 msgid "Move Vault Title"
 msgstr "Importar mis contraseñas"
@@ -1081,13 +1075,10 @@ msgid "Sharing No Twake"
 msgstr "¿Aún no tiene un Twake?"
 
 msgid "Sharing Discover Cozy URL"
-msgstr "https://cozy.io/en/try-it/?from=sharing"
+msgstr "https://twake.app/"
 
 msgid "Sharing Discover Cozy"
 msgstr "¡Descubra Twake ahora!"
-
-msgid "Sharing Forgotten URL"
-msgstr "He olvidado mi dirección"
 
 msgid "Sharing Connect with Twake Account"
 msgstr "Iniciar sesión con la cuenta de Twake"
@@ -1183,15 +1174,6 @@ msgstr "Actualizar su navegador web le permite navegar de forma más segura."
 msgid "Compat Tip 2"
 msgstr "Su navegador web será más rápido y mejorará su experiencia con su Twake."
 
-msgid "Compat Help"
-msgstr "¿Necesita más ayuda?"
-
-msgid "Compat Guide"
-msgstr "Consulte nuestra guía de ayuda."
-
-msgid "Compat Guide Link"
-msgstr "https://help.cozy.io/article/274-ie-11-not-supported"
-
 msgid "File copy Suffix"
 msgstr "copia"
 
@@ -1218,12 +1200,6 @@ msgstr "%s/%s dispositivos conectados"
 
 msgid "Too Many OAuth Clients Intro"
 msgstr "Su oferta actual le permite conectar %s dispositivos a la vez"
-
-msgid "Too Many OAuth Clients More Text"
-msgstr "Más información"
-
-msgid "Too Many OAuth Clients More Link"
-msgstr "https://help.cozy.io/maximum-number-of-connected-devices-allowed/"
 
 msgid "Too Many OAuth Clients Available Actions"
 msgstr "Desconecte uno de sus dispositivos o cambie su oferta de Twake para acceder a su Twake desde este dispositivo."
