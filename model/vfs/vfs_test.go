@@ -880,6 +880,41 @@ func TestVfs(t *testing.T) {
 				assert.ErrorIs(t, err, vfs.ErrIllegalFilename)
 			})
 
+			t.Run("NameLength", func(t *testing.T) {
+				// The limit is 255 bytes, not 255 runes ("é" is 2 bytes)
+				valid := []string{strings.Repeat("a", 255), "a" + strings.Repeat("é", 127)}
+				invalid := []string{strings.Repeat("a", 256), strings.Repeat("é", 128)}
+				for _, name := range valid {
+					_, err := vfs.NewFileDoc(name, consts.RootDirID, -1, nil, "foo/bar", "foo", time.Now(), false, false, false, nil)
+					assert.NoError(t, err)
+					_, err = vfs.NewDirDoc(fs, name, consts.RootDirID, nil)
+					assert.NoError(t, err)
+				}
+				for _, name := range invalid {
+					_, err := vfs.NewFileDoc(name, consts.RootDirID, -1, nil, "foo/bar", "foo", time.Now(), false, false, false, nil)
+					assert.ErrorIs(t, err, vfs.ErrIllegalFilename)
+					_, err = vfs.NewDirDoc(fs, name, consts.RootDirID, nil)
+					assert.ErrorIs(t, err, vfs.ErrIllegalFilename)
+				}
+
+				// A file and a directory with a name of 255 bytes can be created
+				fileName := strings.Repeat("f", 251) + ".txt"
+				dirName := strings.Repeat("d", 255)
+				dir := createTree(t, fs, H{dirName + "/": H{fileName: nil}}, consts.RootDirID)
+				file, err := fs.FileByPath("/" + dirName + "/" + fileName)
+				require.NoError(t, err)
+
+				// But they cannot be renamed with a name too long
+				name := strings.Repeat("f", 252) + ".txt"
+				_, err = vfs.ModifyFileMetadata(fs, file, &vfs.DocPatch{Name: &name})
+				assert.ErrorIs(t, err, vfs.ErrIllegalFilename)
+				name = strings.Repeat("d", 256)
+				_, err = vfs.ModifyDirMetadata(fs, dir, &vfs.DocPatch{Name: &name})
+				assert.ErrorIs(t, err, vfs.ErrIllegalFilename)
+
+				require.NoError(t, fs.DestroyDirAndContent(dir, fs.EnsureErased))
+			})
+
 			t.Run("ConflictName", func(t *testing.T) {
 				tree := H{"existing": nil}
 				_ = createTree(t, fs, tree, consts.RootDirID)

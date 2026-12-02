@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -36,6 +37,12 @@ func TestNotes(t *testing.T) {
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
 	setup := testutils.NewSetup(t, t.Name())
+	// Use the local file system, to check the limits on the file names
+	config.GetConfig().Fs.URL = &url.URL{
+		Scheme: "file",
+		Host:   "localhost",
+		Path:   t.TempDir(),
+	}
 	inst := setup.GetTestInstance()
 	_, token := setup.GetTestClient(consts.Files)
 
@@ -1085,6 +1092,39 @@ func TestNotes(t *testing.T) {
 		e.GET(link).
 			WithHeader("Authorization", "Bearer "+token).
 			Expect().Status(200)
+	})
+
+	t.Run("CreateNoteWithLongTitle", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		schema := `{"nodes":[["doc",{"content":"block+"}],["paragraph",{"content":"inline*","group":"block"}],["text",{"group":"inline"}]],"topNode":"doc"}`
+
+		// 400 bytes of ASCII: the name is cut to 240 bytes + the extension
+		title := strings.Repeat("n", 400)
+		e.POST("/notes").
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "application/json").
+			WithBytes([]byte(`{"data":{"type":"io.cozy.notes.documents","attributes":{"title":"` + title + `","schema":` + schema + `}}}`)).
+			Expect().Status(201).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.data.attributes.name").
+			IsEqual(strings.Repeat("n", 240) + ".cozy-note")
+
+		// "é" is 2 bytes: the name is cut on a rune boundary, at 239 bytes
+		title = "n" + strings.Repeat("é", 200)
+		e.POST("/notes").
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "application/json").
+			WithBytes([]byte(`{"data":{"type":"io.cozy.notes.documents","attributes":{"title":"` + title + `","schema":` + schema + `}}}`)).
+			Expect().Status(201).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.data.attributes.name").
+			IsEqual("n" + strings.Repeat("é", 119) + ".cozy-note")
+
+		e.POST("/notes").
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "application/json").
+			WithBytes([]byte(`{"data":{"type":"io.cozy.notes.documents","attributes":{"title":"nul\u0000byte","schema":` + schema + `}}}`)).
+			Expect().Status(422)
 	})
 }
 

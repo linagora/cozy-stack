@@ -229,7 +229,7 @@ func (afs *aferoVFS) CreateFile(newdoc, olddoc *vfs.FileDoc, opts ...vfs.CreateO
 		}
 	}
 
-	f, err := afero.TempFile(afs.fs, "/", newdoc.DocName)
+	f, err := afero.TempFile(afs.fs, "/", tempFilePrefix(newdoc.DocName))
 	if err != nil {
 		return nil, err
 	}
@@ -253,6 +253,20 @@ func (afs *aferoVFS) CreateFile(newdoc, olddoc *vfs.FileDoc, opts ...vfs.CreateO
 
 		allowTrash: vfs.OptionsAllowCreationInTrash(opts),
 	}, nil
+}
+
+// maxTempFilePrefixLength is the maximal length of the file name used as the
+// prefix of a temporary file. afero adds random digits to it, and the result
+// must stay under the file system limit of 255 bytes for a name.
+const maxTempFilePrefixLength = 200
+
+// tempFilePrefix returns the prefix for the temporary file used while
+// uploading the file with the given name.
+func tempFilePrefix(name string) string {
+	if len(name) <= maxTempFilePrefixLength {
+		return name
+	}
+	return strings.ToValidUTF8(name[:maxTempFilePrefixLength], "")
 }
 
 func (afs *aferoVFS) CopyFile(olddoc, newdoc *vfs.FileDoc) (err error) {
@@ -289,7 +303,7 @@ func (afs *aferoVFS) CopyFile(olddoc, newdoc *vfs.FileDoc) (err error) {
 		return err
 	}
 
-	f, err := afero.TempFile(afs.fs, "/", newdoc.DocName)
+	f, err := afero.TempFile(afs.fs, "/", tempFilePrefix(newdoc.DocName))
 	if err != nil {
 		return err
 	}
