@@ -178,6 +178,10 @@ func (afs *aferoVFS) CreateDir(doc *vfs.DirDoc, opts ...vfs.CreateOptions) error
 		}
 	}
 	err := afs.fs.Mkdir(doc.Fullpath, 0755)
+	if os.IsExist(err) {
+		// Without the storage path of *os.PathError, as the Swift and S3 backends
+		return os.ErrExist
+	}
 	if err != nil {
 		return err
 	}
