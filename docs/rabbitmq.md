@@ -297,6 +297,61 @@ CloudEvents read by other apps, with the event type as routing key and
   see below.
 - `com.twake.drive.folder.changed.v1`: the activity digest of an organization
   drive, see below.
+- `com.twake.drive.file.created|updated|copied|moved|trashed|restored|destroyed.v1`:
+  what happens to a pointer, a file whose `metadata.externalId` names a
+  document of another app. The data is the file (`id`, `instance`, `dir_id`,
+  `name`, `mime`, `metadata`), with:
+  - `written_by`: the app that made this write, the entry of
+    `cozyMetadata.updatedByApps` dated at the write; absent for a client
+    that names no app;
+  - `actor`: the owner of the instance (`sub`, their OIDC id, and `email`);
+    absent on an organization instance;
+  - `author`: for a write made by a member of a shared drive at its owner (by
+    the routes `/sharings/drives/:id/…`), the member (`instance`, and `email`
+    in the sharing); absent for a write of the owner, whose `actor` is the
+    owner of the instance, or of the service;
+  - `by`: who made the write: `owner` (of the instance, by one of their apps
+    or clients), `member` (the `author`), `link` or `other` (any other token).
+    Absent, nobody is named (a replication, a worker): it is not a gesture of
+    the owner. A gesture on a folder names the same person for its pointers.
+    A konnector or a link of a member names no member: it is `other` on the
+    instance of the owner. When that instance is on another stack, it only sees
+    the drive token, and names the member;
+  - `creation_proof`: on a `created`, the `proof` of the command that created
+    the file, see below;
+  - `drive_id` and `drive_name`: the shared drive of the instance holding the
+    file;
+  - `drive_members` and `drive_members_at`: on a `moved` into another shared
+    drive the instance owns, the members of that drive as
+    `sharing.drive.state` names them, and the time they were read. A consumer
+    gives them the file at once, without waiting for `drive.sharing.describe`.
+    Absent otherwise, for a drive with no member to name, and for a move to an
+    instance of another organisation (the event goes to the stream of the
+    organisation it left). A folder move reads each drive once;
+  - `trashed`, and `updated_at`: the time of the write, so that a consumer
+    keeps the latest of two gestures delivered out of order;
+  - `from`: for a copy or a move, the source file (`id`, `instance`,
+    `dir_id`, and for a move the `drive_id` it left); for an update, the file
+    before (`id`, `instance`, and its previous `name`, which tells the suffix
+    the stack gives to a name taken, "A (2)", from a rename made by a person).
+  A folder moved in the same instance, or made a shared drive, changes the
+  drive of the pointers below it without writing them: each of them gets a
+  `file.moved`, with `from.dir_id` its own folder and `from.drive_id` the drive
+  it left (empty if none), and its `cozyMetadata.updatedAt` is set to the move.
+- `com.twake.drive.sharing.member.added|updated|removed.v1`: a member of a
+  sharing changed, published by the instance of the owner, with the member's
+  instance (`member`) and `email`. A recipient who has no instance yet (invited
+  by e-mail, not accepted) has no `member`: `email` names her. A member with
+  neither has no event.
+- `com.twake.drive.sharing.drive.state.v1`: the reply to
+  `drive.sharing.describe`, a shared drive as its owner holds it at `at`:
+  `sharing_id`, `instance` (the owner), `name`, `file_ids` (its root), and
+  every member in `members` (`member`, `email`, `read_only`, `status`), the
+  owner first with the status `owner` (its `email` is the one of the sharing,
+  else the one of the settings of the instance). On an instance of an
+  organisation the owner is the organisation, not a person: it is left out. A
+  member without instance has no `member`: `email` names her. A member with
+  neither is left out.
 
 ### Handlers
 
@@ -608,6 +663,96 @@ counts the files that members create, update and send to the trash through
 - The window is the context setting `drive_activity.window`, 30 seconds by
   default. The counts are held in Redis, so a Stack without Redis publishes
   no digest.
+
+#### Pointers
+
+The queue `stack.drive.pointers` (exchange `drive`, routing key
+`drive.pointer.batch`) receives the commands of a side service on pointers,
+on any instances, by batches of at most 200 items:
+
+```json
+{
+  "app": "docs-side-service",
+  "mime": "application/vnd.twake.docs",
+  "folder": "Docs",
+  "items": [
+    { "op": "ensure", "instance": "bob.example.net", "externalId": "0b85f827", "name": "Plan.docs-note", "role": "reader", "asOf": "2026-11-27T10:00:00.000Z" },
+    { "op": "ensure", "instance": "acme.example.net", "externalId": "0b85f827", "name": "Plan.docs-note", "role": "editor", "asOf": "2026-11-27T10:00:00.000Z",
+      "dirId": "b6108553", "member": "alice.example.net", "fallback": { "instance": "alice.example.net", "folder": "Docs" } },
+    { "op": "remove", "instance": "erin.example.net", "externalId": "583dca89", "asOf": "2026-11-27T10:00:00.000Z" }
+  ]
+}
+```
+
+- An item names the pointer by `fileId`, or else by `externalId`. An
+  instance holds at most one personal pointer per document, and one more in
+  the tree of each shared drive it owns that holds the document. Without
+  `fileId`, an item looks for its pointer among the personal ones (outside
+  the trees of the drives the instance owns), unless its `scope` is `drive`,
+  or it has a `member`, or it is an `ensure` whose `dirId` is in such a tree:
+  it then looks in those trees only. An explicit `scope` (`personal` or
+  `drive`) wins over the other two rules. A `fileId` must name a pointer of
+  the same `externalId` and of the `mime` of the batch, or a copy made in
+  Drive that the service takes in (marked `externalCopyOf`); any other file is
+  left alone, as if the pointer was not found.
+- `ensure` creates the pointer, or brings it to its name, role
+  (`metadata.externalRole`) and folder (`dirId`, else `folder` at the root,
+  created if missing). A pointer in the trash stays there. With `member`, the
+  pointer goes to `dirId` only if `member` is a ready member with write access
+  of a shared drive of the instance holding `dirId`; else the item is applied
+  to `fallback`. With `onlyIfExists`, it updates the pointer but never creates
+  one. With `proof`, the event of the creation of the pointer in `dirId` brings
+  it back as `creation_proof`. It is not stored on the file, only in the
+  job that publishes the event (`io.cozy.jobs`), and lost when the pointer exists, or goes to `fallback` or `folder`.
+- `remove` destroys the pointer, `trash` and `restore` move it in and out of
+  the trash. Each write names `app` in `cozyMetadata.updatedByApps`.
+- `asOf` is when the service read what the command brings. The Stack keeps
+  the `asOf` of the last command applied in `metadata.externalAsOf`, and
+  ignores an older command. The writes of a person leave it as it is.
+- `ensure` with `trashed` also puts the existing pointer in the trash, or
+  takes it out.
+- `sync` brings the pointers of a `scope` of an instance to a `wanted` state,
+  without the service reading them. The only scope is `personal`: the pointers
+  of `mime` on the instance, outside the shared drives it owns and outside the
+  folders and files of the other sharings it receives (they are replicas, with
+  the `externalId` of their source; its own originals stay in the scope). A pointer in the trash
+  with no restore path, or whose folder is gone, is left alone too. Each wanted
+  pointer (`externalId`, `name`, `role`, `onlyIfExists`, `trashed`) is ensured,
+  every other pointer of the scope is removed, and so is a second file for the
+  same document, all under the `asOf` of the sync. A pointer already at its
+  name (but for a ` (2)` suffix), role and trash state is not written. Once
+  applied, the sync leaves its `asOf` as the mark of the personal pointers of
+  `mime` on the instance (a document of `io.cozy.files.pointer.syncs`): a
+  command on a personal pointer, by `externalId` or by a `fileId` in that
+  scope, read before the mark is ignored, whether or not the sync wrote the
+  pointer. A command in a drive keeps only the guard of its pointer, and a sync
+  read before the mark is ignored. A
+  sync removes nothing, and moves nothing in or out of the trash, that was
+  made or changed at or after its `asOf` (`createdAt`, `cozyMetadata.updatedAt`):
+  a copy made in Drive meanwhile stays. A pointer in the trash without a
+  restore path (in a folder put in the trash) is left alone, and an error
+  reading the shared drives stops the sync before it removes anything.
+  `trashed` applies to an existing pointer only: a created one is never in
+  the trash.
+
+  ```json
+  { "op": "sync", "instance": "bob.example.net", "scope": "personal", "asOf": "2026-11-28T10:00:00.000Z",
+    "wanted": [{ "externalId": "0b85f827", "name": "Plan.docs-note", "role": "reader" }] }
+  ```
+
+- An item that can never be applied (unknown instance, missing field) is
+  logged and dropped. Any other failure sends the whole batch back to the
+  queue, and its items are applied again: those already applied change
+  nothing, with one limit. A removed pointer leaves no trace of its `asOf`, so
+  an `ensure` older than a `remove` applied meanwhile, in a batch that comes
+  back, makes the pointer again; the next sync removes it. The mark of a sync
+  covers the personal pointers it removed: an `ensure` read before it does not
+  make them again. There is no reply.
+
+The same queue takes `drive.sharing.describe`,
+`{ "instance": "acme.example.net", "sharing_id": "…" }`: the owner of the
+shared drive publishes its `sharing.drive.state` (above). A drive the instance
+does not own, or no longer has, publishes nothing.
 
 ### Lifecycle
 
