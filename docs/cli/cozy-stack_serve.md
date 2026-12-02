@@ -66,7 +66,7 @@ example), you can use the --appdir flag like this:
       --mail-host string                                    mail smtp host (default "localhost")
       --mail-local-name string                              hostname sent to the smtp server with the HELO command (default "localhost")
       --mail-noreply-address string                         mail address used for sending mail as a noreply (forgot passwords for example)
-      --mail-noreply-name string                            mail name used for sending mail as a noreply (forgot passwords for example) (default "My Cozy")
+      --mail-noreply-name string                            mail name used for sending mail as a noreply (forgot passwords for example) (default "My Twake")
       --mail-password string                                mail smtp password
       --mail-port int                                       mail smtp port (default 25)
       --mail-reply-to string                                mail address used to the reply-to (support for example)

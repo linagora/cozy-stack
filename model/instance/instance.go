@@ -919,9 +919,9 @@ func (i *Instance) MovedError() *jsonapi.Error {
 	}
 	jerr := jsonapi.Error{
 		Status: http.StatusGone,
-		Title:  "Cozy has been moved",
+		Title:  "Twake has been moved",
 		Code:   "moved",
-		Detail: i.Translate("The Cozy has been moved to a new address"),
+		Detail: i.Translate("The Twake has been moved to a new address"),
 	}
 	doc, err := i.SettingsDocument()
 	if err == nil {

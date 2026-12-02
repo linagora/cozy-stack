@@ -13,7 +13,7 @@
     let tooltip = field.querySelector('.invalid-tooltip')
     let input = field.querySelector('input')
     let submit = input.form.querySelector('[type=submit]')
-    let error = 'The Cozy server is unavailable. Do you have network?'
+    let error = 'The Twake Workplace server is unavailable. Do you have network?'
     if (message) {
       error = '' + message
     }

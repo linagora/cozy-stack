@@ -243,7 +243,7 @@ func (o *OfficeOpener) openLocalDocument(memberIndex int, readOnly bool) (*apiOf
 	editor.Custom.Customer.Logo = o.Inst.FromURL(&url.URL{Path: "/assets/icon-192.png"})
 	editor.Custom.Customer.Mail = o.Inst.SupportEmailAddress()
 	editor.Custom.Customer.Name = "Twake Workplace"
-	editor.Custom.Customer.WWW = "cozy.io"
+	editor.Custom.Customer.WWW = "twake.app"
 	editor.Custom.Feedback = false
 	editor.Custom.ForceSave = true
 	editor.Custom.GoBack = false

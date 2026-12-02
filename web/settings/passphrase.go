@@ -298,7 +298,7 @@ func (h *HTTPHandler) updatePassphrase(c echo.Context) error {
 		}
 
 		if !canForce {
-			err = fmt.Errorf("Bitwarden extension has already been installed on this Cozy, cannot force update the passphrase.")
+			err = fmt.Errorf("Bitwarden extension has already been installed on this Twake, cannot force update the passphrase.")
 			return jsonapi.BadRequest(err)
 		}
 
