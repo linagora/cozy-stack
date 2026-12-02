@@ -23,3 +23,12 @@ func TestShortcutUnixFileFormat(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, link, res.URL)
 }
+
+func TestCheckURL(t *testing.T) {
+	for _, u := range []string{"https://cozy.example/", "file:///C:/x.txt", "mailto:a@b.c", "smb://srv/share"} {
+		assert.NoError(t, CheckURL(u), u)
+	}
+	for _, u := range []string{"javascript:alert(1)", " JavaScript:alert(1)", "data:text/html,x", "VBScript:x", "java\tscript:x", "%zz"} {
+		assert.ErrorIs(t, CheckURL(u), ErrInvalidURL, u)
+	}
+}

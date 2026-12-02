@@ -4,10 +4,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/shortcut"
 	"github.com/cozy/cozy-stack/tests/testutils"
+	weberrors "github.com/cozy/cozy-stack/web/errors"
 	"github.com/gavv/httpexpect/v2"
+	"github.com/labstack/echo/v4"
+	"github.com/stretchr/testify/require"
 )
 
 const targetURL = "https://alice-photos.cozy.example/#/photos/629fb233be550a21174ac8e19f0043af"
@@ -28,7 +33,7 @@ func TestShortcuts(t *testing.T) {
 	ts := setup.GetTestServer("/shortcuts", Routes)
 	t.Cleanup(ts.Close)
 
-	// ts.Config.Handler.(*echo.Echo).HTTPErrorHandler = weberrors.ErrorHandler
+	ts.Config.Handler.(*echo.Echo).HTTPErrorHandler = weberrors.ErrorHandler
 
 	t.Run("CreateShortcut", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
@@ -109,5 +114,33 @@ func TestShortcuts(t *testing.T) {
 			WithHeader("Accept", "text/html").
 			Expect().Status(303).
 			Header("Location").Equal(targetURL)
+	})
+
+	t.Run("RefuseJavascriptURL", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		e.POST("/shortcuts").
+			WithHeader("Content-Type", "application/vnd.api+json").
+			WithHeader("Authorization", "Bearer "+token).
+			WithBytes([]byte(`{"data": {"type": "io.cozy.files.shortcuts", "attributes": {"name": "js.url", "url": "javascript:alert(1)"}}}`)).
+			Expect().Status(422)
+
+		// A .url file can also be uploaded with the files routes
+		fs := setup.GetTestInstance().VFS()
+		file, err := vfs.Create(fs, "/uploaded-js.url")
+		require.NoError(t, err)
+		_, err = file.Write(shortcut.Generate("javascript:alert(1)"))
+		require.NoError(t, err)
+		require.NoError(t, file.Close())
+		doc, err := fs.FileByPath("/uploaded-js.url")
+		require.NoError(t, err)
+
+		for _, accept := range []string{"text/html", "application/json"} {
+			e.GET("/shortcuts/"+doc.ID()).
+				WithRedirectPolicy(httpexpect.DontFollowRedirects).
+				WithHeader("Authorization", "Bearer "+token).
+				WithHeader("Accept", accept).
+				Expect().Status(400)
+		}
 	})
 }

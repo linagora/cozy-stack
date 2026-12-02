@@ -7,10 +7,30 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"net/url"
+	"strings"
 )
 
 // ErrInvalidShortcut is the error when a .url file cannot be parsed.
 var ErrInvalidShortcut = errors.New("The file is not in the expected format")
+
+// ErrInvalidURL is the error when the URL of a shortcut cannot be opened.
+var ErrInvalidURL = errors.New("The URL is invalid or its scheme is not allowed")
+
+// CheckURL refuses a URL that does not parse, or whose scheme runs code in
+// the browser. Other schemes are kept: the .url files synced from Windows can
+// point to file:, mailto:, smb:...
+func CheckURL(rawURL string) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return ErrInvalidURL
+	}
+	switch u.Scheme { // lowercased by url.Parse
+	case "javascript", "data", "vbscript":
+		return ErrInvalidURL
+	}
+	return nil
+}
 
 // Result is the result of the parsing of a .url file.
 type Result struct {
