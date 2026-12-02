@@ -311,7 +311,8 @@ Content-Type: application/vnd.api+json
 | 403    | Forbidden | Insufficient permissions to create a sharing |
 | 404    | Not Found | The file or directory with the given `folder_id` or `file_id` does not exist |
 | 409    | Conflict | The root already has a sharing, is inside a shared folder, contains a shared subfolder, or the new `name` already exists at the instance root |
-| 400    | Bad Request | Invalid request: missing all of `folder_id`, `file_id`, and `name`, conflicting attributes, invalid root type, system folder, trashed root, or invalid `name` |
+| 400    | Bad Request | Invalid request: missing all of `folder_id`, `file_id`, and `name`, conflicting attributes, invalid root type, system folder, or trashed root |
+| 422    | Unprocessable Entity | Invalid `name`: `.`, `..`, or a name with a `/` or another forbidden character |
 
 **Example error (root already shared):**
 
