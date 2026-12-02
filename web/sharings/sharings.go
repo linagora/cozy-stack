@@ -33,6 +33,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/safehttp"
 	"github.com/cozy/cozy-stack/pkg/shortcut"
 	"github.com/cozy/cozy-stack/pkg/utils"
+	"github.com/cozy/cozy-stack/web/files"
 	"github.com/cozy/cozy-stack/web/middlewares"
 	weboidc "github.com/cozy/cozy-stack/web/oidc"
 	"github.com/hashicorp/go-multierror"
@@ -90,6 +91,7 @@ func CreateSharing(c echo.Context) error {
 		}
 	}
 
+	s.MarkGesture(files.GestureOf(c))
 	perms, err := s.Create(inst)
 	if err != nil {
 		return wrapErrors(err)

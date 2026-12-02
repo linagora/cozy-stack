@@ -170,6 +170,7 @@ func createDriveFromContacts(c echo.Context, inst *instance.Instance, obj *jsona
 	roGroupIDs, roContactIDs, roEmails := extractRecipients(obj, "read_only_recipients")
 
 	// Create the sharing document first (drives can be created without recipients)
+	newSharing.MarkGesture(files.GestureOf(c))
 	if _, err = newSharing.Create(inst); err != nil {
 		return wrapErrors(err)
 	}
@@ -308,6 +309,7 @@ func createDriveForMember(c echo.Context, owner *instance.Instance, parent *shar
 		return wrapDriveRootErrors(err)
 	}
 	newSharing.OrgDrive = owner.IsOrganizationInstance()
+	newSharing.MarkGesture(files.GestureOf(c))
 	if _, err = newSharing.Create(owner); err != nil {
 		return wrapErrors(err)
 	}
@@ -641,6 +643,7 @@ func applyPatch(c echo.Context, inst *instance.Instance, s *sharing.Sharing, pat
 		if dir != nil {
 			return fs.DestroyDirAndContent(dir, fs.EnsureErased)
 		}
+		files.MarkAuthor(c, file)
 		return fs.DestroyFile(file)
 	}
 
@@ -661,6 +664,7 @@ func applyPatch(c echo.Context, inst *instance.Instance, s *sharing.Sharing, pat
 	if dir != nil {
 		oldDirName := dir.DocName
 		files.UpdateDirCozyMetadata(c, dir)
+		files.ProtectPointerKeys(&patch.DocPatch, nil)
 		dir, err = vfs.ModifyDirMetadata(fs, dir, &patch.DocPatch)
 		if err != nil {
 			return err
@@ -672,6 +676,7 @@ func applyPatch(c echo.Context, inst *instance.Instance, s *sharing.Sharing, pat
 	} else {
 		oldFileName := file.DocName
 		files.UpdateFileCozyMetadata(c, file, false)
+		files.ProtectPointerKeys(&patch.DocPatch, file.Metadata)
 		file, err = vfs.ModifyFileMetadata(fs, file, &patch.DocPatch)
 		if err != nil {
 			return err
@@ -1498,6 +1503,7 @@ func PatchSharedDrivePermissionHandler(c echo.Context, inst *instance.Instance, 
 	if err := couchdb.UpdateDoc(inst, ctx.mutation.existingPerm); err != nil {
 		return err
 	}
+	permission.LinkChanged(inst, permission.LinkUpdated, ctx.mutation.existingPerm)
 
 	publiclinkevents.Record(c, inst, ctx.mutation.existingPerm, publiclink.Updated)
 
@@ -1602,6 +1608,9 @@ func proxyWithLinkMutationGuard(fn func(c echo.Context, inst *instance.Instance,
 				return err
 			}
 			SetSharedDriveMember(c, member)
+			if member != nil {
+				middlewares.SetAuthor(c, &middlewares.Author{Instance: member.Instance, Email: member.Email})
+			}
 			if err := guardSharedDriveRouteForMember(c, inst, s); err != nil {
 				return err
 			}
@@ -1657,6 +1666,9 @@ func proxyWithLinkMutationGuard(fn func(c echo.Context, inst *instance.Instance,
 			if !needsAuth {
 				middlewares.SetActor(c, &middlewares.Actor{Kind: vfs.TrashedByKindAnonymousShare})
 			}
+			// Read from the token of the request, before the drive token takes
+			// its place: a konnector or a link of the member is not the member
+			byPerson := files.GestureOf(c).By == vfs.ByOwner
 			c.Request().Header.Set(echo.HeaderAuthorization, "Bearer "+token)
 			middlewares.ForcePermission(c, nil)
 			c.Set("claims", nil)
@@ -1675,6 +1687,9 @@ func proxyWithLinkMutationGuard(fn func(c echo.Context, inst *instance.Instance,
 				return err
 			}
 			SetSharedDriveMember(c, ownerMember)
+			if ownerMember != nil && byPerson {
+				middlewares.SetAuthor(c, &middlewares.Author{Instance: ownerMember.Instance, Email: ownerMember.Email})
+			}
 			if err := guardSharedDriveRouteForMember(c, owner, ownerSharing); err != nil {
 				return err
 			}

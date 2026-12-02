@@ -15,6 +15,7 @@ import (
 
 	"github.com/cozy/cozy-stack/client"
 	"github.com/cozy/cozy-stack/client/request"
+	"github.com/cozy/cozy-stack/model/driveevents"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/note"
@@ -154,6 +155,21 @@ func MoveHandler(c echo.Context) error {
 	}
 
 	moveDirectory := req.Source.DirID != ""
+
+	// The person who moves is the owner of the calling instance: on the instance
+	// of someone else, the events name her as the author. A konnector or a link
+	// is nobody there either.
+	mover := moveGestures{here: files.GestureOf(c)}
+	mover.elsewhere = mover.here
+	if mover.here.By == vfs.ByOwner {
+		email, _ := inst.SettingsEMail()
+		author := &vfs.Author{Instance: inst.PageURL("", nil), Email: email}
+		mover.elsewhere = vfs.Gesture{By: vfs.ByMember, Author: author}
+		if sourceInstance == nil || sourceInstance.Domain != inst.Domain {
+			middlewares.SetAuthor(c, &middlewares.Author{Instance: author.Instance, Email: author.Email})
+		}
+	}
+	c.Set(contextMoveGestures, mover)
 
 	if moveDirectory && !req.Copy && sourceInstance != nil {
 		dir, err := sourceInstance.VFS().DirByID(req.Source.DirID)
@@ -404,6 +420,7 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 		if err != nil {
 			return err
 		}
+		srcRoot.MarkGesture(files.GestureOf(c))
 		newDir, err := vfs.ModifyDirMetadata(srcInst.VFS(), srcRoot, patch)
 		if err != nil {
 			return files.WrapVfsError(err)
@@ -463,8 +480,11 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 		if !ok {
 			return files.WrapVfsError(errors.New("destination parent directory not found while moving file"))
 		}
-		// When moving a directory we copy files but do not delete sources here
-		newFileDoc, err := moveFileSameStackCore(srcInst, destInst, f, destParentID, false)
+		// When moving a directory we copy files but do not delete sources here,
+		// but for the pointers: their source is destroyed as the move of a
+		// file, so that the consumers of the file events are told where it went
+		files.MarkAuthor(c, f)
+		newFileDoc, err := moveFileSameStackCore(c, srcInst, destInst, f, destParentID, !copy && driveevents.IsPointer(f), copy)
 		if err != nil {
 			return err
 		}
@@ -490,9 +510,25 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 	return jsonapi.Data(c, http.StatusCreated, obj, nil)
 }
 
+const contextMoveGestures = "move-gestures"
+
+// moveGestures is who makes a move request, on the instance of the request and
+// on another, read once: a folder may hold thousands of files.
+type moveGestures struct{ here, elsewhere vfs.Gesture }
+
+// gestureAt tells who makes a move request, for the writes at an instance: its
+// owner on the instance of the request, a member of their drive on another.
+func gestureAt(c echo.Context, inst *instance.Instance) vfs.Gesture {
+	mover, _ := c.Get(contextMoveGestures).(moveGestures)
+	if middlewares.GetInstance(c).Domain != inst.Domain {
+		return mover.elsewhere
+	}
+	return mover.here
+}
+
 // moveFileSameStackCore performs the actual file move between two instances on the same stack.
 // It returns the newly created destination file document.
-func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instance, srcFile *vfs.FileDoc, destDirID string, deleteSource bool) (*vfs.FileDoc, error) {
+func moveFileSameStackCore(c echo.Context, srcInst *instance.Instance, destInst *instance.Instance, srcFile *vfs.FileDoc, destDirID string, deleteSource, copy bool) (*vfs.FileDoc, error) {
 	isNote := srcFile.Mime == consts.NoteMimeType
 	if isNote {
 		// The file may not have the last edits and the last title yet.
@@ -506,10 +542,11 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 			return nil, files.WrapVfsError(err)
 		}
 	}
-	newFileDoc, err := createFileDocFromSource(srcFile, destDirID)
+	newFileDoc, err := createFileDocFromSource(srcFile, destDirID, copy)
 	if err != nil {
 		return nil, files.WrapVfsError(err)
 	}
+	newFileDoc.MarkGesture(gestureAt(c, destInst))
 
 	// Check for name conflicts and resolve automatically
 	oldName := newFileDoc.DocName
@@ -522,6 +559,13 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 		newFileDoc.ResetFullpath()
 	}
 
+	switch {
+	case copy:
+		newFileDoc.MarkCopyOf(vfs.FileRef{ID: srcFile.ID(), Instance: srcInst.Domain})
+	case driveevents.IsPointer(srcFile):
+		// The source tells the move: the arrival is no new pointer
+		newFileDoc.MarkMovedFrom(vfs.FileRef{ID: srcFile.ID(), Instance: srcInst.Domain})
+	}
 	if isNote {
 		// Opening a note needs its cozyMetadata.
 		newFileDoc.CozyMetadata = vfs.NewCozyMetadata(destInst.PageURL("/", nil))
@@ -537,6 +581,7 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 		return nil, err
 	}
 	if deleteSource {
+		srcFile.MarkMovedTo(vfs.FileRef{ID: newFileDoc.ID(), Instance: destInst.Domain, DirID: newFileDoc.DirID, DriveID: sharing.DriveOf(destInst, newFileDoc)})
 		if err := deleteSourceFile(srcInst.VFS(), srcFile); err != nil {
 			return nil, err
 		}
@@ -555,6 +600,7 @@ func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *ins
 	if err != nil {
 		return files.WrapVfsError(err)
 	}
+	files.MarkAuthor(c, srcFile)
 
 	// When moving (not copying) within the same instance, use a metadata-only
 	// update via ModifyFileMetadata.
@@ -574,7 +620,7 @@ func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *ins
 		return jsonapi.Data(c, http.StatusCreated, obj, nil)
 	}
 	deleteSource := !copy
-	newFileDoc, err := moveFileSameStackCore(srcInst, destInst, srcFile, dirID, deleteSource)
+	newFileDoc, err := moveFileSameStackCore(c, srcInst, destInst, srcFile, dirID, deleteSource, copy)
 	if err != nil {
 		return err
 	}
@@ -1190,7 +1236,7 @@ func respondRemoteUploadDir(c echo.Context, uploaded *client.Dir, driveId string
 }
 
 // Helpers to build new file docs and copy/delete content
-func createFileDocFromSource(srcFile *vfs.FileDoc, targetDirID string) (*vfs.FileDoc, error) {
+func createFileDocFromSource(srcFile *vfs.FileDoc, targetDirID string, copy bool) (*vfs.FileDoc, error) {
 	doc, err := vfs.NewFileDoc(
 		srcFile.DocName,
 		targetDirID,
@@ -1208,6 +1254,17 @@ func createFileDocFromSource(srcFile *vfs.FileDoc, targetDirID string) (*vfs.Fil
 		return nil, err
 	}
 	doc.Metadata = srcFile.Metadata.RemoveCertifiedMetadata()
+	if !driveevents.IsPointer(srcFile) {
+		return doc, nil
+	}
+	// A pointer keeps what makes it one. The asOf is the one of the commands on
+	// the source, and a copy is no pointer of the document until the service
+	// takes it in.
+	delete(doc.Metadata, vfs.MetadataExternalAsOf)
+	delete(doc.Metadata, vfs.MetadataExternalCopyOf)
+	if copy {
+		doc.Metadata[vfs.MetadataExternalCopyOf] = srcFile.ID()
+	}
 	return doc, nil
 }
 
