@@ -11,13 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Runs before TestStore: the cleaner of an earlier store reads storeCleanInterval, so writing it after is a race.
-func TestMemStoreCleanerRace(t *testing.T) {
-	storeCleanInterval = time.Millisecond
-	wasStoreTTL := storeTTL
-	storeTTL = time.Millisecond
-	defer func() { storeTTL = wasStoreTTL }()
-	s := newMemStore()
+// The hourly sweep of the store runs while requests write in it.
+func TestMemStoreCleanRace(t *testing.T) {
+	s := newMemStore().(*memStore)
 	db := prefixer.NewPrefixer(0, "alice.cozycloud.local", "alice.cozycloud.local")
 
 	var wg sync.WaitGroup
@@ -29,6 +25,7 @@ func TestMemStoreCleanerRace(t *testing.T) {
 			for time.Now().Before(deadline) {
 				key, _ := s.AddThumb(db, "img")
 				_, _ = s.GetThumb(db, key)
+				s.clean()
 			}
 		}()
 	}
