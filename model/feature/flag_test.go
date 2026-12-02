@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/gofrs/uuid/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,4 +76,56 @@ func TestFeatureFlagList(t *testing.T) {
 	assert.Error(t, err)
 	_, err = flags.HasListItem("flag5", "val")
 	assert.Error(t, err)
+}
+
+func TestGetFlagsOrgIDPlaceholder(t *testing.T) {
+	config.UseTestFile(t)
+
+	const name = "app.embedded-app-url"
+	const template = "https://app-{orgId}.example.com"
+	getFlags := func(t *testing.T, orgID string, value interface{}) *Flags {
+		t.Helper()
+		inst := &instance.Instance{
+			DocID:        uuidv7(),
+			Domain:       "alice.example.com",
+			OrgID:        orgID,
+			FeatureFlags: map[string]interface{}{name: value},
+		}
+		flags, err := GetFlags(inst)
+		require.NoError(t, err)
+		return flags
+	}
+
+	t.Run("is replaced by the organization of the instance", func(t *testing.T) {
+		flags := getFlags(t, "acme12ab34", template)
+		assert.Equal(t, "https://app-acme12ab34.example.com", flags.M[name])
+	})
+
+	t.Run("leaves the source as it was written", func(t *testing.T) {
+		flags := getFlags(t, "acme12ab34", template)
+		require.NotEmpty(t, flags.Sources)
+		assert.Equal(t, template, flags.Sources[0].M[name])
+	})
+
+	for label, orgID := range map[string]string{
+		"has no organization":    "",
+		"has a dot in its id":    "acme.evil",
+		"has a slash in its id":  "acme/evil",
+		"has an at in its id":    "acme@evil",
+		"has a space in its id":  "acme evil",
+		"has a quote in its id":  "acme'",
+		"has a hyphen at an end": "acme-",
+	} {
+		t.Run("drops the flag when the instance "+label, func(t *testing.T) {
+			flags := getFlags(t, orgID, template)
+			assert.NotContains(t, flags.M, name)
+		})
+	}
+
+	for _, value := range []interface{}{"https://app.example.com", "", true, 42.0} {
+		t.Run(fmt.Sprintf("leaves %v alone", value), func(t *testing.T) {
+			assert.Equal(t, value, getFlags(t, "acme12ab34", value).M[name])
+			assert.Equal(t, value, getFlags(t, "", value).M[name])
+		})
+	}
 }

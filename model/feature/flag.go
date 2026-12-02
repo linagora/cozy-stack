@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -205,7 +206,33 @@ func GetFlags(inst *instance.Instance) (*Flags, error) {
 		inst.Logger().WithNamespace("flags").
 			Warnf("Cannot get the flags from the defaults: %s", err)
 	}
+	flags.resolveOrgID(inst)
 	return flags, nil
+}
+
+// orgIDPlaceholder is replaced by the organization ID of the instance in the
+// string values of the flags, so that one flag on a context can give each
+// organization its own URL.
+const orgIDPlaceholder = "{orgId}"
+
+// safeOrgID only accepts a DNS label part: the organization ID ends up in the
+// host of URLs that the stack trusts (CSP, CORS, postMessage targets).
+var safeOrgID = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$`)
+
+// resolveOrgID drops a flag with the placeholder when the instance has no
+// usable organization ID, as an unresolved URL is worse than no URL.
+func (f *Flags) resolveOrgID(inst *instance.Instance) {
+	for k, v := range f.M {
+		value, ok := v.(string)
+		if !ok || !strings.Contains(value, orgIDPlaceholder) {
+			continue
+		}
+		if !safeOrgID.MatchString(inst.OrgID) {
+			delete(f.M, k)
+			continue
+		}
+		f.M[k] = strings.ReplaceAll(value, orgIDPlaceholder, inst.OrgID)
+	}
 }
 
 func (f *Flags) addInstanceFlags(inst *instance.Instance) {

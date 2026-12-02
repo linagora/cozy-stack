@@ -1229,6 +1229,11 @@ order of decreasing priority):
 For a given flag, the stack takes the value from the source with the highest
 priority, and does not look at the other sources (no merge).
 
+In a string value, `{orgId}` is replaced by the organization ID of the instance:
+`https://chat-{orgId}.example.com` set on a context gives each organization its
+own URL. Without an organization ID made of letters, digits and inner hyphens
+only, the flag is dropped from the computed list.
+
 ### GET /settings/flags
 
 This endpoint returns the computed list of feature flags for the given
