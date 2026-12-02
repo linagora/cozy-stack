@@ -128,8 +128,11 @@ func (a *Archive) GetEntries(fs VFS) ([]ArchiveEntry, error) {
 	return a.entries, nil
 }
 
-// Serve creates on the fly the zip archive and streams in a http response
-func (a *Archive) Serve(fs VFS, w http.ResponseWriter) error {
+// Serve creates on the fly the zip archive and streams in a http response.
+// When allow is not nil, it is called for every file put in the archive,
+// including the files found inside the directories, and the files for which
+// it returns false are left out of the archive.
+func (a *Archive) Serve(fs VFS, w http.ResponseWriter, allow func(*FileDoc) bool) error {
 	header := w.Header()
 	header.Set(echo.HeaderContentType, ZipMime)
 	header.Set(echo.HeaderContentDisposition,
@@ -156,6 +159,9 @@ func (a *Archive) Serve(fs VFS, w http.ResponseWriter) error {
 			if dir != nil {
 				_, err = zw.Create(a.Name + "/" + name + "/")
 				return err
+			}
+			if allow != nil && !allow(file) {
+				return nil
 			}
 			header := &zip.FileHeader{
 				Name:     a.Name + "/" + name,
