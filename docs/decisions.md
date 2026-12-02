@@ -276,3 +276,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Erwan Guyader, in an agent session on 2026-12-02.
 - Why: the "Build assets" job pushes with a bot token that fails since 2026-09-04, so 7d409d608 reached production with a stale bundle; a check before the merge catches it without a secret or write access, and the post-merge job still covers updates that reach master directly, such as the Transifex integration.
 - Scope: `.github/workflows/assets-check.yml`, `.github/workflows/assets.yml`, `web/statik/statik.go`, every pull request that touches `assets/`.
+
+## 2026-12-01, [Architecture] A move into a shared drive carries the members of that drive
+
+- Decision: a `moved` file event into another shared drive the instance owns carries `drive_members` and `drive_members_at`, the members of the drive entered as `sharing.drive.state` names them. Read once per drive for a folder move. No cap on their number for now.
+- Decided by: Crash-- (CTO)
+- Why: a consumer that gives the file to the members of the drive (Docs and its side service) learns them at once. Asking `drive.sharing.describe` after the move left a member of both drives without the document for a moment, and sent her a second sharing e-mail, when the drive entered held no other document.
+- Scope: `model/driveevents` (file events), `model/sharing` (the member list). An event without these fields leaves the consumer to its asynchronous read.
+
+## 2026-12-02, [Architecture] A file event says who made the write
+
+- Decision: `by` names the owner, a member, a link or another token, from the token of the request, on a file and on the folder it goes with (move, trash, new drive). Nothing is assumed: a write that names nobody is nobody's. The event of a creation brings back the proof of the command that asked for it.
+- Decided by: agent (orchestrator), to be confirmed by Crash-- (CTO)
+- Why: a consumer that acts for a person needs to be told who, and which write it asked for.
+- Scope: `model/vfs` (in memory, never stored), `model/driveevents`, `web/files`, `web/sharings`.
