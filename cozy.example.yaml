@@ -485,6 +485,9 @@ flagship:
   contexts:
     cozy_beta:
       skip_certification: true
+  # The Twake Drive app (com.linagora.twakedrive) is certified on Android only
+  # when its package name, the digest of its Play signing certificate and the
+  # Play Integrity keys of its Google Cloud project are added to these lists.
   apk_package_names:
     - io.cozy.drive.mobile
     - io.cozy.flagship.mobile
@@ -497,6 +500,7 @@ flagship:
   apple_app_ids:
     - 3AKXFMV43J.io.cozy.drive.mobile
     - 3AKXFMV43J.io.cozy.flagship.mobile
+    - KUT463DS29.com.linagora.twakedrive
 
 # Allowed domains for the CSP policy used in hosted web applications
 csp_allowlist:

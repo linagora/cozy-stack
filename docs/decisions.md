@@ -178,3 +178,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent ([#5477](https://github.com/linagora/cozy-stack/issues/5477)), and Anton Shepilov (reviewer) for the versions without a status and the replaced content ([review comment](https://github.com/linagora/cozy-stack/pull/5497#discussion_r4773542990), [review comment](https://github.com/linagora/cozy-stack/pull/5497#discussion_r4773542998)).
 - Why: the bytes of an infected file stayed downloadable from its old version once the file was overwritten with a clean content.
 - Scope: `vfs.NewVersion`, the version downloads of `web/files`, `worker/antivirus`.
+
+## 2026-12-02, [Infra] The default config certifies the Twake Drive app on iOS
+
+- Decision: `flagship.apple_app_ids` lists `KUT463DS29.com.linagora.twakedrive` by default, next to the Cozy apps, so that the app recommended by the install page passes the App Attest certification.
+- Decided by: Erwan Guyader, in an agent session reviewing [#5472](https://github.com/linagora/cozy-stack/pull/5472) on 2026-12-02.
+- Why: since #5472 the install page sends users to Twake Drive, which a default config only accepted after the code sent by mail.
+- Scope: `cmd/serve.go`, `cozy.example.yaml`, iOS only.
+
+## 2026-12-02, [Infra] Pending: the Android certification of the Twake Drive app
+
+- Options: add `com.linagora.twakedrive`, the digest of its Play signing certificate and the Play Integrity keys of its Google Cloud project to the default `flagship` config; or leave them to the config of each deployment.
+- Decided by: to be decided by the Twake Drive mobile maintainers with a cozy-stack maintainer; raised by Erwan Guyader on 2026-12-02 while reviewing [#5472](https://github.com/linagora/cozy-stack/pull/5472).
+- Why: the stack checks all four values, and the digest and the keys are not published anywhere it can read them.
+- Scope: `cmd/serve.go`, `cozy.example.yaml`, Android only.
