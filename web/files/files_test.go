@@ -825,6 +825,37 @@ func TestFiles(t *testing.T) {
 			Expect().Status(422)
 	})
 
+	t.Run("CreateWithTooLongName", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		e.POST("/files/").
+			WithQuery("Type", "file").
+			WithQuery("Name", strings.Repeat("a", 252)+".txt").
+			WithHeader("Content-Type", "text/plain").
+			WithHeader("Authorization", "Bearer "+token).
+			WithBytes([]byte("a")).
+			Expect().Status(422).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.errors[0].source.parameter").IsEqual("name")
+
+		e.POST("/files/").
+			WithQuery("Type", "directory").
+			WithQuery("Name", strings.Repeat("d", 256)).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(422).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.errors[0].source.parameter").IsEqual("name")
+
+		// 255 bytes is still accepted
+		e.POST("/files/").
+			WithQuery("Type", "file").
+			WithQuery("Name", strings.Repeat("a", 251)+".txt").
+			WithHeader("Content-Type", "text/plain").
+			WithHeader("Authorization", "Bearer "+token).
+			WithBytes([]byte("a")).
+			Expect().Status(201)
+	})
+
 	t.Run("UploadToNonExistingParent", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 

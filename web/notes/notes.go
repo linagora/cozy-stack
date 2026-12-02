@@ -563,6 +563,8 @@ func wrapError(err error) *jsonapi.Error {
 		return jsonapi.NotFound(err)
 	case vfs.ErrFileTooBig, vfs.ErrMaxFileSize:
 		return jsonapi.Errorf(http.StatusRequestEntityTooLarge, "%s", err)
+	case vfs.ErrIllegalFilename:
+		return jsonapi.InvalidAttribute("title", err)
 	case sharing.ErrMemberNotFound:
 		return jsonapi.NotFound(err)
 	}

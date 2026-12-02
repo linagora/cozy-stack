@@ -281,7 +281,7 @@ func titleToFilename(inst *instance.Instance, title string, updatedAt time.Time)
 	name = r.Replace(name)
 	// Avoid too long filenames for the same reason
 	if len(name) > 240 {
-		name = name[:240]
+		name = strings.ToValidUTF8(name[:240], "")
 	}
 	return name + ".cozy-note"
 }
