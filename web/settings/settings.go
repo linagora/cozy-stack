@@ -22,6 +22,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
+	"github.com/cozy/cozy-stack/web/auth"
 	"github.com/cozy/cozy-stack/web/middlewares"
 	"github.com/labstack/echo/v4"
 	"github.com/mssola/user_agent"
@@ -235,7 +236,7 @@ func (h *HTTPHandler) installFlagshipApp(c echo.Context) error {
 		return err
 	}
 
-	storeLink := "https://twake.app/download/"
+	storeLink := auth.DefaultStoreURL
 	if strings.Contains(platform, "iphone") || strings.Contains(platform, "ipad") {
 		id, ok := flags.M["flagship.appstore_id"].(string)
 		if !ok {
