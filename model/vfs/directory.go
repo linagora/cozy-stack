@@ -43,6 +43,9 @@ type DirDoc struct {
 
 	Metadata     Metadata           `json:"metadata,omitempty"`
 	CozyMetadata *FilesCozyMetadata `json:"cozyMetadata,omitempty"`
+
+	// Who makes the write, for DirChanged and the files below. Never stored.
+	gesture Gesture
 }
 
 // ID returns the directory qualified identifier
@@ -284,6 +287,7 @@ func ModifyDirMetadata(fs VFS, olddoc *DirDoc, patch *DocPatch) (*DirDoc, error)
 		newdoc.Metadata = *patch.Metadata
 	}
 	newdoc.CozyMetadata = olddoc.CozyMetadata
+	newdoc.gesture = olddoc.gesture
 	if newdoc.CozyMetadata != nil && patch.CozyMetadata.Favorite != nil {
 		newdoc.CozyMetadata.Favorite = *patch.CozyMetadata.Favorite
 	}
