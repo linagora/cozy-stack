@@ -635,6 +635,28 @@ func TestHandleNonStreamResponseToolCall(t *testing.T) {
 	assert.EqualError(t, err, "invalid RAG response: no completion content")
 }
 
+func TestAddToolCallDeltas(t *testing.T) {
+	part := func(index float64, id, args string) interface{} {
+		fn := map[string]interface{}{"arguments": args}
+		return []interface{}{map[string]interface{}{"index": index, "id": id, "function": fn}}
+	}
+
+	t.Run("the pieces of the first call are joined", func(t *testing.T) {
+		calls := addToolCallDeltas(nil, part(0, "call_1", `{"a": `))
+		calls = addToolCallDeltas(calls, part(0, "", `1}`))
+		calls = addToolCallDeltas(calls, part(1, "call_2", `{}`))
+		require.Len(t, calls, 1, "only the first call is kept")
+		assert.Equal(t, "call_1", calls[0].ID)
+		assert.Equal(t, `{"a": 1}`, calls[0].Function.Arguments)
+	})
+
+	for _, index := range []float64{3, 1e10, 1e300} {
+		t.Run(fmt.Sprintf("the index %g is ignored", index), func(t *testing.T) {
+			assert.Empty(t, addToolCallDeltas(nil, part(index, "call_x", `{}`)))
+		})
+	}
+}
+
 func TestRAGRequest(t *testing.T) {
 	inst := &instance.Instance{Domain: "rag-request.example.net"}
 	messages := []ragMessage{{Role: UserRole, Content: "Hello"}}
