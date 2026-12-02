@@ -9,6 +9,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -167,10 +168,12 @@ func TestCandidatesReadsTheStoredFields(t *testing.T) {
 }
 
 func TestCandidatesOfAMissingDatabase(t *testing.T) {
-	inst := readTestInstance(t)
-	require.NoError(t, couchdb.DeleteDB(inst, consts.FilesRecents))
+	readTestInstance(t)
+	// Never created: right after a deletion, CouchDB can still answer "No DB
+	// shards could be opened" instead of a missing database.
+	db := prefixer.NewPrefixer(0, "missing.example.net", "missing-recents")
 
-	rows, err := recents.Candidates(inst, 10, recents.Position{})
+	rows, err := recents.Candidates(db, 10, recents.Position{})
 	require.NoError(t, err)
 	assert.Empty(t, rows)
 }
