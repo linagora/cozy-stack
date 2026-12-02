@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
@@ -63,7 +64,8 @@ func ListReferencesHandler(c echo.Context) error {
 
 	mu := config.Lock().ReadWrite(instance, "vfs")
 	_ = mu.RLock()
-	defer mu.RUnlock()
+	unlock := sync.OnceFunc(mu.RUnlock)
+	defer unlock()
 
 	key := []string{doctype, id}
 	reqCount := &couchdb.ViewRequest{Key: key, Reduce: true}
@@ -119,6 +121,8 @@ func ListReferencesHandler(c echo.Context) error {
 
 	var res couchdb.ViewResponse
 	err = couchdb.ExecView(instance, view, req, &res)
+	// AllowVFS below read-locks "vfs" again, which deadlocks the in-memory RWMutex if a writer waits.
+	unlock()
 	if err != nil {
 		return err
 	}
