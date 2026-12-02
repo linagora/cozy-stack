@@ -12,7 +12,7 @@ var (
 	// ErrInvalidEmail is used when a recipient is given by an invalid email
 	ErrInvalidEmail = errors.New("The email address is invalid")
 	// ErrInvalidURL is used for invalid URL of a Cozy instance
-	ErrInvalidURL = errors.New("The Cozy URL is invalid")
+	ErrInvalidURL = errors.New("The Twake URL is invalid")
 	// ErrInvalidRule is used when a rule is invalid when the sharing is
 	// created
 	ErrInvalidRule = errors.New("A rule is invalid")

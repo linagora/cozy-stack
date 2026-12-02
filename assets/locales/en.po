@@ -441,6 +441,9 @@ msgstr "Oops…"
 msgid "Error Internal Server Error Message"
 msgstr "It seems that your Twake is under water. Our team is working hard to put it back on its feet."
 
+msgid "The Twake has been moved to a new address"
+msgstr "The Twake has been moved to a new address"
+
 msgid "Error Instance not found Title"
 msgstr "Address of this Twake does not exist"
 

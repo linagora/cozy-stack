@@ -383,7 +383,7 @@ func TestApps(t *testing.T) {
 			Expect().Status(200).
 			HasContentType("text/html", "utf-8").
 			Body().
-			Contains(`<meta name="user-action-required" data-title="Cozy has been moved" data-code="moved" data-detail="The Cozy has been moved to a new address"`)
+			Contains(`<meta name="user-action-required" data-title="Twake has been moved" data-code="moved" data-detail="The Twake has been moved to a new address"`)
 
 		testInstance.Moved = false
 		require.NoError(t, instance.Update(testInstance))

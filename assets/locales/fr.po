@@ -504,6 +504,9 @@ msgstr ""
 "Il semblerait que Twake soit sous l'eau à force de sauvegarder, synchroniser et croiser vos données. Notre équipe se charge de lui redonner ses super pouvoirs.\n"
 "En attendant et surtout pour l'encourager, vous pouvez toujours lui envoyer vos demandes à support@twake.app. "
 
+msgid "The Twake has been moved to a new address"
+msgstr "Ce Twake a été déplacé vers une nouvelle adresse"
+
 msgid "Error Instance not found Title"
 msgstr "L'adresse de ce Twake n'existe pas."
 

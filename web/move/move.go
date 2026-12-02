@@ -101,9 +101,9 @@ func exportDataHandler(c echo.Context) error {
 
 	w := c.Response()
 	w.Header().Set(echo.HeaderContentType, "application/zip")
-	filename := "My Cozy.zip"
+	filename := "My Twake.zip"
 	if len(exportDoc.PartsCursors) > 0 {
-		filename = fmt.Sprintf("My Cozy - part%03d.zip", cursor.Number)
+		filename = fmt.Sprintf("My Twake - part%03d.zip", cursor.Number)
 	}
 	w.Header().Set(echo.HeaderContentDisposition, fmt.Sprintf("attachment; filename=%s", filename))
 	w.WriteHeader(http.StatusOK)

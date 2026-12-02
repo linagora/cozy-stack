@@ -969,7 +969,7 @@ msgid "Mail Two Factor Intro"
 msgstr "Xác thực hai bước đã được bật cho Twake của bạn. Nhập mã sau để xác minh danh tính:"
 
 msgid "Mail Two Factor Outro"
-msgstr "Không rõ phải làm gì? Vui lòng liên hệ contact@cozycloud.cc"
+msgstr "Không rõ phải làm gì? Vui lòng liên hệ support@twake.app"
 
 msgid "Mail Two Factor Mail Confirmation Subject"
 msgstr "Bạn muốn bật xác thực hai bước trên %s của mình"
@@ -978,7 +978,7 @@ msgid "Mail Two Factor Mail Confirmation Intro"
 msgstr "Đây là mã để kích hoạt xác thực hai bước:"
 
 msgid "Mail Two Factor Mail Confirmation Outro"
-msgstr "Nếu bạn không thực hiện thay đổi này, vui lòng liên hệ contact@cozycloud.cc"
+msgstr "Nếu bạn không thực hiện thay đổi này, vui lòng liên hệ support@twake.app"
 
 msgid "Mail New Connection Subject"
 msgstr "Kết nối mới với %s của bạn"

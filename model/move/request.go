@@ -229,12 +229,12 @@ func StartMove(inst *instance.Instance, secret string) (*Request, error) {
 	u := req.ImportingURL() + "?source=" + inst.ContextualDomain()
 	r, err := http.NewRequest("POST", u, nil)
 	if err != nil {
-		return nil, errors.New("Cannot reach the other Cozy")
+		return nil, errors.New("Cannot reach the other Twake")
 	}
 	r.Header.Add(echo.HeaderAuthorization, "Bearer "+req.TargetCreds.Token)
 	_, err = safehttp.ClientWithKeepAlive.Do(r)
 	if err != nil {
-		return nil, errors.New("Cannot reach the other Cozy")
+		return nil, errors.New("Cannot reach the other Twake")
 	}
 
 	doc, err := inst.SettingsDocument()
