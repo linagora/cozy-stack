@@ -37,6 +37,14 @@ func CheckAntivirusAction(inst *instance.Instance, file *vfs.FileDoc, action str
 	return newAntivirusBlockedError(file, action, status)
 }
 
+// fileWithVersionScan returns a copy of file with the antivirus status of an
+// old version, as the policy applies to the bytes that are served.
+func fileWithVersionScan(file *vfs.FileDoc, version *vfs.Version) *vfs.FileDoc {
+	withScan := *file
+	withScan.AntivirusScan = version.AntivirusScan
+	return &withScan
+}
+
 // FilterAntivirusBlockedDocs hides from a changes feed the files that the
 // antivirus configuration forbids to download, so that sync clients do not
 // try to fetch content that would be refused with a 451.
