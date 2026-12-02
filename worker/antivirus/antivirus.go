@@ -1,6 +1,7 @@
 package antivirus
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"runtime"
@@ -153,8 +154,8 @@ func updateScanStatus(inst *instance.Instance, file *vfs.FileDoc, scan *vfs.Anti
 		// during the scan already has its own pending status and scan job.
 		if !f.SameContent(file) {
 			inst.Logger().WithNamespace("antivirus").
-				Debugf("File %s content changed during the scan, dropping the %s verdict", file.DocID, scan.Status)
-			return nil
+				Debugf("File %s content changed during the scan, the %s verdict goes to its versions", file.DocID, scan.Status)
+			return updateVersionsScanStatus(inst, file, scan)
 		}
 		newdoc := f.Clone().(*vfs.FileDoc)
 		newdoc.AntivirusScan = scan
@@ -174,6 +175,24 @@ func updateScanStatus(inst *instance.Instance, file *vfs.FileDoc, scan *vfs.Anti
 	}
 
 	return err
+}
+
+// updateVersionsScanStatus writes the verdict on the old versions of the file
+// that hold the scanned bytes: they were kept while the scan was running.
+func updateVersionsScanStatus(inst *instance.Instance, file *vfs.FileDoc, scan *vfs.AntivirusScan) error {
+	versions, err := vfs.VersionsFor(inst, file.DocID)
+	if err != nil {
+		return err
+	}
+	for _, v := range versions {
+		if bytes.Equal(v.MD5Sum, file.MD5Sum) {
+			v.AntivirusScan = scan
+			if err := couchdb.UpdateDoc(inst, v); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // isEnabledForInstance returns true if antivirus is enabled for the given instance
