@@ -1,0 +1,35 @@
+name: Check assets
+on:
+  pull_request:
+    paths:
+      - 'assets/**'
+      - 'assets/.externals'
+      - 'web/statik/**'
+      - 'web/routing.go'
+      - 'pkg/statik/**'
+      - 'scripts/build.sh'
+      - 'Makefile'
+      - '.github/workflows/assets-check.yml'
+permissions:
+  contents: read
+jobs:
+  check_assets:
+    name: bundled assets
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - name: Add the Go binaries to the path
+        run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Build assets
+        run: make assets
+      - name: Check that web/statik/statik.go is up to date
+        run: |
+          if ! git diff --exit-code --stat -- web/statik/statik.go; then
+            echo '::error file=web/statik/statik.go::web/statik/statik.go does not match assets/. Run `make assets` and commit web/statik/statik.go in this pull request.'
+            exit 1
+          fi

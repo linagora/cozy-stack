@@ -92,15 +92,19 @@ with given parameter. For example:
 
 ## In production
 
-The script `scripts/build.sh assets` download the externals assets, and
-transform all the assets (local and externals) to go code. This command is used
-by the maintainers of cozy-stack, so you should not have to worry about that
-;-)
+The command `make assets` downloads the externals assets, and transforms all the
+assets (local and externals) to go code in `web/statik/statik.go`. Run it in
+every pull request that changes a file in `assets/`, and commit the result: the
+"Check assets" workflow fails the pull request when `web/statik/statik.go` does
+not match `assets/`. After a push to master that changes `assets/`, the "Build
+assets" workflow runs `make assets` and commits the result if it differs.
 
 ## Locales
 
 The locales are managed on transifex. The `.po` files are put in `assets/locales`.
 The master branch is synchronized with transifex via their github integration.
+The "Build assets" workflow regenerates `web/statik/statik.go` after these
+updates.
 
 ## Contexts
 
