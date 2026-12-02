@@ -1972,6 +1972,39 @@ func TestSettings(t *testing.T) {
 			assert.Greater(t, reloaded.CommonSettingsVersion, 0)
 		})
 	})
+
+	t.Run("InstallFlagshipApp", func(t *testing.T) {
+		const (
+			iPhone  = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+			android = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+			desktop = "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0"
+		)
+		storeLink := func(t *testing.T, userAgent string) *httpexpect.String {
+			e := testutils.CreateTestClient(t, tsURL)
+			return e.GET("/settings/install_flagship_app").
+				WithHeader("User-Agent", userAgent).
+				Expect().Status(200).
+				Body()
+		}
+
+		t.Run("DefaultStores", func(t *testing.T) {
+			storeLink(t, iPhone).Contains(`href="https://apps.apple.com/en/app/id6787330995"`)
+			storeLink(t, android).Contains(`href="https://play.google.com/store/apps/details?id=com.linagora.twakedrive&amp;hl=en"`)
+			storeLink(t, desktop).Contains(`href="https://twake.app/download/"`)
+		})
+
+		t.Run("StoreIDsFromFlags", func(t *testing.T) {
+			was := testInstance.FeatureFlags
+			testInstance.FeatureFlags = map[string]interface{}{
+				"flagship.appstore_id":  "id1234567890",
+				"flagship.playstore_id": "org.example.drive",
+			}
+			t.Cleanup(func() { testInstance.FeatureFlags = was })
+
+			storeLink(t, iPhone).Contains(`href="https://apps.apple.com/en/app/id1234567890"`)
+			storeLink(t, android).Contains(`href="https://play.google.com/store/apps/details?id=org.example.drive&amp;hl=en"`)
+		})
+	})
 }
 
 func TestRegisterPassphraseForFlagshipApp(t *testing.T) {
