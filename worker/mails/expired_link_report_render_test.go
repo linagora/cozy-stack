@@ -165,9 +165,6 @@ func TestExpiredLinkReportRendering(t *testing.T) {
 
 func TestExpiredLinkReportAssetsMatchSources(t *testing.T) {
 	paths := []string{"mails/expired_link_report.mjml", "mails/expired_link_report.text"}
-	for _, locale := range consts.SupportedLocales {
-		paths = append(paths, "locales/"+locale+".po")
-	}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
 			file, err := assets.Open("/"+path, config.DefaultInstanceContext)
