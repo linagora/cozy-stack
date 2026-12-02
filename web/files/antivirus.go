@@ -38,8 +38,12 @@ func CheckAntivirusAction(inst *instance.Instance, file *vfs.FileDoc, action str
 }
 
 // fileWithVersionScan returns a copy of file with the antivirus status of an
-// old version, as the policy applies to the bytes that are served.
+// old version, as the policy applies to the bytes that are served. A version
+// saved before versions had a status keeps the check on the current content.
 func fileWithVersionScan(file *vfs.FileDoc, version *vfs.Version) *vfs.FileDoc {
+	if version.AntivirusScan == nil {
+		return file
+	}
 	withScan := *file
 	withScan.AntivirusScan = version.AntivirusScan
 	return &withScan
