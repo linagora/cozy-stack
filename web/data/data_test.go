@@ -1175,6 +1175,25 @@ func TestData(t *testing.T) {
 			Expect().Status(403)
 	})
 
+	t.Run("BulkDocsRejectsDesignDocs", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		e.POST("/data/"+Type+"/_bulk_docs").
+			WithHeader("Authorization", "Bearer "+token).
+			WithJSON(M{"docs": S{
+				M{"_id": "bulk-normal-doc"},
+				M{"_id": "_design/bulk-evil", "views": M{"v": M{"map": "function(doc){emit(doc._id,null)}"}}},
+			}}).
+			Expect().Status(400)
+
+		e.GET("/data/"+Type+"/_design/bulk-evil").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(404)
+		e.GET("/data/"+Type+"/bulk-normal-doc").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(404)
+	})
+
 	t.Run("CopyDesignDoc", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 

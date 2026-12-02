@@ -64,6 +64,10 @@ func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request) (*ht
 
 	var docs []JSONDoc
 	for _, doc := range reqValue.Docs {
+		if strings.HasPrefix(doc.ID(), "_design/") {
+			return nil, nil, echo.NewHTTPError(http.StatusBadRequest,
+				"design documents cannot be written with _bulk_docs")
+		}
 		doc.Type = doctype
 		docs = append(docs, doc)
 	}
