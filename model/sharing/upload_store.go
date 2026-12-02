@@ -73,12 +73,14 @@ func (s *memStore) IsShared() bool {
 
 func (s *memStore) cleaner() {
 	for range time.Tick(uploadStoreCleanInterval) {
+		s.mu.Lock()
 		now := time.Now()
 		for k, v := range s.vals {
 			if now.After(v.exp) {
 				delete(s.vals, k)
 			}
 		}
+		s.mu.Unlock()
 	}
 }
 

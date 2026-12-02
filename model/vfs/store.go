@@ -74,12 +74,14 @@ type memRef struct {
 
 func (s *memStore) cleaner() {
 	for range time.Tick(storeCleanInterval) {
+		s.mu.Lock()
 		now := time.Now()
 		for k, v := range s.vals {
 			if now.After(v.exp) {
 				delete(s.vals, k)
 			}
 		}
+		s.mu.Unlock()
 	}
 }
 
