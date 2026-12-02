@@ -94,6 +94,7 @@ const TinyCodeLen = 6
 var KnownFlatDomains = []string{
 	"mycozy.cloud",
 	"cozy.rocks",
+	"twake.app",
 }
 
 // DefaultLocale is the default locale when creating an instance and for i18n.

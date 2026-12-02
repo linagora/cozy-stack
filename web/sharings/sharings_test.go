@@ -1248,6 +1248,8 @@ func TestSharings(t *testing.T) {
 		assert.Equal(t, "https://example.mycozy.cloud/", host)
 		host = sharings.ClearAppInURL("https://my-cozy.example.net/")
 		assert.Equal(t, "https://my-cozy.example.net/", host)
+		host = sharings.ClearAppInURL("https://alice-drive.twake.app/")
+		assert.Equal(t, "https://alice.twake.app/", host)
 	})
 
 	t.Run("PatchSharing", func(t *testing.T) {
