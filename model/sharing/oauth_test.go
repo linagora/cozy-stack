@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/cozy/cozy-stack/client/request"
 	"github.com/cozy/cozy-stack/model/instance"
 	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -30,6 +31,28 @@ func TestShouldRefreshToken(t *testing.T) {
 		{http.StatusInternalServerError, false},
 	} {
 		require.Equal(t, tc.want, ShouldRefreshToken(tc.status), "unexpected result for status %d", tc.status)
+	}
+}
+
+func TestRefreshTokenKeepsTheAddressOfADriveMember(t *testing.T) {
+	// The Cozy of the member answers with a redirect to another host, or says
+	// that it has moved there: the owner of a drive doesn't believe it.
+	s := &Sharing{Drive: true, Owner: true}
+	redirected := &http.Response{
+		StatusCode: http.StatusUnauthorized,
+		Request:    &http.Request{URL: &url.URL{Scheme: "https", Host: "alice.example.net"}},
+	}
+	gone := &request.Error{Status: http.StatusText(http.StatusGone), Title: "https://alice.example.net"}
+	for name, answer := range map[string]struct {
+		res *http.Response
+		err error
+	}{"redirect": {res: redirected}, "gone": {err: gone}} {
+		m := &Member{Instance: "https://betty.example.net"}
+		opts := &request.Options{Domain: "betty.example.net", Headers: request.Headers{}}
+		_, err := RefreshToken(nil, answer.res, answer.err, s, m, &Credentials{}, opts, nil)
+		require.ErrorIs(t, err, ErrNoOAuthClient, name)
+		require.Equal(t, "https://betty.example.net", m.Instance, name)
+		require.Equal(t, "betty.example.net", opts.Domain, name)
 	}
 }
 

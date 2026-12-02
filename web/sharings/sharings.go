@@ -357,6 +357,11 @@ func ChangeCozyAddress(c echo.Context) error {
 		return wrapErrors(err)
 	}
 
+	// The address of a member of a drive gives the rights of the member with
+	// this address in the other sharings, and it is not verified.
+	if s.Owner && s.Drive {
+		return jsonapi.Forbidden(errors.New("the address of a member of a shared drive cannot be changed"))
+	}
 	if s.Owner {
 		err = s.ChangeMemberAddress(inst, member, moved)
 	} else {

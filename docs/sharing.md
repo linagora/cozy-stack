@@ -1492,6 +1492,11 @@ HTTP/1.1 204 No Content
 
 This route can be used to inform that a Cozy has been moved to a new address.
 
+The owner of a shared drive refuses it with a `403 Forbidden`: the address of
+a member is not verified, and it is used to find the member in the other
+sharings. For the same reason, the owner of a shared drive does not learn a new
+address from a redirect or a `410 Gone` of the Cozy of a member.
+
 #### Request
 
 ```http

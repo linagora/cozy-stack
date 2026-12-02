@@ -810,7 +810,11 @@ func RefreshToken(
 	// the Authorization header for security. This causes 401 Unauthorized on
 	// the new domain. We detect this by comparing the final URL with the original.
 	// We only check on 401 to avoid false positives on other 4xx errors.
-	if res != nil && res.StatusCode == http.StatusUnauthorized {
+	// The owner of a drive never learns the address of a member from the
+	// answers of their Cozy: this address gives the rights of the member that
+	// has it in the other sharings, and the answers are not verified.
+	learn := !(s.Drive && s.Owner)
+	if learn && res != nil && res.StatusCode == http.StatusUnauthorized {
 		if res.Request != nil && res.Request.URL != nil {
 			finalHost := res.Request.URL.Host
 			if finalHost != "" && finalHost != opts.Domain {
@@ -825,7 +829,7 @@ func RefreshToken(
 		}
 	}
 
-	if err, ok := reqErr.(*request.Error); ok && err.Status == http.StatusText(http.StatusGone) {
+	if err, ok := reqErr.(*request.Error); learn && ok && err.Status == http.StatusText(http.StatusGone) {
 		tryUpdateMemberInstance(err, m, opts)
 	}
 

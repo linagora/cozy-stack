@@ -152,3 +152,29 @@ func TestSharedDriveOpenSharecodeIsNotTheTokenOfAnotherMember(t *testing.T) {
 	sharecode := openSharecode(t, eB, "/sharings/drives/"+driveID+"/notes/"+noteID+"/open", env.bettyToken)
 	require.Equal(t, "share-preview", permissionTypeOf(t, eA, sharecode))
 }
+
+func TestSharedDriveMemberCannotChangeTheirAddress(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	env := setupSharedDrivesEnv(t)
+	eA, _, _ := env.createClients(t)
+
+	// The address is not verified, and the owner finds the member in the
+	// other sharings with it.
+	onBetty, err := sharing.FindSharing(env.betty, env.firstSharingID)
+	require.NoError(t, err)
+	before, err := sharing.FindSharing(env.acme, env.firstSharingID)
+	require.NoError(t, err)
+
+	eA.POST("/sharings/"+env.firstSharingID+"/recipients/self/moved").
+		WithHeader("Authorization", "Bearer "+onBetty.Credentials[0].AccessToken.AccessToken).
+		WithHeader("Content-Type", "application/vnd.api+json").
+		WithBytes([]byte(`{"data":{"type":"io.cozy.sharings.moved","id":"` + env.firstSharingID + `","attributes":{"new_instance":"https://alice.example.net","access_token":"xxx","refresh_token":"xxx"}}}`)).
+		Expect().Status(http.StatusForbidden)
+
+	after, err := sharing.FindSharing(env.acme, env.firstSharingID)
+	require.NoError(t, err)
+	require.Equal(t, before.Members[1].Instance, after.Members[1].Instance)
+}
