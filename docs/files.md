@@ -1780,6 +1780,11 @@ the PDF file, and `page` the page number (1 is the first page).
 
 The generated archive is temporary and is not persisted.
 
+When the antivirus is enabled, a file given in the request that can't be
+downloaded because of its antivirus status makes the request fail with a 451
+status code. A file found inside a requested directory that can't be
+downloaded for the same reason is left out of the archive.
+
 #### Request
 
 ```http

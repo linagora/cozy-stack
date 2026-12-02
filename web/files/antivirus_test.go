@@ -214,6 +214,42 @@ func TestCheckAntivirusAction(t *testing.T) {
 	})
 }
 
+func TestAllowArchiveDownload(t *testing.T) {
+	config.UseTestFile(t)
+
+	conf := config.GetConfig()
+	if conf.Contexts == nil {
+		conf.Contexts = make(map[string]interface{})
+	}
+	conf.Contexts["archive-test"] = map[string]interface{}{
+		"antivirus": map[string]interface{}{
+			"enabled": true,
+			"actions": map[string]interface{}{
+				"clean":    []interface{}{"download", "share", "preview", "delete"},
+				"infected": []interface{}{"delete"},
+			},
+		},
+	}
+	t.Cleanup(func() {
+		delete(conf.Contexts, "archive-test")
+	})
+
+	allow := allowArchiveDownload(&instance.Instance{ContextName: "archive-test"})
+	assert.True(t, allow(&vfs.FileDoc{}))
+	assert.True(t, allow(&vfs.FileDoc{
+		AntivirusScan: &vfs.AntivirusScan{Status: vfs.AVStatusClean},
+	}))
+	assert.False(t, allow(&vfs.FileDoc{
+		AntivirusScan: &vfs.AntivirusScan{Status: vfs.AVStatusInfected},
+	}))
+
+	// Without antivirus in the context, nothing is left out of the archive.
+	allow = allowArchiveDownload(&instance.Instance{ContextName: "no-antivirus"})
+	assert.True(t, allow(&vfs.FileDoc{
+		AntivirusScan: &vfs.AntivirusScan{Status: vfs.AVStatusInfected},
+	}))
+}
+
 func TestFilterAntivirusBlockedDocs(t *testing.T) {
 	config.UseTestFile(t)
 

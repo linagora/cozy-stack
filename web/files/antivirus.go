@@ -37,6 +37,15 @@ func CheckAntivirusAction(inst *instance.Instance, file *vfs.FileDoc, action str
 	return newAntivirusBlockedError(file, action, status)
 }
 
+// allowArchiveDownload returns a filter for vfs.Archive.Serve that leaves out
+// of a zip archive the files that the antivirus policy forbids to download,
+// including the ones found inside the archived directories.
+func allowArchiveDownload(inst *instance.Instance) func(*vfs.FileDoc) bool {
+	return func(file *vfs.FileDoc) bool {
+		return CheckAntivirusAction(inst, file, ActionDownload) == nil
+	}
+}
+
 // fileWithVersionScan returns a copy of file with the antivirus status of an
 // old version, as the policy applies to the bytes that are served. A version
 // saved before versions had a status keeps the check on the current content.
