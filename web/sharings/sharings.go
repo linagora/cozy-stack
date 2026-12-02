@@ -743,10 +743,14 @@ func renderInvalidSharing(c echo.Context, inst *instance.Instance) error {
 	})
 }
 
+// defaultSharingDomain is the domain suggested on the discovery form when the
+// context does not configure a sharing_domain.
+const defaultSharingDomain = "twake.app"
+
 func renderDiscoveryForm(c echo.Context, inst *instance.Instance, code int, sharingID, state, sharecode, shortcut string, m *sharing.Member) error {
 	publicName, _ := settings.PublicName(inst)
 	fqdn := strings.TrimPrefix(m.Instance, "https://")
-	slug, domain := "", consts.KnownFlatDomains[0]
+	slug, domain := "", defaultSharingDomain
 	if context, ok := inst.SettingsContext(); ok {
 		if d, ok := context["sharing_domain"].(string); ok {
 			domain = d
