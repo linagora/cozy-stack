@@ -192,3 +192,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: to be decided by the Twake Drive mobile maintainers with a cozy-stack maintainer; raised by Erwan Guyader on 2026-12-02 while reviewing [#5472](https://github.com/linagora/cozy-stack/pull/5472).
 - Why: the stack checks all four values, and the digest and the keys are not published anywhere it can read them.
 - Scope: `cmd/serve.go`, `cozy.example.yaml`, Android only.
+
+## 2026-12-02, [Product] The sharing discovery form handles twake.app as a flat domain
+
+- Decision: `consts.KnownFlatDomains` lists `twake.app`, so an address typed as `alice-drive` or `alice-drive.twake.app` on the discovery form becomes `alice.twake.app`.
+- Decided by: Erwan Guyader, in an agent session reviewing [#5472](https://github.com/linagora/cozy-stack/pull/5472) on 2026-12-02.
+- Why: twake.app instances are `<slug>.twake.app` with a slug of letters and digits, and their apps are `<slug>-<app>.twake.app`, so the part after the dash is always an app.
+- Scope: `ClearAppInURL` in `web/sharings`, the only user of the list.
