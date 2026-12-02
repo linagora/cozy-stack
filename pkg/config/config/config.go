@@ -634,13 +634,24 @@ func GetContactsSearch(contextName string) (ContactsSearch, bool) {
 }
 
 // GetAppAccounts returns the LDAP-REST API of the applicative accounts for the
-// given context, and false when the context has none.
+// given context, and false when the context has none or an incomplete one.
 func GetAppAccounts(contextName string) (AppAccounts, bool) {
-	if contextName == "" {
-		contextName = DefaultInstanceContext
-	}
-	cfg, ok := config.AppAccounts[contextName]
+	cfg, ok := config.AppAccounts[appAccountsContext(contextName)]
 	return cfg, ok && cfg.Check() == nil
+}
+
+// HasAppAccounts tells if the given context has applicative accounts, even
+// with an incomplete configuration.
+func HasAppAccounts(contextName string) bool {
+	_, ok := config.AppAccounts[appAccountsContext(contextName)]
+	return ok
+}
+
+func appAccountsContext(contextName string) string {
+	if contextName == "" {
+		return DefaultInstanceContext
+	}
+	return contextName
 }
 
 // GetOIDC returns the OIDC config for the given context (with a boolean to say

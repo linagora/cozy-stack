@@ -18,6 +18,7 @@ import (
 	csettings "github.com/cozy/cozy-stack/model/settings"
 	"github.com/cozy/cozy-stack/model/settings/common"
 	"github.com/cozy/cozy-stack/model/token"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
@@ -123,10 +124,8 @@ func (h *HTTPHandler) postEmail(c echo.Context) error {
 
 	inst := middlewares.GetInstance(c)
 
-	// On signup-managed contexts the email is owned by the external signup flow,
-	// so it cannot be changed through the stack.
-	if inst.HasSignup() {
-		return jsonapi.NewError(http.StatusForbidden, "email is managed externally and cannot be changed for this instance")
+	if isEmailManagedExternally(inst) {
+		return jsonapi.NewError(http.StatusForbidden, emailManagedExternally)
 	}
 
 	err = h.svc.StartEmailUpdate(inst, &csettings.UpdateEmailCmd{
@@ -147,6 +146,15 @@ func (h *HTTPHandler) postEmail(c echo.Context) error {
 	}
 }
 
+const emailManagedExternally = "email is managed externally and cannot be changed for this instance"
+
+// On signup-managed contexts the email is owned by the external signup flow,
+// and with applicative accounts it names their owner in the directory, so it
+// cannot be changed through the stack.
+func isEmailManagedExternally(inst *instance.Instance) bool {
+	return inst.HasSignup() || config.HasAppAccounts(inst.ContextName)
+}
+
 // postEmailResend handle POST /settings/email/resend
 func (h *HTTPHandler) postEmailResend(c echo.Context) error {
 	if err := middlewares.AllowWholeType(c, permission.POST, consts.Settings); err != nil {
@@ -154,6 +162,9 @@ func (h *HTTPHandler) postEmailResend(c echo.Context) error {
 	}
 
 	inst := middlewares.GetInstance(c)
+	if isEmailManagedExternally(inst) {
+		return jsonapi.NewError(http.StatusForbidden, emailManagedExternally)
+	}
 
 	err := h.svc.ResendEmailUpdate(inst)
 
@@ -195,6 +206,9 @@ func (h *HTTPHandler) getEmailConfirmation(c echo.Context) error {
 			"redirect": {inst.FromURL(c.Request().URL)},
 		})
 		return c.Redirect(http.StatusSeeOther, u)
+	}
+	if isEmailManagedExternally(inst) {
+		return echo.NewHTTPError(http.StatusForbidden, emailManagedExternally)
 	}
 
 	tok := c.QueryParam("token")

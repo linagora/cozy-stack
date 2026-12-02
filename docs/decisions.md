@@ -220,3 +220,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Julien Ficheux, plan approved in an agent session on 2026-12-02 ([#5491](https://github.com/linagora/cozy-stack/pull/5491)).
 - Why: `Instance.Email` is unique across instances, the settings email is not.
 - Scope: `model/appaccount`.
+
+## 2026-12-02, [Product] The email cannot be changed in a context with applicative accounts
+
+- Decision: `POST /settings/email`, `POST /settings/email/resend` and `GET /settings/email/confirm` answer `403 Forbidden` when the context has an `app_accounts` configuration or is signup-managed: a pending change cannot be resent or confirmed either.
+- Decided by: Julien Ficheux, in an agent session on 2026-12-02 ([#5491](https://github.com/linagora/cozy-stack/pull/5491)).
+- Why: the instance email names the owner of the applicative accounts in the directory, so a user who changes it reaches the accounts of someone else.
+- Scope: `web/settings`, contexts with `app_accounts`.
+
+## 2026-12-03, [Architecture] A profile update keeps the email of the applicative accounts owner
+
+- Decision: in a context with `app_accounts`, a profile update does not copy the settings email into `Instance.Email`; only an explicit change from an admin or the cloudery (the `Email` or `FromCloudery` options of `lifecycle.Patch`) moves it.
+- Decided by: Julien Ficheux, in an agent session on 2026-12-03, on a [review comment](https://github.com/linagora/cozy-stack/pull/5491#discussion_r4782736920) of Anton Shepilov.
+- Why: the instance email names the owner of the applicative accounts in the directory, so bringing back a drifted email on an unrelated update would silently switch the accounts the user manages.
+- Scope: `model/instance/lifecycle` (`Patch`), contexts with `app_accounts`.
