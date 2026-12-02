@@ -1390,6 +1390,31 @@ func TestSharings(t *testing.T) {
 		body.Contains(`<option value="twake.app">.twake.app</option>`) // Default domain
 		body.Contains("Other domain")
 
+		t.Run("SharingDomainFromContext", func(t *testing.T) {
+			conf := config.GetConfig()
+			sharingDomainContext := "sharing-domain-test"
+			originalContext := aliceInstance.ContextName
+			conf.Contexts[sharingDomainContext] = map[string]interface{}{
+				"sharing_domain": "example.org",
+			}
+			aliceInstance.ContextName = sharingDomainContext
+			require.NoError(t, instance.Update(aliceInstance))
+			t.Cleanup(func() {
+				delete(conf.Contexts, sharingDomainContext)
+				aliceInstance.ContextName = originalContext
+				if err := instance.Update(aliceInstance); err != nil {
+					t.Errorf("cannot restore Alice context: %s", err)
+				}
+			})
+
+			eA.GET("/sharings/"+testSharingID+"/discovery").
+				WithQuery("state", testState).
+				Expect().Status(200).
+				Body().
+				Contains(`<option value="example.org">.example.org</option>`).
+				NotContains(".twake.app")
+		})
+
 		// Verify submit button
 		body.Contains(`<button id="login-submit"`)
 		body.Contains(`type="submit"`)
