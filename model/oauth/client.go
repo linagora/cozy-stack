@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -339,7 +340,9 @@ func (c *Client) checkMandatoryFields(i *instance.Instance) *ClientRegistrationE
 		u, err := url.Parse(redirectURI)
 		if err != nil ||
 			u.Host == i.Domain ||
-			u.Fragment != "" {
+			u.Fragment != "" ||
+			// An absolute URI is required, and the script schemes are refused.
+			slices.Contains([]string{"", "javascript", "data", "vbscript"}, strings.ToLower(u.Scheme)) {
 			return &ClientRegistrationError{
 				Code:        http.StatusBadRequest,
 				Error:       "invalid_redirect_uri",
