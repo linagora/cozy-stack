@@ -43,6 +43,9 @@ const (
 	// FilesRecents doc type for the files and directories recently opened or
 	// edited by the user
 	FilesRecents = "io.cozy.files.recents"
+	// PointerSyncs doc type for the asOf of the last sync of the pointers of
+	// an instance, written by the stack only
+	PointerSyncs = "io.cozy.files.pointer.syncs"
 	// Thumbnails is a synthetic doctype for thumbnails, used for realtime
 	// events
 	Thumbnails = "io.cozy.files.thumbnails"
