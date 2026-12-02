@@ -413,6 +413,16 @@ office:
 #     url: https://calendar-side-service.example.org:81/api/people/search
 #     token: abcdef
 
+# The LDAP-REST API that manages the applicative accounts of the users, per
+# context (see docs/settings.md). The stack signs its calls with HMAC-SHA256,
+# as the service service_id that shares secret with LDAP-REST
+# (--auth-hmac "cozy-stack:<secret>:Cozy Stack" on the LDAP-REST side).
+# app_accounts:
+#   my-context:
+#     url: https://ldap-rest.example.org
+#     service_id: cozy-stack
+#     secret: a-secret-of-at-least-32-characters
+
 # All the deprecated apps listed here will see their OAUTH2 Authorization
 # flow interupted and redirected to a page proposing to move to the new
 # cozy application.
