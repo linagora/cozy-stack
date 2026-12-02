@@ -10,7 +10,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"path"
 	"strings"
 	"time"
 
@@ -121,7 +120,12 @@ func CreateSharedDrive(c echo.Context) error {
 
 	var newDir *vfs.DirDoc
 	if attrs.Name != "" {
-		newDir, err = vfs.Mkdir(inst.VFS(), path.Join("/", attrs.Name), nil)
+		// The name is validated as is: a path built from it would be cleaned first
+		newDir, err = vfs.NewDirDocWithPath(attrs.Name, consts.RootDirID, "/", nil)
+		if err == nil {
+			newDir.CozyMetadata = vfs.NewCozyMetadata("")
+			err = inst.VFS().CreateDir(newDir)
+		}
 		if err != nil {
 			return wrapDriveNameErrors(err)
 		}
@@ -316,10 +320,11 @@ func createDriveForMember(c echo.Context, owner *instance.Instance, parent *shar
 }
 
 func wrapDriveNameErrors(err error) error {
-	switch err {
-	case os.ErrExist:
-		return jsonapi.Conflict(err)
-	case vfs.ErrIllegalFilename, vfs.ErrIllegalPath:
+	switch {
+	case errors.Is(err, os.ErrExist):
+		// Not err: the *os.PathError of the VFS holds the storage path
+		return jsonapi.Conflict(os.ErrExist)
+	case err == vfs.ErrIllegalFilename, err == vfs.ErrIllegalPath:
 		return jsonapi.InvalidParameter("name", err)
 	default:
 		return wrapErrors(err)

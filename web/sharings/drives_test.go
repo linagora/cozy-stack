@@ -1870,7 +1870,21 @@ func TestCreateDriveFromFolder(t *testing.T) {
 					}
 				}
 			}`, consts.Sharings))).
-			Expect().Status(409)
+			Expect().Status(409).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.errors[0].detail").String().NotContains("/")
+	})
+
+	t.Run("FailOnInvalidName", func(t *testing.T) {
+		for _, name := range []string{"..", ".", "a/b"} {
+			eOwner.POST("/sharings/drives").
+				WithHeader("Authorization", "Bearer "+ownerAppToken).
+				WithHeader("Content-Type", "application/vnd.api+json").
+				WithBytes([]byte(`{"data": {"type": "` + consts.Sharings + `", "attributes": {"name": "` + name + `"}}}`)).
+				Expect().Status(422).
+				JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+				Object().Path("$.errors[0].source.parameter").IsEqual("name")
+		}
 	})
 
 	t.Run("FailOnNonexistentFolder", func(t *testing.T) {
