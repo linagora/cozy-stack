@@ -936,6 +936,10 @@ func (q *chatQuery) answerWithTools(ctx context.Context, defs []ToolDefinition) 
 		return q.fail(err)
 	}
 	if len(answer.ToolCalls) == 0 {
+		if answer.Content == "" {
+			// e.g. a call whose index addToolCallDeltas ignored
+			return q.answer(ctx)
+		}
 		return q.finish(answer, nil)
 	}
 	action, err := actionFromCall(defs, answer.ToolCalls[0], userText(q.messages))
