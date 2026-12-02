@@ -655,7 +655,7 @@ func TestAccessResolver_NearestWritableSharing(t *testing.T) {
 	require.NoError(t, err)
 
 	daveInstance := "https://dave.example.net"
-	dave := &Member{Email: "dave@example.net", Instance: daveInstance}
+	dave := &Member{Instance: daveInstance}
 	sParent := createActiveRecipientSharing(t, inst, parent.ID(), false, daveInstance)
 	sChild := createActiveRecipientSharing(t, inst, child.ID(), false, daveInstance)
 
@@ -700,7 +700,7 @@ func TestAccessResolver_NearestWritableSharingSkipsReadOnly(t *testing.T) {
 	require.NoError(t, err)
 
 	daveInstance := "https://dave.example.net"
-	dave := &Member{Email: "dave@example.net", Instance: daveInstance}
+	dave := &Member{Instance: daveInstance}
 	sParent := createActiveRecipientSharing(t, inst, parent.ID(), true, daveInstance)
 	sChild := createActiveRecipientSharing(t, inst, child.ID(), false, daveInstance)
 
@@ -718,6 +718,50 @@ func TestAccessResolver_NearestWritableSharingSkipsReadOnly(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, sc)
 	})
+}
+
+func TestAccessResolver_NearestWritableSharingStaysInTheGivenSharing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	setup := testutils.NewSetup(t, t.Name())
+	inst := setup.GetTestInstance()
+	fs := inst.VFS()
+
+	tree := H{"parent/": H{"child/": H{"nested.txt": H{}}, "top.txt": H{}}}
+	parent := createTree(t, fs, tree, consts.RootDirID)
+	child, err := fs.DirByPath(parent.Fullpath + "/child")
+	require.NoError(t, err)
+	nestedFile, err := fs.FileByPath(child.Fullpath + "/nested.txt")
+	require.NoError(t, err)
+	topFile, err := fs.FileByPath(parent.Fullpath + "/top.txt")
+	require.NoError(t, err)
+
+	daveInstance := "https://dave.example.net"
+	dave := &Member{Instance: daveInstance}
+	sParent := createActiveRecipientSharing(t, inst, parent.ID(), false, daveInstance)
+	sChild := createActiveRecipientSharing(t, inst, child.ID(), true, daveInstance)
+	resolver := NewAccessResolver(inst)
+
+	sc, err := resolver.NearestWritableSharing(nestedFile.ID(), dave, sChild.SID)
+	require.NoError(t, err)
+	assert.Nil(t, sc, "the write comes from above the given sharing")
+
+	sc, err = resolver.NearestWritableSharing(nestedFile.ID(), dave, sParent.SID)
+	require.NoError(t, err)
+	require.NotNil(t, sc)
+	assert.Equal(t, sParent.SID, sc.Sharing.SID)
+
+	sc, err = resolver.NearestWritableSharing(topFile.ID(), dave, sChild.SID)
+	require.NoError(t, err)
+	assert.Nil(t, sc, "the given sharing does not cover the target")
+
+	other := &Member{Email: "betty@example.net", Instance: daveInstance}
+	sc, err = resolver.NearestWritableSharing(nestedFile.ID(), other, sParent.SID)
+	require.NoError(t, err)
+	assert.Nil(t, sc, "the same address with another email is not the same member")
 }
 
 func TestAccessResolver_DriveForMember(t *testing.T) {

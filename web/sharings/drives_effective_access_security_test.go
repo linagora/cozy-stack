@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/gavv/httpexpect/v2"
 	"github.com/stretchr/testify/require"
@@ -116,9 +117,38 @@ func TestSharedDriveOpenSharecodeStaysInTheDriveOfTheToken(t *testing.T) {
 	acceptSharedDrive(t, env.acme, env.dave, "Dave", env.tsA.URL, env.tsD.URL, innerID)
 
 	sharecode := openSharecode(t, eD, "/sharings/drives/"+innerID+"/notes/"+noteID+"/open", env.daveToken)
+	require.Equal(t, "share-preview", permissionTypeOf(t, eA, sharecode))
 	eA.PUT("/files/"+outerFileID).
 		WithHeader("Authorization", "Bearer "+sharecode).
 		WithHeader("Content-Type", "text/plain").
 		WithBytes([]byte("must not be writable")).
 		Expect().Status(http.StatusForbidden)
+}
+
+func TestSharedDriveOpenSharecodeIsNotTheTokenOfAnotherMember(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	env := setupSharedDrivesEnv(t)
+	eA, eB, _ := env.createClients(t)
+
+	// Dave can write and is listed before Betty, who is read-only.
+	driveID, rootID, _ := createSharedDrive(t, DriveCreationMethodFromFolder,
+		env.acme, env.acmeToken, env.tsA.URL, "Two members", "two",
+		[]RecipientInfo{{Name: "Dave", Email: "dave@example.net"}, {Name: "Betty", Email: "betty@example.net", ReadOnly: true}})
+	noteID := createNoteInDrive(t, eA, driveID, rootID, "Shared note", env.acmeToken)
+	acceptSharedDrive(t, env.acme, env.dave, "Dave", env.tsA.URL, env.tsD.URL, driveID)
+	acceptSharedDrive(t, env.acme, env.betty, "Betty", env.tsA.URL, env.tsB.URL, driveID)
+
+	// Betty gives the address of Dave, as moved does without checking it.
+	s, err := sharing.FindSharing(env.acme, driveID)
+	require.NoError(t, err)
+	require.Equal(t, "dave@example.net", s.Members[1].Email)
+	require.Equal(t, "betty@example.net", s.Members[2].Email)
+	s.Members[2].Instance = s.Members[1].Instance
+	require.NoError(t, couchdb.UpdateDoc(env.acme, s))
+
+	sharecode := openSharecode(t, eB, "/sharings/drives/"+driveID+"/notes/"+noteID+"/open", env.bettyToken)
+	require.Equal(t, "share-preview", permissionTypeOf(t, eA, sharecode))
 }

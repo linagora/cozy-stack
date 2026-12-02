@@ -570,12 +570,21 @@ func (r *AccessResolver) loadSharings(ids []string) ([]*Sharing, error) {
 // granting anything beyond their effective write scope. Returns nil when no
 // applicable scope grants the member write.
 //
-// Only the scopes at or below the root of the sharing withinID count: the
-// member is found in the other sharings by an email and an address that are
-// not verified, so a scope above it would give more than this sharing.
+// The email and the address of the members are not verified, so only the
+// scopes at or below the root of the sharing withinID count, a scope above it
+// would give more than this sharing. And only the entries with both the email
+// and the address of member count, not one of them as for MemberMatching: the
+// code minted from the scope is the credential of its entry.
 func (r *AccessResolver) NearestWritableSharing(targetID string, member *Member, withinID string) (*SharingScope, error) {
+	host := member.InstanceHost()
 	scopes, err := r.scopesMatching(targetID, func(s *Sharing) *Member {
-		return s.MemberMatching(member)
+		for i := range s.Members {
+			m := &s.Members[i]
+			if m.Status == MemberStatusReady && m.Email == member.Email && m.InstanceHost() == host {
+				return m
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

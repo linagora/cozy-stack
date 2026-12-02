@@ -458,17 +458,22 @@ func checkDriveMemberRead(c echo.Context, inst *instance.Instance, targetID stri
 // ALL verbs, so the member's read-only restriction is enforced at the
 // application layer. It also requires effective read on the target. Returns
 // false for non-member tokens (owner, share-by-link): the VFS check in the
-// open handlers governs them.
-func driveOpenReadOnly(c echo.Context, inst *instance.Instance, fileID string) (bool, error) {
+// open handlers governs them. The write needs the scope from which
+// FileOpener.GetSharecode mints the code, so that the notes, office and editor
+// follow the same rule.
+func driveOpenReadOnly(c echo.Context, inst *instance.Instance, s *sharing.Sharing, fileID string) (bool, error) {
 	member := GetSharedDriveMember(c)
 	if member == nil {
 		return false, nil
 	}
-	ea, err := authorizeDriveTarget(inst, member, fileID)
-	if err != nil {
+	if _, err := authorizeDriveTarget(inst, member, fileID); err != nil {
 		return false, err
 	}
-	return !ea.Can(permission.PUT), nil
+	sc, err := sharing.NewAccessResolver(inst).NearestWritableSharing(fileID, member, s.SID)
+	if err != nil {
+		return false, wrapErrors(err)
+	}
+	return sc == nil, nil
 }
 
 // ReadMetadataFromPath allows to get file/dir information for a path.
@@ -925,7 +930,7 @@ func GetShortcut(c echo.Context, inst *instance.Instance, s *sharing.Sharing) er
 // The recipient is proxied to the owner by proxy(); this handler only runs
 // on the owner.
 func OpenNoteURL(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error {
-	forced, err := driveOpenReadOnly(c, inst, c.Param("file-id"))
+	forced, err := driveOpenReadOnly(c, inst, s, c.Param("file-id"))
 	if err != nil {
 		return err
 	}
@@ -937,7 +942,7 @@ func OpenNoteURL(c echo.Context, inst *instance.Instance, s *sharing.Sharing) er
 // drive. The recipient is proxied to the owner by proxy(); this handler only
 // runs on the owner.
 func OpenOffice(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error {
-	forced, err := driveOpenReadOnly(c, inst, c.Param("file-id"))
+	forced, err := driveOpenReadOnly(c, inst, s, c.Param("file-id"))
 	if err != nil {
 		return err
 	}
@@ -949,7 +954,7 @@ func OpenOffice(c echo.Context, inst *instance.Instance, s *sharing.Sharing) err
 // shared drive. The recipient is proxied to the owner by proxy(); this
 // handler only runs on the owner.
 func OpenEditor(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error {
-	forced, err := driveOpenReadOnly(c, inst, c.Param("file-id"))
+	forced, err := driveOpenReadOnly(c, inst, s, c.Param("file-id"))
 	if err != nil {
 		return err
 	}
@@ -1970,10 +1975,10 @@ func checkTrashEffectiveAccess(c echo.Context, inst *instance.Instance, fileID s
 	if err != nil {
 		return files.WrapVfsError(err)
 	}
-	if err := middlewares.AllowVFS(c, permission.POST, ancestor); err != nil {
-		return files.WrapVfsError(err)
+	if err := checkEffectiveAccessForMember(inst, ancestor.ID(), permission.POST, member); err != nil {
+		return err
 	}
-	return checkEffectiveAccessForMember(inst, ancestor.ID(), permission.POST, member)
+	return middlewares.AllowVFS(c, permission.POST, ancestor)
 }
 
 func sharedDrivePermissionCheck(method, path string) (shouldCheck bool, requireWrite bool) {
