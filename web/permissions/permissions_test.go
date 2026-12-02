@@ -660,6 +660,38 @@ func TestPermissions(t *testing.T) {
 		}
 	})
 
+	t.Run("ShareLinkRuleWithoutValues", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			rule   string
+			status int
+		}{
+			"empty values":            {`{"type": "io.cozy.contacts", "verbs": ["GET"], "values": []}`, 400},
+			"selector without values": {`{"type": "io.cozy.contacts", "verbs": ["GET"], "selector": "name"}`, 400},
+			"selector, empty values":  {`{"type": "io.cozy.contacts", "verbs": ["GET"], "selector": "name", "values": []}`, 400},
+			"whole doctype":           {`{"type": "io.cozy.contacts", "verbs": ["GET"]}`, 200},
+		} {
+			t.Run(name, func(t *testing.T) {
+				e := testutils.CreateTestClient(t, ts.URL)
+				body := []byte(`{"data": {"type": "io.cozy.permissions", "attributes": {"permissions": {"rule": ` + tc.rule + `}}}}`)
+
+				e.POST("/permissions").
+					WithQuery("codes", "link").
+					WithHeader("Authorization", "Bearer "+token).
+					WithHeader("Content-Type", "application/json").
+					WithBytes(body).
+					Expect().Status(tc.status)
+
+				id, _, err := createTestSubPermissions(e, token, "link")
+				require.NoError(t, err)
+				e.PATCH("/permissions/"+id).
+					WithHeader("Authorization", "Bearer "+token).
+					WithHeader("Content-Type", "application/json").
+					WithBytes(body).
+					Expect().Status(tc.status)
+			})
+		}
+	})
+
 	t.Run("PatchSharingCodeSetsReservedDoctypes", func(t *testing.T) {
 		_, appToken := setup.GetTestClient("io.cozy.files:GET io.cozy.apps:GET")
 		files := permission.Set{permission.Rule{Type: consts.Files, Verbs: permission.Verbs(permission.GET), Values: []string{"io.cozy.music"}}}
