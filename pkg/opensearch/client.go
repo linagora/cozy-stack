@@ -9,12 +9,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
+)
+
+// A node that fails is skipped for deadTimeout, doubled at each new failure up
+// to maxDeadTimeout, as the official Java client does.
+const (
+	deadTimeout    = time.Minute
+	maxDeadTimeout = 30 * time.Minute
 )
 
 // Error is an error returned by OpenSearch.
@@ -45,7 +53,15 @@ type Options struct {
 // Client sends requests to an OpenSearch cluster.
 type Client struct {
 	opts Options
-	node atomic.Uint32 // The node in use: an index of opts.URLs, modulo its length.
+	next atomic.Uint32 // The first node of the next request: an index of opts.URLs, modulo its length.
+	mu   sync.Mutex
+	dead []deadNode // By node, the zero value while the node answers.
+}
+
+// deadNode tells until when a node that failed is skipped.
+type deadNode struct {
+	until    time.Time
+	failures int
 }
 
 // NewClient returns a client for the given configuration, or nil when search is
@@ -57,9 +73,7 @@ func NewClient(opts Options) *Client {
 	if opts.HTTPClient == nil {
 		opts.HTTPClient = http.DefaultClient
 	}
-	c := &Client{opts: opts}
-	c.node.Store(rand.Uint32N(uint32(len(opts.URLs))))
-	return c
+	return &Client{opts: opts, dead: make([]deadNode, len(opts.URLs))}
 }
 
 // IndexName returns the name of the index in the cluster, with the prefix.
@@ -191,16 +205,16 @@ func (c *Client) do(ctx context.Context, method, path, contentType string, body 
 	return json.NewDecoder(res.Body).Decode(out)
 }
 
-// send sends a request to the node in use. A node that fails is replaced by
-// the next one, for this request too if it could not connect: nothing was
-// sent, so no write is sent twice.
+// send sends a request to the nodes in turn. A node that fails is skipped for
+// a while, then tried again by a request, and taken back when it answers. A
+// request is only tried on the next node when it could not connect: nothing
+// was sent, so no write is sent twice.
 func (c *Client) send(ctx context.Context, method, path, contentType string, body []byte) (*http.Response, error) {
 	p, q, _ := strings.Cut(path, "?")
 	endpoint := url.URL{Path: p}
 	var err error
-	for range c.opts.URLs {
-		n := c.node.Load()
-		u := c.opts.URLs[int(n)%len(c.opts.URLs)].JoinPath(endpoint.EscapedPath())
+	for _, k := range c.nodes() {
+		u := c.opts.URLs[k].JoinPath(endpoint.EscapedPath())
 		u.RawQuery = q
 		var req *http.Request
 		req, err = http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
@@ -214,16 +228,61 @@ func (c *Client) send(ctx context.Context, method, path, contentType string, bod
 		}
 		var res *http.Response
 		res, err = c.opts.HTTPClient.Do(req)
-		if err == nil || ctx.Err() != nil {
-			return res, err
+		if err == nil {
+			c.revive(k)
+			return res, nil
 		}
-		c.node.CompareAndSwap(n, n+1)
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		c.fail(k)
 		var opErr *net.OpError
 		if !errors.As(err, &opErr) || opErr.Op != "dial" {
 			return nil, err
 		}
 	}
 	return nil, err
+}
+
+// nodes returns the nodes to try for a request, in turn from the next one:
+// those that answer or whose time to be skipped is over, else the one whose
+// time ends first.
+func (c *Client) nodes() []int {
+	n := len(c.opts.URLs)
+	start := int(c.next.Add(1)-1) % n
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	order := make([]int, 0, n)
+	soonest := start
+	for i := range n {
+		k := (start + i) % n
+		if !c.dead[k].until.After(now) {
+			order = append(order, k)
+		} else if c.dead[k].until.Before(c.dead[soonest].until) {
+			soonest = k
+		}
+	}
+	if len(order) == 0 {
+		return []int{soonest}
+	}
+	return order
+}
+
+// fail skips a node that failed, for longer at each new failure.
+func (c *Client) fail(k int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	d := &c.dead[k]
+	d.failures++
+	d.until = time.Now().Add(min(deadTimeout<<min(d.failures-1, 5), maxDeadTimeout))
+}
+
+// revive takes back a node that answered.
+func (c *Client) revive(k int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dead[k] = deadNode{}
 }
 
 type errorBody struct {
