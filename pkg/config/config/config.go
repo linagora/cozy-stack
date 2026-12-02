@@ -151,6 +151,7 @@ type Config struct {
 	Search         *opensearch.Client // nil when file search is disabled
 	CommonSettings map[string]CommonSettings
 	ContactsSearch map[string]ContactsSearch
+	AppAccounts    map[string]AppAccounts
 	Office         map[string]Office
 	Registries     map[string][]*url.URL
 	Clouderies     map[string]ClouderyConfig
@@ -335,6 +336,24 @@ type CommonSettings struct {
 // ContactsSearch contains the configuration of the autocomplete API of the
 // calendar side service for a context
 type ContactsSearch = CommonSettings
+
+// AppAccounts contains the configuration of the LDAP-REST API that manages the
+// applicative accounts of the users of a context. The stack signs its calls
+// with HMAC-SHA256, as the service ServiceID that shares Secret with LDAP-REST.
+type AppAccounts struct {
+	URL       string `mapstructure:"url"`
+	ServiceID string `mapstructure:"service_id"`
+	Secret    string `mapstructure:"secret"`
+}
+
+// Check returns an error when the API is configured without its URL or its
+// credentials. Such a context has no applicative accounts.
+func (a AppAccounts) Check() error {
+	if a.URL == "" || a.ServiceID == "" || a.Secret == "" {
+		return errors.New("app_accounts needs url, service_id and secret")
+	}
+	return nil
+}
 
 // Notifications contains the configuration for the mobile push-notification
 // center, for Android and iOS
@@ -612,6 +631,16 @@ func GetCommonSettings() map[string]CommonSettings {
 func GetContactsSearch(contextName string) (ContactsSearch, bool) {
 	cfg, ok := config.ContactsSearch[contextName]
 	return cfg, ok && cfg.URL != ""
+}
+
+// GetAppAccounts returns the LDAP-REST API of the applicative accounts for the
+// given context, and false when the context has none.
+func GetAppAccounts(contextName string) (AppAccounts, bool) {
+	if contextName == "" {
+		contextName = DefaultInstanceContext
+	}
+	cfg, ok := config.AppAccounts[contextName]
+	return cfg, ok && cfg.Check() == nil
 }
 
 // GetOIDC returns the OIDC config for the given context (with a boolean to say
@@ -1343,6 +1372,11 @@ func UseViper(v *viper.Viper) error {
 		return fmt.Errorf(`failed to parse the config for "clouderies": %w`, err)
 	}
 
+	err = v.UnmarshalKey("app_accounts", &config.AppAccounts)
+	if err != nil {
+		return fmt.Errorf(`failed to parse the config for "app_accounts": %w`, err)
+	}
+
 	err = v.UnmarshalKey("rabbitmq", &config.RabbitMQ)
 	if err != nil {
 		return fmt.Errorf(`failed to parse the config for "rabbitmq": %w`, err)
@@ -1390,6 +1424,13 @@ func UseViper(v *viper.Viper) error {
 		if err := o.Check(); err != nil {
 			logger.WithNamespace("office").
 				Errorf("Context %s: %s, OnlyOffice is disabled for this context", name, err)
+		}
+	}
+
+	for name, a := range config.AppAccounts {
+		if err := a.Check(); err != nil {
+			logger.WithNamespace("app-accounts").
+				Errorf("Context %s: %s, the applicative accounts are disabled for this context", name, err)
 		}
 	}
 

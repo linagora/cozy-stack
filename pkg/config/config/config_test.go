@@ -302,6 +302,15 @@ func TestConfigUnmarshal(t *testing.T) {
 		},
 	}, cfg.Clouderies)
 
+	// Applicative accounts
+	assert.EqualValues(t, map[string]AppAccounts{
+		"my-context": {
+			URL:       "https://ldap-rest-url",
+			ServiceID: "cozy-stack",
+			Secret:    "app-accounts-secret",
+		},
+	}, cfg.AppAccounts)
+
 	// CSPs
 	assert.Equal(t, true, cfg.CSPDisabled)
 	assert.EqualValues(t, map[string]string{
