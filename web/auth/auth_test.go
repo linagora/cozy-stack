@@ -457,6 +457,46 @@ func TestAuth(t *testing.T) {
 				errDescription: "http://example.org/foo#bar is invalid",
 			},
 			{
+				name: "JavascriptRedirectURI",
+				body: map[string]interface{}{
+					"redirect_uris": []string{"JavaScript:alert(1)"},
+					"client_name":   "cozy-test",
+					"software_id":   "github.com/cozy/cozy-test",
+				},
+				err:            "invalid_redirect_uri",
+				errDescription: "JavaScript:alert(1) is invalid",
+			},
+			{
+				name: "DataRedirectURI",
+				body: map[string]interface{}{
+					"redirect_uris": []string{"data:text/html,hello"},
+					"client_name":   "cozy-test",
+					"software_id":   "github.com/cozy/cozy-test",
+				},
+				err:            "invalid_redirect_uri",
+				errDescription: "data:text/html,hello is invalid",
+			},
+			{
+				name: "VBScriptRedirectURI",
+				body: map[string]interface{}{
+					"redirect_uris": []string{"vbscript:msgbox(1)"},
+					"client_name":   "cozy-test",
+					"software_id":   "github.com/cozy/cozy-test",
+				},
+				err:            "invalid_redirect_uri",
+				errDescription: "vbscript:msgbox(1) is invalid",
+			},
+			{
+				name: "RelativeRedirectURI",
+				body: map[string]interface{}{
+					"redirect_uris": []string{"not a url"},
+					"client_name":   "cozy-test",
+					"software_id":   "github.com/cozy/cozy-test",
+				},
+				err:            "invalid_redirect_uri",
+				errDescription: "not a url is invalid",
+			},
+			{
 				name: "NoClientName",
 				body: map[string]interface{}{
 					"redirect_uris": []string{"https://example.org/oauth/callback"},
@@ -744,6 +784,25 @@ func TestAuth(t *testing.T) {
 
 		obj.ValueEqual("error", "invalid_redirect_uri")
 		obj.ValueEqual("error_description", "redirect_uris is mandatory")
+	})
+
+	t.Run("UpdateClientJavascriptRedirectURI", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		obj := e.PUT("/auth/register/"+clientID).
+			WithHost(domain).
+			WithHeader("Accept", "application/json").
+			WithHeader("Authorization", "Bearer "+registrationToken).
+			WithJSON(map[string]interface{}{
+				"client_id":     clientID,
+				"client_name":   "cozy-test",
+				"redirect_uris": []string{"javascript:alert(1)"},
+				"software_id":   "github.com/cozy/cozy-test",
+			}).
+			Expect().Status(400).
+			JSON().Object()
+
+		obj.ValueEqual("error", "invalid_redirect_uri")
 	})
 
 	t.Run("UpdateClientSuccess", func(t *testing.T) {
