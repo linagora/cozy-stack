@@ -12,6 +12,7 @@ import (
 	"github.com/cozy/cozy-stack/model/cloudery"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/settings/common"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/labstack/echo/v4"
@@ -237,12 +238,17 @@ func Patch(i *instance.Instance, opts *Options) error {
 
 	// Outside the settings update, so that an unchanged settings email still
 	// brings back a drifted instance email. An email held by another instance
-	// is left out, as the settings update has already been saved.
-	email, _ := settings.M["email"].(string)
-	if err := instance.SetEmail(i, email); errors.Is(err, instance.ErrEmailTaken) {
-		i.Logger().WithNamespace("instance").Warnf("Email not synced: %s", err)
-	} else if err != nil {
-		return err
+	// is left out, as the settings update has already been saved. With
+	// applicative accounts, the instance email names their owner in the
+	// directory, so only an explicit change from an admin or the cloudery
+	// moves it.
+	if opts.Email != "" || opts.FromCloudery || !config.HasAppAccounts(i.ContextName) {
+		email, _ := settings.M["email"].(string)
+		if err := instance.SetEmail(i, email); errors.Is(err, instance.ErrEmailTaken) {
+			i.Logger().WithNamespace("instance").Warnf("Email not synced: %s", err)
+		} else if err != nil {
+			return err
+		}
 	}
 
 	var updated bool

@@ -1415,6 +1415,53 @@ func TestSettings(t *testing.T) {
 			Expect().Status(403)
 	})
 
+	t.Run("PostEmailBlockedWithAppAccounts", func(t *testing.T) {
+		conf.AppAccounts = map[string]config.AppAccounts{
+			"test-context": {URL: "https://ldap-rest.example.org", ServiceID: "cozy-stack", Secret: "a-secret"},
+		}
+		defer func() { conf.AppAccounts = nil }()
+
+		e := testutils.CreateTestClient(t, tsURL)
+		e.POST("/settings/email").
+			WithCookie(sessCookie, "connected").
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "application/json").
+			WithBytes([]byte(`{"passphrase": "MyPassphrase", "email": "new@example.com"}`)).
+			Expect().Status(403)
+	})
+
+	t.Run("PostEmailBlockedWithIncompleteAppAccounts", func(t *testing.T) {
+		conf.AppAccounts = map[string]config.AppAccounts{
+			"test-context": {URL: "https://ldap-rest.example.org", ServiceID: "cozy-stack"},
+		}
+		defer func() { conf.AppAccounts = nil }()
+
+		e := testutils.CreateTestClient(t, tsURL)
+		e.POST("/settings/email").
+			WithCookie(sessCookie, "connected").
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "application/json").
+			WithBytes([]byte(`{"passphrase": "MyPassphrase", "email": "new@example.com"}`)).
+			Expect().Status(403)
+	})
+
+	t.Run("PendingEmailBlockedWithAppAccounts", func(t *testing.T) {
+		conf.AppAccounts = map[string]config.AppAccounts{
+			"test-context": {URL: "https://ldap-rest.example.org", ServiceID: "cozy-stack", Secret: "a-secret"},
+		}
+		defer func() { conf.AppAccounts = nil }()
+
+		e := testutils.CreateTestClient(t, tsURL)
+		e.POST("/settings/email/resend").
+			WithCookie(sessCookie, "connected").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(403)
+		e.GET("/settings/email/confirm").
+			WithQuery("token", "a-token").
+			WithCookie(sessCookie, "connected").
+			Expect().Status(403)
+	})
+
 	t.Run("FeatureFlags", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, tsURL)
 

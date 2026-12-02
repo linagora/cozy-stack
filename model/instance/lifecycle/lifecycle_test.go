@@ -681,6 +681,33 @@ func TestLifecycle(t *testing.T) {
 		assert.Empty(t, org.Email)
 	})
 
+	t.Run("KeepTheEmailOfAppAccountsOwners", func(t *testing.T) {
+		conf := config.GetConfig()
+		conf.AppAccounts = map[string]config.AppAccounts{
+			"app-accounts": {URL: "https://ldap-rest.example.org", ServiceID: "cozy-stack", Secret: "a-secret"},
+		}
+		t.Cleanup(func() { conf.AppAccounts = nil })
+		suffix := fmt.Sprintf("%d.example", time.Now().UnixNano())
+		domain := "owner-" + suffix
+		inst, err := lifecycle.Create(&lifecycle.Options{Domain: domain, Email: "owner@" + suffix, ContextName: "app-accounts"})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = lifecycle.Destroy(domain) })
+		require.NoError(t, instance.SetEmail(inst, "drifted@"+suffix))
+
+		settings, err := inst.SettingsDocument()
+		require.NoError(t, err)
+		settings.M["public_name"] = "A new name"
+		require.NoError(t, lifecycle.Patch(inst, &lifecycle.Options{SettingsObj: settings}))
+		inst, err = lifecycle.GetInstance(domain)
+		require.NoError(t, err)
+		assert.Equal(t, "drifted@"+suffix, inst.Email)
+
+		require.NoError(t, lifecycle.Patch(inst, &lifecycle.Options{FromCloudery: true}))
+		inst, err = lifecycle.GetInstance(domain)
+		require.NoError(t, err)
+		assert.Equal(t, "owner@"+suffix, inst.Email)
+	})
+
 	t.Run("CheckEmails", func(t *testing.T) {
 		suffix := fmt.Sprintf("%d.example", time.Now().UnixNano())
 		create := func(slug, email string) *instance.Instance {
