@@ -744,9 +744,12 @@ func TestSearchConfig(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 		t.Cleanup(srv.Close)
 		cfg := viper.New()
-		cfg.Set("search.opensearch.url", down.URL+", "+srv.URL)
+		// 192.0.2.1 (TEST-NET-1) answers nothing: its dial must time out in 2 s
+		cfg.Set("search.opensearch.url", down.URL+", http://192.0.2.1:9200, "+srv.URL)
 		require.NoError(t, UseViper(cfg))
+		start := time.Now()
 		require.NoError(t, GetConfig().Search.CreateIndex(t.Context(), "files", nil))
+		assert.Less(t, time.Since(start), 5*time.Second)
 	})
 
 	for _, invalid := range []string{"opensearch:9200", "https://10.0.0.1:9200,10.0.0.2:9200", "https://10.0.0.1:9200,"} {
