@@ -93,7 +93,7 @@ func TestGetSharecodeInteractTokenResolverFailure(t *testing.T) {
 		// io.cozy.permissions: it simulates a CouchDB failure hitting only the
 		// resolver.
 		require.NoError(t, couchdb.DeleteDB(inst, consts.Sharings))
-		sc, resolverErr := NewAccessResolver(inst).NearestWritableSharing(file.ID(), &sX.Members[1])
+		sc, resolverErr := NewAccessResolver(inst).NearestWritableSharing(file.ID(), &sX.Members[1], sX.SID)
 		require.Error(t, resolverErr, "the resolver must fail for this scenario")
 		require.Nil(t, sc)
 

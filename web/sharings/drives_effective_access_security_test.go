@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/gavv/httpexpect/v2"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSharedDriveWritableOpenSharecodeCannotWriteOutsideEffectiveScope(t *testing.T) {
@@ -89,5 +91,34 @@ func TestSharedDrivePendingNestedMemberDoesNotGrantEffectiveWrite(t *testing.T) 
 		WithHeader("Authorization", "Bearer "+env.daveToken).
 		WithHeader("Content-Type", jsonAPIContentType).
 		WithBytes([]byte(`{"data":{"type":"io.cozy.files","id":"` + nestedFileID + `","attributes":{"name":"must-not-change.txt"}}}`)).
+		Expect().Status(http.StatusForbidden)
+}
+
+func TestSharedDriveOpenSharecodeStaysInTheDriveOfTheToken(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	env := setupSharedDrivesEnv(t)
+	eA, _, eD := env.createClients(t)
+
+	// Dave is found by his email, which is not verified, as a writer of
+	// another sharing on the folder that encloses his read-only drive.
+	outerRootID := createRootDirectory(t, eA, "Outer sharing", env.acmeToken)
+	outerFileID := createFile(t, eA, outerRootID, "outer.txt", env.acmeToken)
+	innerDirID := createDirectory(t, eA, outerRootID, "Inner", env.acmeToken)
+	outer := createTestSharing(t, env.acme, outerRootID, true)
+	outer.Members[1].Email = "dave@example.net"
+	require.NoError(t, couchdb.UpdateDoc(env.acme, outer))
+	innerID := createDriveOnFolder(t, eA, env.acme, innerDirID, env.acmeToken,
+		[]RecipientInfo{{Name: "Dave", Email: "dave@example.net", ReadOnly: true}})
+	noteID := createNoteInDrive(t, eA, innerID, innerDirID, "Inner note", env.acmeToken)
+	acceptSharedDrive(t, env.acme, env.dave, "Dave", env.tsA.URL, env.tsD.URL, innerID)
+
+	sharecode := openSharecode(t, eD, "/sharings/drives/"+innerID+"/notes/"+noteID+"/open", env.daveToken)
+	eA.PUT("/files/"+outerFileID).
+		WithHeader("Authorization", "Bearer "+sharecode).
+		WithHeader("Content-Type", "text/plain").
+		WithBytes([]byte("must not be writable")).
 		Expect().Status(http.StatusForbidden)
 }

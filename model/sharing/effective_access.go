@@ -569,17 +569,31 @@ func (r *AccessResolver) loadSharings(ids []string) ([]*Sharing, error) {
 // it (see FileOpener.GetSharecode) lets the member act on the target without
 // granting anything beyond their effective write scope. Returns nil when no
 // applicable scope grants the member write.
-func (r *AccessResolver) NearestWritableSharing(targetID string, member *Member) (*SharingScope, error) {
+//
+// Only the scopes at or below the root of the sharing withinID count: the
+// member is found in the other sharings by an email and an address that are
+// not verified, so a scope above it would give more than this sharing.
+func (r *AccessResolver) NearestWritableSharing(targetID string, member *Member, withinID string) (*SharingScope, error) {
 	scopes, err := r.scopesMatching(targetID, func(s *Sharing) *Member {
 		return s.MemberMatching(member)
 	})
 	if err != nil {
 		return nil, err
 	}
+	// The roots of the scopes all enclose the target: the longer path is the deeper one.
+	minDepth := -1
+	for i := range scopes {
+		if scopes[i].Sharing.SID == withinID {
+			minDepth = len(scopes[i].RootPath)
+		}
+	}
+	if minDepth < 0 {
+		return nil, nil
+	}
 	var nearest *SharingScope
 	for i := range scopes {
 		sc := &scopes[i]
-		if !sc.grantsWrite() {
+		if !sc.grantsWrite() || len(sc.RootPath) < minDepth {
 			continue
 		}
 		if nearest == nil || len(sc.RootPath) > len(nearest.RootPath) {

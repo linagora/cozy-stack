@@ -565,7 +565,7 @@ func TestAccessResolver_OneWaySharingGrantsNoWrite(t *testing.T) {
 	assert.True(t, ea.CanRead)
 	assert.False(t, ea.CanWrite, "a one-way sharing grants no write")
 
-	sc, err := resolver.NearestWritableSharing(folder.ID(), dave)
+	sc, err := resolver.NearestWritableSharing(folder.ID(), dave, s.SID)
 	require.NoError(t, err)
 	assert.Nil(t, sc, "no writable sharing for a one-way member")
 }
@@ -662,7 +662,7 @@ func TestAccessResolver_NearestWritableSharing(t *testing.T) {
 	resolver := NewAccessResolver(inst)
 
 	t.Run("DeepestWritableScopeWins", func(t *testing.T) {
-		sc, err := resolver.NearestWritableSharing(nestedFile.ID(), dave)
+		sc, err := resolver.NearestWritableSharing(nestedFile.ID(), dave, sParent.SID)
 		require.NoError(t, err)
 		require.NotNil(t, sc)
 		assert.Equal(t, sChild.SID, sc.Sharing.SID)
@@ -672,7 +672,7 @@ func TestAccessResolver_NearestWritableSharing(t *testing.T) {
 	})
 
 	t.Run("OuterScopeWhenNoNestedOneApplies", func(t *testing.T) {
-		sc, err := resolver.NearestWritableSharing(topFile.ID(), dave)
+		sc, err := resolver.NearestWritableSharing(topFile.ID(), dave, sParent.SID)
 		require.NoError(t, err)
 		require.NotNil(t, sc)
 		assert.Equal(t, sParent.SID, sc.Sharing.SID)
@@ -701,20 +701,20 @@ func TestAccessResolver_NearestWritableSharingSkipsReadOnly(t *testing.T) {
 
 	daveInstance := "https://dave.example.net"
 	dave := &Member{Email: "dave@example.net", Instance: daveInstance}
-	createActiveRecipientSharing(t, inst, parent.ID(), true, daveInstance)
+	sParent := createActiveRecipientSharing(t, inst, parent.ID(), true, daveInstance)
 	sChild := createActiveRecipientSharing(t, inst, child.ID(), false, daveInstance)
 
 	resolver := NewAccessResolver(inst)
 
 	t.Run("NestedScopeSkipsReadOnlyRoot", func(t *testing.T) {
-		sc, err := resolver.NearestWritableSharing(nestedFile.ID(), dave)
+		sc, err := resolver.NearestWritableSharing(nestedFile.ID(), dave, sParent.SID)
 		require.NoError(t, err)
 		require.NotNil(t, sc)
 		assert.Equal(t, sChild.SID, sc.Sharing.SID)
 	})
 
 	t.Run("NilWhenOnlyReadOnlyApplies", func(t *testing.T) {
-		sc, err := resolver.NearestWritableSharing(topFile.ID(), dave)
+		sc, err := resolver.NearestWritableSharing(topFile.ID(), dave, sParent.SID)
 		require.NoError(t, err)
 		assert.Nil(t, sc)
 	})

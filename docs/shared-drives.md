@@ -407,15 +407,15 @@ member:
   effective write access opens the file in read-write mode (unless they
   explicitly pass `ReadOnly=true`); in that case the returned sharecode is
   minted from the nearest sharing scope that grants the effective write (e.g.
-  a nested drive), never from the drive whose route was called when that
-  drive only grants read: the share-interact permission set covers the whole
+  a nested drive), never from a scope above the drive whose route was called,
+  nor from this drive when it only grants read: the share-interact permission set covers the whole
   drive, and a code scoped beyond the member's effective write would let them
   write files they cannot write;
 - trash routes (`POST`/`DELETE /sharings/drives/:id/trash/:file-id`) target
   files outside every sharing scope: restore and destroy require effective
   write on the folder the file would be restored to (or on its first
   existing ancestor when the original folder hierarchy was deleted, as the
-  restore recreates it there);
+  restore recreates it there), and this folder must be in the drive;
 - temporary download links (`POST /sharings/drives/:id/downloads` and `POST
   /sharings/drives/:id/archive`) require effective read on every target
   before minting the link. A target outside every sharing scope of the
@@ -1194,7 +1194,7 @@ drives return `422 Unprocessable Entity`.
 Return the parameters to build the URL where the note can be opened.
 Identical to [`GET /notes/:file-id/open`](notes.md#get-notesidopen).
 
-Drive tokens (share-interact) are checked against the member's effective read access on the target; a target outside every sharing scope of the caller is answered `404 Not Found`. The opening is forced read-only (the sharecode resolves to a `share-preview` permission) when the member lacks effective write access on the target. Otherwise the sharecode is minted from the nearest sharing scope that grants the effective write.
+Drive tokens (share-interact) are checked against the member's effective read access on the target; a target outside every sharing scope of the caller is answered `404 Not Found`. The opening is forced read-only (the sharecode resolves to a `share-preview` permission) when the member lacks effective write access on the target. Otherwise the sharecode is minted from the nearest sharing scope that grants the effective write, at or below the root of the drive of the route.
 
 ## Office
 

@@ -260,7 +260,7 @@ func (o *FileOpener) GetSharecode(memberIndex int, readOnly bool) (string, error
 		// ponytail: the web layer already resolved the effective access to
 		// decide readOnly; caching it across the layers would mean plumbing
 		// the result through the notes/office/editor handlers.
-		sc, err := NewAccessResolver(o.Inst).NearestWritableSharing(o.File.ID(), member)
+		sc, err := NewAccessResolver(o.Inst).NearestWritableSharing(o.File.ID(), member, s.SID)
 		if err != nil {
 			return "", err
 		}

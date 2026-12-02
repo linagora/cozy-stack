@@ -1895,6 +1895,19 @@ func runCreateNestedSharedDriveTests(t *testing.T, sameStack bool) {
 			Status(http.StatusNotFound)
 	})
 
+	t.Run("FolderOfAnotherSharingIsForbidden", func(t *testing.T) {
+		// Betty is found in another sharing by her email, which is not
+		// verified, but the token of the drive gives no access to it.
+		otherRootID := createRootDirectory(t, f.eOwner, "Other sharing of the owner", f.ownerAppToken)
+		dirID := createDirectory(t, f.eOwner, otherRootID, "nested-outside", f.ownerAppToken)
+		other := createTestSharing(t, f.env.acme, otherRootID, true)
+		other.Members[1].Email = "betty@example.net"
+		require.NoError(t, couchdb.UpdateDoc(f.env.acme, other))
+
+		create(eBetty, bettyToken, f.sharingID, dirID, payload(nil)).
+			Status(http.StatusForbidden)
+	})
+
 	t.Run("AppWithoutFilePermissionsCannotResolveContacts", func(t *testing.T) {
 		token := generateAppToken(f.env.betty, "contacts-only", consts.Contacts)
 		create(eBetty, token, f.sharingID, f.productID, payload(map[string]interface{}{

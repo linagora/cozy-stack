@@ -294,6 +294,11 @@ func createDriveForMember(c echo.Context, owner *instance.Instance, parent *shar
 			return jsonapi.BadRequest(errors.New("a recipient has no email address or instance"))
 		}
 	}
+	// The guard finds the member in the other sharings by an email and an
+	// address that are not verified: the token must allow the new root.
+	if _, _, err := loadDirOrFileFromParam(c, owner, permission.POST); err != nil {
+		return err
+	}
 	newSharing, err := sharing.CreateDrive(owner, c.Param("file-id"), req.Description, parent.AppSlug)
 	if err != nil {
 		return wrapDriveRootErrors(err)
@@ -1885,7 +1890,7 @@ func guardSharedDriveRouteForMember(c echo.Context, inst *instance.Instance, s *
 	// the effective write access on the folder the file would be restored
 	// to (which is also where destroy removes it from, logically).
 	if route == "/sharings/drives/:id/trash/:file-id" {
-		return checkTrashEffectiveAccess(inst, fileID, member)
+		return checkTrashEffectiveAccess(c, inst, fileID, member)
 	}
 
 	// Write routes without a file target create content at the drive root:
@@ -1948,8 +1953,10 @@ func checkEffectiveAccessForMember(inst *instance.Instance, targetID string, ver
 // the check walks up from the restore folder to the first existing ancestor
 // (the restore recreates the missing hierarchy under it via MkdirAll) and
 // resolves the effective access there. A file whose restore folder is in no
-// sharing scope (e.g. trashed from outside any drive) is rejected.
-func checkTrashEffectiveAccess(inst *instance.Instance, fileID string, member *sharing.Member) error {
+// sharing scope (e.g. trashed from outside any drive) is rejected. The member
+// is found by an email and an address that are not verified, so the token
+// must also allow the restore folder: it ties the file to this drive.
+func checkTrashEffectiveAccess(c echo.Context, inst *instance.Instance, fileID string, member *sharing.Member) error {
 	fs := inst.VFS()
 	dir, file, err := fs.DirOrFileByID(fileID)
 	if err != nil {
@@ -1961,6 +1968,9 @@ func checkTrashEffectiveAccess(inst *instance.Instance, fileID string, member *s
 		return jsonapi.Forbidden(errors.New("insufficient access on the target file or folder"))
 	}
 	if err != nil {
+		return files.WrapVfsError(err)
+	}
+	if err := middlewares.AllowVFS(c, permission.POST, ancestor); err != nil {
 		return files.WrapVfsError(err)
 	}
 	return checkEffectiveAccessForMember(inst, ancestor.ID(), permission.POST, member)

@@ -5234,19 +5234,54 @@ func TestSharedDriveFileCopy(t *testing.T) {
 
 	t.Run("CannotCopyFileOfAnotherSharing", func(t *testing.T) {
 		eA, eB, _ := env.createClients(t)
+		drive, err := sharing.FindSharing(env.acme, env.firstSharingID)
+		require.NoError(t, err)
+		betty := drive.Members[1]
+		require.Equal(t, "betty@example.net", betty.Email)
 
-		// The member is found in the other sharing by email, but the token of
-		// the drive gives no access to it.
-		other := createTestSharing(t, env.acme, env.outsideOfShareID, true)
-		other.Members[1].Email = "betty@example.net"
-		require.NoError(t, couchdb.UpdateDoc(env.acme, other))
-		fileID := createFile(t, eA, env.outsideOfShareID, "OtherSharing.txt", env.acmeToken)
+		// The member is found in the other sharing by email, or by the address
+		// that moved sets, but the token of the drive gives no access to it.
+		for name, match := range map[string]sharing.Member{
+			"Email":    {Email: betty.Email},
+			"Instance": {Instance: betty.Instance},
+		} {
+			rootID := createRootDirectory(t, eA, "Other sharing by "+name, env.acmeToken)
+			other := createTestSharing(t, env.acme, rootID, true)
+			other.Members[1].Email, other.Members[1].Instance = match.Email, match.Instance
+			require.NoError(t, couchdb.UpdateDoc(env.acme, other))
+			fileID := createFile(t, eA, rootID, "OtherSharing"+name+".txt", env.acmeToken)
 
-		eB.POST("/sharings/drives/"+env.firstSharingID+"/"+fileID+"/copy").
+			eB.POST("/sharings/drives/"+env.firstSharingID+"/"+fileID+"/copy").
+				WithQuery("DirID", env.productDirID).
+				WithHeader("Authorization", "Bearer "+env.bettyToken).
+				WithBytes([]byte("")).
+				Expect().Status(403)
+		}
+		eA.GET("/files/"+env.productDirID).
+			WithHeader("Authorization", "Bearer "+env.acmeToken).
+			Expect().Status(200).
+			Body().NotContains("OtherSharing")
+	})
+
+	t.Run("ShareByLinkCannotCopyFileOutsideOfIt", func(t *testing.T) {
+		eA, _, _ := env.createClients(t)
+
+		// A link that can write in Product, but not read Meetings.
+		payload := makeSharedDrivePermissionPayloadWithVerbs(t, consts.Files,
+			[]string{env.productDirID}, []string{"GET", "POST"}, nil)
+		_, attrs := createSharedDrivePermission(t, eA, env.firstSharingID, env.acmeToken, "link", "", payload)
+		code := attrs.Value("codes").Object().Value("link").String().NotEmpty().Raw()
+
+		eA.POST("/sharings/drives/"+env.firstSharingID+"/"+env.checklistID+"/copy").
 			WithQuery("DirID", env.productDirID).
-			WithHeader("Authorization", "Bearer "+env.bettyToken).
+			WithQuery("Name", "CopiedByLink.txt").
+			WithHeader("Authorization", "Bearer "+code).
 			WithBytes([]byte("")).
 			Expect().Status(403)
+		eA.GET("/files/"+env.productDirID).
+			WithHeader("Authorization", "Bearer "+env.acmeToken).
+			Expect().Status(200).
+			Body().NotContains("CopiedByLink")
 	})
 }
 
@@ -7346,6 +7381,31 @@ func TestSharedDriveEffectiveAccessOnTrashRoutes(t *testing.T) {
 		eD.DELETE("/sharings/drives/"+d1ID+"/trash/"+outsideFileID).
 			WithHeader("Authorization", "Bearer "+env.daveToken).
 			Expect().Status(403)
+	})
+
+	t.Run("RestoreOrDestroyFromAnotherSharingDenied", func(t *testing.T) {
+		// Dave is found in another sharing by his email, which is not
+		// verified, but the token of D1 gives no access to it.
+		otherRootID := createRootDirectory(t, eA, "Other sharing with trash", env.acmeToken)
+		otherFileID := createFile(t, eA, otherRootID, "other.txt", env.acmeToken)
+		other := createTestSharing(t, env.acme, otherRootID, true)
+		other.Members[1].Email = "dave@example.net"
+		require.NoError(t, couchdb.UpdateDoc(env.acme, other))
+		eA.DELETE("/files/"+otherFileID).
+			WithHeader("Authorization", "Bearer "+env.acmeToken).
+			Expect().Status(200)
+
+		eD.POST("/sharings/drives/"+d1ID+"/trash/"+otherFileID).
+			WithHeader("Authorization", "Bearer "+env.daveToken).
+			Expect().Status(403)
+		eD.DELETE("/sharings/drives/"+d1ID+"/trash/"+otherFileID).
+			WithHeader("Authorization", "Bearer "+env.daveToken).
+			Expect().Status(403)
+		eA.GET("/files/"+otherFileID).
+			WithHeader("Authorization", "Bearer "+env.acmeToken).
+			Expect().Status(200).
+			JSON(httpexpect.ContentOpts{MediaType: jsonAPIContentType}).
+			Object().Path("$.data.attributes.trashed").Boolean().IsTrue()
 	})
 }
 
