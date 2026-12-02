@@ -155,6 +155,11 @@ func HandleCreateShareByLink(c echo.Context, inst *instance.Instance, opts Creat
 	if _, err := jsonapi.Bind(c.Request().Body, &subdoc); err != nil {
 		return err
 	}
+	for _, r := range subdoc.Permissions {
+		if err := checkRuleValues(r); err != nil {
+			return err
+		}
+	}
 
 	// Run additional validation if provided (e.g., for shared drives)
 	if opts.ValidatePermissions != nil {
@@ -300,6 +305,15 @@ func HandleCreateShareByLink(c echo.Context, inst *instance.Instance, opts Creat
 	}
 
 	return jsonapi.Data(c, http.StatusOK, &APIPermission{Permission: pdoc}, nil)
+}
+
+// checkRuleValues refuses an explicit empty values list, or a selector
+// without values: both would be matched as the whole doctype.
+func checkRuleValues(r permission.Rule) error {
+	if (r.Values != nil || r.Selector != "") && len(r.Values) == 0 {
+		return jsonapi.BadRequest(fmt.Errorf("the rule %q has no values", r.Title))
+	}
+	return nil
 }
 
 func createShortCode(tiny bool) string {
@@ -532,6 +546,9 @@ func patchPermission(getPerms getPermsFunc, paramName string) echo.HandlerFunc {
 					continue
 				}
 				if err := permission.CheckDoctypeName(r.Type, true); err != nil {
+					return err
+				}
+				if err := checkRuleValues(r); err != nil {
 					return err
 				}
 				if sharingCodes {
