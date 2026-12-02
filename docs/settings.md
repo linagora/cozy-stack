@@ -1119,6 +1119,112 @@ Authorization: Bearer oauth2-access-token
 HTTP/1.1 204 No Content
 ```
 
+## Applicative accounts
+
+An applicative account is a password, one per app or device, that a
+third-party client uses to sync mail, calendars and contacts over IMAP, SMTP,
+CalDAV and CardDAV. The accounts live in the directory, behind the LDAP-REST
+app-accounts API: these routes only forward to it, for the owner of the
+instance, and store nothing.
+
+They are reserved to the Settings app, are refused to a blocked instance, and
+answer `403 Forbidden` without the `settings.applicative-accounts.enabled`
+flag, or when the flags cannot be read from the manager. They answer
+`404 Not Found` when the context has no `app_accounts` configuration or the
+instance has no email, and `502 Bad Gateway` when LDAP-REST is unreachable,
+refuses the stack credential, fails or answers more than 1 MiB. Otherwise, the
+status and body of LDAP-REST are returned as is, redirects included.
+
+### GET /settings/app-accounts
+
+Lists the applicative accounts of the owner of the instance.
+
+#### Request
+
+```http
+GET /settings/app-accounts HTTP/1.1
+Host: alice.example.com
+Accept: application/json
+Authorization: Bearer settings-token
+```
+
+#### Response
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json
+```
+
+```json
+[
+  { "uid": "alice_c12345678", "name": "Thunderbird - Laptop" }
+]
+```
+
+### POST /settings/app-accounts
+
+Creates an applicative account. The `name` is required, in a body of 4 KiB at
+most (`413 Payload Too Large` otherwise). The password is in this response
+only.
+
+A `502 Bad Gateway` does not prove that no account was created: LDAP-REST may
+have created it after the stack stopped waiting. Reload the list before
+retrying, or the retry creates a second account.
+
+#### Request
+
+```http
+POST /settings/app-accounts HTTP/1.1
+Host: alice.example.com
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer settings-token
+```
+
+```json
+{ "name": "Thunderbird - Laptop" }
+```
+
+#### Response
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json
+```
+
+```json
+{
+  "uid": "alice_c12345678",
+  "pwd": "AbC3@-2xYz!-9pQr@-St4v!-mN8#-pQ5$",
+  "mail": "alice@example.com"
+}
+```
+
+### DELETE /settings/app-accounts/:uid
+
+Revokes an applicative account. It succeeds also when the account was already
+gone, and answers `403 Forbidden` when the account belongs to someone else.
+
+#### Request
+
+```http
+DELETE /settings/app-accounts/alice_c12345678 HTTP/1.1
+Host: alice.example.com
+Accept: application/json
+Authorization: Bearer settings-token
+```
+
+#### Response
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json
+```
+
+```json
+{ "uid": "alice_c12345678" }
+```
+
 ## Avatar
 
 ### PUT /settings/avatar

@@ -118,6 +118,13 @@ func Enabled(inst *instance.Instance, name string) bool {
 	return enabled
 }
 
+// EnabledStrict resolves a flag like Enabled, with the Manager cache, but
+// returns the error of a Manager lookup instead of falling back to a
+// lower-priority source.
+func EnabledStrict(inst *instance.Instance, name string) (bool, error) {
+	return resolveEnabled(inst, name, getFlagsFromManager)
+}
+
 // EnabledFresh resolves a flag in source priority order without the Manager
 // cache. Do not authorize work from a lower-priority source on lookup failure.
 func EnabledFresh(inst *instance.Instance, name string) (bool, error) {

@@ -16,9 +16,11 @@ import (
 	csettings "github.com/cozy/cozy-stack/model/settings"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/jsonapi"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/cozy/cozy-stack/web/errors"
+	"github.com/cozy/cozy-stack/web/middlewares"
 	websettings "github.com/cozy/cozy-stack/web/settings"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
@@ -78,7 +80,7 @@ func setupForceDeletionRouter(t *testing.T, inst *instance.Instance, pdoc *permi
 			}
 			return next(c)
 		}
-	})
+	}, middlewares.Accept(middlewares.AcceptOptions{DefaultContentTypeOffer: jsonapi.ContentType}))
 
 	svc := csettings.NewServiceMock(t)
 	websettings.NewHTTPHandler(svc, rmq).Register(group)
