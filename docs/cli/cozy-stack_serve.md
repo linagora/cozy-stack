@@ -48,7 +48,7 @@ example), you can use the --appdir flag like this:
       --downloads-url string                                URL for the download secret storage, redis or in-memory
       --flagship-apk-certificate-digests strings            SHA-256 hash (base64 encoded) of the flagship app's signing certificate on android (default [u2eUUnfB4Y7k7eqQL7u2jiYDJeVBwZoSV3PZSs8pttc=])
       --flagship-apk-package-names strings                  Package name for the flagship app on android (default [io.cozy.drive.mobile,io.cozy.flagship.mobile])
-      --flagship-apple-app-ids strings                      App ID of the flagship app on iOS (default [3AKXFMV43J.io.cozy.drive.mobile,3AKXFMV43J.io.cozy.flagship.mobile])
+      --flagship-apple-app-ids strings                      App ID of the flagship app on iOS (default [3AKXFMV43J.io.cozy.drive.mobile,3AKXFMV43J.io.cozy.flagship.mobile,KUT463DS29.com.linagora.twakedrive])
       --flagship-play-integrity-decryption-keys strings     Decryption key for the Google Play Integrity API (default [bVcBAv0eO64NKIvDoRHpnTOZVxAkhMuFwRHrTEMr23U=])
       --flagship-play-integrity-verification-keys strings   Verification key for the Google Play Integrity API (default [MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAElTF2uARN7oxfoDWyERYMe6QutI2NqS+CAtVmsPDIRjBBxF96fYojFVXRRsMb86PjkE21Ol+sO1YuspY+YuDRMw==])
       --fs-default-layout int                               Default layout for Swift (2 for layout v3) (default -1)

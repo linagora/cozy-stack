@@ -26,7 +26,9 @@ terms of services.
 have to type their Cozy address instead of using their email address, but
 everything else should work, including the certification via the Google and
 Apple stores (there are some config parameters, but they have a default value
-that make this possible).
+that make this possible). The Twake Drive app is accepted by default on iOS
+only: on Android, its package name, signing certificate digest and Play
+Integrity keys must be added to the `flagship` section of the config.
 
 ## Create the OAuth client & certification
 
