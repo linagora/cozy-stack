@@ -1242,18 +1242,29 @@ func handleStreamResponse(inst *instance.Instance, msg ChatMessage, body io.Read
 	return ragAnswer{Content: completion, Reasoning: reasoning, Sources: sources, ToolCalls: calls}, nil
 }
 
+// maxToolCalls is 1, as answerWithTools uses only the first call of the LLM.
+const maxToolCalls = 1
+
 // addToolCallDeltas adds the tool_calls of a delta to the calls, as the
 // OpenAI API streams them: each has the index of its call, its id and name
-// in its first part, and a piece of its arguments.
+// in its first part, and a piece of its arguments. The index comes from the
+// LLM: only a call already seen or the next one is taken, up to maxToolCalls.
 func addToolCallDeltas(calls []toolCall, raw interface{}) []toolCall {
 	parts, _ := raw.([]interface{})
 	for _, p := range parts {
 		part, _ := p.(map[string]interface{})
 		index := len(calls)
 		if i, ok := part["index"].(float64); ok && i >= 0 {
+			// Compared as a float: converting 1e300 to an int overflows
+			if i > float64(index) {
+				continue
+			}
 			index = int(i)
 		}
-		for len(calls) <= index {
+		if index >= maxToolCalls {
+			continue
+		}
+		if index == len(calls) {
 			calls = append(calls, toolCall{})
 		}
 		call := &calls[index]
