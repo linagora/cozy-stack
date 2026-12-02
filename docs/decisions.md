@@ -136,3 +136,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov (reviewer), [review comment](https://github.com/linagora/cozy-stack/pull/5352#discussion_r4669767890), accepted by Erwan Guyader (author) in an agent session on 2026-12-01.
 - Why: a doc built from the local one, as in a sharing upload, can carry the verdict of the previous content, which would mark unscanned bytes as clean.
 - Scope: `vfs.SetAntivirusScan`, used by the CouchDB and sharing indexers, and `worker/antivirus`.
+
+## 2026-12-02, [Infra] Pull requests commit the bundled assets, CI checks them
+
+- Decision: a pull request that changes `assets/` runs `make assets` and commits `web/statik/statik.go`; the "Check assets" workflow runs `make assets` on pull requests and fails when the bundle differs. The check is not required in branch protection. The "Build assets" workflow still regenerates the bundle after a push to master that changes `assets/`, as a safety net.
+- Decided by: Erwan Guyader, in an agent session on 2026-12-02.
+- Why: the "Build assets" job pushes with a bot token that fails since 2026-09-04, so 7d409d608 reached production with a stale bundle; a check before the merge catches it without a secret or write access, and the post-merge job still covers updates that reach master directly, such as the Transifex integration.
+- Scope: `.github/workflows/assets-check.yml`, `.github/workflows/assets.yml`, `web/statik/statik.go`, every pull request that touches `assets/`.
