@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -189,11 +190,14 @@ func TestNodes(t *testing.T) {
 		t.Cleanup(srv.Close)
 		return parse(srv.URL)
 	}
+	counted := func(sent *atomic.Int32) *url.URL {
+		return node(func(w http.ResponseWriter, r *http.Request) {
+			sent.Add(1)
+			_, _ = w.Write([]byte(`{}`))
+		})
+	}
 	var sent atomic.Int32
-	alive := node(func(w http.ResponseWriter, r *http.Request) {
-		sent.Add(1)
-		_, _ = w.Write([]byte(`{}`))
-	})
+	alive := counted(&sent)
 	// Reads the request, and closes the connection instead of answering
 	broken := node(func(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler)
@@ -204,25 +208,65 @@ func TestNodes(t *testing.T) {
 
 	newClient := func(urls ...*url.URL) *Client {
 		sent.Store(0)
-		c := NewClient(Options{URLs: urls})
-		c.node.Store(0)
-		return c
+		return NewClient(Options{URLs: urls})
 	}
 	create := func(c *Client) error {
 		return c.CreateIndex(context.Background(), "files_v1", map[string]any{})
 	}
 
-	t.Run("the next nodes are tried when it cannot connect", func(t *testing.T) {
+	t.Run("the requests go to the nodes in turn", func(t *testing.T) {
+		var a, b atomic.Int32
+		c := newClient(counted(&a), counted(&b))
+		for range 4 {
+			require.NoError(t, create(c))
+		}
+		assert.EqualValues(t, 2, a.Load())
+		assert.EqualValues(t, 2, b.Load())
+	})
+
+	t.Run("the next nodes are tried when it cannot connect, and skipped after", func(t *testing.T) {
 		c := newClient(down, down, alive)
 		require.NoError(t, create(c))
 		assert.EqualValues(t, 1, sent.Load())
-		assert.EqualValues(t, 2, c.node.Load())
+		require.NoError(t, create(c))
+		assert.EqualValues(t, 2, sent.Load())
+		assert.Equal(t, 1, c.dead[0].failures)
+		assert.Equal(t, 1, c.dead[1].failures)
 	})
 
 	t.Run("the nodes after the last one are the first ones", func(t *testing.T) {
 		c := newClient(alive, down)
-		c.node.Store(1)
+		c.next.Store(1)
 		require.NoError(t, create(c))
+	})
+
+	t.Run("a skipped node is tried again after its time, and taken back", func(t *testing.T) {
+		c := newClient(alive, down)
+		c.dead[0] = deadNode{until: time.Now().Add(time.Minute), failures: 1}
+		require.Error(t, create(c))
+		assert.EqualValues(t, 0, sent.Load())
+		c.dead[0].until = time.Now()
+		require.NoError(t, create(c))
+		assert.Equal(t, deadNode{}, c.dead[0])
+	})
+
+	t.Run("when all nodes are skipped, the first one back is tried", func(t *testing.T) {
+		c := newClient(down, alive)
+		c.dead[0] = deadNode{until: time.Now().Add(2 * time.Minute), failures: 1}
+		c.dead[1] = deadNode{until: time.Now().Add(time.Minute), failures: 1}
+		require.NoError(t, create(c))
+		assert.EqualValues(t, 1, sent.Load())
+	})
+
+	t.Run("a node is skipped twice as long at each failure, up to 30 minutes", func(t *testing.T) {
+		c := newClient(down)
+		c.fail(0)
+		c.fail(0)
+		assert.WithinDuration(t, time.Now().Add(2*deadTimeout), c.dead[0].until, time.Second)
+		for range 10 {
+			c.fail(0)
+		}
+		assert.WithinDuration(t, time.Now().Add(maxDeadTimeout), c.dead[0].until, time.Second)
 	})
 
 	t.Run("a request that was sent is not sent again", func(t *testing.T) {
@@ -237,11 +281,11 @@ func TestNodes(t *testing.T) {
 		require.ErrorContains(t, create(newClient(down, down)), "opensearch:")
 	})
 
-	t.Run("a canceled request keeps the node", func(t *testing.T) {
+	t.Run("a canceled request does not skip the node", func(t *testing.T) {
 		c := newClient(alive, down)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		require.ErrorIs(t, c.CreateIndex(ctx, "files_v1", map[string]any{}), context.Canceled)
-		assert.EqualValues(t, 0, c.node.Load())
+		assert.Equal(t, deadNode{}, c.dead[0])
 	})
 }
