@@ -1098,11 +1098,22 @@ func TestPermissions(t *testing.T) {
 	t.Run("TinyShortCodeInvalid", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
-		for _, ttl := range []string{"24h", "foo"} {
-			_, codes, _ := createTestTinyCode(e, token, "fanny", ttl)
+		_, codes, _ := createTestTinyCode(e, token, "fanny", "24h")
+		code := codes.Value("fanny").String().NotEmpty().Raw()
+		assert.Len(t, code, 12)
+	})
 
-			code := codes.Value("fanny").String().NotEmpty().Raw()
-			assert.Len(t, code, 12, ttl)
+	t.Run("InvalidTTL", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		for _, ttl := range []string{"foo", "-1h", "0s"} {
+			e.POST("/permissions").
+				WithQuery("codes", "link").
+				WithQuery("ttl", ttl).
+				WithHeader("Authorization", "Bearer "+token).
+				WithHeader("Content-Type", "application/json").
+				WithBytes([]byte(`{"data": {"type": "io.cozy.permissions", "attributes": {"permissions": {"f": {"type": "io.cozy.files", "verbs": ["GET"], "values": ["io.cozy.music"]}}}}}`)).
+				Expect().Status(422)
 		}
 	})
 

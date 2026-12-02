@@ -4,6 +4,7 @@ package permissions
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -218,13 +219,18 @@ func HandleCreateShareByLink(c echo.Context, inst *instance.Instance, opts Creat
 	// Process TTL/expiration
 	var expiresAt interface{}
 	if ttl != "" {
-		if d, errd := bigduration.ParseDuration(ttl); errd == nil {
-			ex := time.Now().Add(d)
-			expiresAt = &ex
-			tiny = wantsTiny && d <= middlewares.TinyCodeTTL
-			if wantsTiny && !tiny {
-				inst.Logger().Info("Tiny can not be set to true since duration > 1h")
-			}
+		d, errd := bigduration.ParseDuration(ttl)
+		if errd != nil {
+			return jsonapi.InvalidParameter("ttl", errd)
+		}
+		if d <= 0 {
+			return jsonapi.InvalidParameter("ttl", errors.New("the ttl must be positive"))
+		}
+		ex := time.Now().Add(d)
+		expiresAt = &ex
+		tiny = wantsTiny && d <= middlewares.TinyCodeTTL
+		if wantsTiny && !tiny {
+			inst.Logger().Info("Tiny can not be set to true since duration > 1h")
 		}
 	} else {
 		if at, ok := subdoc.ExpiresAt.(string); ok {
