@@ -374,7 +374,7 @@ msgstr "Er is een e-mail verstuurd naar %s om de verplaatsing goed te keuren."
 msgid "Move Confirm Description"
 msgstr ""
 "Heb je geen e-mail ontvangen? Controleer de map met Ongewenste berichten of "
-"stuur een e-mail naar claude@cozycloud.cc"
+"stuur een e-mail naar support@twake.app"
 
 msgid "Move Link Title"
 msgstr "%s heeft het adres van zijn/haar Twake gewijzigd"
@@ -388,12 +388,6 @@ msgid "Move Link More"
 msgstr ""
 "Sla het adres van deze link ergens veilig op voordat je geen toegang meer "
 "hebt tot deze pagina."
-
-msgid "Move Link FAQ URL"
-msgstr "https://help.cozy.io/article/491-how-to-retrieve-a-share-link"
-
-msgid "Move Link FAQ Text"
-msgstr "Hoe vind ik een gedeelde link als het adres ervan gewijzigd is?"
 
 msgid "Move Vault Title"
 msgstr "Wachtwoorden importeren"
@@ -980,13 +974,10 @@ msgid "Sharing No Cozy"
 msgstr "Heb je nog geen Twake?"
 
 msgid "Sharing Discover Cozy URL"
-msgstr "https://cozy.io/en/try-it/?from=sharing"
+msgstr "https://twake.app/"
 
 msgid "Sharing Discover Cozy"
 msgstr "Ontdek Twake nu!"
-
-msgid "Sharing Forgotten URL"
-msgstr "Ben je de url vergeten? Maak je geen zorgen."
 
 msgid "Sharing Connect with Twake Account"
 msgstr "Login to Twake account"
@@ -1091,15 +1082,6 @@ msgstr ""
 msgid "Compat Tip 2"
 msgstr "Je webbrowser wordt sneller en je Twake-ervaring wordt beter."
 
-msgid "Compat Help"
-msgstr "Meer hulp nodig?"
-
-msgid "Compat Guide"
-msgstr "Lees onze zelfstudie voor ondersteuning."
-
-msgid "Compat Guide Link"
-msgstr "https://help.cozy.io/article/274-ie-11-not-supported"
-
 msgid "File copy Suffix"
 msgstr "kopie"
 
@@ -1108,12 +1090,6 @@ msgstr "%s/%s connected devices"
 
 msgid "Too Many OAuth Clients Intro"
 msgstr "Your current offer allows you to connect %s devices at the same time"
-
-msgid "Too Many OAuth Clients More Text"
-msgstr "Learn more"
-
-msgid "Too Many OAuth Clients More Link"
-msgstr "https://help.cozy.io/maximum-number-of-connected-devices-allowed/"
 
 msgid "Too Many OAuth Clients Available Actions"
 msgstr "Disconnect one of your devices or change your Twake offer to access your Twake from this device."
