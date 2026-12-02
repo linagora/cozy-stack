@@ -189,10 +189,14 @@ as `package oauth_test`.
 ## External assets
 
 The cozy-stack serve some assets for the client application. In particular,
-cozy-client-js and cozy-bar assets are listed in `assets/.externals`. To update
-them, you can open a pull request for this file. When a maintainer will accept
-this pull request, he will also run `make assets` to transform them in go code
-(to make the repository go gettable).
+cozy-client-js and cozy-bar assets are listed in `assets/.externals`.
+
+The assets are bundled in go code, in `web/statik/statik.go` (to make the
+repository go gettable). A pull request that changes a file in `assets/`
+(templates, locales, CSS, `assets/.externals`, etc.) must also run `make assets`
+and commit the updated `web/statik/statik.go`. The "Check assets" workflow fails
+the pull request when this file does not match `assets/`. After a push to
+master that changes `assets/`, the "Build assets" workflow also regenerates it.
 
 ## Useful commands
 
