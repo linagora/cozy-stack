@@ -171,3 +171,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent ([#5486](https://github.com/linagora/cozy-stack/issues/5486)), and Anton Shepilov (reviewer) for the URLs that do not parse ([review comment](https://github.com/linagora/cozy-stack/pull/5502#discussion_r4773543652)), to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: the `.url` files synced from Windows can point to `file:`, `mailto:` or `smb:`, and safe URLs such as `https://example.com/50%-off` do not parse.
 - Scope: `pkg/shortcut` (`CheckURL`), `POST /shortcuts`, `GET /shortcuts/:id`, the sharing shortcuts.
+
+## 2026-12-02, [Product] Old versions are checked with their own antivirus status
+
+- Decision: a version keeps the `antivirus_scan` of its file when it is saved, and the version downloads check that status; a version saved before had no status keeps the check on the current content; a verdict for a content replaced during its scan goes to the versions with the scanned `md5sum`.
+- Decided by: agent ([#5477](https://github.com/linagora/cozy-stack/issues/5477)), and Anton Shepilov (reviewer) for the versions without a status and the replaced content ([review comment](https://github.com/linagora/cozy-stack/pull/5497#discussion_r4773542990), [review comment](https://github.com/linagora/cozy-stack/pull/5497#discussion_r4773542998)).
+- Why: the bytes of an infected file stayed downloadable from its old version once the file was overwritten with a clean content.
+- Scope: `vfs.NewVersion`, the version downloads of `web/files`, `worker/antivirus`.

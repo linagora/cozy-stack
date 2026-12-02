@@ -427,6 +427,14 @@ func testVerdictOnlyForScannedContent(t *testing.T, inst *instance.Instance) {
 	require.Equal(t, current.Rev(), got.Rev())
 	require.False(t, hasNotification(t, inst, "stale-verdict-test.txt"))
 
+	// It goes to the version that holds the scanned bytes.
+	versions, err := vfs.VersionsFor(inst, scanned.DocID)
+	require.NoError(t, err)
+	require.Len(t, versions, 1)
+	require.Equal(t, scanned.MD5Sum, versions[0].MD5Sum)
+	require.NotNil(t, versions[0].AntivirusScan)
+	require.Equal(t, vfs.AVStatusInfected, versions[0].AntivirusScan.Status)
+
 	// The verdict on the current content is still written.
 	err = antivirus.UpdateScanStatus(inst, current, verdict)
 	require.NoError(t, err)
