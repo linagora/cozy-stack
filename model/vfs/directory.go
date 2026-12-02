@@ -301,6 +301,11 @@ func IsInTrash(fullpath string) bool {
 
 // TrashDir is used to delete a directory given its document
 func TrashDir(fs VFS, olddoc *DirDoc) (*DirDoc, error) {
+	// The trash is in the root: the backends do not catch this move into itself
+	if olddoc.ID() == consts.RootDirID {
+		return nil, ErrForbiddenDocMove
+	}
+
 	oldpath, err := olddoc.Path(fs)
 	if err != nil {
 		return nil, err

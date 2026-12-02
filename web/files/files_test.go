@@ -3074,6 +3074,22 @@ func TestFiles(t *testing.T) {
 			Expect().Status(400)
 	})
 
+	t.Run("RootDirTrash", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		e.DELETE("/files/"+consts.RootDirID).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(412).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.errors[0].detail").IsEqual(vfs.ErrForbiddenDocMove.Error())
+
+		e.GET("/files/"+consts.RootDirID).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.data.attributes.path").IsEqual("/")
+	})
+
 	t.Run("FileTrash", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
