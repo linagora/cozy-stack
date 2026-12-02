@@ -896,9 +896,17 @@ func buildReferencedBy(target, file *vfs.FileDoc, rule *Rule) []couchdb.DocRefer
 	return refs
 }
 
-func copySafeFieldsToFile(target, file *vfs.FileDoc) {
+// copySafeFieldsToFile copies what a peer sends to the file. The originals of
+// the owner are never made pointers, nor changed as pointers, by a peer: only a
+// replica (the file of a recipient) takes the pointer keys of its source.
+func copySafeFieldsToFile(target, file *vfs.FileDoc, replica bool) {
 	file.Tags = target.Tags
-	file.Metadata = target.Metadata.RemoveCertifiedMetadata()
+	meta := target.Metadata.RemoveCertifiedMetadata()
+	if !replica {
+		meta.DropPointerKeys()
+		meta = meta.KeepPointerKeysOf(file.Metadata)
+	}
+	file.Metadata = meta
 	file.CreatedAt = target.CreatedAt
 	file.UpdatedAt = target.UpdatedAt
 	file.Mime = target.Mime
@@ -929,6 +937,8 @@ func copySafeFieldsToDir(target map[string]interface{}, dir *vfs.DirDoc) {
 
 	if meta, ok := target["metadata"].(map[string]interface{}); ok {
 		dir.Metadata = vfs.Metadata(meta).RemoveCertifiedMetadata()
+		// A folder is no pointer, whoever sends it
+		dir.Metadata.DropPointerKeys()
 	}
 
 	if meta, ok := target["cozyMetadata"].(map[string]interface{}); ok {
