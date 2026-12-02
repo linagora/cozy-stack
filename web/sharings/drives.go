@@ -726,18 +726,6 @@ func ChangesFeed(c echo.Context, inst *instance.Instance, s *sharing.Sharing) er
 	return files.ChangesFeed(c, inst, sharedDir)
 }
 
-// CopyFile copies a single file from a shared drive to itself using parameters
-// from the echo Context:
-// - url param: `file-id`: surce file's ID
-// - url query param: `DirID`: optional destination folder's ID
-// - url query param: `Name`: optional destination file name
-func CopyFile(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error {
-	if err := ensureDirectoryBackedSharedDrive(s); err != nil {
-		return err
-	}
-	return files.CopyFile(c, inst, s)
-}
-
 func CreationHandler(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error {
 	if err := ensureDirectoryBackedSharedDrive(s); err != nil {
 		return err
@@ -1656,7 +1644,6 @@ func drivesRoutes(router *echo.Group) {
 	drive.POST("/:file-id", proxy(CreationHandler, true))
 	drive.PUT("/:file-id", proxy(OverwriteFileContentHandler, true))
 	drive.POST("/upload/metadata", proxy(UploadMetadataHandler, true))
-	drive.POST("/:file-id/copy", proxy(CopyFile, true))
 	drive.POST("/:file-id/drives", proxy(CreateNestedSharedDriveHandler, true), prepareNestedDriveRecipients)
 
 	drive.GET("/:file-id/thumbnails/:secret/:format", proxy(ThumbnailHandler, false))
@@ -1913,27 +1900,6 @@ func guardSharedDriveRouteForMember(c echo.Context, inst *instance.Instance, s *
 			return wrapErrors(err)
 		}
 		return checkEffectiveAccessForMember(inst, rootID, permission.POST, member)
-	}
-
-	// Copy needs effective read on the source and effective write on the
-	// destination folder. File-root drives do not support copy: let the
-	// handler answer 422.
-	if method == http.MethodPost && route == "/sharings/drives/:id/:file-id/copy" {
-		if s.HasFileDriveRoot() {
-			return nil
-		}
-		if err := checkEffectiveAccessForMember(inst, fileID, permission.GET, member); err != nil {
-			return err
-		}
-		destID := c.QueryParam("DirID")
-		if destID == "" {
-			file, err := inst.VFS().FileByID(fileID)
-			if err != nil {
-				return files.WrapVfsError(err)
-			}
-			destID = file.DirID
-		}
-		return checkEffectiveAccessForMember(inst, destID, permission.POST, member)
 	}
 
 	return checkEffectiveAccessForMember(inst, fileID, verb, member)
