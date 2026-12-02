@@ -31,6 +31,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
 	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/cozy/cozy-stack/pkg/safehttp"
+	"github.com/cozy/cozy-stack/pkg/shortcut"
 	"github.com/cozy/cozy-stack/pkg/utils"
 	"github.com/cozy/cozy-stack/web/middlewares"
 	weboidc "github.com/cozy/cozy-stack/web/oidc"
@@ -147,6 +148,9 @@ func PutSharing(c echo.Context) error {
 			}
 		} else {
 			u := c.QueryParam("url")
+			if err := shortcut.CheckURL(u); err != nil {
+				return jsonapi.InvalidParameter("url", err)
+			}
 			if err := s.CreateShortcut(inst, u, false); err != nil {
 				return wrapErrors(err)
 			}

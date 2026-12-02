@@ -164,3 +164,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Quentin Valmori
 - Why: a standalone app opens the URL held by its flag, and the chat of an organization has its own host; the URL follows from the organization, so one flag on the context covers every member without syncing a value per instance.
 - Scope: `model/feature`, the flags read by the apps and by `client_url_flag` and `service_url_flag`.
+
+## 2026-12-02, [Product] Shortcuts refuse only the script schemes
+
+- Decision: a shortcut URL is refused when its scheme is `javascript`, `data` or `vbscript`, read as browsers do (without tabs and newlines, after the leading spaces and control characters); any other URL is kept, even one that `url.Parse` refuses.
+- Decided by: agent ([#5486](https://github.com/linagora/cozy-stack/issues/5486)), and Anton Shepilov (reviewer) for the URLs that do not parse ([review comment](https://github.com/linagora/cozy-stack/pull/5502#discussion_r4773543652)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: the `.url` files synced from Windows can point to `file:`, `mailto:` or `smb:`, and safe URLs such as `https://example.com/50%-off` do not parse.
+- Scope: `pkg/shortcut` (`CheckURL`), `POST /shortcuts`, `GET /shortcuts/:id`, the sharing shortcuts.
