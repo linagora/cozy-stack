@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/net/context"
 
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/tests/testutils"
 
@@ -1194,6 +1195,7 @@ func setUpRabbitMQConfig(t *testing.T, mq *testutils.RabbitFixture, name string)
 	}
 
 	setup := testutils.NewSetup(t, name)
+	setup.PatchInstance = instancepatch.Apply
 	return setup
 }
 

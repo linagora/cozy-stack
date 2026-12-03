@@ -124,6 +124,9 @@ func TODO(t *testing.T, date string, args ...interface{}) {
 // setting up instance, client, VFSContext, testserver
 // and cleaning up after itself
 type TestSetup struct {
+	// PatchInstance is required when the fixture starts RabbitMQ consumers.
+	PatchInstance lifecycle.PatchFunc
+
 	t       testing.TB
 	name    string
 	host    string
@@ -195,7 +198,7 @@ func (c *TestSetup) GetTestInstance(opts ...*lifecycle.Options) *instance.Instan
 	}
 	var err error
 	if !stackStarted {
-		_, _, err = stack.Start(nil, stack.NoGops, stack.NoDynAssets)
+		_, _, err = stack.Start(c.PatchInstance, stack.NoGops, stack.NoDynAssets)
 		require.NoError(c.t, err, "Error while starting job system")
 		stackStarted = true
 	}
