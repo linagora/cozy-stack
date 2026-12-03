@@ -160,3 +160,28 @@ func TestDriveRevokedByOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestRevokeByNotificationReturnsSaveError(t *testing.T) {
+	owner, recipient := setupTwoTestInstances(t)
+	_, drive := setupAcceptedDrive(t, owner, recipient)
+	require.NoError(t, couchdb.DeleteDoc(recipient, drive))
+
+	err := drive.RevokeByNotification(recipient)
+	require.True(t, couchdb.IsNotFoundError(err), "expected the missing sharing error, got %v", err)
+}
+
+func TestRevokeByNotificationRetriesStaleRevision(t *testing.T) {
+	owner, recipient := setupTwoTestInstances(t)
+	_, drive := setupAcceptedDrive(t, owner, recipient)
+	stale := drive.Clone().(*Sharing)
+	drive.Description = "Renamed projects"
+	require.NoError(t, couchdb.UpdateDoc(recipient, drive))
+
+	require.NoError(t, stale.RevokeByNotification(recipient))
+	stored, err := FindSharing(recipient, drive.ID())
+	require.NoError(t, err)
+	assert.Equal(t, drive.Description, stored.Description)
+	assert.False(t, stored.Active)
+	assert.Empty(t, stored.Credentials)
+	assert.Equal(t, MemberStatusRevoked, stored.Members[1].Status)
+}

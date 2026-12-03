@@ -948,30 +948,23 @@ func (s *Sharing) RevokeByNotification(inst *instance.Instance) error {
 		}
 	}
 
-	var err error
-	for i := 0; i < 3; i++ {
-		s.Triggers = Triggers{}
-		s.Credentials = nil
-		s.Active = false
+	s.markRevokedByNotification()
+	return updateSharingWithConflictRetry(inst, s, 2, func(latest *Sharing) bool {
+		latest.markRevokedByNotification()
+		return false
+	})
+}
 
-		for i, m := range s.Members {
-			if i > 0 && m.Instance != "" {
-				s.Members[i].Status = MemberStatusRevoked
-				break
-			}
-		}
-
-		err := couchdb.UpdateDoc(inst, s)
-		if err == nil || !couchdb.IsConflictError(err) {
-			break
-		}
-
-		// In case of conflict (409 from CouchDB), reload the document and try again
-		if errb := couchdb.GetDoc(inst, consts.Sharings, s.ID(), s); errb != nil {
+func (s *Sharing) markRevokedByNotification() {
+	s.Triggers = Triggers{}
+	s.Credentials = nil
+	s.Active = false
+	for i, m := range s.Members {
+		if i > 0 && m.Instance != "" {
+			s.Members[i].Status = MemberStatusRevoked
 			break
 		}
 	}
-	return err
 }
 
 // RevokeRecipientByNotification is called on the sharer side, after a
