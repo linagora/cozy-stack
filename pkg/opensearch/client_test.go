@@ -335,21 +335,48 @@ func TestNodes(t *testing.T) {
 		assert.EqualValues(t, 0, sent.Load())
 	})
 
-	t.Run("a node whose proxy cannot be reached is skipped", func(t *testing.T) {
-		behindProxy := parse("http://node.test:9200")
-		viaProxy := func(r *http.Request) (*url.URL, error) {
-			if r.URL.Host == behindProxy.Host {
-				return down, nil
-			}
-			return nil, nil
-		}
-		sent.Store(0)
-		c := NewClient(Options{
-			URLs:       []*url.URL{behindProxy, alive},
-			HTTPClient: &http.Client{Transport: &http.Transport{Proxy: viaProxy}},
+	t.Run("a node that cannot be reached through its proxy is skipped", func(t *testing.T) {
+		// One proxy cannot be reached, the other refuses the tunnel to the node
+		refusing := node(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
 		})
-		require.NoError(t, create(c))
-		assert.EqualValues(t, 1, sent.Load())
+		for _, proxy := range []*url.URL{down, refusing} {
+			behindProxy := parse("https://node.test:9200")
+			viaProxy := func(r *http.Request) (*url.URL, error) {
+				if r.URL.Host == behindProxy.Host {
+					return proxy, nil
+				}
+				return nil, nil
+			}
+			sent.Store(0)
+			c := NewClient(Options{
+				URLs:       []*url.URL{behindProxy, alive},
+				HTTPClient: &http.Client{Transport: &http.Transport{Proxy: viaProxy}},
+			})
+			require.NoError(t, create(c))
+			assert.EqualValues(t, 1, sent.Load())
+			assert.Equal(t, deadTimeout, c.dead[0].wait)
+		}
+	})
+
+	t.Run("a node that loses the connection while answering is skipped, and the request is not sent again", func(t *testing.T) {
+		cut := node(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte(`{"hits":`))
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		})
+		c := newClient(cut, alive)
+		var out map[string]any
+		require.Error(t, c.Search(context.Background(), "files_v1", map[string]any{}, &out))
+		assert.EqualValues(t, 0, sent.Load())
+		assert.Equal(t, deadTimeout, c.dead[0].wait)
+	})
+
+	t.Run("an older answer does not take back a node that failed since", func(t *testing.T) {
+		c := newClient(down)
+		c.fail(0, time.Time{})
+		c.revive(0, time.Time{})
 		assert.Equal(t, deadTimeout, c.dead[0].wait)
 	})
 
