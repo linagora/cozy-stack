@@ -251,7 +251,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-12-03, [Architecture] Pending: the sharing mode is a boundary
 
-- Options: keep checking `drive` in each handler and function that needs it, or check the mode once per route group and give each mode its own setup, cleanup and field checks behind one internal interface, as proposed in [ADR 013](adr/013-adr-sharing-mode-boundary.md).
+- Options: keep checking `drive` in each handler and function that needs it, or check the mode at each entry point (routes, jobs, same-stack calls) and give each mode its own setup, cleanup and field checks behind one internal interface, as proposed in [ADR 013](adr/013-adr-sharing-mode-boundary.md).
 - Decided by: to be decided by the cozy-stack maintainers reviewing ADR 013; proposed by Anton Shepilov on 2026-12-03.
 - Why: several sharing fixes since September added a mode check that a handler had forgotten, such as a drive accepted by the replication routes.
-- Scope: `model/sharing`, `web/sharings`, starting with the replication routes.
+- Scope: `model/sharing`, `web/sharings`, `worker/share`, starting with the replication routes.
