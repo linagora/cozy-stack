@@ -200,6 +200,21 @@ func TestLifecycle(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("CreateInstanceRetryAfterVFSFailure", func(t *testing.T) {
+		domain := "test.cozycloud.cc.vfs-retry"
+		// The Swift layout v1 is gone, so its VFS fails after the instance doc is saved
+		fsURL := config.GetConfig().Fs.URL
+		config.GetConfig().Fs.URL = &url.URL{Scheme: config.SchemeSwift, Host: "localhost"}
+		_, err := createInstance(t, &lifecycle.Options{Domain: domain, SwiftLayout: 1})
+		config.GetConfig().Fs.URL = fsURL
+		require.ErrorIs(t, err, instance.ErrInvalidSwiftLayout)
+
+		_, err = lifecycle.GetInstance(domain)
+		require.ErrorIs(t, err, instance.ErrNotFound)
+		_, err = lifecycle.Create(&lifecycle.Options{Domain: domain})
+		require.NoError(t, err)
+	})
+
 	t.Run("GetWrongInstance", func(t *testing.T) {
 		res, err := lifecycle.GetInstance("no.instance.cozycloud.cc")
 		if assert.Error(t, err, "An error is expected") {
