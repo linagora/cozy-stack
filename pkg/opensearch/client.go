@@ -61,8 +61,8 @@ type Client struct {
 
 // deadNode tells until when a node that failed is skipped.
 type deadNode struct {
-	until    time.Time
-	failures int
+	until time.Time
+	wait  time.Duration // How long it was skipped after its last failure
 }
 
 // NewClient returns a client for the given configuration, or nil when search is
@@ -246,24 +246,24 @@ func (c *Client) send(ctx context.Context, method, path, contentType string, bod
 }
 
 // nodes returns the nodes to try for a request: those that answer or whose
-// time to be skipped is over, in turn from the next one, else the one whose
-// time ends first.
+// time to be skipped is over, in turn from the next one. When all are skipped,
+// it returns them all, from the one whose time ends first.
 func (c *Client) nodes() []int {
 	turn := c.next.Add(1) - 1
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	live := make([]int, 0, len(c.dead))
-	soonest := 0
+	var live, skipped []int
 	for k, d := range c.dead {
-		if !d.until.After(now) {
+		if d.until.After(now) {
+			skipped = append(skipped, k)
+		} else {
 			live = append(live, k)
-		} else if d.until.Before(c.dead[soonest].until) {
-			soonest = k
 		}
 	}
 	if len(live) == 0 {
-		return []int{soonest}
+		slices.SortFunc(skipped, func(a, b int) int { return c.dead[a].until.Compare(c.dead[b].until) })
+		return skipped
 	}
 	// In turn among the live nodes only, so that a skipped node's turns are
 	// shared by all the others
@@ -281,8 +281,8 @@ func (c *Client) fail(k int) {
 	if d.until.After(now) {
 		return
 	}
-	d.failures++
-	d.until = now.Add(min(deadTimeout<<min(d.failures-1, 5), maxDeadTimeout))
+	d.wait = min(max(2*d.wait, deadTimeout), maxDeadTimeout)
+	d.until = now.Add(d.wait)
 }
 
 // revive takes back a node that answered.

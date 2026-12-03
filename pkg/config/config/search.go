@@ -19,13 +19,18 @@ var indexPrefixPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 func makeSearch(v *viper.Viper) (*opensearch.Client, error) {
 	raw := v.GetString("search.opensearch.url")
 	if raw == "" {
+		// The nodes can also be given as a YAML list
+		raw = strings.Join(v.GetStringSlice("search.opensearch.url"), ",")
+	}
+	if raw == "" {
 		return nil, nil
 	}
 	var urls []*url.URL
-	for node := range strings.SplitSeq(raw, ",") {
+	for i, node := range strings.Split(raw, ",") {
 		u, err := url.Parse(strings.TrimSpace(node))
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, fmt.Errorf("invalid search.opensearch.url config: %q", node)
+			// Not the URL itself, which can hold a password
+			return nil, fmt.Errorf("invalid search.opensearch.url config: node %d", i+1)
 		}
 		if u.RawQuery != "" || u.ForceQuery {
 			return nil, fmt.Errorf("invalid search.opensearch.url config: query strings are unsupported")

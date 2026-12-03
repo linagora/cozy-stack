@@ -748,6 +748,9 @@ func TestSearchConfig(t *testing.T) {
 	})
 
 	t.Run("several nodes", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("dials an outside address")
+		}
 		down := httptest.NewServer(http.NotFoundHandler())
 		down.Close()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
@@ -759,6 +762,21 @@ func TestSearchConfig(t *testing.T) {
 		start := time.Now()
 		require.NoError(t, GetConfig().Search.CreateIndex(t.Context(), "files", nil))
 		assert.Less(t, time.Since(start), 5*time.Second)
+	})
+
+	t.Run("nodes as a YAML list", func(t *testing.T) {
+		cfg := viper.New()
+		cfg.Set("search.opensearch.url", []any{"http://10.0.0.1:9200", "http://10.0.0.2:9200"})
+		require.NoError(t, UseViper(cfg))
+		assert.NotNil(t, GetConfig().Search)
+	})
+
+	t.Run("an invalid url is not printed, as it can hold a password", func(t *testing.T) {
+		cfg := viper.New()
+		cfg.Set("search.opensearch.url", []any{"http://10.0.0.1:9200", "https://admin:pa,ss@10.0.0.2:9200"})
+		err := UseViper(cfg)
+		require.ErrorContains(t, err, "invalid search.opensearch.url config: node 2")
+		assert.NotContains(t, err.Error(), "admin")
 	})
 
 	for _, invalid := range []string{"opensearch:9200", "https://10.0.0.1:9200,10.0.0.2:9200", "https://10.0.0.1:9200,"} {
