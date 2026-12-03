@@ -147,7 +147,14 @@ func (sfs *swiftVFSV3) InitFs() error {
 	if err := sfs.Indexer.InitIndex(); err != nil {
 		return err
 	}
-	if err := sfs.c.ContainerCreate(sfs.ctx, sfs.container, nil); err != nil {
+	// ncw/swift does not retry a PUT that fails on the network, like an EOF on
+	// a kept-alive connection, and creating a container twice is fine.
+	err := sfs.c.ContainerCreate(sfs.ctx, sfs.container, nil)
+	if err != nil {
+		sfs.log.Warnf("Retrying the creation of container %q: %s", sfs.container, err)
+		err = sfs.c.ContainerCreate(sfs.ctx, sfs.container, nil)
+	}
+	if err != nil {
 		sfs.log.Errorf("Could not create container %q: %s",
 			sfs.container, err.Error())
 		return err
