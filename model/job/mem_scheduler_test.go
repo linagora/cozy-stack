@@ -117,6 +117,15 @@ func TestMemScheduler(t *testing.T) {
 			realtime.GetHub().Publish(testInstance, realtime.EventCreate, d, nil)
 		}
 
+		// The trigger subscribes to the realtime hub in a goroutine: send events
+		// until it runs a job, then let its last window close.
+		require.Eventually(t, func() bool {
+			publish(doc)
+			return calls() > 0
+		}, 10*time.Second, 100*time.Millisecond)
+		time.Sleep(3 * time.Second) // Longer than the debounce
+		base := calls()
+
 		// Events of both doctypes in the same window give one job
 		doc2 := doc.Clone().(*couchdb.JSONDoc)
 		doc2.Type = "io.cozy.moredebounce"
@@ -124,9 +133,9 @@ func TestMemScheduler(t *testing.T) {
 			publish(doc)
 			publish(doc2)
 		}
-		require.Eventually(t, func() bool { return calls() == 1 }, 10*time.Second, 50*time.Millisecond)
-		time.Sleep(3 * time.Second) // Longer than the debounce
-		require.Equal(t, int32(1), calls())
+		require.Eventually(t, func() bool { return calls() == base+1 }, 10*time.Second, 50*time.Millisecond)
+		time.Sleep(3 * time.Second)
+		require.Equal(t, base+1, calls())
 
 		// New events don't extend the window: a stream longer than it gives
 		// several jobs
@@ -134,7 +143,7 @@ func TestMemScheduler(t *testing.T) {
 			time.Sleep(200 * time.Millisecond)
 			publish(doc)
 		}
-		require.Eventually(t, func() bool { return calls() >= 3 }, 10*time.Second, 50*time.Millisecond)
+		require.Eventually(t, func() bool { return calls() >= base+3 }, 10*time.Second, 50*time.Millisecond)
 
 		for _, trigger := range triggers {
 			err = sch.DeleteTrigger(testInstance, trigger.ID())
