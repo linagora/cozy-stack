@@ -44,7 +44,7 @@ func makeSearch(v *viper.Viper) (*opensearch.Client, error) {
 		return nil, err
 	}
 	// A node that does not answer must leave time to try the next ones
-	if t, ok := client.Transport.(*http.Transport); ok {
+	if t, ok := client.Transport.(*http.Transport); ok && len(urls) > 1 {
 		t.DialContext = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
 	}
 	return opensearch.NewClient(opensearch.Options{

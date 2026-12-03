@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,7 +20,7 @@ import (
 )
 
 // A node that fails is skipped for deadTimeout, doubled at each new failure up
-// to maxDeadTimeout, as the official Java client does.
+// to maxDeadTimeout, as the official Go client does.
 const (
 	deadTimeout    = time.Minute
 	maxDeadTimeout = 30 * time.Minute
@@ -53,7 +54,7 @@ type Options struct {
 // Client sends requests to an OpenSearch cluster.
 type Client struct {
 	opts Options
-	next atomic.Uint32 // The first node of the next request: an index of opts.URLs, modulo its length.
+	next atomic.Uint32 // Counts the requests, to take the nodes in turn.
 	mu   sync.Mutex
 	dead []deadNode // By node, the zero value while the node answers.
 }
@@ -244,38 +245,44 @@ func (c *Client) send(ctx context.Context, method, path, contentType string, bod
 	return nil, err
 }
 
-// nodes returns the nodes to try for a request, in turn from the next one:
-// those that answer or whose time to be skipped is over, else the one whose
+// nodes returns the nodes to try for a request: those that answer or whose
+// time to be skipped is over, in turn from the next one, else the one whose
 // time ends first.
 func (c *Client) nodes() []int {
-	n := len(c.opts.URLs)
-	start := int(c.next.Add(1)-1) % n
+	turn := c.next.Add(1) - 1
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	order := make([]int, 0, n)
-	soonest := start
-	for i := range n {
-		k := (start + i) % n
-		if !c.dead[k].until.After(now) {
-			order = append(order, k)
-		} else if c.dead[k].until.Before(c.dead[soonest].until) {
+	live := make([]int, 0, len(c.dead))
+	soonest := 0
+	for k, d := range c.dead {
+		if !d.until.After(now) {
+			live = append(live, k)
+		} else if d.until.Before(c.dead[soonest].until) {
 			soonest = k
 		}
 	}
-	if len(order) == 0 {
+	if len(live) == 0 {
 		return []int{soonest}
 	}
-	return order
+	// In turn among the live nodes only, so that a skipped node's turns are
+	// shared by all the others
+	start := int(turn % uint32(len(live)))
+	return slices.Concat(live[start:], live[:start])
 }
 
-// fail skips a node that failed, for longer at each new failure.
+// fail skips a node that failed, for longer at each new failure. The requests
+// sent to it before it was skipped fail too: they count as the same failure.
 func (c *Client) fail(k int) {
+	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	d := &c.dead[k]
+	if d.until.After(now) {
+		return
+	}
 	d.failures++
-	d.until = time.Now().Add(min(deadTimeout<<min(d.failures-1, 5), maxDeadTimeout))
+	d.until = now.Add(min(deadTimeout<<min(d.failures-1, 5), maxDeadTimeout))
 }
 
 // revive takes back a node that answered.
