@@ -166,6 +166,18 @@ func wsWrite(ws *websocket.Conn, ch chan *wsResponse, errc chan *wsError) error 
 	}
 }
 
+// readUntilClosed reads and drops the frames of the client, then cancels the
+// handler once the connection is gone: gorilla answers a close frame and
+// handles the pongs only while the connection is read.
+func readUntilClosed(ws *websocket.Conn, cancel context.CancelFunc) {
+	defer cancel()
+	for {
+		if _, _, err := ws.NextReader(); err != nil {
+			return
+		}
+	}
+}
+
 func filterMapEvents(ctx context.Context, ds *realtime.Subscriber, ch chan *wsResponse, inst *instance.Instance, s *sharing.Sharing) {
 	log := inst.Logger().WithNamespace("sharing-realtime")
 
@@ -351,6 +363,7 @@ func wsOwner(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error 
 				}
 			}
 		}
+		go readUntilClosed(ws, cancel)
 		ds.Subscribe(consts.Files)
 		s.LimitDrivePaths(pdoc)
 		filterMapEvents(ctx, ds, ch, inst, s)
@@ -471,6 +484,7 @@ func wsHijack(c echo.Context, inst, owner *instance.Instance, s *sharing.Sharing
 			sendErr(ctx, errc, unauthorized(pdoc))
 			return
 		}
+		go readUntilClosed(ws, cancel)
 		ds.Subscribe(consts.Files)
 		filterMapEvents(ctx, ds, ch, owner, s)
 	}()
@@ -505,6 +519,7 @@ func wsProxy(c echo.Context, inst *instance.Instance, s *sharing.Sharing, token 
 			sendErr(ctx, errc, unauthorized(pdoc))
 			return
 		}
+		go readUntilClosed(ws, cancel)
 
 		u, err := url.Parse(s.Members[0].Instance)
 		if err != nil {
@@ -528,6 +543,11 @@ func wsProxy(c echo.Context, inst *instance.Instance, s *sharing.Sharing, token 
 			return
 		}
 		defer ownerWS.Close()
+		// Unblocks the read below when the client goes away
+		go func() {
+			<-ctx.Done()
+			ownerWS.Close()
+		}()
 
 		authMsg := map[string]string{
 			"method":  "AUTH",
