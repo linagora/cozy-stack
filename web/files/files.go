@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
@@ -2447,6 +2448,11 @@ func wrapVfsErrorJSONAPI(err error) *jsonapi.Error {
 }
 
 func wrapVfsError(err error) *jsonapi.Error {
+	// The error from the file system has the full path of the file on the
+	// disk, it must not be sent to the client.
+	if errors.Is(err, syscall.ENAMETOOLONG) {
+		return jsonapi.InvalidParameter("name", vfs.ErrIllegalFilename)
+	}
 	switch err {
 	case ErrDocTypeInvalid:
 		return jsonapi.InvalidAttribute("type", err)

@@ -1124,7 +1124,19 @@ func TestNotes(t *testing.T) {
 			WithHeader("Authorization", "Bearer "+token).
 			WithHeader("Content-Type", "application/json").
 			WithBytes([]byte(`{"data":{"type":"io.cozy.notes.documents","attributes":{"title":"nul\u0000byte","schema":` + schema + `}}}`)).
-			Expect().Status(422)
+			Expect().Status(201).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.data.attributes.name").
+			IsEqual("nul-byte.cozy-note")
+
+		e.POST("/notes").
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "application/json").
+			WithBytes([]byte(`{"data":{"type":"io.cozy.notes.documents","attributes":{"title":"Meeting\r\nnotes","schema":` + schema + `}}}`)).
+			Expect().Status(201).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.data.attributes.name").
+			IsEqual("Meeting-.cozy-note")
 	})
 }
 

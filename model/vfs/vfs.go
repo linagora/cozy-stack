@@ -26,12 +26,6 @@ import (
 // ForbiddenFilenameChars is the list of forbidden characters in a filename.
 const ForbiddenFilenameChars = "/\x00\n\r"
 
-// MaxFilenameLength is the maximal length, in bytes, of a file or directory
-// name. It is the limit of most file systems (ext4 for example), and it is
-// used for all the VFS backends to keep the files portable between them and
-// to the sync clients.
-const MaxFilenameLength = 255
-
 const (
 	// TrashDirName is the path of the trash directory
 	TrashDirName = "/.cozy_trash"
@@ -927,8 +921,7 @@ func normalizeDocPatch(data, patch *DocPatch, cdate time.Time) (*DocPatch, error
 }
 
 func checkFileName(str string) error {
-	if str == "" || str == "." || str == ".." || len(str) > MaxFilenameLength ||
-		strings.ContainsAny(str, ForbiddenFilenameChars) {
+	if str == "" || str == "." || str == ".." || strings.ContainsAny(str, ForbiddenFilenameChars) {
 		return ErrIllegalFilename
 	}
 	return nil

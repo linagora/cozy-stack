@@ -277,7 +277,8 @@ func titleToFilename(inst *instance.Instance, title string, updatedAt time.Time)
 	// Create file with a name compatible with Windows/macOS to avoid
 	// synchronization issues with the desktop client
 	r := strings.NewReplacer("/", "-", ":", "-", "<", "-", ">", "-",
-		`"`, "-", "'", "-", "?", "-", "*", "-", "|", "-", "\\", "-")
+		`"`, "-", "'", "-", "?", "-", "*", "-", "|", "-", "\\", "-",
+		"\x00", "-", "\r", "-")
 	name = r.Replace(name)
 	// Avoid too long filenames for the same reason
 	if len(name) > 240 {
