@@ -230,14 +230,14 @@ func TestNodes(t *testing.T) {
 		assert.EqualValues(t, 1, sent.Load())
 		require.NoError(t, create(c))
 		assert.EqualValues(t, 2, sent.Load())
-		assert.Equal(t, 1, c.dead[0].failures)
-		assert.Equal(t, 1, c.dead[1].failures)
+		assert.Equal(t, deadTimeout, c.dead[0].wait)
+		assert.Equal(t, deadTimeout, c.dead[1].wait)
 	})
 
 	t.Run("the turns of a skipped node are shared by the others", func(t *testing.T) {
 		var a, b atomic.Int32
 		c := newClient(counted(&a), down, counted(&b))
-		c.dead[1] = deadNode{until: time.Now().Add(time.Minute), failures: 1}
+		c.dead[1] = deadNode{until: time.Now().Add(time.Minute), wait: deadTimeout}
 		for range 6 {
 			require.NoError(t, create(c))
 		}
@@ -253,7 +253,7 @@ func TestNodes(t *testing.T) {
 
 	t.Run("a skipped node is tried again after its time, and taken back", func(t *testing.T) {
 		c := newClient(alive, down)
-		c.dead[0] = deadNode{until: time.Now().Add(time.Minute), failures: 1}
+		c.dead[0] = deadNode{until: time.Now().Add(time.Minute), wait: deadTimeout}
 		require.Error(t, create(c))
 		assert.EqualValues(t, 0, sent.Load())
 		c.dead[0].until = time.Now()
@@ -261,12 +261,23 @@ func TestNodes(t *testing.T) {
 		assert.Equal(t, deadNode{}, c.dead[0])
 	})
 
-	t.Run("when all nodes are skipped, the first one back is tried", func(t *testing.T) {
+	t.Run("when all nodes are skipped, they are tried from the first one back", func(t *testing.T) {
+		var a, b atomic.Int32
+		c := newClient(counted(&a), counted(&b))
+		c.dead[0] = deadNode{until: time.Now().Add(2 * time.Minute), wait: deadTimeout}
+		c.dead[1] = deadNode{until: time.Now().Add(time.Minute), wait: deadTimeout}
+		require.NoError(t, create(c))
+		assert.EqualValues(t, 0, a.Load())
+		assert.EqualValues(t, 1, b.Load())
+	})
+
+	t.Run("when all nodes are skipped, the next one is tried when the first one back cannot connect", func(t *testing.T) {
 		c := newClient(down, alive)
-		c.dead[0] = deadNode{until: time.Now().Add(2 * time.Minute), failures: 1}
-		c.dead[1] = deadNode{until: time.Now().Add(time.Minute), failures: 1}
+		c.dead[0] = deadNode{until: time.Now().Add(time.Minute), wait: deadTimeout}
+		c.dead[1] = deadNode{until: time.Now().Add(2 * time.Minute), wait: deadTimeout}
 		require.NoError(t, create(c))
 		assert.EqualValues(t, 1, sent.Load())
+		assert.Equal(t, deadNode{}, c.dead[1])
 	})
 
 	t.Run("a node is skipped twice as long at each failure, up to 30 minutes", func(t *testing.T) {
@@ -277,10 +288,12 @@ func TestNodes(t *testing.T) {
 		}
 		failAfterSkip()
 		failAfterSkip()
+		assert.Equal(t, 2*deadTimeout, c.dead[0].wait)
 		assert.WithinDuration(t, time.Now().Add(2*deadTimeout), c.dead[0].until, time.Second)
 		for range 10 {
 			failAfterSkip()
 		}
+		assert.Equal(t, maxDeadTimeout, c.dead[0].wait)
 		assert.WithinDuration(t, time.Now().Add(maxDeadTimeout), c.dead[0].until, time.Second)
 	})
 
@@ -288,7 +301,7 @@ func TestNodes(t *testing.T) {
 		c := newClient(down)
 		c.fail(0)
 		c.fail(0)
-		assert.Equal(t, 1, c.dead[0].failures)
+		assert.Equal(t, deadTimeout, c.dead[0].wait)
 		assert.WithinDuration(t, time.Now().Add(deadTimeout), c.dead[0].until, time.Second)
 	})
 
