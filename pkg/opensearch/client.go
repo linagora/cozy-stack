@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -54,8 +53,8 @@ type Options struct {
 // Client sends requests to an OpenSearch cluster.
 type Client struct {
 	opts Options
-	next atomic.Uint32 // Counts the requests, to take the nodes in turn.
 	mu   sync.Mutex
+	next uint32     // Counts the requests, to take the nodes in turn.
 	dead []deadNode // By node, the zero value while the node answers.
 }
 
@@ -74,6 +73,11 @@ func NewClient(opts Options) *Client {
 	if opts.HTTPClient == nil {
 		opts.HTTPClient = http.DefaultClient
 	}
+	// OpenSearch does not redirect, and a failed redirect must not send the
+	// request to the next node
+	httpClient := *opts.HTTPClient
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	opts.HTTPClient = &httpClient
 	return &Client{opts: opts, dead: make([]deadNode, len(opts.URLs))}
 }
 
@@ -209,13 +213,14 @@ func (c *Client) do(ctx context.Context, method, path, contentType string, body 
 // send sends a request to the nodes in turn. A node that fails is skipped for
 // a while: it is only tried when the other nodes cannot be reached. Then it is
 // in turn again, and taken back when it answers. A request is only tried on
-// the next node when it could not connect: nothing was sent, so no write is
-// sent twice.
+// the next node when it could not connect to the node or its proxy: nothing
+// was sent, so no write is sent twice.
 func (c *Client) send(ctx context.Context, method, path, contentType string, body []byte) (*http.Response, error) {
 	p, q, _ := strings.Cut(path, "?")
 	endpoint := url.URL{Path: p}
 	var err error
-	for _, k := range c.nodes() {
+	order, seen := c.nodes()
+	for _, k := range order {
 		u := c.opts.URLs[k].JoinPath(endpoint.EscapedPath())
 		u.RawQuery = q
 		var req *http.Request
@@ -237,9 +242,9 @@ func (c *Client) send(ctx context.Context, method, path, contentType string, bod
 		if ctx.Err() != nil {
 			return nil, err
 		}
-		c.fail(k)
+		c.fail(k, seen[k])
 		var opErr *net.OpError
-		if !errors.As(err, &opErr) || opErr.Op != "dial" {
+		if !errors.As(err, &opErr) || (opErr.Op != "dial" && opErr.Op != "proxyconnect") {
 			return nil, err
 		}
 	}
@@ -248,42 +253,46 @@ func (c *Client) send(ctx context.Context, method, path, contentType string, bod
 
 // nodes returns the nodes to try for a request: those that answer or whose
 // time to be skipped is over, in turn from the next one, then the skipped
-// ones, from the one whose time ends first.
-func (c *Client) nodes() []int {
-	turn := c.next.Add(1) - 1
+// ones, from the one whose time ends first. seen is, by node, the end of its
+// time to be skipped when the request picked it.
+func (c *Client) nodes() (order []int, seen []time.Time) {
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	turn := c.next
+	c.next++
+	seen = make([]time.Time, len(c.dead))
 	var live, skipped []int
 	for k, d := range c.dead {
+		seen[k] = d.until
 		if d.until.After(now) {
 			skipped = append(skipped, k)
 		} else {
 			live = append(live, k)
 		}
 	}
-	slices.SortFunc(skipped, func(a, b int) int { return c.dead[a].until.Compare(c.dead[b].until) })
+	slices.SortFunc(skipped, func(a, b int) int { return seen[a].Compare(seen[b]) })
 	if len(live) == 0 {
-		return skipped
+		return skipped, seen
 	}
 	// In turn among the live nodes only, so that a skipped node's turns are
 	// shared by all the others
 	start := int(turn % uint32(len(live)))
-	return slices.Concat(live[start:], live[:start], skipped)
+	return slices.Concat(live[start:], live[:start], skipped), seen
 }
 
-// fail skips a node that failed, for longer at each new failure. The requests
-// sent to it before it was skipped fail too: they count as the same failure.
-func (c *Client) fail(k int) {
-	now := time.Now()
+// fail skips a node that failed, for longer at each new failure. It does
+// nothing when the node has changed since the request picked it: the requests
+// that fail together count as one failure.
+func (c *Client) fail(k int, seen time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	d := &c.dead[k]
-	if d.until.After(now) {
+	if !d.until.Equal(seen) {
 		return
 	}
 	d.wait = min(max(2*d.wait, deadTimeout), maxDeadTimeout)
-	d.until = now.Add(d.wait)
+	d.until = time.Now().Add(d.wait)
 }
 
 // revive takes back a node that answered.
