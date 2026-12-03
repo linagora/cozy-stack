@@ -8,7 +8,9 @@ import (
 
 	"github.com/cozy/cozy-stack/client/auth"
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/settings"
 	"github.com/cozy/cozy-stack/model/sharing"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/gavv/httpexpect/v2"
@@ -273,4 +275,42 @@ func TestOpenFileOfDriveAlsoInCozyToCozySharingKeepsEachCode(t *testing.T) {
 		assert.Equal(t, "code-from-peer", openWithC2CCode(t))
 		assert.Len(t, peer.takeCalls(), 1)
 	})
+}
+
+// A member who opens a file of a drive is named after themselves, not after
+// the owner of the drive.
+func TestOpenFileOfDriveNamesTheMember(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	env := setupSharedDrivesEnv(t)
+	config.GetConfig().Office = map[string]config.Office{
+		config.DefaultInstanceContext: {OnlyOfficeURL: "https://documentserver.example", InboxSecret: "inbox", OutboxSecret: "outbox"},
+	}
+	eA, _, eD := env.createClients(t)
+	driveID, driveRootID, _ := createSharedDrive(t, DriveCreationMethodFromFolder,
+		env.acme, env.acmeToken, env.tsA.URL, "Named drive", "drive",
+		[]RecipientInfo{{Name: "Dave", Email: "dave@example.net"}})
+	noteID := createNoteInDriveForDriveToken(t, eA, driveID, driveRootID, "Named note", env.acmeToken)
+	editorID := createFileWithMime(t, eA, driveRootID, "named.excalidraw", env.acmeToken, "application/json")
+	pdfID := createFileWithMime(t, eA, driveRootID, "named.pdf", env.acmeToken, "application/pdf")
+	acceptSharedDrive(t, env.acme, env.dave, "Dave", env.tsA.URL, env.tsD.URL, driveID)
+
+	ownerName, err := settings.PublicName(env.acme)
+	require.NoError(t, err)
+	for name, path := range map[string]string{
+		"Note":   "notes/" + noteID,
+		"Editor": "editor/" + editorID,
+		"Office": "office/" + pdfID,
+	} {
+		t.Run(name, func(t *testing.T) {
+			eD.GET("/sharings/drives/"+driveID+"/"+path+"/open").
+				WithHeader("Authorization", "Bearer "+env.daveToken).
+				Expect().Status(http.StatusOK).
+				JSON(httpexpect.ContentOpts{MediaType: jsonAPIContentType}).
+				Object().Path("$.data.attributes.public_name").String().
+				NotEqual(ownerName).IsEqual("Dave")
+		})
+	}
 }
