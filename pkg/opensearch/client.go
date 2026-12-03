@@ -207,9 +207,10 @@ func (c *Client) do(ctx context.Context, method, path, contentType string, body 
 }
 
 // send sends a request to the nodes in turn. A node that fails is skipped for
-// a while, then tried again by a request, and taken back when it answers. A
-// request is only tried on the next node when it could not connect: nothing
-// was sent, so no write is sent twice.
+// a while: it is only tried when the other nodes cannot be reached. Then it is
+// in turn again, and taken back when it answers. A request is only tried on
+// the next node when it could not connect: nothing was sent, so no write is
+// sent twice.
 func (c *Client) send(ctx context.Context, method, path, contentType string, body []byte) (*http.Response, error) {
 	p, q, _ := strings.Cut(path, "?")
 	endpoint := url.URL{Path: p}
@@ -246,8 +247,8 @@ func (c *Client) send(ctx context.Context, method, path, contentType string, bod
 }
 
 // nodes returns the nodes to try for a request: those that answer or whose
-// time to be skipped is over, in turn from the next one. When all are skipped,
-// it returns them all, from the one whose time ends first.
+// time to be skipped is over, in turn from the next one, then the skipped
+// ones, from the one whose time ends first.
 func (c *Client) nodes() []int {
 	turn := c.next.Add(1) - 1
 	now := time.Now()
@@ -261,14 +262,14 @@ func (c *Client) nodes() []int {
 			live = append(live, k)
 		}
 	}
+	slices.SortFunc(skipped, func(a, b int) int { return c.dead[a].until.Compare(c.dead[b].until) })
 	if len(live) == 0 {
-		slices.SortFunc(skipped, func(a, b int) int { return c.dead[a].until.Compare(c.dead[b].until) })
 		return skipped
 	}
 	// In turn among the live nodes only, so that a skipped node's turns are
 	// shared by all the others
 	start := int(turn % uint32(len(live)))
-	return slices.Concat(live[start:], live[:start])
+	return slices.Concat(live[start:], live[:start], skipped)
 }
 
 // fail skips a node that failed, for longer at each new failure. The requests
