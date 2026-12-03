@@ -17,16 +17,17 @@ import (
 var indexPrefixPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 func makeSearch(v *viper.Viper) (*opensearch.Client, error) {
-	raw := v.GetString("search.opensearch.url")
-	if raw == "" {
-		// The nodes can also be given as a YAML list
-		raw = strings.Join(v.GetStringSlice("search.opensearch.url"), ",")
+	var nodes []string
+	if raw := v.GetString("search.opensearch.url"); raw != "" {
+		nodes = strings.Split(raw, ",")
+	} else {
+		nodes = v.GetStringSlice("search.opensearch.url") // A YAML list
 	}
-	if raw == "" {
+	if len(nodes) == 0 {
 		return nil, nil
 	}
 	var urls []*url.URL
-	for i, node := range strings.Split(raw, ",") {
+	for i, node := range nodes {
 		u, err := url.Parse(strings.TrimSpace(node))
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			// Not the URL itself, which can hold a password

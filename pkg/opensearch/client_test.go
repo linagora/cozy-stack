@@ -251,13 +251,24 @@ func TestNodes(t *testing.T) {
 		require.NoError(t, create(c))
 	})
 
-	t.Run("a skipped node is tried again after its time, and taken back", func(t *testing.T) {
-		c := newClient(alive, down)
+	t.Run("a skipped node gets no request until its time is over, then is taken back", func(t *testing.T) {
+		var a, b atomic.Int32
+		c := newClient(counted(&a), counted(&b))
 		c.dead[0] = deadNode{until: time.Now().Add(time.Minute), wait: deadTimeout}
-		require.Error(t, create(c))
-		assert.EqualValues(t, 0, sent.Load())
+		require.NoError(t, create(c))
+		require.NoError(t, create(c))
+		assert.EqualValues(t, 0, a.Load())
 		c.dead[0].until = time.Now()
 		require.NoError(t, create(c))
+		assert.EqualValues(t, 1, a.Load())
+		assert.Equal(t, deadNode{}, c.dead[0])
+	})
+
+	t.Run("a skipped node is tried when the others cannot connect", func(t *testing.T) {
+		c := newClient(alive, down)
+		c.dead[0] = deadNode{until: time.Now().Add(time.Minute), wait: deadTimeout}
+		require.NoError(t, create(c))
+		assert.EqualValues(t, 1, sent.Load())
 		assert.Equal(t, deadNode{}, c.dead[0])
 	})
 
