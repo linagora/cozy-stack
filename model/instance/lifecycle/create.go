@@ -272,11 +272,15 @@ func Create(opts *Options) (*instance.Instance, error) {
 		err = createDefaultFilesTree(i)
 	})
 	if err != nil {
-		// A retry would find the saved instance doc and stop there.
-		if errd := instance.Delete(i); errd != nil {
+		// A retry would find the saved instance doc and stop there. The doc
+		// goes last, as in Destroy: if the databases cannot be deleted, it
+		// stays for `instances destroy`.
+		if errd := couchdb.DeleteAllDBs(i); errd != nil {
+			i.Logger().Errorf("Cannot delete the databases of a failed creation: %s", errd)
+		} else if errd := instance.Delete(i); errd != nil {
 			i.Logger().Errorf("Cannot delete the instance of a failed creation: %s", errd)
 		}
-		return failed(err)
+		return nil, err
 	}
 
 	// The instance is usable without its email, so a failure here does not
