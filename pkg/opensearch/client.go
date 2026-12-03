@@ -6,15 +6,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -195,60 +195,68 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body, out any)
 }
 
 func (c *Client) do(ctx context.Context, method, path, contentType string, body []byte, out any) error {
-	res, err := c.send(ctx, method, path, contentType, body)
+	res, read, err := c.send(ctx, method, path, contentType, body)
 	if err != nil {
 		return fmt.Errorf("opensearch: %w", err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode >= 300 {
-		return parseError(res)
+	data, err := io.ReadAll(res.Body)
+	read(err)
+	switch {
+	case res.StatusCode >= 300:
+		return parseError(res.StatusCode, data)
+	case out == nil:
+		return nil // A success, even if its answer was not read to the end
+	case err != nil:
+		return fmt.Errorf("opensearch: %w", err)
 	}
-	if out == nil {
-		_, _ = io.Copy(io.Discard, res.Body)
-		return nil
-	}
-	return json.NewDecoder(res.Body).Decode(out)
+	return json.Unmarshal(data, out)
 }
 
 // send sends a request to the nodes in turn. A node that fails is skipped for
 // a while: it is only tried when the other nodes cannot be reached. Then it is
-// in turn again, and taken back when it answers. A request is only tried on
-// the next node when it could not connect to the node or its proxy: nothing
-// was sent, so no write is sent twice.
-func (c *Client) send(ctx context.Context, method, path, contentType string, body []byte) (*http.Response, error) {
+// in turn again, and taken back when its answer is read. A request is only
+// tried on the next node when no connection to the node could be opened:
+// nothing was sent, so no write is sent twice. read must be called with the
+// error of reading the answer.
+func (c *Client) send(ctx context.Context, method, path, contentType string, body []byte) (res *http.Response, read func(error), err error) {
 	p, q, _ := strings.Cut(path, "?")
 	endpoint := url.URL{Path: p}
-	var err error
 	order, seen := c.nodes()
 	for _, k := range order {
 		u := c.opts.URLs[k].JoinPath(endpoint.EscapedPath())
 		u.RawQuery = q
+		var connected atomic.Bool
+		trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
 		var req *http.Request
-		req, err = http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
+		req, err = http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), method, u.String(), bytes.NewReader(body))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		req.Header.Set("Content-Type", contentType)
 		req.Header.Set("Accept", "application/json")
 		if c.opts.Username != "" {
 			req.SetBasicAuth(c.opts.Username, c.opts.Password)
 		}
-		var res *http.Response
 		res, err = c.opts.HTTPClient.Do(req)
 		if err == nil {
-			c.revive(k)
-			return res, nil
+			return res, func(err error) {
+				if err == nil {
+					c.revive(k, seen[k])
+				} else if ctx.Err() == nil {
+					c.fail(k, seen[k]) // The connection was lost while reading
+				}
+			}, nil
 		}
 		if ctx.Err() != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		c.fail(k, seen[k])
-		var opErr *net.OpError
-		if !errors.As(err, &opErr) || (opErr.Op != "dial" && opErr.Op != "proxyconnect") {
-			return nil, err
+		if connected.Load() {
+			return nil, nil, err
 		}
 	}
-	return nil, err
+	return nil, nil, err
 }
 
 // nodes returns the nodes to try for a request: those that answer or whose
@@ -295,11 +303,14 @@ func (c *Client) fail(k int, seen time.Time) {
 	d.until = time.Now().Add(d.wait)
 }
 
-// revive takes back a node that answered.
-func (c *Client) revive(k int) {
+// revive takes back a node that answered, unless it has changed since the
+// request picked it: an older answer does not clear a newer failure.
+func (c *Client) revive(k int, seen time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.dead[k] = deadNode{}
+	if c.dead[k].until.Equal(seen) {
+		c.dead[k] = deadNode{}
+	}
 }
 
 type errorBody struct {
@@ -307,12 +318,12 @@ type errorBody struct {
 	Reason string `json:"reason"`
 }
 
-func parseError(res *http.Response) error {
-	data, _ := io.ReadAll(io.LimitReader(res.Body, 64*1024))
+func parseError(status int, data []byte) error {
+	data = data[:min(len(data), 64*1024)]
 	var body struct {
 		Error json.RawMessage `json:"error"`
 	}
-	e := &Error{Status: res.StatusCode, Reason: strings.TrimSpace(string(data))}
+	e := &Error{Status: status, Reason: strings.TrimSpace(string(data))}
 	if json.Unmarshal(data, &body) != nil || len(body.Error) == 0 {
 		return e
 	}

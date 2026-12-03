@@ -768,6 +768,17 @@ func TestSearchConfig(t *testing.T) {
 		require.NoError(t, GetConfig().Search.CreateIndex(t.Context(), "files", nil))
 	})
 
+	t.Run("a URL with a comma, as older configs may have", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "/os,1/files", r.URL.Path)
+		}))
+		t.Cleanup(srv.Close)
+		cfg := viper.New()
+		cfg.Set("search.opensearch.url", srv.URL+"/os,1")
+		require.NoError(t, UseViper(cfg))
+		require.NoError(t, GetConfig().Search.CreateIndex(t.Context(), "files", nil))
+	})
+
 	t.Run("an invalid url is not printed, as it can hold a password", func(t *testing.T) {
 		cfg := viper.New()
 		cfg.Set("search.opensearch.url", "http://10.0.0.1:9200, https://admin:secret@")
@@ -776,7 +787,7 @@ func TestSearchConfig(t *testing.T) {
 		assert.NotContains(t, err.Error(), "secret")
 	})
 
-	for _, invalid := range []string{"opensearch:9200", "https://10.0.0.1:9200,10.0.0.2:9200", "https://10.0.0.1:9200,"} {
+	for _, invalid := range []string{"opensearch:9200", "https://10.0.0.1:9200,10.0.0.2:9200", "https://10.0.0.1,10.0.0.2", "https://10.0.0.1:9200,"} {
 		t.Run("invalid url makes UseViper fail: "+invalid, func(t *testing.T) {
 			cfg := viper.New()
 			cfg.Set("search.opensearch.url", invalid)

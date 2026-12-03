@@ -19,7 +19,15 @@ var indexPrefixPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 func makeSearch(v *viper.Viper) (*opensearch.Client, error) {
 	var nodes []string
 	if raw := v.GetString("search.opensearch.url"); raw != "" {
-		nodes = strings.Split(raw, ",")
+		for _, part := range strings.Split(raw, ",") {
+			p := strings.TrimSpace(part)
+			if len(nodes) > 0 && !strings.HasPrefix(p, "http://") && !strings.HasPrefix(p, "https://") {
+				// Not a new node: a comma in the URL, as older configs may have
+				nodes[len(nodes)-1] += "," + part
+				continue
+			}
+			nodes = append(nodes, part)
+		}
 	} else {
 		nodes = v.GetStringSlice("search.opensearch.url") // A YAML list
 	}
@@ -29,7 +37,7 @@ func makeSearch(v *viper.Viper) (*opensearch.Client, error) {
 	var urls []*url.URL
 	for i, node := range nodes {
 		u, err := url.Parse(strings.TrimSpace(node))
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.Contains(u.Host, ",") {
 			// Not the URL itself, which can hold a password
 			return nil, fmt.Errorf("invalid search.opensearch.url config: node %d", i+1)
 		}

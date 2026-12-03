@@ -228,12 +228,11 @@ search:
   opensearch:
     # The cluster URL can include a path prefix. Omit the query string, and
     # put the credentials below, not in the URL. For several nodes, give a list
-    # of URLs or separate them with commas (a URL with a comma must be in a
-    # list): the stack sends the requests to each in turn, and skips a node
-    # that fails for 1 minute, doubled at each new failure up to 30 minutes. A
-    # node that cannot be reached in 2 s, DNS lookup included, fails: give each
-    # node as an IP or a name with one address. With https, each certificate
-    # must match the host of its URL.
+    # of URLs or separate them with commas: the stack sends the requests to
+    # each in turn, and skips a node that fails for 1 minute, doubled at each
+    # new failure up to 30 minutes. A node that cannot be reached in 2 s, DNS
+    # lookup included, fails: give each node as an IP or a name with one
+    # address. With https, each certificate must match the host of its URL.
     url: http://localhost:9200
     username: admin
     password: $3cr3t
