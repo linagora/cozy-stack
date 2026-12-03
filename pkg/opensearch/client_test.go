@@ -247,7 +247,7 @@ func TestNodes(t *testing.T) {
 
 	t.Run("the nodes after the last one are the first ones", func(t *testing.T) {
 		c := newClient(alive, down)
-		c.next.Store(1)
+		c.next = 1
 		require.NoError(t, create(c))
 	})
 
@@ -293,16 +293,13 @@ func TestNodes(t *testing.T) {
 
 	t.Run("a node is skipped twice as long at each failure, up to 30 minutes", func(t *testing.T) {
 		c := newClient(down)
-		failAfterSkip := func() {
-			c.dead[0].until = time.Now()
-			c.fail(0)
-		}
-		failAfterSkip()
-		failAfterSkip()
+		failAgain := func() { c.fail(0, c.dead[0].until) }
+		failAgain()
+		failAgain()
 		assert.Equal(t, 2*deadTimeout, c.dead[0].wait)
 		assert.WithinDuration(t, time.Now().Add(2*deadTimeout), c.dead[0].until, time.Second)
 		for range 10 {
-			failAfterSkip()
+			failAgain()
 		}
 		assert.Equal(t, maxDeadTimeout, c.dead[0].wait)
 		assert.WithinDuration(t, time.Now().Add(maxDeadTimeout), c.dead[0].until, time.Second)
@@ -310,10 +307,50 @@ func TestNodes(t *testing.T) {
 
 	t.Run("the requests that fail together count as one failure", func(t *testing.T) {
 		c := newClient(down)
-		c.fail(0)
-		c.fail(0)
+		c.fail(0, time.Time{})
+		c.fail(0, time.Time{})
 		assert.Equal(t, deadTimeout, c.dead[0].wait)
 		assert.WithinDuration(t, time.Now().Add(deadTimeout), c.dead[0].until, time.Second)
+	})
+
+	t.Run("a skipped node that fails again goes after the others", func(t *testing.T) {
+		c := newClient(broken, alive)
+		c.dead[0] = deadNode{until: time.Now().Add(time.Minute), wait: deadTimeout}
+		c.dead[1] = deadNode{until: time.Now().Add(90 * time.Second), wait: deadTimeout}
+		require.Error(t, create(c))
+		require.NoError(t, create(c))
+		assert.EqualValues(t, 1, sent.Load())
+		assert.Equal(t, 2*deadTimeout, c.dead[0].wait)
+	})
+
+	t.Run("a redirected request is not sent again", func(t *testing.T) {
+		var puts atomic.Int32
+		redirect := node(func(w http.ResponseWriter, r *http.Request) {
+			puts.Add(1)
+			http.Redirect(w, r, closed.URL+"/status", http.StatusSeeOther)
+		})
+		c := newClient(redirect, alive)
+		require.Error(t, create(c))
+		assert.EqualValues(t, 1, puts.Load())
+		assert.EqualValues(t, 0, sent.Load())
+	})
+
+	t.Run("a node whose proxy cannot be reached is skipped", func(t *testing.T) {
+		behindProxy := parse("http://node.test:9200")
+		viaProxy := func(r *http.Request) (*url.URL, error) {
+			if r.URL.Host == behindProxy.Host {
+				return down, nil
+			}
+			return nil, nil
+		}
+		sent.Store(0)
+		c := NewClient(Options{
+			URLs:       []*url.URL{behindProxy, alive},
+			HTTPClient: &http.Client{Transport: &http.Transport{Proxy: viaProxy}},
+		})
+		require.NoError(t, create(c))
+		assert.EqualValues(t, 1, sent.Load())
+		assert.Equal(t, deadTimeout, c.dead[0].wait)
 	})
 
 	t.Run("a request that was sent is not sent again", func(t *testing.T) {
