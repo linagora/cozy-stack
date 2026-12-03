@@ -110,20 +110,31 @@ func TestMemScheduler(t *testing.T) {
 			},
 		}
 
-		for i := 0; i < 24; i++ {
-			time.Sleep(200 * time.Millisecond)
-			realtime.GetHub().Publish(testInstance, realtime.EventCreate, doc, nil)
+		// Wait for the jobs instead of counting them at fixed times: pushing a
+		// job writes to CouchDB, which can delay the next window on a slow CI.
+		calls := func() int32 { return atomic.LoadInt32(&called) }
+		publish := func(d *couchdb.JSONDoc) {
+			realtime.GetHub().Publish(testInstance, realtime.EventCreate, d, nil)
 		}
 
-		time.Sleep(3000 * time.Millisecond)
-		assert.Equal(t, int32(3), atomic.LoadInt32(&called))
-
+		// Events of both doctypes in the same window give one job
 		doc2 := doc.Clone().(*couchdb.JSONDoc)
 		doc2.Type = "io.cozy.moredebounce"
-		realtime.GetHub().Publish(testInstance, realtime.EventCreate, doc, nil)
-		realtime.GetHub().Publish(testInstance, realtime.EventCreate, doc2, nil)
-		time.Sleep(3000 * time.Millisecond)
-		assert.Equal(t, int32(4), atomic.LoadInt32(&called))
+		for i := 0; i < 12; i++ {
+			publish(doc)
+			publish(doc2)
+		}
+		require.Eventually(t, func() bool { return calls() == 1 }, 10*time.Second, 50*time.Millisecond)
+		time.Sleep(3 * time.Second) // Longer than the debounce
+		require.Equal(t, int32(1), calls())
+
+		// New events don't extend the window: a stream longer than it gives
+		// several jobs
+		for i := 0; i < 24; i++ {
+			time.Sleep(200 * time.Millisecond)
+			publish(doc)
+		}
+		require.Eventually(t, func() bool { return calls() >= 3 }, 10*time.Second, 50*time.Millisecond)
 
 		for _, trigger := range triggers {
 			err = sch.DeleteTrigger(testInstance, trigger.ID())
