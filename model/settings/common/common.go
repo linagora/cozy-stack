@@ -315,7 +315,7 @@ func buildRequest(inst *instance.Instance, settings *couchdb.JSONDoc) UserSettin
 	}
 	// The common settings API rejects the whole request on an unknown theme.
 	switch theme, _ := settings.M["colorScheme"].(string); theme {
-	case "light", "dark", "auto":
+	case "light", "dark", "auto", "contrast":
 		request.Payload.Theme = theme
 	}
 	if matrixID, _ := settings.M["matrix_id"].(string); IsMatrixID(matrixID) {
