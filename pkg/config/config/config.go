@@ -1232,6 +1232,11 @@ func UseViper(v *viper.Viper) error {
 		}
 	}
 
+	if config != nil && config.CouchDB.Client != nil {
+		// Tests reload the config hundreds of times: the idle connections of
+		// the old clients would fill the 2048 connections CouchDB accepts.
+		config.CouchDB.Client.CloseIdleConnections()
+	}
 	config = &Config{
 		Host: v.GetString("host"),
 		Port: v.GetInt("port"),
