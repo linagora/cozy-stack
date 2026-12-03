@@ -98,7 +98,7 @@ class Folder
   end
 
   def initialize(opts = {})
-    @name = opts[:name] || Faker::Internet.slug
+    @name = opts[:name] || Faker::Internet.unique.slug
     @dir_id = opts[:dir_id] || ROOT_DIR
     @path = opts[:path] || "/#{@name}"
     @restore_path = opts[:restore_path]
