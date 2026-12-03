@@ -3,7 +3,6 @@ package sharing
 import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/note"
-	"github.com/cozy/cozy-stack/model/settings"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
@@ -58,6 +57,8 @@ func OpenNote(inst *instance.Instance, fileID string) (*NoteOpener, error) {
 // GetResult looks if the note can be opened locally or not, which code can be
 // used in case of a shared note, and other parameters.. and returns the information.
 func (o *NoteOpener) GetResult(memberIndex int, readOnly bool) (jsonapi.Object, error) {
+	// Before the request, which can switch to a nested sharing
+	publicName := o.publicName()
 	prepared, err := o.PrepareOpenFileRequest(memberIndex, readOnly)
 	if err != nil {
 		return nil, err
@@ -74,9 +75,7 @@ func (o *NoteOpener) GetResult(memberIndex int, readOnly bool) (jsonapi.Object, 
 
 	// Enforce DocID and PublicName with local values
 	result.DocID = o.File.ID()
-	if name, err := settings.PublicName(o.Inst); err == nil {
-		result.PublicName = name
-	}
+	result.PublicName = publicName
 	return result, nil
 }
 

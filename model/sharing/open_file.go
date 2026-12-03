@@ -9,6 +9,7 @@ import (
 	"github.com/cozy/cozy-stack/client/request"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
+	"github.com/cozy/cozy-stack/model/settings"
 	"github.com/cozy/cozy-stack/model/vfs"
 	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -183,6 +184,24 @@ func (o *FileOpener) isClientOfSharing(pdoc *permission.Permission, sharingID st
 	}
 	_, err := s.FindMemberByInboundClientID(pdoc.SourceID)
 	return err == nil
+}
+
+// publicName returns the name of the person who opens the file: the member
+// identified by the sharecode, or else the owner of the instance. A drive
+// member opens the files on the instance of the owner.
+func (o *FileOpener) publicName() string {
+	if o.MemberKey != "" && o.Sharing != nil {
+		for _, m := range o.Sharing.Members {
+			if m.Instance == o.MemberKey || m.Email == o.MemberKey {
+				if m.PublicName != "" {
+					return m.PublicName
+				}
+				return m.PrimaryName()
+			}
+		}
+	}
+	name, _ := settings.PublicName(o.Inst)
+	return name
 }
 
 // ShouldOpenLocally returns true if the file can be opened in the current

@@ -146,6 +146,8 @@ func OpenOffice(inst *instance.Instance, fileID string, user *instance.Instance)
 // used in case of a shared office document, and other parameters.. and returns
 // the information.
 func (o *OfficeOpener) GetResult(memberIndex int, readOnly bool) (jsonapi.Object, error) {
+	// Before the request, which can switch to a nested sharing
+	publicName := o.publicName()
 	prepared, err := o.PrepareOpenFileRequest(memberIndex, readOnly)
 	if err != nil {
 		return nil, err
@@ -161,6 +163,7 @@ func (o *OfficeOpener) GetResult(memberIndex int, readOnly bool) (jsonapi.Object
 	}
 
 	result.FileID = o.File.ID()
+	result.PublicName = publicName
 	return result, nil
 }
 
@@ -222,7 +225,6 @@ func (o *OfficeOpener) openLocalDocument(memberIndex int, readOnly bool) (*apiOf
 	}
 	office.OpenSession(o.Inst, o.User, o.File, o.inDrive(), key)
 	publicName, _ := settings.PublicName(o.Inst)
-	doc.PublicName = publicName
 	doc.OO = &onlyOffice{
 		URL:  cfg.OnlyOfficeURL,
 		Type: documentType(o.File),
@@ -274,8 +276,6 @@ func (o *OfficeOpener) openSharedDocument(prepared *PreparedRequest) (*apiOffice
 	if _, err := jsonapi.BindResponse(res.Body, &doc); err != nil {
 		return nil, err
 	}
-	publicName, _ := settings.PublicName(o.Inst)
-	doc.PublicName = publicName
 	doc.OO = nil
 	return &doc, nil
 }
