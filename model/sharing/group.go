@@ -213,7 +213,8 @@ func UpdateGroups(inst *instance.Instance, msg job.ShareGroupMessage) error {
 	for _, s := range sharings {
 		for _, added := range msg.GroupsAdded {
 			for idx, group := range s.Groups {
-				if group.ID == added {
+				// The job can run after the group was revoked from the sharing
+				if group.ID == added && !group.Revoked {
 					if s.Owner {
 						if err := s.AddMemberToGroup(inst, idx, c); err != nil {
 							errm = multierror.Append(errm, err)

@@ -314,6 +314,22 @@ func TestGroups(t *testing.T) {
 		assert.True(t, s.Members[3].OnlyInGroups)
 		assert.Equal(t, s.Members[3].Groups, []int{1})
 		assert.Equal(t, s.Members[3].Status, MemberStatusPendingInvitation)
+
+		// A share-group job that runs after the revocation of the football
+		// group must not bring Dave back
+		s.Members[1].Status = MemberStatusReady // Keeps the sharing active
+		require.NoError(t, s.RevokeGroup(inst, 1))
+		require.Equal(t, MemberStatusRevoked, s.Members[3].Status)
+		require.NoError(t, UpdateGroups(inst, job.ShareGroupMessage{
+			ContactID:   dave.ID(),
+			GroupsAdded: []string{football.ID()},
+		}))
+
+		s = &Sharing{}
+		require.NoError(t, couchdb.GetDoc(inst, consts.Sharings, sid, s))
+		require.True(t, s.Active)
+		assert.Equal(t, MemberStatusRevoked, s.Members[3].Status)
+		assert.Empty(t, s.Members[3].Groups)
 	})
 
 	t.Run("RemoveLastDriveGroupMemberKeepsSharing", func(t *testing.T) {
