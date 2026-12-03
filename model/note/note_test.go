@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/prosemirror-go/model"
@@ -162,4 +163,14 @@ func TestMarkdownTableCellEmptyBackground(t *testing.T) {
 			assert.NotContains(t, string(md), "background=")
 		}, typ)
 	}
+}
+
+func TestTitleToFilename(t *testing.T) {
+	inst := &instance.Instance{}
+	now := time.Now()
+	assert.Equal(t, "nul-byte.cozy-note", titleToFilename(inst, "nul\x00byte", now))
+	assert.Equal(t, "Meeting-.cozy-note", titleToFilename(inst, "Meeting\r\nnotes", now))
+	// "é" is 2 bytes: the name is cut on a rune boundary
+	assert.Equal(t, "n"+strings.Repeat("é", 119)+".cozy-note",
+		titleToFilename(inst, "n"+strings.Repeat("é", 200), now))
 }

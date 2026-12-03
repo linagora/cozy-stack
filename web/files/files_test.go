@@ -847,13 +847,25 @@ func TestFiles(t *testing.T) {
 			Object().Path("$.errors[0].source.parameter").IsEqual("name")
 
 		// 255 bytes is still accepted
-		e.POST("/files/").
+		fileID := e.POST("/files/").
 			WithQuery("Type", "file").
 			WithQuery("Name", strings.Repeat("a", 251)+".txt").
 			WithHeader("Content-Type", "text/plain").
 			WithHeader("Authorization", "Bearer "+token).
 			WithBytes([]byte("a")).
-			Expect().Status(201)
+			Expect().Status(201).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.data.id").String().NotEmpty().Raw()
+
+		// But its copy, with a suffix, would have a name too long. The error
+		// must not leak the path on the disk.
+		errObj := e.POST("/files/"+fileID+"/copy").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(422).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.errors[0]").Object()
+		errObj.Path("$.source.parameter").IsEqual("name")
+		errObj.Value("detail").String().NotContains(config.FsURL().Path)
 	})
 
 	t.Run("UploadToNonExistingParent", func(t *testing.T) {

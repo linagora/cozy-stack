@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/note"
@@ -550,6 +551,11 @@ func Routes(router *echo.Group) {
 }
 
 func wrapError(err error) *jsonapi.Error {
+	// The error from the file system has the full path of the file on the
+	// disk, it must not be sent to the client.
+	if errors.Is(err, syscall.ENAMETOOLONG) {
+		return jsonapi.InvalidAttribute("title", vfs.ErrIllegalFilename)
+	}
 	switch err {
 	case note.ErrInvalidSchema:
 		return jsonapi.InvalidAttribute("schema", err)
