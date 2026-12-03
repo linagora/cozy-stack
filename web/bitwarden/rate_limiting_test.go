@@ -9,7 +9,9 @@ import (
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
+	"github.com/cozy/cozy-stack/pkg/assets/statik"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/i18n"
 	"github.com/cozy/cozy-stack/pkg/limits"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/cozy/cozy-stack/web/auth"
@@ -24,6 +26,9 @@ func TestWrongPassphrasesAreCounted(t *testing.T) {
 	}
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
+	po := statik.GetAsset("/locales/en.po")
+	require.NotNil(t, po)
+	i18n.LoadLocale("en", "", po.GetData())
 	setup := testutils.NewSetup(t, t.Name())
 	inst := setup.GetTestInstance(&lifecycle.Options{Passphrase: "cozy"})
 
@@ -59,4 +64,5 @@ func TestWrongPassphrasesAreCounted(t *testing.T) {
 	res := connect("cozy")
 	assert.Equal(t, http.StatusUnauthorized, res.Code)
 	assert.Contains(t, res.Body.String(), inst.Translate(auth.LoginBlockedErrorKey))
+	assert.NotContains(t, res.Body.String(), auth.LoginBlockedErrorKey)
 }
