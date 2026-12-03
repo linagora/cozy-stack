@@ -248,3 +248,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Julien Ficheux, in the feature conversation of 2026-12-07 (decisions 1, 2 and 5 of [linagora/cozy-settings#935](https://github.com/linagora/cozy-settings/issues/935)), the token changed after the [review of #5565](https://github.com/linagora/cozy-stack/pull/5565#discussion_r4838970779).
 - Why: the simplest path that sets up Mail, Calendar and Contacts on a phone without typing the password; a token encrypted with the credentials key could be minted for another instance through `io.cozy.accounts`, and read on a stack without vault keys.
 - Scope: `web/settings`, `model/appaccount`, ADR 011.
+
+## 2026-12-03, [Architecture] Pending: the sharing mode is a boundary
+
+- Options: keep checking `drive` in each handler and function that needs it, or check the mode once per route group and give each mode its own setup, cleanup and field checks, as proposed in [ADR 013](adr/013-adr-sharing-mode-boundary.md).
+- Decided by: to be decided by the cozy-stack maintainers reviewing ADR 013; proposed by Anton Shepilov on 2026-12-03.
+- Why: several sharing fixes since September added a mode check that a handler had forgotten, such as a drive accepted by the replication routes.
+- Scope: `model/sharing`, `web/sharings`, starting with the replication routes.
