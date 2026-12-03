@@ -1445,11 +1445,10 @@ func FileDownload(c echo.Context, sharedDrive *sharing.Sharing) error {
 
 	avDoc := doc
 	if versionID != "" {
-		version, err := vfs.FindVersion(instance, versionID)
-		if err != nil {
-			return WrapVfsError(err)
+		// A missing version is refused by the download itself, not here
+		if version, err := vfs.FindVersion(instance, versionID); err == nil {
+			avDoc = fileWithVersionScan(doc, version)
 		}
-		avDoc = fileWithVersionScan(doc, version)
 	}
 	if err = CheckAntivirusAction(instance, avDoc, ActionShare); err != nil {
 		return err
