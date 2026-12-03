@@ -34,44 +34,95 @@ Check the mode once, where a request comes in, and keep each mode's code apart b
    - The other `/sharings/:sharing-id` routes (answer, members, groups, revocation, metadata, discovery) accept both modes.
 
    One middleware per group checks the mode. A test lists every `/sharings` route and fails when a route has no mode. Why: a forgotten check fails the build, instead of turning up later as a security fix.
-3. **Each mode has its own setup and cleanup.** The invitation and membership protocol stays shared. Each operation below calls one function per mode, instead of mixing both modes in one body:
-
-   | Operation | Code today |
-   | --- | --- |
-   | Accept | `SetupReceiver`, `Setup`, `AcceptDrive`, `AddShortcut` |
-   | Owner removes a member or a group | `revokeMember`, `RevokeGroup`, `NotifyMemberRevocation` |
-   | Owner revokes the sharing | `revoke`, `NoMoreRecipient`, `deleteRevokedDriveSharing` |
-   | Recipient leaves or is notified | `RevokeRecipientBySelf`, `RevokeByNotification` |
-   | Sharing root trashed | `revokeTrashed` |
-   | Instance moved | `ChangeCozyAddress` |
-
-   Rules that differ by mode stay in the function for that mode, such as notifying a drive member who has not accepted yet, or keeping an empty organization drive active.
+3. **Each mode has its own setup and cleanup, behind one interface.** The invitation and membership protocol stays shared. See the [component model](#component-model).
 4. **The fields of each mode are checked.**
    - Synchronized share only: a non-empty `triggers`, `initial_sync`, `initial_number_of_files_to_sync`.
    - Drive only: `drive_root_type`, `org_drive`, `drive_token` in the credentials.
 
    `cozy-stack check sharings` reports a sharing that has fields of the other mode. Why: a sharing left half set up or half cleaned up is found and repaired by the check, not reported by a user.
 
+### Component model
+
+```mermaid
+flowchart TB
+  subgraph core["Shared core: both modes"]
+    sroutes["Shared routes<br/>answer, members, groups,<br/>revocation, metadata"]
+    protocol["Sharing protocol<br/>io.cozy.sharings, members, groups,<br/>invitations, credentials, notifications"]
+    pick{{"sharingMode<br/>picked by s.mode() from drive"}}
+    check["cozy-stack check sharings"]
+  end
+  subgraph syncside["Synchronized share"]
+    rroutes["Replication routes"]
+    sgate["sync-only middleware"]
+    replicator["Replicator<br/>bulk docs, files, initial sync"]
+    smode["syncMode<br/>triggers, io.cozy.shared, sharing folder,<br/>sequence numbers, notes, Bitwarden"]
+  end
+  subgraph driveside["Shared drive"]
+    droutes["Drive routes<br/>/sharings/drives/:id/*"]
+    dgate["drive-only middleware"]
+    proxy["Drive proxy<br/>files stay on the owner"]
+    dmode["driveMode<br/>drive token, shortcut,<br/>organization drive rules"]
+  end
+  sroutes --> protocol --> pick
+  check --> pick
+  pick -->|no drive field| smode
+  pick -->|drive: true| dmode
+  rroutes --> sgate --> replicator
+  droutes --> dgate --> proxy
+```
+
+The result is a shared core, one part per mode, and a small interface between them:
+
+- **Shared core.** The `io.cozy.sharings` document, members, groups, invitations, credentials and the calls between stacks. The public operations stay methods of `Sharing`. They do the protocol part, then call the mode for the local setup or cleanup.
+- **Mode middlewares.** There is one per route group. Each loads the sharing, refuses the other mode with the answer it gets today (403 on the replication routes, 404 "not a drive" on the drive routes), and passes the sharing to the handler. The replicator and the drive proxy are reached only through them.
+- **`sharingMode`.** An unexported interface in `model/sharing`, with one implementation per mode. `s.mode()` picks it from `drive`:
+
+  ```go
+  type sharingMode interface {
+      setupRecipient(inst *instance.Instance, s *Sharing) error
+      setupMember(inst *instance.Instance, s *Sharing, m *Member) error
+      cleanupMember(inst *instance.Instance, s *Sharing, m *Member) error
+      cleanupSharing(inst *instance.Instance, s *Sharing) error
+      cleanupRecipient(inst *instance.Instance, s *Sharing) error
+      checkFields(s *Sharing) []map[string]interface{}
+  }
+  ```
+
+  | Method | Takes the mode code out of |
+  | --- | --- |
+  | `setupRecipient` | `SetupReceiver`, `AcceptDrive`, `AddShortcut` |
+  | `setupMember` | `Setup`, on the owner |
+  | `cleanupMember` | `revokeMember`, `RevokeGroup`, `NotifyMemberRevocation` |
+  | `cleanupSharing` | `revoke`, `NoMoreRecipient`, `deleteRevokedDriveSharing`, `revokeTrashed` on the owner |
+  | `cleanupRecipient` | `RevokeRecipientBySelf`, `RevokeByNotification`, `revokeTrashed` on a recipient |
+  | `checkFields` | `CheckSharings` |
+
+  Rules that differ by mode go in that mode's implementation, such as notifying a drive member who has not accepted yet, or keeping an empty organization drive active.
+
+Why an interface and not more `if s.Drive`: a step added to `sharingMode` doesn't build until both modes implement it, just as the route test catches a route with no mode. One interface, two implementations and one picker is the smallest model that gives this.
+
+After the change, `drive` is still read directly by the middlewares, by `s.mode()`, and by code that only changes how a sharing is shown, opened or answered: titles, opening a file, effective access, and the refused address change of a drive member. None of that code sets anything up or cleans anything up.
+
 ### Options not taken
 
 - **Keep adding checks where needed.** It costs nothing now, but it is how the fixes above happened.
 - **A doctype or Go package per mode.** Both modes share members, invitations and the protocol between stacks. Splitting them needs a migration and breaks the shared code apart, with no change in behavior.
-- **An interface with two implementations, or an enum for the mode.** Two modes fit in a bool. An organization drive is a kind of drive, not a third mode.
+- **An enum for the mode, or exported types per mode.** Two modes fit in a bool, and the interface stays inside `model/sharing`. An organization drive is a kind of drive, not a third mode.
 
 ## Consequences
 
 - Every new sharing route has to declare its mode, and the route test enforces this.
-- The `if s.Drive` checks move into the route middlewares and the functions for each mode, over several PRs. Routes, payloads, documents and the calls between stacks stay the same.
+- The `if s.Drive` checks move into the route middlewares and `sharingMode`, over several PRs. Routes, payloads, documents and the calls between stacks stay the same.
 - A reviewer can read one mode at a time.
 
 ## First change
 
-Add the two route middlewares and the route test. Move the mode checks out of the replication handlers into the middleware. Test that a drive gets a 403 on every replication route, and that a synchronized share gets a 403 on the drive routes.
+Add the two route middlewares and the route test. Move the mode checks out of the replication handlers into the middleware. Test that a drive gets a 403 on every replication route, and that a synchronized share still gets the 404 "not a drive" on the drive routes.
 
 This change is small and closes the bug class above. Recipient revocation already has one branch per mode on master.
 
 ## Open questions
 
 - Nested shares ([ADR 001](001-adr-nested-shared-folders.md)): a file shared through a synchronized share inside a shared drive is handled by both modes. When the drive is revoked, which mode cleans up that file?
-- [ADR 012](https://github.com/linagora/cozy-stack/pull/5146) moves members and their credentials to their own documents. Should the functions for each mode be written before or after it lands?
+- [ADR 012](https://github.com/linagora/cozy-stack/pull/5146) moves members and their credentials to their own documents. Should `sharingMode` be written before or after it lands?
 - A revocation that fails halfway: a synchronized share recipient deletes the owner's OAuth client first. If a later step fails, the owner's retry is refused, and `FixSharings` has no repair for it. This needs its own ADR.
