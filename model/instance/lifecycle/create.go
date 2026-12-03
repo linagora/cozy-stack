@@ -272,7 +272,11 @@ func Create(opts *Options) (*instance.Instance, error) {
 		err = createDefaultFilesTree(i)
 	})
 	if err != nil {
-		return nil, err
+		// A retry would find the saved instance doc and stop there.
+		if errd := instance.Delete(i); errd != nil {
+			i.Logger().Errorf("Cannot delete the instance of a failed creation: %s", errd)
+		}
+		return failed(err)
 	}
 
 	// The instance is usable without its email, so a failure here does not
