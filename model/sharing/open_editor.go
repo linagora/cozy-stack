@@ -2,7 +2,6 @@ package sharing
 
 import (
 	"github.com/cozy/cozy-stack/model/instance"
-	"github.com/cozy/cozy-stack/model/settings"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
@@ -56,6 +55,8 @@ func OpenEditor(inst *instance.Instance, fileID string) (*EditorOpener, error) {
 // used in case of a shared file, and other parameters, and returns the
 // information.
 func (o *EditorOpener) GetResult(memberIndex int, readOnly bool) (jsonapi.Object, error) {
+	// Before the request, which can switch to a nested sharing
+	publicName := o.publicName()
 	prepared, err := o.PrepareOpenFileRequest(memberIndex, readOnly)
 	if err != nil {
 		return nil, err
@@ -73,9 +74,7 @@ func (o *EditorOpener) GetResult(memberIndex int, readOnly bool) (jsonapi.Object
 	// Keep JSON:API data.id local to the caller. FileID remains the file id on
 	// the instance returned in Instance, which can differ for cozy-to-cozy shares.
 	result.DocID = o.File.ID()
-	if name, err := settings.PublicName(o.Inst); err == nil {
-		result.PublicName = name
-	}
+	result.PublicName = publicName
 	return result, nil
 }
 
