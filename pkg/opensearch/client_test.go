@@ -234,6 +234,17 @@ func TestNodes(t *testing.T) {
 		assert.Equal(t, 1, c.dead[1].failures)
 	})
 
+	t.Run("the turns of a skipped node are shared by the others", func(t *testing.T) {
+		var a, b atomic.Int32
+		c := newClient(counted(&a), down, counted(&b))
+		c.dead[1] = deadNode{until: time.Now().Add(time.Minute), failures: 1}
+		for range 6 {
+			require.NoError(t, create(c))
+		}
+		assert.EqualValues(t, 3, a.Load())
+		assert.EqualValues(t, 3, b.Load())
+	})
+
 	t.Run("the nodes after the last one are the first ones", func(t *testing.T) {
 		c := newClient(alive, down)
 		c.next.Store(1)
@@ -260,13 +271,25 @@ func TestNodes(t *testing.T) {
 
 	t.Run("a node is skipped twice as long at each failure, up to 30 minutes", func(t *testing.T) {
 		c := newClient(down)
-		c.fail(0)
-		c.fail(0)
-		assert.WithinDuration(t, time.Now().Add(2*deadTimeout), c.dead[0].until, time.Second)
-		for range 10 {
+		failAfterSkip := func() {
+			c.dead[0].until = time.Now()
 			c.fail(0)
 		}
+		failAfterSkip()
+		failAfterSkip()
+		assert.WithinDuration(t, time.Now().Add(2*deadTimeout), c.dead[0].until, time.Second)
+		for range 10 {
+			failAfterSkip()
+		}
 		assert.WithinDuration(t, time.Now().Add(maxDeadTimeout), c.dead[0].until, time.Second)
+	})
+
+	t.Run("the requests that fail together count as one failure", func(t *testing.T) {
+		c := newClient(down)
+		c.fail(0)
+		c.fail(0)
+		assert.Equal(t, 1, c.dead[0].failures)
+		assert.WithinDuration(t, time.Now().Add(deadTimeout), c.dead[0].until, time.Second)
 	})
 
 	t.Run("a request that was sent is not sent again", func(t *testing.T) {

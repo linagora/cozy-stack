@@ -125,7 +125,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-11-30, [Tech] Search takes a list of OpenSearch nodes, with its own failover
 
-- Decision: `search.opensearch.url` takes several URLs separated by commas; a stack process sends the requests to the nodes in turn, and skips a node that fails for 1 minute, doubled at each new failure up to 30 minutes, as the official Java client does. Then a request tries it again, and it is taken back when it answers; when all nodes are skipped, the one whose time ends first is tried. A request is only tried on the next node when it could not connect, after at most 2 s.
+- Decision: `search.opensearch.url` takes several URLs separated by commas; a stack process sends the requests to the nodes in turn, and skips a node that fails for 1 minute, doubled at each new failure up to 30 minutes, as the official Go client does. Then a request tries it again, and it is taken back when it answers; when all nodes are skipped, the one whose time ends first is tried. A request is only tried on the next node when it could not connect, after at most 2 s (DNS lookup included).
 - Decided by: Anton Shepilov (author)
 - Why: a DNS name with all the addresses makes many searches wait 5 to 10 s or time out while a host is silent (measured); the official Go client adds the AWS SDK modules and background health checks, and by default sends a write again after a dropped connection. In turn, and not one node per process, so that a node that comes back gets its share of the requests again. A node that accepts the connections but does not answer costs one 10 s timeout, and an answer with an error (502, 503) does not skip the node.
 - Scope: `pkg/opensearch`, `search` config.
