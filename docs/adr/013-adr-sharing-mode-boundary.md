@@ -25,21 +25,22 @@ The replication routes still show the pattern: four handlers refuse a drive, but
 
 ## Decision
 
-Check the mode once, where a request comes in, and keep each mode's code apart behind that check.
+Check the mode where a request or a job comes in, and keep each mode's code apart behind that check.
 
-1. **The mode never changes.** `drive` is set when the sharing is created, and an update that changes it is refused. A document without `drive` is a synchronized share, so existing documents need no migration.
-2. **Each route group accepts one mode.**
-   - Replication routes: synchronized shares only, except `PUT /sharings/:sharing-id/metadata`, which both modes use.
-   - `/sharings/drives/:id/*`: drives only.
-   - The other `/sharings/:sharing-id` routes (answer, members, groups, revocation, metadata, discovery) accept both modes.
+1. **The mode never changes.** `drive` is set when the sharing is created. The only path that can change it today is the conflict branch of `CreateRequest`: a second `PUT /sharings/:sharing-id` replaces a pending recipient document. That branch refuses an update with a different `drive`. A document without `drive` is a synchronized share, so existing documents need no migration.
+2. **Every entry point checks the mode.**
+   - Replication routes: synchronized shares only, except `PUT /sharings/:sharing-id/metadata`, which both modes use. A new middleware checks this.
+   - Drive routes (`/sharings/drives/:id/*`): drives only. They already check it in `proxy`, `Ws` and `AcceptSharedDrive`, and keep their answers.
+   - The other `/sharings/:sharing-id` routes (answer, members, groups, revocation, metadata, discovery) accept both modes. A few `/sharings` routes have no sharing to check, such as `POST /`, `GET /news` and `POST /drives/move`.
+   - Paths that skip the routes check the mode too: `Replicate`, `Upload` and `HandleFileUpload` refuse a drive, which covers the jobs and the same-stack upload, and the same-stack branch of the drive proxy checks `Drive` on the owner's sharing.
 
-   One middleware per group checks the mode. A test lists every `/sharings` route and fails when a route has no mode. Why: a forgotten check fails the build, instead of turning up later as a security fix.
+   A test keeps a table of the `/sharings` routes in four classes: sync, drive, both and no sharing. It ignores Echo's `RouteNotFound` entries and fails when a route is missing from the table. For each sync or drive route, it sends a request with a sharing of the other mode and expects a refusal, so the table can't drift from the checks actually in place. Why: a forgotten check fails the build, instead of turning up later as a security fix.
 3. **Each mode has its own setup and cleanup, behind one interface.** The invitation and membership protocol stays shared. See the [component model](#component-model).
 4. **The fields of each mode are checked.**
-   - Synchronized share only: a non-empty `triggers`, `initial_sync`, `initial_number_of_files_to_sync`.
+   - Synchronized share only: a non-empty `triggers`.
    - Drive only: `drive_root_type`, `org_drive`, `drive_token` in the credentials.
 
-   `cozy-stack check sharings` reports a sharing that has fields of the other mode. Why: a sharing left half set up or half cleaned up is found and repaired by the check, not reported by a user.
+   `cozy-stack check sharings` reports a sharing that has fields of the other mode. Why: a sharing left half set up or half cleaned up is reported by the check, not by a user. `initial_sync` and `initial_number_of_files_to_sync` stay out of it: drive recipients set them today and never clear them.
 
 ### Component model
 
@@ -53,14 +54,14 @@ flowchart TB
   end
   subgraph syncside["Synchronized share"]
     rroutes["Replication routes"]
-    sgate["sync-only middleware"]
-    replicator["Replicator<br/>bulk docs, files, initial sync"]
+    sgate["sync-only middleware<br/>after the permission check"]
+    jobs["Replicate and upload jobs,<br/>same-stack upload"]
+    replicator["Replicator<br/>refuses a drive"]
     smode["syncMode<br/>triggers, io.cozy.shared, sharing folder,<br/>sequence numbers, notes, Bitwarden"]
   end
   subgraph driveside["Shared drive"]
     droutes["Drive routes<br/>/sharings/drives/:id/*"]
-    dgate["drive-only middleware"]
-    proxy["Drive proxy<br/>files stay on the owner"]
+    proxy["Drive proxy, Ws, accept<br/>refuse a synchronized share"]
     dmode["driveMode<br/>drive token, shortcut,<br/>organization drive rules"]
   end
   sroutes --> protocol --> pick
@@ -68,13 +69,17 @@ flowchart TB
   pick -->|no drive field| smode
   pick -->|drive: true| dmode
   rroutes --> sgate --> replicator
-  droutes --> dgate --> proxy
+  jobs --> replicator
+  droutes --> proxy
 ```
 
 The result is a shared core, one part per mode, and a small interface between them:
 
 - **Shared core.** The `io.cozy.sharings` document, members, groups, invitations, credentials and the calls between stacks. The public operations stay methods of `Sharing`. They do the protocol part, then call the mode for the local setup or cleanup.
-- **Mode middlewares.** There is one per route group. Each loads the sharing, refuses the other mode with the answer it gets today (403 on the replication routes, 404 "not a drive" on the drive routes), and passes the sharing to the handler. The replicator and the drive proxy are reached only through them.
+- **Mode checks.**
+  - The sync-only middleware runs after the permission middlewares, so a caller without a valid token can't tell a drive from a missing sharing. It also stores the sharing it loaded, so the handlers don't read it again.
+  - The drive routes keep their checks in `proxy`, `Ws` and `AcceptSharedDrive`, with today's answers.
+  - The replicator's entry functions refuse a drive, for the jobs and the same-stack upload that skip the routes.
 - **`sharingMode`.** An unexported interface in `model/sharing`, with one implementation per mode. `s.mode()` picks it from `drive`:
 
   ```go
@@ -84,7 +89,7 @@ The result is a shared core, one part per mode, and a small interface between th
       cleanupMember(inst *instance.Instance, s *Sharing, m *Member) error
       cleanupSharing(inst *instance.Instance, s *Sharing) error
       cleanupRecipient(inst *instance.Instance, s *Sharing) error
-      checkFields(s *Sharing) []map[string]interface{}
+      check(inst *instance.Instance, s *Sharing, skipFSConsistency bool) []map[string]interface{}
   }
   ```
 
@@ -95,13 +100,19 @@ The result is a shared core, one part per mode, and a small interface between th
   | `cleanupMember` | `revokeMember`, `RevokeGroup`, `NotifyMemberRevocation` |
   | `cleanupSharing` | `revoke`, `NoMoreRecipient`, `deleteRevokedDriveSharing`, `revokeTrashed` on the owner |
   | `cleanupRecipient` | `RevokeRecipientBySelf`, `RevokeByNotification`, `revokeTrashed` on a recipient |
-  | `checkFields` | `CheckSharings` |
+  | `check` | `CheckSharings`, with `checkDriveOwnerRoot` and `checkDriveMemberConsistency` |
 
   Rules that differ by mode go in that mode's implementation, such as notifying a drive member who has not accepted yet, or keeping an empty organization drive active.
 
 Why an interface and not more `if s.Drive`: a step added to `sharingMode` doesn't build until both modes implement it, just as the route test catches a route with no mode. One interface, two implementations and one picker is the smallest model that gives this.
 
-After the change, `drive` is still read directly by the middlewares, by `s.mode()`, and by code that only changes how a sharing is shown, opened or answered: titles, opening a file, effective access, and the refused address change of a drive member. None of that code sets anything up or cleans anything up.
+After the change, `drive` is still read directly by the mode checks and `s.mode()`. It is also read by code that only changes how a sharing is shown or opened (titles, opening a file, effective access), and by protocol and permission rules that differ by mode:
+
+- the drive token sent with an invitation (`CreateSharingRequest`);
+- delegated recipient additions and read-only changes;
+- the refused address change of a drive member.
+
+These rules stay in the shared core, because they are part of the protocol and its permissions, not of a mode's setup or cleanup.
 
 ### Options not taken
 
@@ -111,15 +122,25 @@ After the change, `drive` is still read directly by the middlewares, by `s.mode(
 
 ## Consequences
 
-- Every new sharing route has to declare its mode, and the route test enforces this.
-- The `if s.Drive` checks move into the route middlewares and `sharingMode`, over several PRs. Routes, payloads, documents and the calls between stacks stay the same.
+- Every new sharing route has to be in the route test's table, with its mode.
+- The `if s.Drive` checks move into the mode checks and `sharingMode`, over several PRs. Routes, payloads, documents and the calls between stacks stay the same.
 - A reviewer can read one mode at a time.
 
 ## First change
 
-Add the two route middlewares and the route test. Move the mode checks out of the replication handlers into the middleware. Test that a drive gets a 403 on every replication route, and that a synchronized share still gets the 404 "not a drive" on the drive routes.
+Add the sync-only middleware on the replication routes, and the route test. Move the mode checks of the replication handlers into the middleware.
 
-This change is small and closes the bug class above. Recipient revocation already has one branch per mode on master.
+Make `AskReupload` skip drives. Today it asks the other member to reupload every sharing with files, drives included. A stack that is not upgraded yet still gets a 403 for its drives, which it only logs.
+
+Test that a drive gets a 403 on every replication route except `PUT /sharings/:sharing-id/metadata`, which still answers 204, and that the drive routes keep their answers for a synchronized share.
+
+This closes the route part of the bug class above. Recipient revocation already has one branch per mode on master.
+
+## Second change
+
+Check the mode on the paths that skip the routes. `Replicate`, `Upload` and `HandleFileUpload` refuse a drive, and the same-stack branch of the drive proxy checks `Drive` on the owner's sharing. Refuse a change of `drive` in the conflict branch of `CreateRequest`.
+
+Then move the setup and cleanup into `sharingMode`, over several PRs.
 
 ## Open questions
 
