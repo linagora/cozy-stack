@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
@@ -77,6 +78,17 @@ func NewClient(opts Options) *Client {
 	// request to the next node
 	httpClient := *opts.HTTPClient
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	// With several nodes, a node that does not answer must leave time to try
+	// the next ones
+	base := httpClient.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	if t, ok := base.(*http.Transport); ok && len(opts.URLs) > 1 {
+		t = t.Clone()
+		t.DialContext = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
+		httpClient.Transport = t
+	}
 	opts.HTTPClient = &httpClient
 	return &Client{opts: opts, dead: make([]deadNode, len(opts.URLs))}
 }
