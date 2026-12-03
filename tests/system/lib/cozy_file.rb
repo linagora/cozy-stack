@@ -54,7 +54,7 @@ class CozyFile
   def self.options_from_fixture(filename, opts = {})
     opts = opts.dup
     opts[:content] = File.read filename
-    opts[:name] ||= "#{Faker::Internet.slug}#{File.extname(filename)}"
+    opts[:name] ||= "#{Faker::Internet.unique.slug}#{File.extname(filename)}"
     opts[:mime] ||= MiniMime.lookup_by_filename(filename).content_type
     opts
   end
@@ -71,7 +71,7 @@ class CozyFile
   end
 
   def initialize(opts = {})
-    @name = opts[:name] || Faker::Internet.slug
+    @name = opts[:name] || Faker::Internet.unique.slug
     @dir_id = opts[:dir_id] || Folder::ROOT_DIR
     @mime = opts[:mime] || "text/plain"
     @content = opts[:content] || Faker::TvShows::Friends.quote
