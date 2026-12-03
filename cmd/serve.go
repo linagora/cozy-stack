@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"net/url"
 	"os"
 	"os/signal"
@@ -96,7 +97,7 @@ example), you can use the --appdir flag like this:
 			cfg.CampaignMail.Port = 1025
 		}
 
-		processes, services, err := stack.Start()
+		processes, services, err := stack.Start(instancepatch.Apply)
 		if err != nil {
 			return err
 		}

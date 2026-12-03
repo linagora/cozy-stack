@@ -6,15 +6,10 @@ import (
 
 	"github.com/cozy/cozy-stack/client/request"
 	"github.com/cozy/cozy-stack/model/instance"
-	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	multierror "github.com/hashicorp/go-multierror"
 )
-
-func init() {
-	lifecycle.AskReupload = AskReupload
-}
 
 // AskReupload is used when the disk quota of an instance is increased to tell
 // to the other instances that have a sharing with it that they can retry to

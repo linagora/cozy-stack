@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/permission"
 	csettings "github.com/cozy/cozy-stack/model/settings"
@@ -228,7 +229,7 @@ func TestForceInstanceDeletion(t *testing.T) {
 					URL:     node.AMQPURL,
 				},
 			},
-		})
+		}, instancepatch.Apply)
 		require.NoError(t, err)
 
 		ts := setupForceDeletionRouter(t, inst, settingsAppPermission(), rmq)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
@@ -51,7 +52,7 @@ func TestDriveQueueUsesTheOrgDriveHandler(t *testing.T) {
 		Name:   rabbitmq.ExchangeDrive,
 		Kind:   "topic",
 		Queues: []config.RabbitQueue{{Name: rabbitmq.QueueDriveCommands}},
-	}})
+	}}, instancepatch.Apply)
 
 	require.Len(t, specs, 1)
 	require.Len(t, specs[0].Queues, 1)

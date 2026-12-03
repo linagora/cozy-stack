@@ -11,6 +11,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/bitwarden/settings"
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/stack"
 	"github.com/cozy/cozy-stack/model/vfs"
@@ -37,7 +38,7 @@ func TestLifecycle(t *testing.T) {
 
 	testutils.NeedCouchdb(t)
 
-	_, _, err := stack.Start()
+	_, _, err := stack.Start(instancepatch.Apply)
 	require.NoError(t, err)
 
 	root := t
@@ -501,7 +502,7 @@ func TestLifecycle(t *testing.T) {
 		assert.False(t, notSigned)
 		assert.Equal(t, instance.TOSNone, deadline)
 
-		err = lifecycle.Patch(i, &lifecycle.Options{
+		err = instancepatch.Apply(i, &lifecycle.Options{
 			TOSLatest: "1.0.1-" + now.Format("20060102"),
 		})
 		require.NoError(t, err)
@@ -511,7 +512,7 @@ func TestLifecycle(t *testing.T) {
 		assert.False(t, notSigned)
 		assert.Equal(t, instance.TOSNone, deadline)
 
-		err = lifecycle.Patch(i, &lifecycle.Options{
+		err = instancepatch.Apply(i, &lifecycle.Options{
 			TOSLatest: "2.0.1-" + now.Add(40*24*time.Hour).Format("20060102"),
 		})
 		require.NoError(t, err)
@@ -521,7 +522,7 @@ func TestLifecycle(t *testing.T) {
 		assert.True(t, notSigned)
 		assert.Equal(t, instance.TOSNone, deadline)
 
-		err = lifecycle.Patch(i, &lifecycle.Options{
+		err = instancepatch.Apply(i, &lifecycle.Options{
 			TOSLatest: "2.0.1-" + now.Add(10*24*time.Hour).Format("20060102"),
 		})
 		require.NoError(t, err)
@@ -531,7 +532,7 @@ func TestLifecycle(t *testing.T) {
 		assert.True(t, notSigned)
 		assert.Equal(t, instance.TOSWarning, deadline)
 
-		err = lifecycle.Patch(i, &lifecycle.Options{
+		err = instancepatch.Apply(i, &lifecycle.Options{
 			TOSLatest: "2.0.1-" + now.Format("20060102"),
 		})
 		require.NoError(t, err)
@@ -541,7 +542,7 @@ func TestLifecycle(t *testing.T) {
 		assert.True(t, notSigned)
 		assert.Equal(t, instance.TOSBlocked, deadline)
 
-		err = lifecycle.Patch(i, &lifecycle.Options{
+		err = instancepatch.Apply(i, &lifecycle.Options{
 			TOSSigned: "2.0.1-" + now.Format("20060102"),
 		})
 		require.NoError(t, err)
@@ -640,7 +641,7 @@ func TestLifecycle(t *testing.T) {
 		// Any patch brings back a drifted email, even one that leaves the
 		// settings unchanged.
 		require.NoError(t, instance.SetEmail(inst, "drifted@"+suffix))
-		require.NoError(t, lifecycle.Patch(inst, &lifecycle.Options{FromCloudery: true}))
+		require.NoError(t, instancepatch.Apply(inst, &lifecycle.Options{FromCloudery: true}))
 		inst, err = lifecycle.GetInstance(domain)
 		require.NoError(t, err)
 		assert.Equal(t, "sync@"+suffix, inst.Email)
@@ -648,7 +649,7 @@ func TestLifecycle(t *testing.T) {
 		settings, err := inst.SettingsDocument()
 		require.NoError(t, err)
 		settings.M["email"] = "New@" + suffix
-		require.NoError(t, lifecycle.Patch(inst, &lifecycle.Options{SettingsObj: settings, FromCloudery: true}))
+		require.NoError(t, instancepatch.Apply(inst, &lifecycle.Options{SettingsObj: settings, FromCloudery: true}))
 		found, err := lifecycle.GetInstanceByEmail("new@" + suffix)
 		require.NoError(t, err)
 		assert.Equal(t, domain, found.Domain)

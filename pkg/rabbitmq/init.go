@@ -1,6 +1,7 @@
 package rabbitmq
 
 import (
+	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/cozy/cozy-stack/pkg/messaging"
@@ -18,10 +19,11 @@ type Service interface {
 	StartManagers() ([]*RabbitMQManager, error)
 }
 
-func Init(cfg config.RabbitMQ) (Service, error) {
+// Init wires instance patches into the consumers when RabbitMQ is enabled.
+func Init(cfg config.RabbitMQ, patch lifecycle.PatchFunc) (Service, error) {
 	if !cfg.Enabled || cfg.Nodes == nil {
 		return new(NoopService), nil
 	}
 
-	return NewService(cfg)
+	return NewService(cfg, patch)
 }

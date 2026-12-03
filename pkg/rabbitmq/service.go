@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 )
 
@@ -11,7 +12,10 @@ type RabbitMQService struct {
 	Managers map[string]*RabbitMQManager
 }
 
-func NewService(cfg config.RabbitMQ) (*RabbitMQService, error) {
+func NewService(cfg config.RabbitMQ, patch lifecycle.PatchFunc) (*RabbitMQService, error) {
+	if patch == nil {
+		return nil, fmt.Errorf("rabbitmq: instance patch function is required")
+	}
 	svc := &RabbitMQService{Managers: map[string]*RabbitMQManager{}}
 	for context, node := range cfg.Nodes {
 		if !node.Enabled {
@@ -19,7 +23,7 @@ func NewService(cfg config.RabbitMQ) (*RabbitMQService, error) {
 			continue
 		}
 
-		manager, err := svc.buildManager(node, cfg.Exchanges)
+		manager, err := svc.buildManager(node, cfg.Exchanges, patch)
 		if err != nil {
 			log.Errorf("Error while building RabbitMQ manager: %v", err)
 			return nil, err
@@ -31,13 +35,13 @@ func NewService(cfg config.RabbitMQ) (*RabbitMQService, error) {
 	return svc, nil
 }
 
-func (s *RabbitMQService) buildManager(node config.RabbitMQNode, exchangesCfg []config.RabbitExchange) (*RabbitMQManager, error) {
+func (s *RabbitMQService) buildManager(node config.RabbitMQNode, exchangesCfg []config.RabbitExchange, patch lifecycle.PatchFunc) (*RabbitMQManager, error) {
 	connection, err := BuildConnection(node)
 	if err != nil {
 		return nil, err
 	}
 
-	exchanges := s.BuildExchangeSpecs(exchangesCfg)
+	exchanges := s.BuildExchangeSpecs(exchangesCfg, patch)
 
 	return NewRabbitMQManager(connection, exchanges), nil
 }

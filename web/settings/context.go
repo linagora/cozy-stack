@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -49,7 +50,7 @@ func finishOnboarding(c echo.Context, redirection string, acceptHTML bool) error
 	i := middlewares.GetInstance(c)
 	if !i.OnboardingFinished {
 		t := true
-		err := lifecycle.Patch(i, &lifecycle.Options{OnboardingFinished: &t})
+		err := instancepatch.Apply(i, &lifecycle.Options{OnboardingFinished: &t})
 		if err != nil {
 			return err
 		}

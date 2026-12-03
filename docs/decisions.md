@@ -171,3 +171,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent ([#5486](https://github.com/linagora/cozy-stack/issues/5486)), and Anton Shepilov (reviewer) for the URLs that do not parse ([review comment](https://github.com/linagora/cozy-stack/pull/5502#discussion_r4773543652)), to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: the `.url` files synced from Windows can point to `file:`, `mailto:` or `smb:`, and safe URLs such as `https://example.com/50%-off` do not parse.
 - Scope: `pkg/shortcut` (`CheckURL`), `POST /shortcuts`, `GET /shortcuts/:id`, the sharing shortcuts.
+
+## 2026-12-03, [Architecture] Instance patches require their sharing and banner operations
+
+- Decision: HTTP handlers and RabbitMQ consumers use the same instance patch operation, which explicitly calls sharing reupload on a quota increase and refreshes banners on a quota request or locale change.
+- Decided by: agent (session 01a23b4c-adcc-7db1-a088-63395eb4f03c), to be confirmed by the cozy-stack maintainer reviewing the fix.
+- Why: registering these operations in package initializers allowed a binary to save the patch and silently omit its effects.
+- Scope: instance patches through settings, the admin API and RabbitMQ.

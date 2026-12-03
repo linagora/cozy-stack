@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/permission"
@@ -1057,7 +1058,7 @@ func TestFiles(t *testing.T) {
 	t.Run("UploadExceedingQuota", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
-		lifecycle.Patch(testInstance, &lifecycle.Options{DiskQuota: 3})
+		require.NoError(t, instancepatch.Apply(testInstance, &lifecycle.Options{DiskQuota: 3}))
 
 		e.POST("/files/").
 			WithQuery("Type", "file").
@@ -1075,7 +1076,7 @@ func TestFiles(t *testing.T) {
 		_, err := readFile(storage, "/too-large")
 		assert.Error(t, err)
 
-		lifecycle.Patch(testInstance, &lifecycle.Options{DiskQuota: -1})
+		require.NoError(t, instancepatch.Apply(testInstance, &lifecycle.Options{DiskQuota: -1}))
 	})
 
 	t.Run("UploadImage", func(t *testing.T) {

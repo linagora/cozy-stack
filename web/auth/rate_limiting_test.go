@@ -8,6 +8,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/bitwarden/settings"
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -84,7 +85,7 @@ func TestSessionCodeCountsFailures(t *testing.T) {
 		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "wrong", ""))
 		// An admin can end the block.
 		unblocked := false
-		require.NoError(t, lifecycle.Patch(inst, &lifecycle.Options{Blocked: &unblocked}))
+		require.NoError(t, instancepatch.Apply(inst, &lifecycle.Options{Blocked: &unblocked}))
 		assert.Equal(t, cannotCreateSessionCode, tryCode(inst, "wrong", ""))
 		assert.False(t, isBlocked(inst))
 
@@ -195,7 +196,7 @@ func TestSessionCodeCountsFailures(t *testing.T) {
 
 		// The counts restart with the unblock, so one more wrong code is fine.
 		unblocked := false
-		require.NoError(t, lifecycle.Patch(blocked, &lifecycle.Options{Blocked: &unblocked}))
+		require.NoError(t, instancepatch.Apply(blocked, &lifecycle.Options{Blocked: &unblocked}))
 		inst = reload()
 		assert.False(t, inst.Blocked)
 		assert.False(t, inst.ValidateTwoFactorPasscode(token, wrong))

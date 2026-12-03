@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"net/http"
 	"reflect"
 	"slices"
@@ -172,7 +173,7 @@ func (h *HTTPHandler) updateInstance(c echo.Context) error {
 		return err
 	}
 
-	if err := lifecycle.Patch(inst, &lifecycle.Options{SettingsObj: doc}); err != nil {
+	if err := instancepatch.Apply(inst, &lifecycle.Options{SettingsObj: doc}); err != nil {
 		return err
 	}
 
@@ -274,7 +275,7 @@ func (h *HTTPHandler) updateInstanceTOS(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusForbidden)
 	}
 
-	if err := lifecycle.ManagerSignTOS(inst, c.Request()); err != nil {
+	if err := lifecycle.ManagerSignTOS(inst, c.Request(), instancepatch.Apply); err != nil {
 		return err
 	}
 
@@ -318,7 +319,7 @@ func (h *HTTPHandler) updateInstanceAuthMode(c echo.Context) error {
 		}
 	}
 
-	err = lifecycle.Patch(inst, &lifecycle.Options{AuthMode: args.AuthMode})
+	err = instancepatch.Apply(inst, &lifecycle.Options{AuthMode: args.AuthMode})
 	if err != nil {
 		return err
 	}

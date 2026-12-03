@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/banner"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
@@ -84,7 +85,8 @@ func TestBannerCommandsThroughTheBroker(t *testing.T) {
 	}
 
 	svc := new(rabbitmq.RabbitMQService)
-	specs := svc.BuildExchangeSpecs([]config.RabbitExchange{exchangeCfg})
+	specs := svc.BuildExchangeSpecs([]config.RabbitExchange{exchangeCfg}, instancepatch.Apply)
+
 	require.Len(t, specs, 1)
 	require.Len(t, specs[0].Queues, 1, "the queue name must still map to a handler")
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/banner"
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -179,7 +180,7 @@ func TestApplyCommand(t *testing.T) {
 		updated.Text["fr"] = "Veuillez vérifier votre carte."
 		require.NoError(t, banner.ApplyCommand(updated))
 		assert.Equal(t, original.Text["en"], storedBanner(t, inst).Text)
-		require.NoError(t, lifecycle.Patch(inst, &lifecycle.Options{Locale: "fr"}))
+		require.NoError(t, instancepatch.Apply(inst, &lifecycle.Options{Locale: "fr"}))
 		assert.Equal(t, updated.Text["fr"], storedBanner(t, inst).Text)
 	})
 
@@ -301,7 +302,7 @@ func TestApplyCommand(t *testing.T) {
 
 		// An application deletes it, as its write access lets it.
 		require.NoError(t, couchdb.DeleteDoc(inst, storedBanner(t, inst)))
-		require.NoError(t, lifecycle.Patch(inst, &lifecycle.Options{Locale: "en"}))
+		require.NoError(t, instancepatch.Apply(inst, &lifecycle.Options{Locale: "en"}))
 
 		assert.Nil(t, storedBanner(t, inst),
 			"recreating it would move a March 2027 banner to the decision time")
@@ -314,7 +315,7 @@ func TestApplyCommand(t *testing.T) {
 
 		// The stack keeps every locale the backend sent, so it can pick again
 		// without the backend publishing anything.
-		require.NoError(t, lifecycle.Patch(inst, &lifecycle.Options{Locale: "en"}))
+		require.NoError(t, instancepatch.Apply(inst, &lifecycle.Options{Locale: "en"}))
 
 		stored := storedBanner(t, inst)
 		require.NotNil(t, stored)
@@ -327,7 +328,7 @@ func TestApplyCommand(t *testing.T) {
 		inst := newInstance(t, commandContext, "fr", "")
 		require.NoError(t, banner.ApplyCommand(materialize(t, inst, 62)))
 
-		require.NoError(t, lifecycle.Patch(inst, &lifecycle.Options{Locale: "de"}))
+		require.NoError(t, instancepatch.Apply(inst, &lifecycle.Options{Locale: "de"}))
 
 		stored := storedBanner(t, inst)
 		require.NotNil(t, stored)
@@ -339,7 +340,7 @@ func TestApplyCommand(t *testing.T) {
 		require.NoError(t, banner.ApplyCommand(materialize(t, inst, 63)))
 		dismiss(t, inst)
 
-		require.NoError(t, lifecycle.Patch(inst, &lifecycle.Options{Locale: "en"}))
+		require.NoError(t, instancepatch.Apply(inst, &lifecycle.Options{Locale: "en"}))
 
 		stored := storedBanner(t, inst)
 		require.NotNil(t, stored)
@@ -347,7 +348,7 @@ func TestApplyCommand(t *testing.T) {
 		require.NotNil(t, stored.DismissedAt, "a new language is not a new occurrence")
 
 		require.NoError(t, banner.ApplyCommand(clearCommand(t, inst, 64)))
-		require.NoError(t, lifecycle.Patch(inst, &lifecycle.Options{Locale: "fr"}))
+		require.NoError(t, instancepatch.Apply(inst, &lifecycle.Options{Locale: "fr"}))
 		assert.Nil(t, storedBanner(t, inst), "a cleared category stays cleared")
 	})
 

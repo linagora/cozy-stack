@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/oauth"
@@ -454,7 +455,7 @@ func TestOidc(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
 		onboardingFinished := true
-		_ = lifecycle.Patch(testInstance, &lifecycle.Options{OnboardingFinished: &onboardingFinished})
+		_ = instancepatch.Apply(testInstance, &lifecycle.Options{OnboardingFinished: &onboardingFinished})
 
 		// Should return a 303 redirect
 		u := e.GET("/oidc/start").
@@ -532,7 +533,7 @@ func TestOidc(t *testing.T) {
 		drive := testInstance.SubDomain("drive").String()
 
 		onboardingFinished := true
-		_ = lifecycle.Patch(testInstance, &lifecycle.Options{OnboardingFinished: &onboardingFinished})
+		_ = instancepatch.Apply(testInstance, &lifecycle.Options{OnboardingFinished: &onboardingFinished})
 
 		for redirect, expected := range map[string]string{
 			"https://evil.example/": testInstance.DefaultRedirection().String(),
@@ -575,7 +576,7 @@ func TestOidc(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
 		onboardingFinished := true
-		_ = lifecycle.Patch(testInstance, &lifecycle.Options{
+		_ = instancepatch.Apply(testInstance, &lifecycle.Options{
 			OnboardingFinished: &onboardingFinished,
 			OIDCID:             "expected-sub",
 		})
@@ -614,7 +615,7 @@ func TestOidc(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
 		onboardingFinished := true
-		_ = lifecycle.Patch(testInstance, &lifecycle.Options{OnboardingFinished: &onboardingFinished, AuthMode: "two_factor_mail"})
+		_ = instancepatch.Apply(testInstance, &lifecycle.Options{OnboardingFinished: &onboardingFinished, AuthMode: "two_factor_mail"})
 
 		u := e.GET("/oidc/start").
 			WithHost(testInstance.Domain).
@@ -667,7 +668,7 @@ func TestOidc(t *testing.T) {
 		email := "jerome@example.org"
 
 		onboardingFinished := true
-		_ = lifecycle.Patch(testInstance, &lifecycle.Options{
+		_ = instancepatch.Apply(testInstance, &lifecycle.Options{
 			OnboardingFinished: &onboardingFinished,
 			FranceConnectID:    sub,
 			AuthMode:           "basic",
@@ -734,7 +735,7 @@ func TestOidc(t *testing.T) {
 		onboardingFinished := true
 		oidcID := "user-oidc-sub-123"
 		// Set OIDCID without old_domain to test OIDCID priority
-		_ = lifecycle.Patch(testInstance, &lifecycle.Options{
+		_ = instancepatch.Apply(testInstance, &lifecycle.Options{
 			OnboardingFinished: &onboardingFinished,
 			OIDCID:             oidcID,
 		})
@@ -771,7 +772,7 @@ func TestOidc(t *testing.T) {
 		testInstance.OrgDomain = orgDomain
 		testInstance.OldDomain = ""
 		testInstance.OIDCID = ""
-		_ = lifecycle.Patch(testInstance, &lifecycle.Options{
+		_ = instancepatch.Apply(testInstance, &lifecycle.Options{
 			OnboardingFinished: &onboardingFinished,
 			Email:              email,
 		})
@@ -799,7 +800,7 @@ func TestOidc(t *testing.T) {
 
 		onboardingFinished := true
 		oldDomain := "old.example.com"
-		_ = lifecycle.Patch(testInstance, &lifecycle.Options{
+		_ = instancepatch.Apply(testInstance, &lifecycle.Options{
 			OnboardingFinished: &onboardingFinished,
 			OldDomain:          oldDomain,
 		})
@@ -824,7 +825,7 @@ func TestOidc(t *testing.T) {
 
 		onboardingFinished := true
 		oldDomain := "old.franceconnect.example.com"
-		_ = lifecycle.Patch(testInstance, &lifecycle.Options{
+		_ = instancepatch.Apply(testInstance, &lifecycle.Options{
 			OnboardingFinished: &onboardingFinished,
 			OldDomain:          oldDomain,
 		})
@@ -848,7 +849,7 @@ func TestOidc(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
 		onboardingFinished := true
-		_ = lifecycle.Patch(testInstance, &lifecycle.Options{
+		_ = instancepatch.Apply(testInstance, &lifecycle.Options{
 			OnboardingFinished: &onboardingFinished,
 		})
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/bitwarden/settings"
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/permission"
@@ -373,7 +374,7 @@ func TestSettings(t *testing.T) {
 		t.Cleanup(func() {
 			delete(conf.Contexts, "in-contexts")
 			conf.Registries = registries
-			require.NoError(t, lifecycle.Patch(testInstance, &lifecycle.Options{Locale: locale, ContextName: "test-context"}))
+			require.NoError(t, instancepatch.Apply(testInstance, &lifecycle.Options{Locale: locale, ContextName: "test-context"}))
 			after, err := testInstance.SettingsDocument()
 			require.NoError(t, err)
 			before.SetRev(after.Rev())
@@ -1847,7 +1848,7 @@ func TestSettings(t *testing.T) {
 
 		// An earlier test switches the instance to German, which is now a
 		// supported locale: render this page in English for its assertions.
-		require.NoError(t, lifecycle.Patch(testInstance, &lifecycle.Options{Locale: "en"}))
+		require.NoError(t, instancepatch.Apply(testInstance, &lifecycle.Options{Locale: "en"}))
 
 		testutils.WithFlag(t, testInstance, "cozy.oauthclients.max", float64(0))
 

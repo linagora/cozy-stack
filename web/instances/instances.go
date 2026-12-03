@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"net/http"
 	"strconv"
 	"strings"
@@ -227,7 +228,7 @@ func modifyHandler(c echo.Context) error {
 		}
 		return jsonapi.Data(c, http.StatusOK, &apiInstance{i}, nil)
 	}
-	if err = lifecycle.Patch(i, opts); err != nil {
+	if err = instancepatch.Apply(i, opts); err != nil {
 		return wrapError(err)
 	}
 	return jsonapi.Data(c, http.StatusOK, &apiInstance{i}, nil)

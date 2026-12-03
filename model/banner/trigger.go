@@ -28,15 +28,12 @@ func init() {
 	// ponytail: one indexed read per destroy operation. If a large trash
 	// cleanup makes that show up, debounce per instance rather than per file.
 	vfs.RegisterDiskUsageFreedCallback(refreshQuota)
+}
 
-	// The other half of the quota: the Cloudery moves the limit rather than
-	// the usage, and a downgrade crosses the threshold with nothing written.
-	// A language change lands here too, and reaches the commanded banners as
-	// well as the ones the stack words itself.
-	lifecycle.RefreshBanners = func(domain string) {
-		refreshQuota(domain, -1)
-		refreshCommands(domain)
-	}
+// RefreshForInstance re-evaluates quota and commanded banners after a quota or locale change.
+func RefreshForInstance(domain string) {
+	refreshQuota(domain, -1)
+	refreshCommands(domain)
 }
 
 // refreshQuota re-evaluates the quota banner of an instance. A negative usage

@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"os"
 
+	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -247,7 +248,7 @@ func RegisterHandler(queue string, factory HandlerFactory) {
 	registeredHandlers[queue] = factory
 }
 
-func (s *RabbitMQService) BuildExchangeSpecs(exchangesCfg []config.RabbitExchange) []ExchangeSpec {
+func (s *RabbitMQService) BuildExchangeSpecs(exchangesCfg []config.RabbitExchange, patch lifecycle.PatchFunc) []ExchangeSpec {
 	var exchanges []ExchangeSpec
 
 	for i := range exchangesCfg {
@@ -272,15 +273,15 @@ func (s *RabbitMQService) BuildExchangeSpecs(exchangesCfg []config.RabbitExchang
 			case QueueUserPasswordUpdated:
 				handler = NewPasswordChangeHandler()
 			case QueueUserCreated:
-				handler = NewUserCreatedHandler()
+				handler = NewUserCreatedHandler(patch)
 			case QueueUserPhoneUpdated:
-				handler = NewUserPhoneUpdatedHandler()
+				handler = NewUserPhoneUpdatedHandler(patch)
 			case QueueUser2FAUpdated:
 				handler = NewUser2FAUpdatedHandler()
 			case QueueUserRecoveryEmailUpdated:
-				handler = NewUserRecoveryEmailUpdatedHandler()
+				handler = NewUserRecoveryEmailUpdatedHandler(patch)
 			case QueueDomainSubscriptionChanged:
-				handler = NewDomainSubscriptionChangedHandler()
+				handler = NewDomainSubscriptionChangedHandler(patch)
 			case QueueB2BUserDeleted:
 				handler = NewUserDeletedHandler()
 			case QueueB2BGroupLifecycle:

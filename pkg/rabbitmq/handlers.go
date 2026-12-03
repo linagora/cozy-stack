@@ -120,11 +120,13 @@ func (h *PasswordChangeHandler) Handle(ctx context.Context, d amqp.Delivery) err
 }
 
 // UserCreatedHandler handles user creation messages.
-type UserCreatedHandler struct{}
+type UserCreatedHandler struct {
+	patch lifecycle.PatchFunc
+}
 
 // NewUserCreatedHandler creates a new user created handler.
-func NewUserCreatedHandler() *UserCreatedHandler {
-	return &UserCreatedHandler{}
+func NewUserCreatedHandler(patch lifecycle.PatchFunc) *UserCreatedHandler {
+	return &UserCreatedHandler{patch: patch}
 }
 
 // UserCreatedMessage represents a user creation message.
@@ -240,7 +242,7 @@ func (h *UserCreatedHandler) Handle(ctx context.Context, d amqp.Delivery) error 
 	}
 
 	// Publish the email and explicit Matrix ID together to common settings.
-	if err := lifecycle.Patch(inst, &lifecycle.Options{
+	if err := h.patch(inst, &lifecycle.Options{
 		Email:        strings.TrimSpace(msg.InternalEmail),
 		SettingsObj:  settings,
 		FromCloudery: true,
@@ -394,11 +396,13 @@ func logB2BGroupMessage(routingKey, organizationID, groupID string, memberCount 
 }
 
 // UserPhoneUpdatedHandler handles user phone update messages.
-type UserPhoneUpdatedHandler struct{}
+type UserPhoneUpdatedHandler struct {
+	patch lifecycle.PatchFunc
+}
 
 // NewUserPhoneUpdatedHandler creates a new user phone update handler.
-func NewUserPhoneUpdatedHandler() *UserPhoneUpdatedHandler {
-	return &UserPhoneUpdatedHandler{}
+func NewUserPhoneUpdatedHandler(patch lifecycle.PatchFunc) *UserPhoneUpdatedHandler {
+	return &UserPhoneUpdatedHandler{patch: patch}
 }
 
 // UserPhoneUpdatedMessage represents a user phone update message.
@@ -447,7 +451,7 @@ func (h *UserPhoneUpdatedHandler) Handle(ctx context.Context, d amqp.Delivery) e
 	// Update phone in settings
 	settings.M["phone"] = msg.Mobile
 
-	if err := lifecycle.Patch(inst, &lifecycle.Options{
+	if err := h.patch(inst, &lifecycle.Options{
 		SettingsObj:  settings,
 		FromCloudery: true, // XXX: do not update the instance's phone on the Cloudery as its API does not permit it and the Cloudery only uses it when requesting the instance creation from the stack
 	}); err != nil {
@@ -510,11 +514,13 @@ func (h *User2FAUpdatedHandler) Handle(ctx context.Context, d amqp.Delivery) err
 }
 
 // UserRecoveryEmailUpdatedHandler handles recovery email update messages.
-type UserRecoveryEmailUpdatedHandler struct{}
+type UserRecoveryEmailUpdatedHandler struct {
+	patch lifecycle.PatchFunc
+}
 
 // NewUserRecoveryEmailUpdatedHandler creates a new recovery email update handler.
-func NewUserRecoveryEmailUpdatedHandler() *UserRecoveryEmailUpdatedHandler {
-	return &UserRecoveryEmailUpdatedHandler{}
+func NewUserRecoveryEmailUpdatedHandler(patch lifecycle.PatchFunc) *UserRecoveryEmailUpdatedHandler {
+	return &UserRecoveryEmailUpdatedHandler{patch: patch}
 }
 
 // UserRecoveryEmailUpdatedMessage represents a recovery email update message.
@@ -556,7 +562,7 @@ func (h *UserRecoveryEmailUpdatedHandler) Handle(ctx context.Context, d amqp.Del
 	// email in the settings application.
 	settings.M["recovery_email"] = msg.RecoveryEmail
 
-	if err := lifecycle.Patch(inst, &lifecycle.Options{
+	if err := h.patch(inst, &lifecycle.Options{
 		SettingsObj:  settings,
 		FromCloudery: true,
 	}); err != nil {
@@ -567,10 +573,12 @@ func (h *UserRecoveryEmailUpdatedHandler) Handle(ctx context.Context, d amqp.Del
 	return nil
 }
 
-type DomainSubscriptionChangedHandler struct{}
+type DomainSubscriptionChangedHandler struct {
+	patch lifecycle.PatchFunc
+}
 
-func NewDomainSubscriptionChangedHandler() *DomainSubscriptionChangedHandler {
-	return &DomainSubscriptionChangedHandler{}
+func NewDomainSubscriptionChangedHandler(patch lifecycle.PatchFunc) *DomainSubscriptionChangedHandler {
+	return &DomainSubscriptionChangedHandler{patch: patch}
 }
 
 type DomainSubscriptionChangedMessage struct {
@@ -620,7 +628,7 @@ func (h *DomainSubscriptionChangedHandler) Handle(ctx context.Context, d amqp.De
 	}
 
 	for _, inst := range list {
-		if err := lifecycle.Patch(inst, &lifecycle.Options{
+		if err := h.patch(inst, &lifecycle.Options{
 			DiskQuota:    msg.Features.Stack.DiskQuota,
 			FeatureSets:  msg.Features.Stack.FeatureSets,
 			FromCloudery: true, // XXX: do not update the instance on the Cloudery as the message comes from the Cloudery

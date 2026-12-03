@@ -12,6 +12,7 @@ import (
 	"github.com/cozy/cozy-stack/model/banner"
 	"github.com/cozy/cozy-stack/model/contact"
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/orgdirectory"
 	"github.com/cozy/cozy-stack/model/settings/common"
@@ -62,7 +63,7 @@ func TestUserCreatedHandlerStoresMatrixID(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		return rabbitmq.NewUserCreatedHandler().
+		return rabbitmq.NewUserCreatedHandler(instancepatch.Apply).
 			Handle(context.Background(), amqp.Delivery{Body: body})
 	}
 
@@ -122,7 +123,7 @@ func TestUserCreatedHandlerStoresEmail(t *testing.T) {
 		InternalEmail: " " + email + " ",
 	})
 	require.NoError(t, err)
-	require.NoError(t, rabbitmq.NewUserCreatedHandler().
+	require.NoError(t, rabbitmq.NewUserCreatedHandler(instancepatch.Apply).
 		Handle(context.Background(), amqp.Delivery{Body: body}))
 
 	found, err := lifecycle.GetInstanceByEmail(strings.ToUpper(email))
@@ -147,7 +148,7 @@ func TestUserCreatedHandlerStoresEmail(t *testing.T) {
 		InternalEmail: email,
 	})
 	require.NoError(t, err)
-	require.NoError(t, rabbitmq.NewUserCreatedHandler().
+	require.NoError(t, rabbitmq.NewUserCreatedHandler(instancepatch.Apply).
 		Handle(context.Background(), amqp.Delivery{Body: body}))
 	got, err := lifecycle.GetInstance(other)
 	require.NoError(t, err)
@@ -198,7 +199,7 @@ func TestUserCreatedHandlerPatchesEmailAndMatrixIDTogether(t *testing.T) {
 			MatrixID:      matrixID,
 		})
 		require.NoError(t, err)
-		require.NoError(t, rabbitmq.NewUserCreatedHandler().Handle(context.Background(), amqp.Delivery{Body: body}))
+		require.NoError(t, rabbitmq.NewUserCreatedHandler(instancepatch.Apply).Handle(context.Background(), amqp.Delivery{Body: body}))
 
 		require.Len(t, requests, 1, "one update for matrix id %q", matrixID)
 		require.Equal(t, email, requests[0].Payload.Email)
@@ -257,7 +258,7 @@ func TestOrganizationDirectoryFlags(t *testing.T) {
 				MatrixID: "@alice:acme.example", OrganizationID: orgID,
 			})
 			require.NoError(t, err)
-			require.NoError(t, rabbitmq.NewUserCreatedHandler().Handle(context.Background(), amqp.Delivery{Body: body}))
+			require.NoError(t, rabbitmq.NewUserCreatedHandler(instancepatch.Apply).Handle(context.Background(), amqp.Delivery{Body: body}))
 			settings, err := alice.SettingsDocument()
 			require.NoError(t, err)
 			assert.Equal(t, aliceEmail, settings.M["email"])
@@ -291,7 +292,7 @@ func TestOrganizationDirectoryFlags(t *testing.T) {
 			require.ErrorIs(t, err, contact.ErrNotFound)
 			if tc.centralized {
 				require.NoError(t, lifecycle.Destroy(org.Domain))
-				err = rabbitmq.NewUserCreatedHandler().Handle(context.Background(), amqp.Delivery{Body: body})
+				err = rabbitmq.NewUserCreatedHandler(instancepatch.Apply).Handle(context.Background(), amqp.Delivery{Body: body})
 				require.ErrorIs(t, err, instance.ErrNotFound, "do not acknowledge events without an org destination")
 			}
 		})

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"html"
 	"io"
 	"net"
@@ -693,7 +694,7 @@ func TestApps(t *testing.T) {
 		assert.NoError(t, err)
 
 		// Test the theme
-		assert.NoError(t, lifecycle.Patch(testInstance, &lifecycle.Options{
+		assert.NoError(t, instancepatch.Apply(testInstance, &lifecycle.Options{
 			ContextName: context,
 		}))
 		assert.NoError(t, err)

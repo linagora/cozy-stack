@@ -7,6 +7,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/cloudery"
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/settings"
 	"github.com/cozy/cozy-stack/model/token"
@@ -55,8 +56,8 @@ type Services struct {
 	RabbitMQ rabbitmq.Service
 }
 
-// Start is used to initialize all the
-func Start(opts ...Options) (utils.Shutdowner, *Services, error) {
+// Start initializes the stack. Enabled RabbitMQ handlers require the instance patch function.
+func Start(patch lifecycle.PatchFunc, opts ...Options) (utils.Shutdowner, *Services, error) {
 	if build.IsDevRelease() {
 		fmt.Print(`                           !! DEVELOPMENT RELEASE !!
 You are running a development release which may deactivate some very important
@@ -112,7 +113,7 @@ security features. Please do not use this binary as your production server.
 		}
 	}
 
-	rabbitmqSvc, err := rabbitmq.Init(config.GetConfig().RabbitMQ)
+	rabbitmqSvc, err := rabbitmq.Init(config.GetConfig().RabbitMQ, patch)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to init the rabbitmq service: %w", err)
 	}

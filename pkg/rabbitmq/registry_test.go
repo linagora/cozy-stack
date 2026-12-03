@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
@@ -30,7 +31,7 @@ func TestRegisteredHandlerGetsThePublisher(t *testing.T) {
 		Name:   "test",
 		Kind:   "topic",
 		Queues: []config.RabbitQueue{{Name: "test.registered"}, {Name: "test.unknown"}},
-	}})
+	}}, instancepatch.Apply)
 
 	require.Len(t, specs, 1)
 	require.Len(t, specs[0].Queues, 1, "only the registered queue gets a handler")

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/oauth"
@@ -25,7 +26,7 @@ func TestCleanOAuthClients(t *testing.T) {
 	testutils.NeedCouchdb(t)
 
 	if job.SystemUnsafe() == nil {
-		_, _, err := stack.Start()
+		_, _, err := stack.Start(instancepatch.Apply)
 		require.NoError(t, err)
 	}
 

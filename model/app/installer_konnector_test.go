@@ -16,6 +16,7 @@ import (
 	"github.com/andybalholm/brotli"
 	"github.com/cozy/cozy-stack/model/app"
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/stack"
 	"github.com/cozy/cozy-stack/pkg/appfs"
@@ -49,7 +50,7 @@ func TestInstallerKonnector(t *testing.T) {
 	}
 
 	if !stackStarted {
-		_, _, err := stack.Start()
+		_, _, err := stack.Start(instancepatch.Apply)
 		if err != nil {
 			require.NoError(t, err, "Error while starting job system")
 		}

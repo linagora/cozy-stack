@@ -11,6 +11,7 @@ import (
 	"github.com/cozy/cozy-stack/model/app"
 	"github.com/cozy/cozy-stack/model/bitwarden/settings"
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/move"
@@ -102,7 +103,7 @@ func orphanAccountFixer(c echo.Context) error {
 		return nil
 	}
 
-	if _, _, err = stack.Start(); err != nil {
+	if _, _, err = stack.Start(instancepatch.Apply); err != nil {
 		return err
 	}
 	jobsSystem := job.System()

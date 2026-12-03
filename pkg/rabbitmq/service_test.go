@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance/instancepatch"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
@@ -17,6 +18,12 @@ import (
 
 func TestServiceImplem(t *testing.T) {
 	assert.Implements(t, (*rabbitmq.Service)(nil), new(rabbitmq.RabbitMQService))
+}
+
+func TestEnabledRabbitMQRequiresInstancePatch(t *testing.T) {
+	cfg := config.RabbitMQ{Enabled: true, Nodes: map[string]config.RabbitMQNode{"default": {Enabled: true}}}
+	_, err := rabbitmq.Init(cfg, nil)
+	require.ErrorContains(t, err, "instance patch")
 }
 
 func TestRabbitMQService(t *testing.T) {
@@ -68,7 +75,7 @@ func TestRabbitMQService(t *testing.T) {
 	t.Run("NewServiceBuildsManagerForEachNode", func(t *testing.T) {
 		t.Parallel()
 
-		svc, err := rabbitmq.NewService(cfg)
+		svc, err := rabbitmq.NewService(cfg, instancepatch.Apply)
 		require.NoError(t, err)
 
 		require.Len(t, svc.Managers, 2)
@@ -79,7 +86,7 @@ func TestRabbitMQService(t *testing.T) {
 	t.Run("StartManagersStartsEachManager", func(t *testing.T) {
 		t.Parallel()
 
-		svc, err := rabbitmq.NewService(cfg)
+		svc, err := rabbitmq.NewService(cfg, instancepatch.Apply)
 		require.NoError(t, err)
 
 		managers, err := svc.StartManagers()
@@ -98,7 +105,7 @@ func TestRabbitMQService(t *testing.T) {
 		// appropriate manager.
 		t.Parallel()
 
-		svc, err := rabbitmq.NewService(cfg)
+		svc, err := rabbitmq.NewService(cfg, instancepatch.Apply)
 		require.NoError(t, err)
 
 		managers, err := svc.StartManagers()
@@ -153,7 +160,7 @@ func TestRabbitMQService(t *testing.T) {
 	t.Run("PublishRoutesMessage", func(t *testing.T) {
 		t.Parallel()
 
-		svc, err := rabbitmq.NewService(cfg)
+		svc, err := rabbitmq.NewService(cfg, instancepatch.Apply)
 		require.NoError(t, err)
 
 		const (
@@ -193,7 +200,7 @@ func TestRabbitMQService(t *testing.T) {
 	t.Run("PublishReturnsUnroutableWhenNoBinding", func(t *testing.T) {
 		t.Parallel()
 
-		svc, err := rabbitmq.NewService(cfg)
+		svc, err := rabbitmq.NewService(cfg, instancepatch.Apply)
 		require.NoError(t, err)
 
 		conn, ch := testutils.CreateRabbitConnection(t, defaultNode)

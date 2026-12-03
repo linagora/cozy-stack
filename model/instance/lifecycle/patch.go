@@ -19,20 +19,19 @@ import (
 
 var managerHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
-// AskReupload is the function that will be called when the disk quota is
-// increased to ask reuploading files from the sharings. A package variable is
-// used to avoid a dependency on the model/sharing package (which would lead to
-// circular import issue).
-var AskReupload func(*instance.Instance) error
-
-// RefreshBanners is the function called when a change on the instance can make
-// its platform banners stale. A package variable is used to avoid a dependency
-// on the model/banner package (which would lead to circular import issue).
-var RefreshBanners func(domain string)
+// PatchFunc updates an instance and its settings.
+type PatchFunc func(*instance.Instance, *Options) error
 
 // Patch updates the given instance with the specified options if necessary. It
-// can also update the settings document if provided in the options.
-func Patch(i *instance.Instance, opts *Options) error {
+// can also update the settings document if provided in the options. Stack callers
+// use instancepatch.Apply to supply the sharing and banner operations.
+func Patch(
+	i *instance.Instance, opts *Options,
+	askReupload func(*instance.Instance) error, refreshBanners func(string),
+) error {
+	if askReupload == nil || refreshBanners == nil {
+		return errors.New("instance patch requires sharing reupload and banner refresh")
+	}
 	opts.Domain = i.Domain
 	settings, err := buildSettings(i, opts)
 	if err != nil {
@@ -194,10 +193,10 @@ func Patch(i *instance.Instance, opts *Options) error {
 			return err
 		}
 
-		if needSharingReupload && AskReupload != nil {
+		if needSharingReupload {
+			inst := i.Clone().(*instance.Instance)
 			go func() {
-				inst := i.Clone().(*instance.Instance)
-				if err := AskReupload(inst); err != nil {
+				if err := askReupload(inst); err != nil {
 					inst.Logger().WithNamespace("lifecycle").
 						Warnf("sharing.AskReupload failed with %s", err)
 				}
@@ -210,8 +209,8 @@ func Patch(i *instance.Instance, opts *Options) error {
 	// language change leaves the banners in the previous one. Outside the loop
 	// because re-pushing an unchanged quota is how the Cloudery converges it,
 	// and that updates no document.
-	if needBannersRefresh && RefreshBanners != nil {
-		RefreshBanners(i.Domain)
+	if needBannersRefresh {
+		refreshBanners(i.Domain)
 	}
 
 	// Update the settings doc
@@ -330,7 +329,7 @@ func Unblock(inst *instance.Instance) error {
 
 // ManagerSignTOS make a request to the manager in order to finalize the TOS
 // signing flow.
-func ManagerSignTOS(inst *instance.Instance, originalReq *http.Request) error {
+func ManagerSignTOS(inst *instance.Instance, originalReq *http.Request, patch PatchFunc) error {
 	if inst.TOSLatest == "" {
 		return nil
 	}
@@ -340,7 +339,7 @@ func ManagerSignTOS(inst *instance.Instance, originalReq *http.Request) error {
 	}
 	u, err := inst.ManagerURL(instance.ManagerTOSURL)
 	if err != nil {
-		return Patch(inst, &Options{TOSSigned: inst.TOSLatest})
+		return patch(inst, &Options{TOSSigned: inst.TOSLatest})
 	}
 	form := url.Values{"version": {split[0]}}
 	res, err := doManagerRequest(http.MethodPut, u, form, originalReq)
