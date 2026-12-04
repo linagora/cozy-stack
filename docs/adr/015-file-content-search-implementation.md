@@ -253,4 +253,5 @@ And on the request:
 | `model/search/query.go` | content clauses, highlight, `rankingVersion` |
 | `worker/` | the content worker |
 | `web/files/antivirus.go` | the preview check, moved where the jobs can call it |
+| `pkg/jsonapi/data.go` | let an object add to its `meta`: `newObjectMarshalling` only writes the revision there |
 | `web/files/search.go`, `docs/files.md` | `meta.highlights` |
