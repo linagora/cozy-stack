@@ -24,7 +24,7 @@ The measures behind the choices below, the mapping and the query are in the [imp
 ## Decision
 
 - The stack extracts the text of the files itself, in a job. There is no new service.
-- The text is stored in the search document of the file, in the files index of ADR 008. The permission filter of the query does not change.
+- The text is stored in the search document of the file, in the files index of ADR 008. ADR 015 adds `lang`, `content_md5` and `content` to the fields that ADR 008 lists for a file. The permission filter of the query does not change.
 - The files index gets a new version, `files_v2`, with a number of shards read from the configuration.
 - The text is indexed in a field of its language, with a stemmer. The stack detects the language.
 - `POST /files/search` matches the names and the content in one ranked list. A match on the name is boosted.
@@ -126,7 +126,7 @@ The content does not match inside words ("port" does not find "report"), unlike 
 
 ### How does the API return the highlights?
 
-The UI needs to show where a file matched: a snippet of the text, with the matched words marked. ADR 008 already asks for "highlight positions, not untrusted HTML".
+The UI needs to show where a file matched: a snippet of the text, with the matched words marked. The [first version of ADR 008](008-adr-server-side-file-search.md) already asks for "highlight positions, not untrusted HTML".
 
 Proposal: each result gets its snippet in the JSON:API `meta`, which is empty today, as plain text with the ranges to mark:
 
