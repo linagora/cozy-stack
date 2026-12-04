@@ -192,7 +192,7 @@ And on the request:
 {
   "_source": { "excludes": ["content"] },
   "highlight": {
-    "pre_tags": [""], "post_tags": [""],
+    "pre_tags": ["\ue000"], "post_tags": ["\ue001"],
     "number_of_fragments": 1, "fragment_size": 150, "max_analyzer_offset": 999999,
     "fields": { "content.*": {} }
   }
@@ -201,7 +201,8 @@ And on the request:
 
 - This query ran on the test index in 12 to 46 ms, and 106 ms for the first one. Searching "документов" highlights "документы" too; "informat" finds "Informationstheorie" through the prefix clause.
 - `_source.excludes` on the request keeps the text out of the response. The text stays in the stored `_source`: the highlighter reads it.
-- The tags are two private-use characters. The stack removes them from the snippet and returns their positions, so no HTML leaves the stack.
+- The tags are two private-use characters, U+E000 and U+E001. The stack removes them from the snippet and returns their positions, so no HTML leaves the stack.
+- Icon fonts use these characters in PDF and HTML files (Material Icons start at U+E000). Both are removed from the text at extraction, so a snippet only has the ones of the highlighter.
 - A hit often has a snippet for both `content.<lang>` and `content.<lang>.exact`: the stack keeps the first.
 - With elision, the mark covers the article: "[L'informatique]".
 - The scores of the clauses add up, so the boost of the name clauses puts a name match first most of the time, not always. The weights are not tuned. `rankingVersion` must be raised.
