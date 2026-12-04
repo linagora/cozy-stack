@@ -1175,7 +1175,7 @@ func respondRemoteUploadDir(c echo.Context, uploaded *client.Dir, driveId string
 
 // Helpers to build new file docs and copy/delete content
 func createFileDocFromSource(srcFile *vfs.FileDoc, targetDirID string) (*vfs.FileDoc, error) {
-	return vfs.NewFileDoc(
+	doc, err := vfs.NewFileDoc(
 		srcFile.DocName,
 		targetDirID,
 		srcFile.ByteSize,
@@ -1188,6 +1188,11 @@ func createFileDocFromSource(srcFile *vfs.FileDoc, targetDirID string) (*vfs.Fil
 		false,
 		srcFile.Tags,
 	)
+	if err != nil {
+		return nil, err
+	}
+	doc.Metadata = srcFile.Metadata.RemoveCertifiedMetadata()
+	return doc, nil
 }
 
 func createFileDocFromRemoteFile(remoteFile *client.File, targetDirID string) (*vfs.FileDoc, error) {

@@ -13,6 +13,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/note"
 	"github.com/cozy/cozy-stack/model/sharing"
+	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/assets/dynamic"
 	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -1761,7 +1762,7 @@ func createDriveSharingOnDir(
 	return sharingID
 }
 
-func TestSharedDrivesCopyNote(t *testing.T) {
+func TestSharedDrivesCopyKeepsMetadata(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
 	}
@@ -1830,6 +1831,38 @@ func TestSharedDrivesCopyNote(t *testing.T) {
 
 		requireNoteOpens(t, env.acme, obj.Path("$.data.id").String().Raw())
 		requireNoteOpens(t, env.betty, src.ID())
+	})
+
+	t.Run("InsideADrive_KeepsTheQualification", func(t *testing.T) {
+		eA, eB, _ := env.createClients(t)
+		srcID := createFile(t, eA, env.meetingsDirID, "qualified.txt", env.acmeToken)
+		src, err := env.acme.VFS().FileByID(srcID)
+		require.NoError(t, err)
+		qualified := src.Clone().(*vfs.FileDoc)
+		qualified.Metadata = vfs.Metadata{
+			"qualification":      map[string]interface{}{"label": "tax_notice"},
+			consts.CarbonCopyKey: true,
+		}
+		require.NoError(t, env.acme.VFS().UpdateFileDoc(src, qualified))
+
+		obj := postMove(t, eB, env.bettyToken, `{
+			"source": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"file_id": "`+srcID+`"
+			},
+			"dest": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"dir_id": "`+env.meetingsDirID+`"
+			},
+			"copy": true
+		}`)
+
+		copied, err := env.acme.VFS().FileByID(obj.Path("$.data.id").String().Raw())
+		require.NoError(t, err)
+		require.Equal(t, map[string]interface{}{"label": "tax_notice"}, copied.Metadata["qualification"])
+		require.NotContains(t, copied.Metadata, consts.CarbonCopyKey)
 	})
 }
 
