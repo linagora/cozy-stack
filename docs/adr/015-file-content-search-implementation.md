@@ -215,7 +215,7 @@ And on the request:
 - After its bulk request, the search-index job reads the `content_md5` of the changed files in one `_mget`, with `_source_includes=content_md5` so that the texts are not sent back (`opensearch.Client.Mget` returns the whole `_source` today), and pushes one content job with the ids of the files of a supported type whose `md5sum` differs.
 - The content jobs of an instance run one at a time, under a lock, as the index jobs do with `indexLockName`. For each file, the job skips it when its indexed `content_md5` already matches its `md5sum`, and drops its result when the `md5sum` changed during the extraction: a later job has the new version. So a file waiting in two jobs is extracted once, and an old text is never written last.
 - The content job extracts the text, detects the language, and sends an `update` without upsert of `content`, `lang` and `content_md5`. A file deleted in the meantime is not created again.
-- When the language of a file changes, the update also sets the old `content.<lang>` to `null`.
+- The update always sends every `content.<lang>` key and `content.und`, `null` except the one of the detected language. The job never needs the old language, and the text is never left in two fields.
 - A file whose extraction fails or gives no text gets its `content_md5` anyway, so it is not tried again at each change of its metadata.
 - Existing instances get their content with `search.Reset`, which indexes all the files again. The pace of the content jobs is an open question of the ADR.
 
