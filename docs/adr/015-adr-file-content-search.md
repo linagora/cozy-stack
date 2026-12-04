@@ -56,7 +56,8 @@ sequenceDiagram
 | File type | How |
 | --- | --- |
 | Text, Markdown, CSV, source code | read as is |
-| Cozy notes | rendered to Markdown, as for the RAG indexer |
+| Cozy notes (`.cozy-note`) | their plain text |
+| Docs notes (`.docs-note`) | read as is |
 | PDF | Ghostscript `txtwrite` (Ghostscript is already in the image) |
 | docx, xlsx, pptx, odt, ods, odp | unzip, keep the text of the content XML (Go standard library) |
 | HTML | tags stripped (`golang.org/x/net/html`, already a dependency) |

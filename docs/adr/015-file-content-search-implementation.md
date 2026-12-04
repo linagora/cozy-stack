@@ -223,7 +223,8 @@ And on the request:
 
 - A prototype of the zip reader was run on real docx files (one with merged table cells) and on small hand-made xlsx, pptx and odt files.
 - The zip reader reads the VFS file directly (`zip.NewReader`), on every backend. On Swift, the first `ReadAt` loads the whole object in memory (`swiftFileOpenV3.ReadAt`), as the unzip worker relies on. So the size of the file (`ByteSize`) is checked against the cap before it is opened.
-- Notes are rendered with `note.Document.Markdown`, as `model/rag` does.
+- The text of a note comes from `note.Document.Text`, not from its Markdown: the `**`, `#`, pipes and link URLs would be in the index and in the snippets. A `.docs-note` file is read as is.
+- Opening the content of a file (a note from its metadata, the others from the VFS) is shared with `resolveContent` of `model/rag`.
 - The text is composed (NFC) before it is indexed, as the names are.
 
 ## Changes in the jobs
