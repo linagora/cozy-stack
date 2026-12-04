@@ -48,6 +48,7 @@ sequenceDiagram
 - The metadata is indexed first and fast, as today. A file is found by its name before its text is extracted.
 - The text is extracted again only when the md5sum of the file changes. A rename or a move does not read the file.
 - Deleting the search document of a file deletes its text with it.
+- Deleting an instance must leave none of its text behind: the content jobs stop for it, and its search documents are purged a second time once a running content job can no longer write.
 
 ### Extracting the text
 

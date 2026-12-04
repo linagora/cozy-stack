@@ -220,6 +220,7 @@ And on the request:
 - A temporary error (a Ghostscript timeout, a read error of the VFS) writes nothing and fails the job, which is retried, as `model/rag` does with `retryable`.
 - Raising the version makes `search.Reset` extract every file again, with a better extractor for example. Without it, `Reset` finds each `content_md5` up to date and extracts nothing.
 - In a context with the antivirus, the search-index job gives a file to the content job only when `CheckAntivirusAction` allows `ActionPreview` for it, and the content job checks again before it reads the file. Otherwise `content_md5` stays unset, so the file is extracted once its scan is clean. When a file gets a blocked status, its doc changes: the search-index job then sets its `content`, `lang` and `content_md5` to `null` in the same update.
+- The purge of a deleted instance (`lifecycle/destroy.go`) is best effort, and its `_delete_by_query` skips a document that a content job updates at the same time (`conflicts=proceed`). So a content job checks that the instance is not being deleted before each write, the purge runs again after the timeout of a content job, and a failed purge is retried, not only logged. Names left behind were tolerated; the text of a deleted user is not.
 - Existing instances get their content with `search.Reset`, which indexes all the files again. The pace of the content jobs is an open question of the ADR.
 
 ## Code map
