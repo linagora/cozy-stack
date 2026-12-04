@@ -166,7 +166,8 @@ Added to the mapping of the files index, in `files_v2`, one `content.<lang>` per
 - `filename_fold` and `greek_lowercase` are the filters of the names. The measures used `lowercase` in their place.
 - `elision_all` is an elision filter with the French and the Italian articles.
 - `offsets` lets the highlighter find the matches without analyzing the text again: 25 ms on a text of 1 MB.
-- `.exact` has no offsets, so its text is analyzed again for a snippet. Over 1,000,000 characters (`index.highlight.max_analyzed_offset`), that fails the whole search (checked). So the text is cut under 1,000,000 characters, and the request sets `max_analyzer_offset` as a guard.
+- `.exact` has no offsets, so its text is analyzed again for a snippet. Over `index.highlight.max_analyzed_offset` (1,000,000), that fails the whole search. The limit counts UTF-16 units: a text of 600,019 emoji fails (checked). So the text is cut at 999,999 bytes of UTF-8, on a character boundary: a text never has more UTF-16 units than bytes.
+- The request also sets `max_analyzer_offset` as a guard. Checked: with it, the same search succeeds, and the hit has no snippet.
 - The analyzers, the mapping and the query fields are generated from one table of language, stemmer and elision list.
 - Checked: a field can be added to an open index, an analyzer cannot. So the content comes with `files_v2`, as the ADR says. `number_of_shards` comes from the configuration, and the checkpoint ids (`search-index`, `search-index-sharings`) get the name of the index.
 

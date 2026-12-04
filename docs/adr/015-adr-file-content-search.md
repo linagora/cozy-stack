@@ -61,7 +61,7 @@ sequenceDiagram
 | docx, xlsx, pptx, odt, ods, odp | unzip, keep the text of the content XML (Go standard library) |
 | HTML | tags stripped (`golang.org/x/net/html`, already a dependency) |
 
-- At most 1,000,000 characters of text are kept per file, close to the 1 MB that the ADR 008 research recommends.
+- At most 1 MB of text is kept per file, as the ADR 008 research recommends.
 - Not extracted in this version: legacy Office files (doc, xls, ppt), scanned PDFs and images (no OCR), encrypted files. These files are still found by their name.
 - In a context with the antivirus, a file is extracted only when its preview is allowed. A file that gets blocked later loses its text at the next index job.
 
