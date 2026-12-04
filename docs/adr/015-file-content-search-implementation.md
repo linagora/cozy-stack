@@ -211,7 +211,7 @@ And on the request:
 
 ## Extraction
 
-- PDF: `gs -q -dNOPAUSE -dBATCH -dSAFER -sDEVICE=txtwrite -sstdout=%stderr -sOutputFile=- -`, as a new method next to `ExtractPage` in `pkg/pdf`, with a timeout and a cap on the output. `-sstdout=%stderr` keeps the warnings out of the text. Not run yet: Ghostscript was not on the test machine.
+- PDF: `gs -q -dNOPAUSE -dBATCH -dSAFER -sDEVICE=txtwrite -sstdout=%stderr -sOutputFile=- -`, as a new method next to `ExtractPage` in `pkg/pdf`, with a timeout, a memory limit and a cap on the output. Its `stderr` is cut before it is logged. `-sstdout=%stderr` keeps the warnings out of the text. Not run yet: Ghostscript was not on the test machine. Ghostscript already reads every uploaded PDF today: the thumbnail trigger pushes a job for each `pdf` file, and ImageMagick renders it with Ghostscript.
 - Office files: a zip reader, limited per entry and in total against zip bombs. The text nodes of these entries are kept, with a line break at the end of paragraphs and cells:
 
 | Type | Entries |

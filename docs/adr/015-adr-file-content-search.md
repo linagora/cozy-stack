@@ -100,6 +100,7 @@ The content does not match inside words ("port" does not find "report"), unlike 
 - **The `ingest-attachment` plugin of OpenSearch** (Tika inside OpenSearch). Files travel as base64 in JSON, the parsing load and its failures land on the search nodes, and a plugin must be installed.
 - **The text extracted by the RAG server.** Search would need the RAG deployed everywhere, and an API to get the text back.
 - **Go libraries for PDF in the stack process.** The pure Go ones are weaker than Ghostscript, and the MuPDF bindings need cgo.
+- **`pdftotext` (poppler-utils) for PDF.** It only reads PDF, and it is one package to add to the image, not a service. It is not compared with Ghostscript yet: see the open questions.
 - **One content field for all languages, with no stemmer.** 21% smaller, but plural and verb forms do not match.
 - **A stemmed sub-field of every language on every document.** No language detection, but each text is indexed seven times.
 - **A second index for the content.** Each search needs two queries, or the fields of the permission filter are copied there, and then trashing or moving a file rewrites its text as well.
@@ -164,4 +165,4 @@ To settle with the front teams:
 - How fast may the first indexing read the files of the existing instances, and is content search enabled per instance or per context first?
 - Is it fine for every context to store the text of the files in OpenSearch (on-premise, encryption at rest)?
 - Legacy Office files and scanned documents are not searched. Do we accept that, or plan the OnlyOffice conversion API or Tika?
-- Ghostscript `txtwrite` is not validated yet on real PDFs: quality, speed, memory.
+- Ghostscript `txtwrite` is not validated yet on real PDFs. Before choosing, compare it with `pdftotext` on the same files: quality, speed, memory.
