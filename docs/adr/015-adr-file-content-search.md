@@ -27,7 +27,7 @@ The measures behind the choices below, the mapping and the query are in the [imp
 - The text is stored in the search document of the file, in the files index of ADR 008. The permission filter of the query does not change.
 - The files index gets a new version, `files_v2`, with a number of shards read from the configuration.
 - The text is indexed in a field of its language, with a stemmer. The stack detects the language.
-- `POST /files/search` matches the names and the content in one ranked list. A match on the name ranks above a match in the content.
+- `POST /files/search` matches the names and the content in one ranked list. A match on the name is boosted.
 
 ### Flow
 
@@ -81,6 +81,8 @@ Three clauses on the content are added to the name clauses of today:
 - the exact phrase, which ranks higher.
 
 Each language field analyzes the query with its own stemmer, so the language of the query is never guessed.
+
+The name clauses are boosted, so a file found by its name usually comes first. It is not a strict rule: a rare word in the content can rank above a weak partial match on a name.
 
 The content does not match inside words ("port" does not find "report"), unlike the names. See the alternatives and the open questions.
 

@@ -189,7 +189,7 @@ And on the request:
 - The tags are two private-use characters. The stack removes them from the snippet and returns their positions, so no HTML leaves the stack.
 - A hit often has a snippet for both `content.<lang>` and `content.<lang>.exact`: the stack keeps the first.
 - With elision, the mark covers the article: "[L'informatique]".
-- The weights between the name clauses and the content clauses are not tuned. `rankingVersion` must be raised.
+- The scores of the clauses add up, so the boost of the name clauses puts a name match first most of the time, not always. The weights are not tuned. `rankingVersion` must be raised.
 
 ## Extraction
 
