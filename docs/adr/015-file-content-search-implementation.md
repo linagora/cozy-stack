@@ -219,6 +219,7 @@ And on the request:
 - `content_md5` is `v1:<md5sum>`: the version of the extractor, then the md5sum of the file. It is written for the final results only: a text, no text, an encrypted file, a file over the size cap. So these files are not tried again at each change of their metadata.
 - A temporary error (a Ghostscript timeout, a read error of the VFS) writes nothing and fails the job, which is retried, as `model/rag` does with `retryable`.
 - Raising the version makes `search.Reset` extract every file again, with a better extractor for example. Without it, `Reset` finds each `content_md5` up to date and extracts nothing.
+- In a context with the antivirus, the search-index job gives a file to the content job only when `CheckAntivirusAction` allows `ActionPreview` for it, and the content job checks again before it reads the file. Otherwise `content_md5` stays unset, so the file is extracted once its scan is clean. When a file gets a blocked status, its doc changes: the search-index job then sets its `content`, `lang` and `content_md5` to `null` in the same update.
 - Existing instances get their content with `search.Reset`, which indexes all the files again. The pace of the content jobs is an open question of the ADR.
 
 ## Code map
@@ -231,4 +232,5 @@ And on the request:
 | `model/search/index.go` | partial updates, push of the content jobs |
 | `model/search/query.go` | content clauses, highlight, `rankingVersion` |
 | `worker/` | the content worker |
+| `web/files/antivirus.go` | the preview check, moved where the jobs can call it |
 | `web/files/search.go`, `docs/files.md` | `meta.highlights` |
