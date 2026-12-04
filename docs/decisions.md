@@ -241,3 +241,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Julien Ficheux, in an agent session on 2026-12-03, on a [review comment](https://github.com/linagora/cozy-stack/pull/5491#discussion_r4782736920) of Anton Shepilov.
 - Why: the instance email names the owner of the applicative accounts in the directory, so bringing back a drifted email on an unrelated update would silently switch the accounts the user manages.
 - Scope: `model/instance/lifecycle` (`Patch`), contexts with `app_accounts`.
+
+## 2026-12-04, [Architecture] Proposed owner-side batch for local drive auto-accepts
+
+- Decision: [ADR 014](adr/014-adr-same-stack-drive-auto-accept.md) proposes processing trusted same-stack drive auto-accepts sequentially per sharing and limiting concurrent external invitations.
+- Decided by: proposed by Anton Shepilov in an agent session on 2026-12-04, pending maintainer review.
+- Why: a bulk drive invitation can make many recipients answer against the same owner revision and trigger a roster broadcast per acceptance.
+- Scope: bulk drive invitations in `model/sharing`, the shared `ProcessAnswer` logic and the existing federated HTTP exchange.
