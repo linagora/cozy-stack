@@ -46,7 +46,7 @@ sequenceDiagram
   X->>O: update the content of the document
 ```
 
-- The metadata is indexed first and fast, as today. A file is found by its name before its text is extracted.
+- The metadata is indexed first. A file is found by its name before its text is extracted.
 - The text is extracted again only when the md5sum of the file changes. A rename or a move does not read the file.
 - Deleting the search document of a file deletes its text with it.
 - Deleting an instance must leave none of its text behind: the content jobs stop for it, and its search documents are purged a second time once a running content job can no longer write.
@@ -101,7 +101,8 @@ The content does not match inside words ("port" does not find "report"), unlike 
 - **Go libraries for PDF in the stack process.** The pure Go ones are weaker than Ghostscript, and the MuPDF bindings need cgo.
 - **One content field for all languages, with no stemmer.** 21% smaller, but plural and verb forms do not match.
 - **A stemmed sub-field of every language on every document.** No language detection, but each text is indexed seven times.
-- **A second index for the content.** Renames would never touch it, but each search needs two queries, or the scope keys copied and kept in sync.
+- **A second index for the content.** Each search needs two queries, or the fields of the permission filter are copied there, and then trashing or moving a file rewrites its text as well.
+- **The text in a child document** (a `join` field). A change of the metadata would not index the text again. But each search becomes a join between the files and their texts, which is slower and harder to rank. To look at again if the metadata updates are too slow in the load test.
 - **N-grams on the content, as for the names.** Measured in the notes:
   - 3-4 grams double the index;
   - trigrams without positions cost 5%, but return up to 10 times more files than really contain the text;
@@ -112,6 +113,7 @@ The content does not match inside words ("port" does not find "report"), unlike 
 - The index grows from about 0.8 KB to about 25 KB for a file with text: about 10.5 GB per million files when 40% of them have text. This is what the ADR 008 research expected.
 - The text of the files is stored a second time, in OpenSearch. Its disks and backups now hold user content, not only names.
 - The search-index job must stop replacing whole documents: a rename would erase the text. It sends partial updates.
+- A partial update still indexes the whole document again. Changing the metadata of 500 files with text takes about 1 s, against about 50 ms for names only, and more for long texts. Trashing or restoring a big folder is the heavy case. An update that changes no value costs nothing.
 - The first indexing of an instance reads every supported file once. It is slow and uses CPU, so it must be paced.
 - A file copied by a sharing is extracted and stored once per instance that holds a copy.
 - Regular plurals and verb forms match. Irregular verbs do not ("went", "était"). German verbs and compound words match poorly.

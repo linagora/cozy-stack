@@ -44,6 +44,20 @@ For one million files, with the model of the ADR 008 research (40% of the files 
 
 Indexing the 7,000 documents took 16 s with the proposed mapping, 25 s with trigrams and 36 s with 3-4 grams.
 
+## Updates of the metadata
+
+An OpenSearch `update` reads the document, merges the change and indexes the whole document again, the text included. Measured with 500 updates of the name in one bulk request:
+
+| Documents | Time |
+| --- | --- |
+| Names only | 35 to 69 ms |
+| With text (16 KB on average) | 0.9 to 1.2 s |
+| With text, same values sent again | 27 ms (nothing is written) |
+
+- That is about 2 ms per file with text. Indexing one text of 990,000 characters takes about 130 ms.
+- Trashing or restoring a folder changes every file in it (`setTrashedForFilesInsideDir`): about 2 minutes of indexing for 50,000 files with text, in batches of 500.
+- OpenSearch detects an update that changes no value, and does nothing.
+
 ## Matches inside words
 
 Number of files returned for a part of a word, against the number of files that really contain it:
