@@ -101,7 +101,7 @@ The document of a file gets `lang`, `content_md5` and `content`:
 {
   "name": "Facture novembre.pdf",
   "lang": "fr",
-  "content_md5": "rL0Y20zC+Fzt72VPzMSk2A==",
+  "content_md5": "v1:rL0Y20zC+Fzt72VPzMSk2A==",
   "content": { "fr": "Veuillez trouver ci-joint la facture..." }
 }
 ```
@@ -216,7 +216,9 @@ And on the request:
 - The content jobs of an instance run one at a time, under a lock, as the index jobs do with `indexLockName`. For each file, the job skips it when its indexed `content_md5` already matches its `md5sum`, and drops its result when the `md5sum` changed during the extraction: a later job has the new version. So a file waiting in two jobs is extracted once, and an old text is never written last.
 - The content job extracts the text, detects the language, and sends an `update` without upsert of `content`, `lang` and `content_md5`. A file deleted in the meantime is not created again.
 - The update always sends every `content.<lang>` key and `content.und`, `null` except the one of the detected language. The job never needs the old language, and the text is never left in two fields.
-- A file whose extraction fails or gives no text gets its `content_md5` anyway, so it is not tried again at each change of its metadata.
+- `content_md5` is `v1:<md5sum>`: the version of the extractor, then the md5sum of the file. It is written for the final results only: a text, no text, an encrypted file, a file over the size cap. So these files are not tried again at each change of their metadata.
+- A temporary error (a Ghostscript timeout, a read error of the VFS) writes nothing and fails the job, which is retried, as `model/rag` does with `retryable`.
+- Raising the version makes `search.Reset` extract every file again, with a better extractor for example. Without it, `Reset` finds each `content_md5` up to date and extracts nothing.
 - Existing instances get their content with `search.Reset`, which indexes all the files again. The pace of the content jobs is an open question of the ADR.
 
 ## Code map
