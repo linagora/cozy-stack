@@ -17,6 +17,7 @@ import (
 	"github.com/cozy/cozy-stack/client/request"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/note"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -502,13 +503,45 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 		newFileDoc.ResetFullpath()
 	}
 
-	if err := copyFileContent(destInst.VFS(), newFileDoc, srcInst.VFS(), srcFile); err != nil {
+	if srcFile.Mime == consts.NoteMimeType {
+		newFileDoc, err = copyNote(srcInst, destInst, srcFile, newFileDoc)
+	} else {
+		err = copyFileContent(destInst.VFS(), newFileDoc, srcInst.VFS(), srcFile)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if deleteSource {
 		if err := deleteSourceFile(srcInst.VFS(), srcFile); err != nil {
 			return nil, err
 		}
+	}
+	return newFileDoc, nil
+}
+
+// copyNote copies a note with the metadata its editor needs and its images,
+// which a copy of the bytes loses.
+func copyNote(srcInst, destInst *instance.Instance, srcFile, newFileDoc *vfs.FileDoc) (*vfs.FileDoc, error) {
+	// Opening a note needs its cozyMetadata.
+	newFileDoc.CozyMetadata = vfs.NewCozyMetadata(destInst.PageURL("/", nil))
+	if srcInst.Domain == destInst.Domain {
+		newdoc, err := vfs.CreateFileDocCopy(srcFile, newFileDoc.DirID, newFileDoc.DocName)
+		if err != nil {
+			return nil, files.WrapVfsError(err)
+		}
+		newdoc.CozyMetadata = newFileDoc.CozyMetadata
+		if err := note.CopyFile(srcInst, srcFile, newdoc); err != nil {
+			return nil, files.WrapVfsError(err)
+		}
+		return newdoc, nil
+	}
+	content, err := srcInst.VFS().OpenFile(srcFile)
+	if err != nil {
+		return nil, files.WrapVfsError(err)
+	}
+	defer content.Close()
+	if err := note.ImportFile(destInst, newFileDoc, nil, content); err != nil {
+		return nil, files.WrapVfsError(err)
 	}
 	return newFileDoc, nil
 }
@@ -1142,7 +1175,7 @@ func respondRemoteUploadDir(c echo.Context, uploaded *client.Dir, driveId string
 
 // Helpers to build new file docs and copy/delete content
 func createFileDocFromSource(srcFile *vfs.FileDoc, targetDirID string) (*vfs.FileDoc, error) {
-	return vfs.NewFileDoc(
+	doc, err := vfs.NewFileDoc(
 		srcFile.DocName,
 		targetDirID,
 		srcFile.ByteSize,
@@ -1155,6 +1188,11 @@ func createFileDocFromSource(srcFile *vfs.FileDoc, targetDirID string) (*vfs.Fil
 		false,
 		srcFile.Tags,
 	)
+	if err != nil {
+		return nil, err
+	}
+	doc.Metadata = srcFile.Metadata.RemoveCertifiedMetadata()
+	return doc, nil
 }
 
 func createFileDocFromRemoteFile(remoteFile *client.File, targetDirID string) (*vfs.FileDoc, error) {

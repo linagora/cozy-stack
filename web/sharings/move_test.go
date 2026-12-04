@@ -4,13 +4,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
+	"github.com/cozy/cozy-stack/model/note"
 	"github.com/cozy/cozy-stack/model/sharing"
+	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/assets/dynamic"
 	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -1757,6 +1760,118 @@ func createDriveSharingOnDir(
 		JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
 		Object().Path("$.data.id").String().NotEmpty().Raw()
 	return sharingID
+}
+
+func TestSharedDrivesCopyKeepsMetadata(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	env := setupSharedDrivesEnv(t)
+
+	t.Run("InsideADrive_KeepsTheNoteAndItsImages", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+		src, err := note.Create(env.acme, &note.Document{
+			Title:      "Note with image",
+			DirID:      env.meetingsDirID,
+			SchemaSpec: note.DefaultSchemaSpecs(),
+		})
+		require.NoError(t, err)
+		upload, err := note.NewImageUpload(env.acme, src, "wet.jpg", "image/jpeg")
+		require.NoError(t, err)
+		raw, err := os.ReadFile("../../tests/fixtures/wet-cozy_20160910__M4Dz.jpg")
+		require.NoError(t, err)
+		_, err = upload.Write(raw)
+		require.NoError(t, err)
+		require.NoError(t, upload.Close())
+
+		obj := postMove(t, eB, env.bettyToken, `{
+			"source": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"file_id": "`+src.ID()+`"
+			},
+			"dest": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"dir_id": "`+env.meetingsDirID+`"
+			},
+			"copy": true
+		}`)
+		copyID := obj.Path("$.data.id").String().NotEqual(src.ID()).Raw()
+
+		requireNoteOpens(t, env.acme, copyID)
+		images, err := note.GetImages(env.acme, copyID)
+		require.NoError(t, err)
+		require.Len(t, images, 1)
+		thumb, err := env.acme.ThumbsFS().OpenNoteThumb(images[0].ID(), consts.NoteImageOriginalFormat)
+		require.NoError(t, err)
+		require.NoError(t, thumb.Close())
+	})
+
+	t.Run("FromThePersonalDrive_KeepsTheNote", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+		src, err := note.Create(env.betty, &note.Document{
+			Title:      "Personal note",
+			SchemaSpec: note.DefaultSchemaSpecs(),
+		})
+		require.NoError(t, err)
+
+		obj := postMove(t, eB, env.bettyToken, `{
+			"source": {
+				"file_id": "`+src.ID()+`"
+			},
+			"dest": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"dir_id": "`+env.productDirID+`"
+			},
+			"copy": true
+		}`)
+
+		requireNoteOpens(t, env.acme, obj.Path("$.data.id").String().Raw())
+		requireNoteOpens(t, env.betty, src.ID())
+	})
+
+	t.Run("InsideADrive_KeepsTheQualification", func(t *testing.T) {
+		eA, eB, _ := env.createClients(t)
+		srcID := createFile(t, eA, env.meetingsDirID, "qualified.txt", env.acmeToken)
+		src, err := env.acme.VFS().FileByID(srcID)
+		require.NoError(t, err)
+		qualified := src.Clone().(*vfs.FileDoc)
+		qualified.Metadata = vfs.Metadata{
+			"qualification":      map[string]interface{}{"label": "tax_notice"},
+			consts.CarbonCopyKey: true,
+		}
+		require.NoError(t, env.acme.VFS().UpdateFileDoc(src, qualified))
+
+		obj := postMove(t, eB, env.bettyToken, `{
+			"source": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"file_id": "`+srcID+`"
+			},
+			"dest": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"dir_id": "`+env.meetingsDirID+`"
+			},
+			"copy": true
+		}`)
+
+		copied, err := env.acme.VFS().FileByID(obj.Path("$.data.id").String().Raw())
+		require.NoError(t, err)
+		require.Equal(t, map[string]interface{}{"label": "tax_notice"}, copied.Metadata["qualification"])
+		require.NotContains(t, copied.Metadata, consts.CarbonCopyKey)
+	})
+}
+
+func requireNoteOpens(t *testing.T, inst *instance.Instance, fileID string) {
+	t.Helper()
+	file, err := inst.VFS().FileByID(fileID)
+	require.NoError(t, err)
+	_, err = note.GetFile(inst, file)
+	require.NoError(t, err)
 }
 
 func TestSharedDrivesCopy(t *testing.T) {
