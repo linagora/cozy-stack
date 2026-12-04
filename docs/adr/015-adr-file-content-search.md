@@ -24,7 +24,8 @@ The measures behind the choices below, the mapping and the query are in the [imp
 ## Decision
 
 - The stack extracts the text of the files itself, in a job. There is no new service.
-- The text is stored in the search document of the file, in the `files_v1` index of ADR 008. The permission filter of the query does not change.
+- The text is stored in the search document of the file, in the files index of ADR 008. The permission filter of the query does not change.
+- The files index gets a new version, `files_v2`, with a number of shards read from the configuration.
 - The text is indexed in a field of its language, with a stemmer. The stack detects the language.
 - `POST /files/search` matches the names and the content in one ranked list. A match on the name ranks above a match in the content.
 
@@ -82,6 +83,13 @@ Three clauses on the content are added to the name clauses of today:
 Each language field analyzes the query with its own stemmer, so the language of the query is never guessed.
 
 The content does not match inside words ("port" does not find "report"), unlike the names. See the alternatives and the open questions.
+
+### A new version of the index
+
+- The stemmers are new analyzers, and an analyzer cannot be added to an open index. Closing `files_v1` to add them would stop the search and the indexing of every instance.
+- `files_v1` has one shard. With the content, the index is about 13 times bigger: around 105 GB at 10 million files, where the ADR 008 research asks for shards of 10 to 30 GB. So the number of shards of `files_v2` comes from the configuration.
+- The checkpoints of the index job are named after the index. A new index is then never taken for up to date, and a process that still runs the old code during a deploy keeps writing whole documents to `files_v1`, not to `files_v2`.
+- The release moves the reads and the writes to `files_v2`. Each instance fills it from scratch at its next index job, or at once with `search.Reset`; until then, its results are incomplete. Search is not enabled in production yet, so no user sees that. `files_v1` is then deleted.
 
 ## Alternatives considered
 

@@ -106,7 +106,7 @@ The document of a file gets `lang`, `content_md5` and `content`:
 }
 ```
 
-Added to the mapping of `files_v1`, one `content.<lang>` per stemmed language:
+Added to the mapping of the files index, in `files_v2`, one `content.<lang>` per stemmed language:
 
 ```json
 {
@@ -154,7 +154,7 @@ Added to the mapping of `files_v1`, one `content.<lang>` per stemmed language:
 - `offsets` lets the highlighter find the matches without analyzing the text again: 25 ms on a text of 1 MB.
 - `.exact` has no offsets, so its text is analyzed again for a snippet. Over 1,000,000 characters (`index.highlight.max_analyzed_offset`), that fails the whole search (checked). So the text is cut under 1,000,000 characters, and the request sets `max_analyzer_offset` as a guard.
 - The analyzers, the mapping and the query fields are generated from one table of language, stemmer and elision list.
-- Checked: a field can be added to an open index, an analyzer cannot. The new analyzers need a new index version (`files_v2`), or to close `files_v1`, update it and open it again. To decide with the rollout.
+- Checked: a field can be added to an open index, an analyzer cannot. So the content comes with `files_v2`, as the ADR says. `number_of_shards` comes from the configuration, and the checkpoint ids (`search-index`, `search-index-sharings`) get the name of the index.
 
 ## Query
 
@@ -229,7 +229,7 @@ And on the request:
 | --- | --- |
 | `pkg/pdf/pdf.go` | `ExtractText` with Ghostscript |
 | `model/search/extract.go` (new) | text by file type, limits |
-| `model/search/indices.go` | analyzers and fields, from the table of languages |
+| `model/search/indices.go` | `files_v2`: shards from the configuration, analyzers and fields from the table of languages |
 | `model/search/index.go` | partial updates, push of the content jobs |
 | `model/search/query.go` | content clauses, highlight, `rankingVersion` |
 | `worker/` | the content worker |
