@@ -77,7 +77,7 @@ sequenceDiagram
 Three clauses on the content are added to the name clauses of today:
 
 - all the words of the query, in any of their forms (stemmed fields);
-- all the words as written, the last one as a prefix: the word being typed;
+- all the words as written, the last one as a prefix when it has 3 characters or more: the word being typed;
 - the exact phrase, which ranks higher.
 
 Each language field analyzes the query with its own stemmer, so the language of the query is never guessed.

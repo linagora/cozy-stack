@@ -200,6 +200,7 @@ And on the request:
 ```
 
 - This query ran on the test index in 12 to 46 ms, and 106 ms for the first one. Searching "документов" highlights "документы" too; "informat" finds "Informationstheorie" through the prefix clause.
+- The prefix clause on the content is left out when the last word has fewer than 3 characters. In `bool_prefix`, that word expands to every term of the `.exact` fields that starts with it, in the whole shard, and one letter matched 6,671 of the 7,000 test files. On 7,000 files, a prefix of one or two letters took 4 to 34 ms; on millions, it is to measure in the load test.
 - `_source.excludes` on the request keeps the text out of the response. The text stays in the stored `_source`: the highlighter reads it.
 - The tags are two private-use characters, U+E000 and U+E001. The stack removes them from the snippet and returns their positions, so no HTML leaves the stack.
 - Icon fonts use these characters in PDF and HTML files (Material Icons start at U+E000). Both are removed from the text at extraction, so a snippet only has the ones of the highlighter.
