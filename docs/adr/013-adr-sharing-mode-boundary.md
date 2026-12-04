@@ -42,6 +42,7 @@ Check the mode where a request or a job comes in, and keep each mode's code apar
    - Drive only: `drive_root_type`, `org_drive`, `drive_token` in the credentials.
 
    `cozy-stack check sharings` reports a sharing that has fields of the other mode. Why: a sharing left half set up or half cleaned up is reported by the check, not by a user. `initial_sync` and `initial_number_of_files_to_sync` stay out of it: drive recipients set them today and never clear them.
+5. **The permission docs of a sharing are their own part of the shared core.** Both modes use them, so they belong to neither mode. One place in `model/sharing` creates, reads and revokes them, and the modes call it from their setup and cleanup. See [sharing permissions](#component-model).
 
 ### Component model
 
@@ -52,6 +53,7 @@ flowchart TB
     protocol["Sharing protocol<br/>io.cozy.sharings, members, groups,<br/>invitations, credentials, notifications"]
     pick{{"sharingMode<br/>picked by s.mode() from drive"}}
     check["cozy-stack check sharings"]
+    perms["Sharing permissions<br/>share-preview and share-interact codes,<br/>links made in a drive"]
   end
   subgraph syncside["Synchronized share"]
     rroutes["Replication routes"]
@@ -69,6 +71,8 @@ flowchart TB
   check --> pick
   pick -->|no drive field| smode
   pick -->|drive: true| dmode
+  smode --> perms
+  dmode --> perms
   rroutes --> sgate --> replicator
   jobs --> replicator
   droutes --> proxy
@@ -77,6 +81,12 @@ flowchart TB
 The result is a shared core, one part per mode, and a small interface between them:
 
 - **Shared core.** The `io.cozy.sharings` document, members, groups, invitations, credentials and the calls between stacks. The public operations stay methods of `Sharing`. They do the protocol part, then call the mode for the local setup or cleanup.
+- **Sharing permissions.** The `io.cozy.permissions` docs of a sharing:
+  - `share-preview`: one doc per sharing, with a code per member. It opens the preview page, finds the member on the discovery page, and opens a file of a drive or a synchronized share.
+  - `share-interact`: one doc per sharing, with a code per member. It is the drive token of a drive, and opens notes and apps in a synchronized share.
+  - `share` (links) made on a file of a drive through `/sharings/drives/:id/permissions`, with the drive's rules: read-only members make read-only links, and a file has one link at most.
+
+  Today this code is spread over `model/sharing` (create a code for a member, find the member of a code, remove a member's codes, expire the docs on revocation), `web/middlewares` (refuse the code of a revoked member) and the token type checks of `web/permissions` and `web/sharings`. It moves to one place in `model/sharing`. `cleanupMember` and `cleanupSharing` call it, and a mode adds no permission code of its own.
 - **Mode checks.**
   - The sync-only middleware runs after the permission middlewares, so a caller without a valid token can't tell a drive from a missing sharing. It also stores the sharing it loaded, so the handlers don't read it again.
   - The drive routes keep their checks in `proxy`, `Ws` and `AcceptSharedDrive`, with today's answers.
@@ -126,6 +136,7 @@ These rules stay in the shared core, because they are part of the protocol and i
 - Every new sharing route has to be in the route test's table, with its mode.
 - The `if s.Drive` checks move into the mode checks and `sharingMode`, over several PRs. Routes, payloads, documents and the calls between stacks stay the same.
 - A reviewer can read one mode at a time.
+- A new kind of code or link for a sharing goes in the sharing permissions part, not in a mode.
 
 ## First change
 
@@ -141,7 +152,7 @@ This closes the route part of the bug class above. Recipient revocation already 
 
 Check the mode on the paths that skip the routes. `Replicate`, `Upload` and `HandleFileUpload` refuse a drive, and the same-stack branch of the drive proxy checks `Drive` on the owner's sharing. Refuse a change of `drive` in the conflict branch of `CreateRequest`.
 
-Then move the setup and cleanup into `sharingMode`, over several PRs.
+Then move the setup and cleanup into `sharingMode`, over several PRs, and the permission docs of a sharing into their own part.
 
 ## Open questions
 
