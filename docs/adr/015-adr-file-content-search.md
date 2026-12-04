@@ -159,6 +159,7 @@ To settle with the front teams:
 
 - Do we want matches inside words in the content? Trigrams with positions cost 50% more disk and 1.5 times the indexing time.
 - Which limits: the largest file we read, the time given to Ghostscript for one PDF?
+- Is 1 MB of text per file the right cap? It sets the size of the index, the cost of a metadata update (about 130 ms for a text of 1 MB) and the time of a highlight (3 to 8 s for a page of 100 hits of 1 MB each). With a cap of 100,000 characters, the end of a long document is not searched.
 - How fast may the first indexing read the files of the existing instances, and is content search enabled per instance or per context first?
 - Is it fine for every context to store the text of the files in OpenSearch (on-premise, encryption at rest)?
 - Legacy Office files and scanned documents are not searched. Do we accept that, or plan the OnlyOffice conversion API or Tika?

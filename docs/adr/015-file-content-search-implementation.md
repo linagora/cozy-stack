@@ -165,7 +165,7 @@ Added to the mapping of the files index, in `files_v2`, one `content.<lang>` per
 
 - `filename_fold` and `greek_lowercase` are the filters of the names. The measures used `lowercase` in their place.
 - `elision_all` is an elision filter with the French and the Italian articles.
-- `offsets` lets the highlighter find the matches without analyzing the text again: 25 ms on a text of 1 MB.
+- `offsets` lets the highlighter find the matches of `content.<lang>` without analyzing the text again.
 - `.exact` has no offsets, so its text is analyzed again for a snippet. Over `index.highlight.max_analyzed_offset` (1,000,000), that fails the whole search. The limit counts UTF-16 units: a text of 600,019 emoji fails (checked). So the text is cut at 999,999 bytes of UTF-8, on a character boundary: a text never has more UTF-16 units than bytes.
 - The request also sets `max_analyzer_offset` as a guard. Checked: with it, the same search succeeds, and the hit has no snippet.
 - The analyzers, the mapping and the query fields are generated from one table of language, stemmer and elision list.
@@ -203,7 +203,8 @@ And on the request:
 - `_source.excludes` on the request keeps the text out of the response. The text stays in the stored `_source`: the highlighter reads it.
 - The tags are two private-use characters, U+E000 and U+E001. The stack removes them from the snippet and returns their positions, so no HTML leaves the stack.
 - Icon fonts use these characters in PDF and HTML files (Material Icons start at U+E000). Both are removed from the text at extraction, so a snippet only has the ones of the highlighter.
-- A hit often has a snippet for both `content.<lang>` and `content.<lang>.exact`: the stack keeps the first.
+- A hit can have a snippet for `content.<lang>`, for `content.<lang>.exact` and for `content.und`: the stack keeps the first it finds in that order. Both fields of a language stay in the request: while the user types, the last word only matches `.exact`, and OpenSearch cannot highlight a field only when another gave nothing.
+- On the texts of the test (16 KB), the highlight is in the times above. On large texts it is slow. For a page of 100 hits of about 1 MB each: 283 ms with no highlight, 3.4 s with `content.<lang>` alone, 8.3 s with both fields, and 1 to 1.8 s for a page of 20. The offsets do not help there, and a lower `max_analyzer_offset` only shortens the work on `.exact`. The cap on the text is what bounds this time: see the open questions of the ADR.
 - With elision, the mark covers the article: "[L'informatique]".
 - The scores of the clauses add up, so the boost of the name clauses puts a name match first most of the time, not always. The weights are not tuned. `rankingVersion` must be raised.
 
