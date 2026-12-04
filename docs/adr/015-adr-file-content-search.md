@@ -38,8 +38,8 @@ sequenceDiagram
   participant O as OpenSearch
   C->>I: file created, renamed, moved or changed
   I->>O: update the metadata (name, folder, trashed...)
-  opt the md5sum is new and the type is supported
-    I->>X: push a content job for the file
+  opt files with a new md5sum and a supported type
+    I->>X: push one content job for these files
   end
   X->>X: extract the text, detect its language
   X->>O: update the content of the document

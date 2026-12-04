@@ -211,7 +211,8 @@ And on the request:
 ## Changes in the jobs
 
 - `bulkActions` (`model/search/index.go`) sends `index` actions, which replace the whole document. It sends `update` actions with `doc_as_upsert` instead. A field that can disappear, like `display_name`, is then sent as `null`.
-- After its bulk request, the search-index job reads the `content_md5` of the changed files in one `_mget`, and pushes a content job for the files of a supported type whose `md5sum` differs.
+- After its bulk request, the search-index job reads the `content_md5` of the changed files in one `_mget`, and pushes one content job with the ids of the files of a supported type whose `md5sum` differs.
+- The content jobs of an instance run one at a time, under a lock, as the index jobs do with `indexLockName`. For each file, the job skips it when its indexed `content_md5` already matches its `md5sum`, and drops its result when the `md5sum` changed during the extraction: a later job has the new version. So a file waiting in two jobs is extracted once, and an old text is never written last.
 - The content job extracts the text, detects the language, and sends an `update` without upsert of `content`, `lang` and `content_md5`. A file deleted in the meantime is not created again.
 - When the language of a file changes, the update also sets the old `content.<lang>` to `null`.
 - A file whose extraction fails or gives no text gets its `content_md5` anyway, so it is not tried again at each change of its metadata.
