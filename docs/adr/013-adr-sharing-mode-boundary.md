@@ -15,7 +15,7 @@ A sharing works in one of two modes, set by the `drive` field of its `io.cozy.sh
 - A [shared drive](../shared-drives.md) keeps its files on the owner's instance. A recipient gets a shortcut, and the stack proxies the recipient's requests to the owner with a drive token.
 - A [synchronized share](../sharing-design.md) copies the documents to each recipient and keeps them in sync with triggers, sequence numbers and `io.cozy.shared`.
 
-Both modes use the same document, invitation, members and routes. The code tells them apart with about 60 `if s.Drive` checks in `model/sharing` and `web/sharings`, each added where a bug showed it was needed. Since September, several fixes added a check that a handler had forgotten:
+Both modes use the same document, invitation, members and routes. The code tells them apart with about 60 `if s.Drive` checks in `model/sharing` and `web/sharings`, each added where a bug showed it was needed. Since October, several fixes added a check that a handler had forgotten:
 
 - the replication routes accepted documents for a drive;
 - the end of the initial sync accepted a drive;
@@ -30,11 +30,12 @@ Check the mode where a request or a job comes in, and keep each mode's code apar
 1. **The mode never changes.** `drive` is set when the sharing is created. The only path that can change it today is the conflict branch of `CreateRequest`: a second `PUT /sharings/:sharing-id` replaces a pending recipient document. That branch refuses an update with a different `drive`. A document without `drive` is a synchronized share, so existing documents need no migration.
 2. **Every entry point checks the mode.**
    - Replication routes: synchronized shares only, except `PUT /sharings/:sharing-id/metadata`, which both modes use. A new middleware checks this.
-   - Drive routes (`/sharings/drives/:id/*`): drives only. They already check it in `proxy`, `Ws` and `AcceptSharedDrive`, and keep their answers.
-   - The other `/sharings/:sharing-id` routes (answer, members, groups, revocation, metadata, discovery) accept both modes. A few `/sharings` routes have no sharing to check, such as `POST /`, `GET /news` and `POST /drives/move`.
+   - Drive routes (`/sharings/drives/:id/*`): drives only. They already check it in `proxy`, `Ws` and `AcceptSharedDrive`, and keep their answers. `POST /sharings/drives/move` is a drive route too: it takes its sharings in the body and checks them in `checkSharedDrivePermission`.
+   - The other `/sharings/:sharing-id` routes (answer, members, groups, revocation, metadata, discovery) accept both modes. A few `/sharings` routes have no sharing to check, such as `POST /` and `GET /news`.
+   - The authorize pages of a recipient (`GET` and `POST /auth/authorize/sharing`, `GET /auth/authorize/sharing/:sharing-id/cancel`) accept both modes.
    - Paths that skip the routes check the mode too: `Replicate`, `Upload` and `HandleFileUpload` refuse a drive, which covers the jobs and the same-stack upload, and the same-stack branch of the drive proxy checks `Drive` on the owner's sharing.
 
-   A test keeps a table of the `/sharings` routes in four classes: sync, drive, both and no sharing. It ignores Echo's `RouteNotFound` entries and fails when a route is missing from the table. For each sync or drive route, it sends a request with a sharing of the other mode and expects a refusal, so the table can't drift from the checks actually in place. Why: a forgotten check fails the build, instead of turning up later as a security fix.
+   A test keeps a table of the `/sharings` routes in four classes: sync, drive, both and no sharing. It ignores Echo's `RouteNotFound` entries and fails when a route is missing from the table. For each sync or drive route, it sends a request with a sharing of the other mode and expects a refusal, so the table can't drift from the checks actually in place. A route put in "both" or "no sharing" is not tested this way: the reviewer checks its class. Why: a forgotten check fails the build, instead of turning up later as a security fix.
 3. **Each mode has its own setup and cleanup, behind one interface.** The invitation and membership protocol stays shared. See the [component model](#component-model).
 4. **The fields of each mode are checked.**
    - Synchronized share only: a non-empty `triggers`.
