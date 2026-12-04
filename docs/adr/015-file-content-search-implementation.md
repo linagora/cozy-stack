@@ -222,7 +222,7 @@ And on the request:
 | odt, ods, odp | `content.xml` |
 
 - A prototype of the zip reader was run on real docx files (one with merged table cells) and on small hand-made xlsx, pptx and odt files.
-- The zip reader does many small reads at random places. On Swift, the file is first copied to a temporary file, under a size cap.
+- The zip reader reads the VFS file directly (`zip.NewReader`), on every backend. On Swift, the first `ReadAt` loads the whole object in memory (`swiftFileOpenV3.ReadAt`), as the unzip worker relies on. So the size of the file (`ByteSize`) is checked against the cap before it is opened.
 - Notes are rendered with `note.Document.Markdown`, as `model/rag` does.
 - The text is composed (NFC) before it is indexed, as the names are.
 
