@@ -244,7 +244,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-12-04, [Architecture] Proposed owner-side batch for local drive auto-accepts
 
-- Decision: [ADR 014](adr/014-adr-same-stack-drive-auto-accept.md) proposes processing trusted same-stack drive auto-accepts sequentially per sharing and limiting concurrent external invitations.
+- Decision: [ADR 014](adr/014-adr-same-stack-drive-auto-accept.md) proposes that the owner accepts the trusted drive members of its own stack in one batch, one at a time and without HTTP, and limits parallel invitations to other stacks.
 - Decided by: proposed by Anton Shepilov in an agent session on 2026-12-04, pending maintainer review.
-- Why: a bulk drive invitation can make many recipients answer against the same owner revision and trigger a roster broadcast per acceptance.
-- Scope: bulk drive invitations in `model/sharing`, the shared `ProcessAnswer` logic and the existing federated HTTP exchange.
+- Why: adding a group makes every trusted member answer at once on the same owner document, and each answer sends the member list to all the others.
+- Scope: drive invitations in `model/sharing`, `ProcessAnswer` and the HTTP exchange between stacks.
