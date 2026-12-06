@@ -397,10 +397,15 @@ func ModifyFileMetadata(fs VFS, olddoc *FileDoc, patch *DocPatch) (*FileDoc, err
 	newname := *patch.Name
 	oldname := olddoc.DocName
 	var mime, class string
-	if patch.Class != nil || (rename && path.Ext(newname) != path.Ext(oldname)) {
+	// A pointer keeps the mime of the app it points to, whatever its extension
+	pointer, _ := olddoc.Metadata[MetadataExternalID].(string)
+	if (!config.PointerPreview() || pointer == "") && (patch.Class != nil || (rename && path.Ext(newname) != path.Ext(oldname))) {
 		mime, class = ExtractMimeAndClassFromFilename(newname)
 	} else {
 		mime, class = olddoc.Mime, olddoc.Class
+	}
+	if patch.Mime != nil {
+		mime, class = *patch.Mime, olddoc.Class
 	}
 
 	if trashed && olddoc.DirID != *patch.DirID {
