@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/vfs"
 )
 
@@ -26,4 +27,5 @@ func init() {
 	})
 	vfs.FileChanged = fileChanged
 	vfs.DirChanged = dirChanged
+	permission.LinkChanged = linkChanged
 }
