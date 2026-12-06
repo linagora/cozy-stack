@@ -256,6 +256,16 @@ rag:
     url: http://localhost:8001
     api_key: $3cr3t
 
+# ai_quota is the AI quota service of the deployment. Before it calls the RAG
+# server for a request of a user, and before an indexing batch, the stack asks
+# it whether the user may still consume (see docs/ai.md). Without it, the stack
+# asks nothing.
+# ai_quota:
+#   url: http://localhost:8002
+#   api_key: $3cr3t
+#   # How long the stack waits for the answer before it lets the work go on.
+#   timeout: 500ms
+
 # mail service parameters for sending email via SMTP
 mail:
   # mail noreply address - flags: --mail-noreply-address

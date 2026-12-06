@@ -148,6 +148,7 @@ type Config struct {
 	Contexts       map[string]interface{}
 	Authentication map[string]interface{}
 	RAGServers     map[string]RAGServer
+	AIQuota        AIQuota            // the zero value when the quota service is not configured
 	Search         *opensearch.Client // nil when file search is disabled
 	CommonSettings map[string]CommonSettings
 	ContactsSearch map[string]ContactsSearch
@@ -1006,6 +1007,11 @@ func UseViper(v *viper.Viper) error {
 		return err
 	}
 
+	aiQuota, err := makeAIQuota(v)
+	if err != nil {
+		return err
+	}
+
 	search, err := makeSearch(v)
 	if err != nil {
 		return err
@@ -1320,6 +1326,7 @@ func UseViper(v *viper.Viper) error {
 			Cmd: v.GetString("konnectors.cmd"),
 		},
 		RAGServers:     rag,
+		AIQuota:        aiQuota,
 		Search:         search,
 		CommonSettings: commonSettings,
 		ContactsSearch: contactsSearch,

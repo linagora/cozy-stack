@@ -322,6 +322,35 @@ A callback about a revision older than the one already saved is accepted but not
 saved, and answered with a `204`. One about the same revision describes the same
 indexation and is saved.
 
+## AI quotas
+
+A deployment can limit the AI usage of each user with a quota service. The
+stack does not count anything: it names the user of each request (the
+`instance:<domain>` of the `user` field, see [Calls to
+openRAG](#calls-to-openrag)) and, where this section says so, asks the quota
+service whether that user may still consume.
+
+### Configuration
+
+The `ai_quota` section of the config file names the quota service:
+
+```yaml
+ai_quota:
+  url: http://ai-quota:8080
+  api_key: $3cr3t
+  timeout: 500ms
+```
+
+- `url` is the base URL of the quota service (`http` or `https`, without query
+  or fragment). Without it, the stack asks nothing and works as if there was no
+  quota.
+- `api_key` is the key the stack presents to the quota service. It is mandatory
+  with a `url`.
+- `timeout` is how long the stack waits for an answer (`500ms` by default).
+
+The stack refuses to start with a `url` and no `api_key`, an invalid `url`, or
+an invalid `timeout`.
+
 ## openRAG
 
 Some openRAG API are directly exposed through cozy-stack.

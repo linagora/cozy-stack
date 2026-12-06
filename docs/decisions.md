@@ -255,3 +255,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: the cozy-stack maintainer who reviews [PR #5527](https://github.com/linagora/cozy-stack/pull/5527), in a [review comment](https://github.com/linagora/cozy-stack/pull/5527#discussion_r4822790210).
 - Why: the assistant and its account are documents of the user, who can leave the key out (no password, or credentials the stack cannot read). The override then carries a model or a URL only, and openRAG may serve the call with its own settings, on the deployment, counted for nobody. Only a key that is sent means that the user pays that provider.
 - Scope: `model/rag` (the `rag-query` job); the relay `POST /ai/v1/chat/completions` is unchanged, it never leaves the `user` out.
+
+## 2026-12-07, [Infra] The quota service is the `ai_quota` section of the config, and absent means off
+
+- Decision: the quota service of the deployment is named by `ai_quota.url`, `ai_quota.api_key` and `ai_quota.timeout` (500 ms unless set), one section for the whole stack and not one per RAG server, and without `ai_quota.url` the stack asks no admission and works as before, while a `url` with no `api_key`, an invalid `url` or an invalid `timeout` stops the stack at start.
+- Decided by: agent (the pull request stacked on [#5527](https://github.com/linagora/cozy-stack/pull/5527)), from the contracts of the quota service, to be confirmed by the cozy-stack maintainer who reviews it.
+- Why: the quota service is one per deployment, while the RAG servers are chosen per instance, so its address does not belong in the `rag` section; a deployment without it must not change, and a half-written section must not silently turn the quotas off.
+- Scope: `pkg/config/config` (`AIQuota`), `cozy.example.yaml`, `docs/ai.md`.

@@ -828,3 +828,67 @@ func TestSearchConfig(t *testing.T) {
 		require.Error(t, UseViper(cfg))
 	})
 }
+
+func TestAIQuotaConfig(t *testing.T) {
+	t.Run("the quota service is off without url", func(t *testing.T) {
+		require.NoError(t, UseViper(viper.New()))
+		assert.Equal(t, AIQuota{}, GetConfig().AIQuota)
+	})
+
+	t.Run("a key without url leaves it off", func(t *testing.T) {
+		cfg := viper.New()
+		cfg.Set("ai_quota.api_key", "s3cr3t")
+		require.NoError(t, UseViper(cfg))
+		assert.Equal(t, AIQuota{}, GetConfig().AIQuota)
+	})
+
+	t.Run("the timeout is 500 ms unless the config sets it", func(t *testing.T) {
+		cfg := viper.New()
+		cfg.Set("ai_quota.url", "http://ai-quota.example.net:8080/")
+		cfg.Set("ai_quota.api_key", "s3cr3t")
+		require.NoError(t, UseViper(cfg))
+		assert.Equal(t, AIQuota{
+			URL:     "http://ai-quota.example.net:8080/",
+			APIKey:  "s3cr3t",
+			Timeout: 500 * time.Millisecond,
+		}, GetConfig().AIQuota)
+
+		cfg.Set("ai_quota.timeout", "1500ms")
+		require.NoError(t, UseViper(cfg))
+		assert.Equal(t, 1500*time.Millisecond, GetConfig().AIQuota.Timeout)
+	})
+
+	t.Run("a url without key makes UseViper fail", func(t *testing.T) {
+		cfg := viper.New()
+		cfg.Set("ai_quota.url", "http://ai-quota.example.net:8080")
+		require.ErrorContains(t, UseViper(cfg), "ai_quota.url is set without ai_quota.api_key")
+	})
+
+	for _, invalid := range []string{"ai-quota:8080", "ftp://ai-quota.example.net", "http://", "http://ai-quota.example.net/?a=b", "http://ai-quota.example.net/#a"} {
+		t.Run("invalid url makes UseViper fail: "+invalid, func(t *testing.T) {
+			cfg := viper.New()
+			cfg.Set("ai_quota.url", invalid)
+			cfg.Set("ai_quota.api_key", "s3cr3t")
+			require.ErrorContains(t, UseViper(cfg), "invalid ai_quota.url config")
+		})
+	}
+
+	t.Run("an invalid url is not printed, as it can hold a password", func(t *testing.T) {
+		cfg := viper.New()
+		cfg.Set("ai_quota.url", "https://admin:p4ss@")
+		cfg.Set("ai_quota.api_key", "s3cr3t")
+		err := UseViper(cfg)
+		require.ErrorContains(t, err, "invalid ai_quota.url config")
+		assert.NotContains(t, err.Error(), "p4ss")
+	})
+
+	for _, invalid := range []string{"soon", "500", "0s", "-1s"} {
+		t.Run("invalid timeout makes UseViper fail: "+invalid, func(t *testing.T) {
+			cfg := viper.New()
+			cfg.Set("ai_quota.url", "http://ai-quota.example.net:8080")
+			cfg.Set("ai_quota.api_key", "s3cr3t")
+			cfg.Set("ai_quota.timeout", invalid)
+			require.ErrorContains(t, UseViper(cfg), "invalid ai_quota.timeout config")
+		})
+	}
+}
