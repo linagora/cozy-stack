@@ -241,3 +241,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Julien Ficheux, in an agent session on 2026-12-03, on a [review comment](https://github.com/linagora/cozy-stack/pull/5491#discussion_r4782736920) of Anton Shepilov.
 - Why: the instance email names the owner of the applicative accounts in the directory, so bringing back a drifted email on an unrelated update would silently switch the accounts the user manages.
 - Scope: `model/instance/lifecycle` (`Patch`), contexts with `app_accounts`.
+
+## 2026-12-06, [Architecture] Chat completions name the instance as their user
+
+- Decision: every chat completion the stack asks openRAG, for the assistant (with the documents or without them) or relayed on `POST /ai/v1/chat/completions`, carries the body field `user` set to `instance:<domain>`, the domain of the instance that makes the request, and the relay replaces the `user` its client sent.
+- Decided by: agent, from the proposal of [#5526](https://github.com/linagora/cozy-stack/issues/5526), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: the stack knows the instance behind every model request, and the `user` field of the body is where a gateway or openRAG reads whose a call is; the value must come from the instance the stack authenticated, never from a client.
+- Scope: `model/rag` (the `rag-query` job), `web/ai` (`POST /ai/v1/chat/completions`); `POST /ai/v1/tools/execute` is not a chat completion (its body is a multipart form) and is left as it was.

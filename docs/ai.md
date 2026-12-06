@@ -334,7 +334,8 @@ This route directly follows the [openAI chat completion AI](https://platform.ope
 Omit `model` (or leave it empty) to use the LLM without retrieval. For retrieval,
 only `openrag-<instance-domain>` and `ragondin-<instance-domain>` are accepted,
 and the caller also needs `GET` permission on all `io.cozy.files`. Client-supplied
-`metadata` is not forwarded.
+`metadata` is not forwarded. The `user` of the request is always
+`instance:<instance-domain>`: the stack replaces the one the client sends.
 
 #### Request
 
