@@ -296,3 +296,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent, to be confirmed by Crash-- (CTO)
 - Why: a consumer that acts for a person needs to be told who, and which write it asked for.
 - Scope: `model/vfs` (in memory, never stored), `model/driveevents`, `web/files`, `web/sharings`.
+
+## 2026-12-09, [Tech] Preserve note saves during shared-drive moves
+
+- Decision: Keep the same-stack note save, copy and invalid-note fallback for both normal and preview moves. During pointer preview only, mark copy and move origins before writing the destination. For a folder move, use the refreshed source document when deleting a pointer after all copies finish.
+- Decided by: agent, to be confirmed by the cozy-stack maintainers.
+- Why: Saving pending note edits can advance the source revision. Copying must retain those edits and images, and preview attribution should describe the resulting move without changing ordinary file metadata rules.
+- Scope: `web/sharings` same-stack copies and moves.
