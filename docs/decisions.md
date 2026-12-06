@@ -282,3 +282,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent, to be confirmed by the cozy-stack maintainers.
 - Why: CouchDB's path collation is not an identity check. Name validation alone is not enough to decide where to write. This guard does not change the preview-only status or authorize a production rollout.
 - Scope: `model/pointer` (pointer creation by folder name).
+
+## 2026-12-01, [Architecture] A move into a shared drive carries the members of that drive
+
+- Decision: a `moved` file event into another shared drive the instance owns carries `drive_members` and `drive_members_at`, the members of the drive entered as `sharing.drive.state` names them. Read once per drive for a folder move. No cap on their number for now.
+- Decided by: Crash-- (CTO)
+- Why: a consumer that gives the file to the members of the drive (Docs and its side service) learns them at once. Asking `drive.sharing.describe` after the move left a member of both drives without the document for a moment, and sent her a second sharing e-mail, when the drive entered held no other document.
+- Scope: `model/driveevents` (file events), `model/sharing` (the member list). An event without these fields leaves the consumer to its asynchronous read.
