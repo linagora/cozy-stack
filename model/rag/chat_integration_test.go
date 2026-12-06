@@ -226,6 +226,111 @@ func TestQueryWithoutTheDocumentsNamesTheInstanceAsTheUser(t *testing.T) {
 	require.NotContains(t, completion, "model", "a model is the partition of the documents for openRAG")
 }
 
+// theKeyOfTheUser is what the account of an external provider gives openRAG, in
+// metadata.llm_override: the model, the URL and the key of the user.
+var theKeyOfTheUser = map[string]interface{}{
+	"model":    "a-model",
+	"base_url": "https://llm.example.test/v1",
+	"api_key":  "key-of-the-user",
+}
+
+// newChatWithAProvider creates a conversation with an assistant that uses an
+// account of the user with an LLM provider: the one of openRAG, or an external
+// one that the stack calls with the key of the user.
+func newChatWithAProvider(t *testing.T, r *ragTest, docID, providerID string) rag.ChatConversation {
+	t.Helper()
+	account := couchdb.JSONDoc{Type: consts.Accounts, M: map[string]interface{}{
+		"account_type": providerID,
+		"name":         "Provider of the user",
+		"auth":         map[string]interface{}{"password": "key-of-the-user"},
+		"data":         map[string]interface{}{"model": "a-model", "baseUrl": "https://llm.example.test/v1"},
+	}}
+	require.NoError(t, couchdb.CreateDoc(r.inst, &account))
+	assistant := couchdb.JSONDoc{Type: consts.ChatAssistants, M: map[string]interface{}{
+		"name": "Assistant of the user",
+		"relationships": map[string]interface{}{"provider": map[string]interface{}{"data": map[string]interface{}{
+			"_id":      account.ID(),
+			"_type":    consts.Accounts,
+			"metadata": map[string]interface{}{"providerId": providerID},
+		}}},
+	}}
+	require.NoError(t, couchdb.CreateDoc(r.inst, &assistant))
+	chat := rag.ChatConversation{
+		DocID: docID,
+		Messages: []rag.ChatMessage{
+			{ID: "m1", Role: rag.UserRole, Content: "Fix the spelling of: helo", CreatedAt: time.Now()},
+		},
+		CozyMetadata: metadata.New(),
+		Rels: jsonapi.RelationshipMap{"assistant": jsonapi.Relationship{
+			Data: map[string]interface{}{"_id": assistant.ID(), "_type": consts.ChatAssistants},
+		}},
+	}
+	require.NoError(t, couchdb.CreateNamedDocWithDB(r.inst, &chat))
+	return chat
+}
+
+func TestQueryWithTheKeyOfTheUserSendsNoUser(t *testing.T) {
+	r := newRAGTest(t)
+	chat := newChatWithAProvider(t, r, "conversation-with-the-key-of-the-user", "openai")
+
+	query := rag.QueryMessage{Task: "chat-completion", DocID: chat.ID()}
+	require.NoError(t, rag.Query(context.Background(), r.inst, rag.TestingLogger(), query))
+	completion := lastCompletion(t, r.fake)
+	require.NotContains(t, completion, "user", "the user pays that provider: nothing to count, and it should not get the instance")
+	require.Equal(t, "ragondin-"+r.inst.Domain, completion["model"], "from the documents, as before")
+	sent, _ := completion["metadata"].(map[string]interface{})
+	require.Equal(t, theKeyOfTheUser, sent["llm_override"], "the query goes with the key of the user")
+
+	// The provider of openRAG is not a key of the user: the instance is named
+	chat = newChatWithAProvider(t, r, "conversation-with-the-provider-of-openrag", "openrag")
+	query.DocID = chat.ID()
+	require.NoError(t, rag.Query(context.Background(), r.inst, rag.TestingLogger(), query))
+	completion = lastCompletion(t, r.fake)
+	require.Equal(t, "instance:"+r.inst.Domain, completion["user"])
+	require.NotContains(t, completion["metadata"], "llm_override")
+}
+
+func TestQueryWithoutTheDocumentsWithTheKeyOfTheUserSendsNoUser(t *testing.T) {
+	r := newRAGTest(t)
+	chat := newChatWithAProvider(t, r, "conversation-without-the-documents-with-the-key-of-the-user", "openai")
+
+	query := rag.QueryMessage{Task: "chat-completion", DocID: chat.ID(), DirectLLM: true}
+	require.NoError(t, rag.Query(context.Background(), r.inst, rag.TestingLogger(), query))
+	completion := lastCompletion(t, r.fake)
+	require.NotContains(t, completion, "user", "the user pays that provider: nothing to count, and it should not get the instance")
+	require.NotContains(t, completion, "model", "a model is the partition of the documents for openRAG")
+	require.Equal(t, map[string]interface{}{"llm_override": theKeyOfTheUser}, completion["metadata"],
+		"the query goes with the key of the user")
+
+	// The provider of openRAG is not a key of the user: the instance is named
+	chat = newChatWithAProvider(t, r, "conversation-without-the-documents-with-the-provider-of-openrag", "openrag")
+	query.DocID = chat.ID()
+	require.NoError(t, rag.Query(context.Background(), r.inst, rag.TestingLogger(), query))
+	completion = lastCompletion(t, r.fake)
+	require.Equal(t, "instance:"+r.inst.Domain, completion["user"])
+	require.NotContains(t, completion, "metadata", "no key of the user, nothing to search")
+}
+
+func TestQueryWithTheKeyOfTheUserAndTheActionsSendsNoUser(t *testing.T) {
+	r := newRAGTest(t)
+	tools := []rag.ToolDefinition{{Name: "start_visio", Description: "start a video call"}}
+	for _, tt := range []struct {
+		name   string
+		direct bool
+	}{{"documents", false}, {"direct", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			chat := newChatWithAProvider(t, r, "conversation-with-the-actions-and-the-key-of-the-user-"+tt.name, "openai")
+			query := rag.QueryMessage{Task: "chat-completion", DocID: chat.ID(), DirectLLM: tt.direct, Tools: tools}
+			require.NoError(t, rag.Query(context.Background(), r.inst, rag.TestingLogger(), query))
+			completion := lastCompletion(t, r.fake)
+			require.Contains(t, completion, "tools", "the query that asks for an action")
+			require.NotContains(t, completion, "user", "the user pays that provider: nothing to count, and it should not get the instance")
+			sent, _ := completion["metadata"].(map[string]interface{})
+			require.Equal(t, theKeyOfTheUser, sent["llm_override"], "the query goes with the key of the user")
+		})
+	}
+}
+
 func TestChatValidatesTheOptionsOfAMessage(t *testing.T) {
 	without := false
 	with := true

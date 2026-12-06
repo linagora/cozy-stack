@@ -739,16 +739,17 @@ func withInstructions(messages []ragMessage, instructions string) []ragMessage {
 // directLLMPayload is the body of a chat completion without the documents.
 // openRAG takes a request without a partition as its model as one for the LLM
 // itself: no retrieval and no system prompt of openRAG. The user is the
-// instance, as for an answer from the documents.
+// instance, or none with the key of the user, as for an answer from the
+// documents.
 func directLLMPayload(inst *instance.Instance, messages []ragMessage, stream bool, metadata map[string]interface{}) map[string]interface{} {
 	payload := map[string]interface{}{
-		"user":        InstanceUser(inst),
 		"messages":    joinSystemMessages(messages),
 		"stream":      stream,
 		"temperature": Temperature,
 		"top_p":       TopP,
 		"logprobs":    LogProbs,
 	}
+	withInstanceUser(payload, inst, metadata)
 	kept := map[string]interface{}{}
 	if override, ok := metadata["llm_override"]; ok {
 		kept["llm_override"] = override
@@ -990,19 +991,28 @@ func (q *chatQuery) fail(err error) error {
 }
 
 // InstanceUser is the value of the `user` field of the chat completions the
-// stack asks openRAG: the instance, as the typed identifier
-// `instance:<domain>`. It is the instance the stack has authenticated, never
-// what a client says.
+// stack asks openRAG, when they have one (see withInstanceUser): the instance,
+// as the typed identifier `instance:<domain>`. It is the instance the stack
+// has authenticated, never what a client says.
 func InstanceUser(inst *instance.Instance) string {
 	return "instance:" + inst.Domain
+}
+
+// withInstanceUser names the instance as the user of a query, unless the query
+// goes with the key of the user, in metadata.llm_override: the user pays that
+// provider, so there is nothing to count, and that provider should not receive
+// the identifier of the instance.
+func withInstanceUser(payload map[string]interface{}, inst *instance.Instance, metadata map[string]interface{}) {
+	if _, withTheKey := metadata["llm_override"]; !withTheKey {
+		payload["user"] = InstanceUser(inst)
+	}
 }
 
 // ragPayload is the body of a query to openRAG for an answer from the
 // documents.
 func ragPayload(inst *instance.Instance, messages []ragMessage, stream bool, metadata map[string]interface{}) map[string]interface{} {
-	return map[string]interface{}{
+	payload := map[string]interface{}{
 		"model":       fmt.Sprintf("ragondin-%s", inst.Domain),
-		"user":        InstanceUser(inst),
 		"messages":    messages,
 		"stream":      stream,
 		"metadata":    metadata,
@@ -1010,6 +1020,8 @@ func ragPayload(inst *instance.Instance, messages []ragMessage, stream bool, met
 		"top_p":       TopP,
 		"logprobs":    LogProbs,
 	}
+	withInstanceUser(payload, inst, metadata)
+	return payload
 }
 
 // ragAnswer is the answer of openRAG to a query: its content, the reasoning

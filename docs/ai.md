@@ -335,7 +335,9 @@ Omit `model` (or leave it empty) to use the LLM without retrieval. For retrieval
 only `openrag-<instance-domain>` and `ragondin-<instance-domain>` are accepted,
 and the caller also needs `GET` permission on all `io.cozy.files`. Client-supplied
 `metadata` is not forwarded. The `user` of the request is always
-`instance:<instance-domain>`: the stack replaces the one the client sends.
+`instance:<instance-domain>`: the stack replaces the one the client sends, and
+never leaves it out, as it does [with the key of the user](#calls-to-openrag) in
+the chat of an assistant.
 
 #### Request
 
@@ -824,8 +826,18 @@ action, a `message_id` that never appears in the conversation.
 
 | Step | Model | User | Messages | Format |
 |---|---|---|---|---|
-| Answer, or action | partition, or none without the documents | `instance:<domain>` | the conversation, after the prompt of the assistant, the instructions of the client and the rules of the tools; the `tools` | streamed text, or a tool call |
+| Answer, or action | partition, or none without the documents | `instance:<domain>`, or none with the key of the user | the conversation, after the prompt of the assistant, the instructions of the client and the rules of the tools; the `tools` | streamed text, or a tool call |
 | Answer without the tools | same | same | the conversation, after the prompt of the assistant and the instructions of the client | streamed text |
+
+The `user` is the instance, so that what it uses can be counted. It is left out
+when the assistant of the conversation uses an account of the user with an LLM
+provider: the stack gives openRAG the key of the user in `metadata.llm_override`.
+The user pays that provider, so there is nothing to count, and the provider
+should not receive the identifier of the instance. It holds with and without the
+documents, and for an action as for an answer. A query that does not go with the
+key of the user (no provider, the provider of openRAG, an account that cannot be
+read or that gives no model, key nor URL) goes to the LLM of openRAG and names
+the instance.
 
 The stack sets no limit of its own on what it sends nor on what it gets:
 

@@ -669,6 +669,16 @@ func TestRAGRequest(t *testing.T) {
 	assert.NotContains(t, string(body), "max_tokens", "the default of openRAG")
 	assert.NotContains(t, string(body), "tools", "no actions, no tools")
 
+	// With the key of the user, the user pays that provider: no user to count
+	withTheKey := map[string]interface{}{"llm_override": map[string]interface{}{"model": "a-model", "api_key": "key-of-the-user"}}
+	body, err = json.Marshal(ragPayload(inst, messages, true, withTheKey))
+	require.NoError(t, err)
+	var sentWithTheKey map[string]interface{}
+	require.NoError(t, json.Unmarshal(body, &sentWithTheKey))
+	assert.NotContains(t, sentWithTheKey, "user", "the provider of the user should not get the identifier of the instance")
+	assert.Contains(t, string(body), `"model":"ragondin-rag-request.example.net"`, "the rest of the query is the same")
+	assert.Contains(t, string(body), `"llm_override":{"api_key":"key-of-the-user","model":"a-model"}`)
+
 	visio := ToolDefinition{Name: "start_visio", Description: "start a video call"}
 	payload := ragPayload(inst, messages, true, map[string]interface{}{})
 	withTools(payload, []ToolDefinition{visio}, config.RAGServer{})
@@ -685,6 +695,14 @@ func TestRAGRequest(t *testing.T) {
 	assert.Contains(t, string(body), `"user":"instance:rag-request.example.net"`, "the LLM alone is told the instance too")
 	assert.Contains(t, string(body), `"tools":[{"function"`, "the LLM alone gets the tools too")
 	assert.Contains(t, string(body), `"parallel_tool_calls":false`, "one call at a time when the server asks for it")
+
+	// The LLM alone gets no user either with the key of the user
+	body, err = json.Marshal(directLLMPayload(inst, messages, false, withTheKey))
+	require.NoError(t, err)
+	var directSentWithTheKey map[string]interface{}
+	require.NoError(t, json.Unmarshal(body, &directSentWithTheKey))
+	assert.NotContains(t, directSentWithTheKey, "user", "the provider of the user should not get the identifier of the instance")
+	assert.Contains(t, string(body), `"metadata":{"llm_override":{"api_key":"key-of-the-user","model":"a-model"}}`, "the key of the user is kept")
 
 	// The chat template of Mistral refuses a second system message
 	withSystems := withInstructions(withInstructions([]ragMessage{

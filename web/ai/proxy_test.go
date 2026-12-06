@@ -52,6 +52,8 @@ func TestAIProxyTenantScope(t *testing.T) {
 			`{"messages":[],"user":"instance:alice.example"}`, false, 200},
 		{"user of the client twice", `{"messages":[],"user":"email:a@example.net","user":"email:b@example.net"}`,
 			`{"messages":[],"user":"instance:alice.example"}`, false, 200},
+		{"key of the client", `{"messages":[],"metadata":{"llm_override":{"api_key":"key-of-the-client"}}}`,
+			`{"messages":[],"user":"instance:alice.example"}`, false, 200},
 		{"invalid JSON", `{`, "", true, 400},
 		{"null", `null`, "", true, 400},
 		{"invalid model type", `{"model":["openrag-all"]}`, "", true, 400},
