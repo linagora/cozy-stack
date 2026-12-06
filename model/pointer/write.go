@@ -10,6 +10,24 @@ import (
 	"github.com/cozy/cozy-stack/pkg/metadata"
 )
 
+// olderThanApplied tells if asOf is older than the last command applied to
+// the pointer. The writes of a person leave externalAsOf as it is.
+func olderThanApplied(file *vfs.FileDoc, asOf time.Time) bool {
+	applied := appliedAsOf(file)
+	return !applied.IsZero() && asOf.Before(applied)
+}
+
+// appliedAsOf returns the asOf of the last command applied to the pointer, or
+// the zero time.
+func appliedAsOf(file *vfs.FileDoc) time.Time {
+	raw, _ := file.Metadata[ExternalAsOfKey].(string)
+	applied, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}
+	}
+	return applied
+}
+
 // Ensure creates the pointer of a document, or brings the existing one to the
 // wanted name, folder and metadata. A pointer in the trash is left there.
 func Ensure(inst *instance.Instance, b *Batch, it *Item, file *vfs.FileDoc) (*vfs.FileDoc, error) {

@@ -101,6 +101,10 @@ type Item struct {
 	// pointer when it has no fileId.
 	Scope  string   `json:"scope,omitempty"`
 	Wanted []Wanted `json:"wanted,omitempty"`
+	// guarded marks a step of a sync: it removes nothing a person made or
+	// changed since asOf (a copy made in Drive, a pointer just moved out of a
+	// drive).
+	guarded bool
 }
 
 // Wanted is a pointer a sync keeps or creates.

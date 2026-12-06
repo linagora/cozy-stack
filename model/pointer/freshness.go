@@ -4,9 +4,21 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/cozy/cozy-stack/model/vfs"
 )
+
+// changedSince tells if the file was made or changed, by a person or a client
+// of the files API, at or after the time: the service's own writes leave
+// cozyMetadata.updatedAt as it is.
+func changedSince(f *vfs.FileDoc, at time.Time) bool {
+	last := f.CreatedAt
+	if f.CozyMetadata != nil && f.CozyMetadata.UpdatedAt.After(last) {
+		last = f.CozyMetadata.UpdatedAt
+	}
+	return !last.Before(at)
+}
 
 // takenSuffix is a suffix uniqueName writes, " (2)" to " (maxSuffix)": any
 // other number is in the name a person gave.

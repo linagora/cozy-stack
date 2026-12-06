@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -64,4 +65,27 @@ func writeSyncMark(inst *instance.Instance, mime string, asOf time.Time) error {
 	}
 	doc = couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{"_id": syncMarkID(mime), syncMarkAsOfKey: value}}
 	return couchdb.CreateNamedDocWithDB(inst, &doc)
+}
+
+// staleByMark tells if a command was read before the last sync, and aims at a
+// personal pointer: the sync already told what the pointers are.
+func staleByMark(inst *instance.Instance, b *Batch, it *Item, file *vfs.FileDoc, at place) (bool, error) {
+	mark, err := readSyncMark(inst, b.Mime)
+	if err != nil || mark.IsZero() || !it.AsOf.Before(mark) {
+		return false, err
+	}
+	// The sync leaves the copies not taken in yet alone: its mark says nothing
+	// of them
+	if file != nil && isUnhandledCopy(file) {
+		return false, nil
+	}
+	if file != nil && it.FileID != "" {
+		where, err := newPlacer(inst)
+		if err != nil {
+			return false, err
+		}
+		found, err := where.lookupWhere(file)
+		return found == placePersonal || found == placeLost, err
+	}
+	return at == placePersonal, nil
 }
