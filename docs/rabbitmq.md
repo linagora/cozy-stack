@@ -298,6 +298,65 @@ CloudEvents read by other apps, with the event type as routing key and
 - `com.twake.drive.folder.changed.v1`: the activity digest of an organization
   drive, see below.
 
+The following event families belong to the isolated pointer preview. They are not emitted in production. Link notifications list independent unions of file IDs and verbs, not per-file grants. Do not use them to authorize access.
+
+- `com.twake.drive.file.created|updated|copied|moved|trashed|restored|destroyed.v1`:
+  what happens to a pointer, a file whose `metadata.externalId` names a
+  document of another app. The data is the file (`id`, `instance`, `dir_id`,
+  `name`, `mime`, `metadata`), with:
+  - `written_by`: the app that made this write, the entry of
+    `cozyMetadata.updatedByApps` dated at the write; absent for a client
+    that names no app;
+  - `actor`: the owner of the instance (`sub`, their OIDC id, and `email`);
+    absent on an organization instance;
+  - `author`: for a write made by a member of a shared drive at its owner (by
+    the routes `/sharings/drives/:id/…`), the member (`instance`, and `email`
+    in the sharing); absent for a write of the owner, whose `actor` is the
+    owner of the instance, or of the service;
+  - `by`: who made the write: `owner` (of the instance, by one of their apps
+    or clients), `member` (the `author`), `link` or `other` (any other token).
+    Absent, nobody is named (a replication, a worker): it is not a gesture of
+    the owner. A gesture on a folder names the same person for its pointers.
+    A konnector or a link of a member names no member: it is `other` on the
+    instance of the owner. When that instance is on another stack, it only sees
+    the drive token, and names the member;
+  - `creation_proof`: on a `created`, the `proof` of the command that created
+    the file, see below;
+  - `drive_id` and `drive_name`: the shared drive of the instance holding the
+    file;
+  - `drive_members` and `drive_members_at`: on a `moved` into another shared
+    drive the instance owns, the members of that drive as
+    `sharing.drive.state` names them, and the time they were read. A consumer
+    gives them the file at once, without waiting for `drive.sharing.describe`.
+    Absent otherwise, for a drive with no member to name, and for a move to an
+    instance of another organisation (the event goes to the stream of the
+    organisation it left). A folder move reads each drive once;
+  - `trashed`, and `updated_at`: an event timestamp. Folder retries can use the
+    time of reconciliation; this is not a total order of mutations;
+  - `from`: for a copy or a move, the source file (`id`, `instance`,
+    `dir_id`, and for a move the `drive_id` it left); for an update, the file
+    before (`id`, `instance`, and its previous `name`, which tells the suffix
+    the stack gives to a name taken, "A (2)", from a rename made by a person).
+  A folder moved in the same instance, or made a shared drive, changes the
+  drive of the pointers below it without directly writing the files. A best-effort scan of up to 10,000 candidates emits a
+  `file.moved` for matching descendants, with `from.dir_id` its own folder and `from.drive_id` the drive
+  it left (empty if none). A bulk row failure can leave `cozyMetadata.updatedAt`
+  unchanged even if the notification was produced.
+- `com.twake.drive.sharing.member.added|updated|removed.v1`: a member of a
+  sharing changed, published by the instance of the owner, with the member's
+  instance (`member`) and `email`. A recipient who has no instance yet (invited
+  by e-mail, not accepted) has no `member`: `email` names her. A member with
+  neither has no event.
+- `com.twake.drive.sharing.drive.state.v1`: the reply to
+  `drive.sharing.describe`, a shared drive as its owner holds it at `at`:
+  `sharing_id`, `instance` (the owner), `name`, `file_ids` (its root), and
+  every member in `members` (`member`, `email`, `read_only`, `status`), the
+  owner first with the status `owner` (its `email` is the one of the sharing,
+  else the one of the settings of the instance). On an instance of an
+  organisation the owner is the organisation, not a person: it is left out. A
+  member without instance has no `member`: `email` names her. A member with
+  neither is left out.
+
 ### Handlers
 
 Handlers implement a simple interface:
