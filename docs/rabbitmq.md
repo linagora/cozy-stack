@@ -609,6 +609,98 @@ counts the files that members create, update and send to the trash through
   default. The counts are held in Redis, so a Stack without Redis publishes
   no digest.
 
+#### Pointer commands (test preview only)
+
+This protocol is not registered in the production Stack. Do not bind a queue or send these commands. The following describes the isolated integration contract, not a rollout guide. In particular, selection among multiple owned drives and single-file drive roots is not validated for activation.
+
+The queue `stack.drive.pointers` (exchange `drive`, routing key
+`drive.pointer.batch`) receives the commands of a side service on pointers,
+on any instances, by batches of at most 200 items:
+
+```json
+{
+  "app": "docs-side-service",
+  "mime": "application/vnd.twake.docs",
+  "folder": "Docs",
+  "items": [
+    { "op": "ensure", "instance": "bob.example.net", "externalId": "0b85f827", "name": "Plan.docs-note", "role": "reader", "asOf": "2026-11-27T10:00:00.000Z" },
+    { "op": "ensure", "instance": "acme.example.net", "externalId": "0b85f827", "name": "Plan.docs-note", "role": "editor", "asOf": "2026-11-27T10:00:00.000Z",
+      "dirId": "b6108553", "member": "alice.example.net", "fallback": { "instance": "alice.example.net", "folder": "Docs" } },
+    { "op": "remove", "instance": "erin.example.net", "externalId": "583dca89", "asOf": "2026-11-27T10:00:00.000Z" }
+  ]
+}
+```
+
+- An item names the pointer by `fileId`, or else by `externalId`. An
+  instance holds at most one personal pointer per document, and one more in
+  the tree of each shared drive it owns that holds the document. Without
+  `fileId`, an item looks for its pointer among the personal ones (outside
+  the trees of the drives the instance owns), unless its `scope` is `drive`,
+  or it has a `member`, or it is an `ensure` whose `dirId` is in such a tree:
+  it then looks in those trees only. An explicit `scope` (`personal` or
+  `drive`) wins over the other two rules. A `fileId` must name a pointer of
+  the same `externalId` and of the `mime` of the batch, or a copy made in
+  Drive that the service takes in (marked `externalCopyOf`); any other file is
+  left alone, as if the pointer was not found.
+- `ensure` creates the pointer, or brings it to its name, role
+  (`metadata.externalRole`) and folder (`dirId`, else `folder` at the root,
+  created if missing). A pointer in the trash stays there. With `member`, the
+  pointer goes to `dirId` only if `member` is a ready member with write access
+  of a shared drive of the instance holding `dirId`; else the item is applied
+  to `fallback`. With `onlyIfExists`, it updates the pointer but never creates
+  one. With `proof`, the event of the creation of the pointer in `dirId` brings
+  it back as `creation_proof`. It is not stored on the file, only in the
+  job that publishes the event (`io.cozy.jobs`), and lost when the pointer exists, or goes to `fallback` or `folder`.
+- `remove` destroys the pointer, `trash` and `restore` move it in and out of
+  the trash. Each write names `app` in `cozyMetadata.updatedByApps`.
+- `asOf` is when the service read what the command brings. The Stack keeps
+  the `asOf` of the last command applied in `metadata.externalAsOf`, and
+  ignores an older command. The writes of a person leave it as it is.
+- `ensure` with `trashed` also puts the existing pointer in the trash, or
+  takes it out.
+- `sync` brings the pointers of a `scope` of an instance to a `wanted` state,
+  without the service reading them. The only scope is `personal`: the pointers
+  of `mime` on the instance, outside the shared drives it owns and outside the
+  folders and files of the other sharings it receives (they are replicas, with
+  the `externalId` of their source; its own originals stay in the scope). A pointer in the trash
+  with no restore path, or whose folder is gone, is left alone too. Each wanted
+  pointer (`externalId`, `name`, `role`, `onlyIfExists`, `trashed`) is ensured,
+  the preview queries at most 10,000 candidates before filtering; within that result, every other pointer of the scope is removed, and so is a second file for the
+  same document, all under the `asOf` of the sync. A pointer already at its
+  name (but for a ` (2)` suffix), role and trash state is not written. Once
+  applied, the sync leaves its `asOf` as the mark of the personal pointers of
+  `mime` on the instance (a document of `io.cozy.files.pointer.syncs`): a
+  command on a personal pointer, by `externalId` or by a `fileId` in that
+  scope, read before the mark is ignored, whether or not the sync wrote the
+  pointer. A command in a drive keeps only the guard of its pointer, and a sync
+  read before the mark is ignored. A
+  sync removes nothing, and moves nothing in or out of the trash, that was
+  made or changed at or after its `asOf` (`createdAt`, `cozyMetadata.updatedAt`):
+  a copy made in Drive meanwhile stays. A pointer in the trash without a
+  restore path (in a folder put in the trash) is left alone, and an error
+  reading the shared drives stops the sync before it removes anything.
+  `trashed` applies to an existing pointer only: a created one is never in
+  the trash.
+
+  ```json
+  { "op": "sync", "instance": "bob.example.net", "scope": "personal", "asOf": "2026-11-28T10:00:00.000Z",
+    "wanted": [{ "externalId": "0b85f827", "name": "Plan.docs-note", "role": "reader" }] }
+  ```
+
+- An item that can never be applied (unknown instance, missing field) is
+  logged and dropped. Any other failure sends the whole batch back to the
+  queue, and its items are applied again: those already applied change
+  nothing, with one limit. A removed pointer leaves no trace of its `asOf`, so
+  an `ensure` older than a `remove` applied meanwhile, in a batch that comes
+  back, makes the pointer again; the next sync removes it. The mark of a sync
+  covers the personal pointers it removed: an `ensure` read before it does not
+  make them again. There is no reply.
+
+The same queue takes `drive.sharing.describe`,
+`{ "instance": "acme.example.net", "sharing_id": "…" }`: the owner of the
+shared drive publishes its `sharing.drive.state` (above). A drive the instance
+does not own, or no longer has, publishes nothing.
+
 ### Lifecycle
 
 On startup, if `rabbitmq.enabled` is true:
