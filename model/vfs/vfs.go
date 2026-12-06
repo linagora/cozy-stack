@@ -989,6 +989,40 @@ func CreateFileDocCopy(doc *FileDoc, newDirID, copyName string) (*FileDoc, error
 	return newdoc, nil
 }
 
+// The metadata of a pointer, a file that stands for a document of another
+// app, that the VFS reads.
+const (
+	MetadataExternalID     = "externalId"
+	MetadataExternalRole   = "externalRole"
+	MetadataExternalAsOf   = "externalAsOf"
+	MetadataExternalCopyOf = "externalCopyOf"
+)
+
+var pointerMetadataKeys = []string{MetadataExternalID, MetadataExternalRole, MetadataExternalAsOf, MetadataExternalCopyOf}
+
+// DropPointerKeys removes the keys that make a file a pointer. A client of the
+// files API cannot write them: only the commands of the service on the
+// pointers do, through the VFS.
+func (m Metadata) DropPointerKeys() {
+	for _, key := range pointerMetadataKeys {
+		delete(m, key)
+	}
+}
+
+// KeepPointerKeysOf sets in m the pointer keys of old, and returns m, which is
+// allocated when it is nil and old has such keys.
+func (m Metadata) KeepPointerKeysOf(old Metadata) Metadata {
+	for _, key := range pointerMetadataKeys {
+		if v, ok := old[key]; ok {
+			if m == nil {
+				m = Metadata{}
+			}
+			m[key] = v
+		}
+	}
+	return m
+}
+
 func CheckAvailableDiskSpace(fs VFS, doc *FileDoc) (newsize, maxsize, capsize int64, err error) {
 	newsize = doc.ByteSize
 
