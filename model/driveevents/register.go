@@ -12,6 +12,7 @@ func init() {
 	if !testing.Testing() {
 		return
 	}
+	registerDirWorker()
 	job.AddWorker(&job.WorkerConfig{
 		WorkerType:  WorkerType,
 		Concurrency: 1,
@@ -24,4 +25,5 @@ func init() {
 		WorkerFunc:   work,
 	})
 	vfs.FileChanged = fileChanged
+	vfs.DirChanged = dirChanged
 }
