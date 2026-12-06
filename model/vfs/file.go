@@ -63,9 +63,55 @@ type FileDoc struct {
 	// since we use FileDoc as immutable data-structures.
 	fullpath string
 
+	// What the index cannot tell from the documents alone, for FileChanged:
+	// this file is a copy, or its destruction ends a move to another
+	// instance. Never stored.
+	copiedFrom *FileRef
+	movedTo    *FileRef
+	movedFrom  *FileRef
+	gesture    Gesture
+	// The proof of the command that creates it: lost by any copy of the doc
+	creationProof string
+
 	// NOTE: Do not forget to propagate changes made to this structure to the
 	// structure DirOrFileDoc in model/vfs/vfs.go and client/files.go.
 }
+
+// FileRef names a file on an instance. DirID and DriveID say where it is
+// there, when known.
+type FileRef struct {
+	ID       string `json:"id"`
+	Instance string `json:"instance,omitempty"`
+	DirID    string `json:"dir_id,omitempty"`
+	DriveID  string `json:"drive_id,omitempty"`
+}
+
+// MarkCopyOf records that this new file is a copy of another one.
+func (f *FileDoc) MarkCopyOf(ref FileRef) { f.copiedFrom = &ref }
+
+// MarkMovedTo records that destroying this file ends its move to another
+// instance, where it lives as ref.
+func (f *FileDoc) MarkMovedTo(ref FileRef) { f.movedTo = &ref }
+
+// Author is the member of a shared drive who makes a write on the instance of
+// its owner.
+type Author struct {
+	Instance string
+	Email    string
+}
+
+// MarkMovedFrom records that this new file is the arrival of a move from
+// another instance, whose source tells the move: the creation is no event.
+func (f *FileDoc) MarkMovedFrom(ref FileRef) { f.movedFrom = &ref }
+
+// MovedFrom returns where this new file has been moved from, if marked.
+func (f *FileDoc) MovedFrom() *FileRef { return f.movedFrom }
+
+// CopiedFrom returns the file this one is a copy of, if marked.
+func (f *FileDoc) CopiedFrom() *FileRef { return f.copiedFrom }
+
+// MovedTo returns where this file has been moved to, if marked.
+func (f *FileDoc) MovedTo() *FileRef { return f.movedTo }
 
 // Antivirus scan status values
 const (
@@ -96,6 +142,7 @@ func (f *FileDoc) DocType() string { return consts.Files }
 // Clone implements couchdb.Doc
 func (f *FileDoc) Clone() couchdb.Doc {
 	cloned := *f
+	cloned.creationProof = ""
 	cloned.MD5Sum = make([]byte, len(f.MD5Sum))
 	copy(cloned.MD5Sum, f.MD5Sum)
 	cloned.Tags = make([]string, len(f.Tags))
@@ -385,6 +432,7 @@ func ModifyFileMetadata(fs VFS, olddoc *FileDoc, patch *DocPatch) (*FileDoc, err
 	}
 	newdoc.ReferencedBy = olddoc.ReferencedBy
 	newdoc.CozyMetadata = olddoc.CozyMetadata
+	newdoc.gesture = olddoc.gesture
 	newdoc.InternalID = olddoc.InternalID
 	if newdoc.CozyMetadata != nil && patch.CozyMetadata.Favorite != nil {
 		newdoc.CozyMetadata.Favorite = *patch.CozyMetadata.Favorite
