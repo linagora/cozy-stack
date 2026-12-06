@@ -663,6 +663,7 @@ func TestRAGRequest(t *testing.T) {
 	body, err := json.Marshal(ragPayload(inst, messages, true, map[string]interface{}{"workspace": "ws-1"}))
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"model":"ragondin-rag-request.example.net"`)
+	assert.Contains(t, string(body), `"user":"instance:rag-request.example.net"`)
 	assert.Contains(t, string(body), `"metadata":{"workspace":"ws-1"}`)
 	assert.Contains(t, string(body), `"stream":true`)
 	assert.NotContains(t, string(body), "max_tokens", "the default of openRAG")
@@ -677,10 +678,11 @@ func TestRAGRequest(t *testing.T) {
 	assert.Contains(t, string(body), `"tool_choice":"auto"`)
 	assert.NotContains(t, string(body), "parallel_tool_calls", "refused by some gateways")
 
-	direct := directLLMPayload(messages, false, map[string]interface{}{})
+	direct := directLLMPayload(inst, messages, false, map[string]interface{}{})
 	withTools(direct, []ToolDefinition{visio}, config.RAGServer{SingleToolCall: true})
 	body, err = json.Marshal(direct)
 	require.NoError(t, err)
+	assert.Contains(t, string(body), `"user":"instance:rag-request.example.net"`, "the LLM alone is told the instance too")
 	assert.Contains(t, string(body), `"tools":[{"function"`, "the LLM alone gets the tools too")
 	assert.Contains(t, string(body), `"parallel_tool_calls":false`, "one call at a time when the server asks for it")
 
@@ -690,12 +692,12 @@ func TestRAGRequest(t *testing.T) {
 		{Role: UserRole, Content: "Hello"},
 	}, "instructions"), "rules")
 	require.Len(t, withSystems, 4)
-	direct = directLLMPayload(withSystems, false, map[string]interface{}{})
+	direct = directLLMPayload(inst, withSystems, false, map[string]interface{}{})
 	assert.Equal(t, []ragMessage{
 		{Role: SystemRole, Content: "prompt\n\ninstructions\n\nrules"},
 		{Role: UserRole, Content: "Hello"},
 	}, direct["messages"])
-	direct = directLLMPayload(messages, false, map[string]interface{}{})
+	direct = directLLMPayload(inst, messages, false, map[string]interface{}{})
 	assert.Equal(t, messages, direct["messages"], "nothing to join")
 }
 

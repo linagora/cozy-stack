@@ -738,9 +738,11 @@ func withInstructions(messages []ragMessage, instructions string) []ragMessage {
 
 // directLLMPayload is the body of a chat completion without the documents.
 // openRAG takes a request without a partition as its model as one for the LLM
-// itself: no retrieval and no system prompt of openRAG.
-func directLLMPayload(messages []ragMessage, stream bool, metadata map[string]interface{}) map[string]interface{} {
+// itself: no retrieval and no system prompt of openRAG. The user is the
+// instance, as for an answer from the documents.
+func directLLMPayload(inst *instance.Instance, messages []ragMessage, stream bool, metadata map[string]interface{}) map[string]interface{} {
 	payload := map[string]interface{}{
+		"user":        InstanceUser(inst),
 		"messages":    joinSystemMessages(messages),
 		"stream":      stream,
 		"temperature": Temperature,
@@ -903,7 +905,7 @@ func (q *chatQuery) body(defs []ToolDefinition) ([]byte, error) {
 	}
 	payload := ragPayload(q.inst, messages, q.stream, q.metadata)
 	if q.direct {
-		payload = directLLMPayload(messages, q.stream, q.metadata)
+		payload = directLLMPayload(q.inst, messages, q.stream, q.metadata)
 	}
 	withTools(payload, defs, q.inst.RAGServer())
 	return json.Marshal(payload)
@@ -987,11 +989,20 @@ func (q *chatQuery) fail(err error) error {
 	return err
 }
 
+// InstanceUser is the value of the `user` field of the chat completions the
+// stack asks openRAG: the instance, as the typed identifier
+// `instance:<domain>`. It is the instance the stack has authenticated, never
+// what a client says.
+func InstanceUser(inst *instance.Instance) string {
+	return "instance:" + inst.Domain
+}
+
 // ragPayload is the body of a query to openRAG for an answer from the
 // documents.
 func ragPayload(inst *instance.Instance, messages []ragMessage, stream bool, metadata map[string]interface{}) map[string]interface{} {
 	return map[string]interface{}{
 		"model":       fmt.Sprintf("ragondin-%s", inst.Domain),
+		"user":        InstanceUser(inst),
 		"messages":    messages,
 		"stream":      stream,
 		"metadata":    metadata,

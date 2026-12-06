@@ -190,6 +190,42 @@ func TestQueryWithoutTheDocumentsKeepsTheWebSearch(t *testing.T) {
 	require.Equal(t, map[string]interface{}{"websearch": true}, completion["metadata"])
 }
 
+func TestQueryNamesTheInstanceAsTheUser(t *testing.T) {
+	r := newRAGTest(t)
+	chat := rag.ChatConversation{
+		DocID: "conversation-naming-the-user",
+		Messages: []rag.ChatMessage{
+			{ID: "m1", Role: rag.UserRole, Content: "What is in my notes?", CreatedAt: time.Now()},
+		},
+		CozyMetadata: metadata.New(),
+	}
+	require.NoError(t, couchdb.CreateNamedDocWithDB(r.inst, &chat))
+
+	query := rag.QueryMessage{Task: "chat-completion", DocID: chat.ID()}
+	require.NoError(t, rag.Query(context.Background(), r.inst, rag.TestingLogger(), query))
+	completion := lastCompletion(t, r.fake)
+	require.Equal(t, "instance:"+r.inst.Domain, completion["user"])
+	require.Equal(t, "ragondin-"+r.inst.Domain, completion["model"], "the partition of the instance, as before")
+}
+
+func TestQueryWithoutTheDocumentsNamesTheInstanceAsTheUser(t *testing.T) {
+	r := newRAGTest(t)
+	chat := rag.ChatConversation{
+		DocID: "conversation-without-the-documents-naming-the-user",
+		Messages: []rag.ChatMessage{
+			{ID: "m1", Role: rag.UserRole, Content: "Fix the spelling of: helo", CreatedAt: time.Now()},
+		},
+		CozyMetadata: metadata.New(),
+	}
+	require.NoError(t, couchdb.CreateNamedDocWithDB(r.inst, &chat))
+
+	query := rag.QueryMessage{Task: "chat-completion", DocID: chat.ID(), DirectLLM: true}
+	require.NoError(t, rag.Query(context.Background(), r.inst, rag.TestingLogger(), query))
+	completion := lastCompletion(t, r.fake)
+	require.Equal(t, "instance:"+r.inst.Domain, completion["user"])
+	require.NotContains(t, completion, "model", "a model is the partition of the documents for openRAG")
+}
+
 func TestChatValidatesTheOptionsOfAMessage(t *testing.T) {
 	without := false
 	with := true

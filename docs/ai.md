@@ -821,10 +821,10 @@ action, a `message_id` that never appears in the conversation.
 
 #### Calls to openRAG
 
-| Step | Model | Messages | Format |
-|---|---|---|---|
-| Answer, or action | partition, or none without the documents | the conversation, after the prompt of the assistant, the instructions of the client and the rules of the tools; the `tools` | streamed text, or a tool call |
-| Answer without the tools | same | the conversation, after the prompt of the assistant and the instructions of the client | streamed text |
+| Step | Model | User | Messages | Format |
+|---|---|---|---|---|
+| Answer, or action | partition, or none without the documents | `instance:<domain>` | the conversation, after the prompt of the assistant, the instructions of the client and the rules of the tools; the `tools` | streamed text, or a tool call |
+| Answer without the tools | same | same | the conversation, after the prompt of the assistant and the instructions of the client | streamed text |
 
 The stack sets no limit of its own on what it sends nor on what it gets:
 
