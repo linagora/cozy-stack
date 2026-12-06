@@ -5,6 +5,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/prefixer"
 )
 
 // WorkerType is the type of the jobs publishing the events.
@@ -109,6 +110,39 @@ type Actor struct {
 // for that app to have made it.
 const writtenByWindow = 2 * time.Second
 
+func actorOf(db prefixer.Prefixer) *Actor {
+	if inst, ok := db.(*instance.Instance); ok {
+		return actorOfInstance(inst)
+	}
+	return actorOfDomain(db.DomainName())
+}
+
+// actorOfDomain is replaced by the tests.
+var actorOfDomain = func(domain string) *Actor {
+	inst, err := instance.Get(domain)
+	if err != nil {
+		return nil
+	}
+	return actorOfInstance(inst)
+}
+
+// orgOfDomain is replaced by the tests.
+var orgOfDomain = func(domain string) string {
+	inst, err := instance.Get(domain)
+	if err != nil {
+		return ""
+	}
+	return inst.OrgID
+}
+
+// orgOf is the organisation whose stream the events of the instance go to.
+func orgOf(db prefixer.Prefixer) string {
+	if inst, ok := db.(*instance.Instance); ok {
+		return inst.OrgID
+	}
+	return orgOfDomain(db.DomainName())
+}
+
 func actorOfInstance(inst *instance.Instance) *Actor {
 	// An organization instance may carry an oidc_id, but nobody owns it
 	if inst.OIDCID == "" || inst.IsOrganizationInstance() {
@@ -136,6 +170,54 @@ func writtenBy(doc *vfs.FileDoc, at time.Time) string {
 	return slug
 }
 
+// DriveOf names the shared drive owned by the instance whose root holds the
+// file, or "" outside any drive. Set by the sharing package, which this one
+// cannot import.
+var DriveOf func(db prefixer.Prefixer, doc *vfs.FileDoc) string
+
+// DriveName gives the name of a shared drive owned by the instance of the
+// domain, or "". Set by the sharing package.
+var DriveName func(domain, sharingID string) string
+
+func driveName(domain, sharingID string) string {
+	if DriveName == nil || sharingID == "" {
+		return ""
+	}
+	return DriveName(domain, sharingID)
+}
+
+// DriveMembers gives the members of a shared drive owned by the instance of
+// the domain, as sharing.drive.state names them, or nil. Set by the sharing
+// package.
+var DriveMembers func(domain, sharingID string) []DriveMember
+
+type driveList struct {
+	members []DriveMember
+	at      time.Time
+}
+
+// withArrivalMembers gives a file moved into another drive the members of
+// that drive, so that a consumer gives them the file at once. The
+// lists read are kept in known, when given, for the other files of a move.
+func withArrivalMembers(f *File, known map[string]driveList) {
+	if f.From == nil || f.DriveID == "" || f.DriveID == f.From.DriveID || DriveMembers == nil {
+		return
+	}
+	list, ok := known[f.DriveID]
+	if !ok {
+		list = driveList{at: time.Now().UTC()}
+		list.members = DriveMembers(f.Instance, f.DriveID)
+		if known != nil {
+			known[f.DriveID] = list
+		}
+	}
+	if len(list.members) == 0 {
+		return
+	}
+	f.DriveMembers, f.DriveMembersAt = list.members, &list.at
+}
+
+// Member is the data of the sharing.member events.
 type Member struct {
 	SharingID string   `json:"sharing_id"`
 	Instance  string   `json:"instance"`

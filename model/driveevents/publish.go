@@ -66,3 +66,5 @@ func Publish(db prefixer.Prefixer, eventType string, data any) error {
 	log.Infof("Emitted %s %s", eventType, id)
 	return nil
 }
+
+var emit = Emit

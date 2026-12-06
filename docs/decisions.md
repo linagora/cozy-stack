@@ -289,3 +289,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Crash-- (CTO)
 - Why: a consumer that gives the file to the members of the drive (Docs and its side service) learns them at once. Asking `drive.sharing.describe` after the move left a member of both drives without the document for a moment, and sent her a second sharing e-mail, when the drive entered held no other document.
 - Scope: `model/driveevents` (file events), `model/sharing` (the member list). An event without these fields leaves the consumer to its asynchronous read.
+
+## 2026-12-02, [Architecture] A file event says who made the write
+
+- Decision: `by` names the owner, a member, a link or another token, from the token of the request, on a file and on the folder it goes with (move, trash, new drive). Nothing is assumed: a write that names nobody is nobody's. The event of a creation brings back the proof of the command that asked for it.
+- Decided by: agent, to be confirmed by Crash-- (CTO)
+- Why: a consumer that acts for a person needs to be told who, and which write it asked for.
+- Scope: `model/vfs` (in memory, never stored), `model/driveevents`, `web/files`, `web/sharings`.

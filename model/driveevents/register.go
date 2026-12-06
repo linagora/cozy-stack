@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/vfs"
 )
 
 func init() {
@@ -22,4 +23,5 @@ func init() {
 		Timeout:      time.Minute,
 		WorkerFunc:   work,
 	})
+	vfs.FileChanged = fileChanged
 }
