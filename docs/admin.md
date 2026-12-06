@@ -494,6 +494,28 @@ Content-Type: application/json
 }
 ```
 
+### POST /instances/:domain/fixers/drive-events (test preview only)
+
+Not registered in production.
+
+Attempt to enqueue a `sharing.member.updated` event per member of each owned
+shared drive. The response lists drives attempted. It does not confirm that a
+job was enqueued, published, or delivered.
+
+#### Request
+
+```http
+POST /instances/acme.cozy.localhost/fixers/drive-events HTTP/1.1
+```
+
+#### Response
+
+```json
+{
+  "drives": ["b6108553462e0839383f0ee5400371e0"]
+}
+```
+
 ### POST /instances/fixers/emails
 
 Set the email of every instance from its settings email. Organization

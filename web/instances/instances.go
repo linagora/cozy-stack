@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"net/http"
 	"strconv"
 	"strings"
@@ -833,6 +834,9 @@ func Routes(router *echo.Group) {
 	router.POST("/:domain/fixers/orphan-account", orphanAccountFixer)
 	router.POST("/:domain/fixers/sharings-moved", sharingsMovedFixer)
 	router.POST("/:domain/fixers/sharings", sharingsFixer)
+	if config.PointerPreview() {
+		router.POST("/:domain/fixers/drive-events", driveEventsFixer)
+	}
 	router.POST("/:domain/fixers/service-triggers", serviceTriggersFixer)
 	router.POST("/:domain/fixers/indexes", indexesFixer)
 	router.POST("/:domain/fixers/antivirus-pending", antivirusPendingFixer)
