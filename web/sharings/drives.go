@@ -681,6 +681,7 @@ func applyPatch(c echo.Context, fs vfs.VFS, patch *docPatch) (err error) {
 	if dir != nil {
 		oldDirName := dir.DocName
 		files.UpdateDirCozyMetadata(c, dir)
+		files.ProtectPointerKeys(&patch.DocPatch, nil)
 		dir, err = vfs.ModifyDirMetadata(fs, dir, &patch.DocPatch)
 		if err != nil {
 			return err
@@ -692,6 +693,7 @@ func applyPatch(c echo.Context, fs vfs.VFS, patch *docPatch) (err error) {
 	} else {
 		oldFileName := file.DocName
 		files.UpdateFileCozyMetadata(c, file, false)
+		files.ProtectPointerKeys(&patch.DocPatch, file.Metadata)
 		file, err = vfs.ModifyFileMetadata(fs, file, &patch.DocPatch)
 		if err != nil {
 			return err

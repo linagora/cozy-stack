@@ -563,7 +563,7 @@ func (s *Sharing) updateFileMetadata(inst *instance.Instance, target *FileDocWit
 		return err
 	}
 	newdoc.ResetFullpath()
-	copySafeFieldsToFile(target.FileDoc, newdoc)
+	copySafeFieldsToFile(target.FileDoc, newdoc, !s.Owner)
 	infos := ref.Infos[s.SID]
 	rule := &s.Rules[infos.Rule]
 	newdoc.ReferencedBy = buildReferencedBy(target.FileDoc, newdoc, rule)
@@ -699,7 +699,7 @@ func (s *Sharing) UploadNewFile(
 	}
 	newdoc.SetID(target.DocID)
 	ref.SID = consts.Files + "/" + newdoc.DocID
-	copySafeFieldsToFile(target.FileDoc, newdoc)
+	copySafeFieldsToFile(target.FileDoc, newdoc, !s.Owner)
 
 	ref.Infos[s.SID] = SharedInfo{Rule: ruleIndex, Binary: true}
 	newdoc.ReferencedBy = buildReferencedBy(target.FileDoc, nil, rule)
@@ -813,7 +813,7 @@ func (s *Sharing) UploadExistingFile(
 	}
 	rule := &s.Rules[infos.Rule]
 	newdoc.ReferencedBy = buildReferencedBy(target.FileDoc, olddoc, rule)
-	copySafeFieldsToFile(target.FileDoc, newdoc)
+	copySafeFieldsToFile(target.FileDoc, newdoc, !s.Owner)
 	newdoc.DocName = target.DocName
 	if err := s.prepareFileWithAncestors(inst, newdoc, target.DirID); err != nil {
 		return err
