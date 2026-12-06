@@ -100,7 +100,13 @@ type Sharing struct {
 	// On the owner, credentials[i] is associated to members[i+1]
 	// On a recipient, there is only credentials[0] (for the owner)
 	Credentials []Credentials `json:"credentials,omitempty"`
+
+	// Who creates it, for the events of the pointers in a new drive. Never stored.
+	gesture vfs.Gesture
 }
+
+// MarkGesture records who creates the sharing.
+func (s *Sharing) MarkGesture(g vfs.Gesture) { s.gesture = g }
 
 // ID returns the sharing qualified identifier
 func (s *Sharing) ID() string { return s.SID }
@@ -539,6 +545,9 @@ func (s *Sharing) Create(inst *instance.Instance) (*permission.Permission, error
 			inst.Logger().WithNamespace("sharing").
 				Warnf("Error on referenced_by for the sharing root (%s): %s", s.SID, err)
 		}
+	}
+	if s.Drive && s.Owner {
+		s.emitPointersInNewDrive(inst)
 	}
 
 	if s.Owner && s.PreviewPath != "" {
@@ -1002,7 +1011,11 @@ func (s *Sharing) RevokeRecipientByNotification(inst *instance.Instance, m *Memb
 	m.Status = MemberStatusRevoked
 	*c = Credentials{}
 
-	return s.NoMoreRecipient(inst)
+	if err := s.NoMoreRecipient(inst); err != nil {
+		return err
+	}
+	s.emitMember(inst, memberRemoved, m)
+	return nil
 }
 
 // NoMoreRecipient keeps empty org drives active and cleans up other sharings.

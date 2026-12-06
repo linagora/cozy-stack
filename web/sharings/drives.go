@@ -170,6 +170,7 @@ func createDriveFromContacts(c echo.Context, inst *instance.Instance, obj *jsona
 	roGroupIDs, roContactIDs, roEmails := extractRecipients(obj, "read_only_recipients")
 
 	// Create the sharing document first (drives can be created without recipients)
+	newSharing.MarkGesture(files.GestureOf(c))
 	if _, err = newSharing.Create(inst); err != nil {
 		return wrapErrors(err)
 	}
@@ -308,6 +309,7 @@ func createDriveForMember(c echo.Context, owner *instance.Instance, parent *shar
 		return wrapDriveRootErrors(err)
 	}
 	newSharing.OrgDrive = owner.IsOrganizationInstance()
+	newSharing.MarkGesture(files.GestureOf(c))
 	if _, err = newSharing.Create(owner); err != nil {
 		return wrapErrors(err)
 	}

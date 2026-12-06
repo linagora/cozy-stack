@@ -4,10 +4,57 @@ import (
 	"os"
 	"strings"
 
+	"github.com/cozy/cozy-stack/model/driveevents"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/prefixer"
 )
+
+func init() {
+	driveevents.DriveOf = func(db prefixer.Prefixer, doc *vfs.FileDoc) string {
+		inst, ok := db.(*instance.Instance)
+		if !ok {
+			var err error
+			if inst, err = instance.Get(db.DomainName()); err != nil {
+				return ""
+			}
+		}
+		return DriveOf(inst, doc)
+	}
+	driveevents.DriveRoots = func(db prefixer.Prefixer) (map[string]string, error) {
+		inst, ok := db.(*instance.Instance)
+		if !ok {
+			var err error
+			if inst, err = instance.Get(db.DomainName()); err != nil {
+				return nil, err
+			}
+		}
+		return DriveRootsOf(inst)
+	}
+	driveevents.DriveName = func(domain, sharingID string) string {
+		inst, err := instance.Get(domain)
+		if err != nil {
+			return ""
+		}
+		s, err := FindSharing(inst, sharingID)
+		if err != nil {
+			return ""
+		}
+		return s.Description
+	}
+	driveevents.DriveMembers = func(domain, sharingID string) []driveevents.DriveMember {
+		inst, err := instance.Get(domain)
+		if err != nil {
+			return nil
+		}
+		s, err := FindSharing(inst, sharingID)
+		if err != nil || !s.Owner || !s.Drive {
+			return nil
+		}
+		return s.driveMembers(inst)
+	}
+}
 
 // DriveOf returns the id of the shared drive owned by the instance whose root
 // directory holds the file, or "" when the file is in no drive.
