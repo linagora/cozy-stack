@@ -202,6 +202,7 @@ type RabbitQueue struct {
 	Name          string   `mapstructure:"name" yaml:"name"`                     // e.g. "user-settings-queue"
 	Bindings      []string `mapstructure:"bindings" yaml:"bindings"`             // routing keys to bind
 	Prefetch      int      `mapstructure:"prefetch" yaml:"prefetch"`             // per-consumer QoS (optional override)
+	Workers       int      `mapstructure:"workers" yaml:"workers"`               // instances of a batch applied at once; only stack.drive.pointers reads it (optional)
 	DeliveryLimit int      `mapstructure:"delivery_limit" yaml:"delivery_limit"` // x-delivery-limit (for quorum)
 	Declare       bool     `mapstructure:"declare" yaml:"declare"`               // whether declare queue on start up
 	DeclareDLX    bool     `mapstructure:"declare_dlx" yaml:"declare_dlx"`       // whether declare DLX on start up
