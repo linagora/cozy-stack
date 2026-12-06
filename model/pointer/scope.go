@@ -66,9 +66,6 @@ func (p *placer) where(f *vfs.FileDoc) (place, error) {
 			return placeLost, nil
 		}
 	} else {
-		if len(p.drives) == 0 && len(p.shared) == 0 {
-			return placePersonal, nil
-		}
 		switch f.DirID {
 		case consts.RootDirID:
 			at = path.Join("/", f.DocName)
@@ -101,6 +98,13 @@ func (p *placer) ofPath(at string) place {
 		}
 	}
 	return placePersonal
+}
+
+// outOfScope tells if a sync leaves the file alone: it is not a personal
+// file of the instance.
+func (p *placer) outOfScope(f *vfs.FileDoc) (bool, error) {
+	at, err := p.where(f)
+	return at != placePersonal, err
 }
 
 // isIn tells if a lookup at a place finds the file there. A pointer in the

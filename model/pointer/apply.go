@@ -71,7 +71,7 @@ func apply(b *Batch, it *Item) (Outcome, error) {
 		return "", err
 	}
 	if it.Op == OpSync {
-		return "", fmt.Errorf("%w: sync is not wired", errDefinitive)
+		return applySync(inst, b, it)
 	}
 	if it.Op == OpEnsure && it.DirID != "" {
 		// The folder may be gone (deleted meanwhile, or lost): the pointer goes

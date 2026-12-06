@@ -27,7 +27,7 @@ func TestFreshInstanceHasPersonalScope(t *testing.T) {
 	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
 	p, err := newPlacer(inst)
 	require.NoError(t, err)
-	ok, err := p.isIn(&vfs.FileDoc{}, placePersonal)
+	ok, err := p.isIn(&vfs.FileDoc{DirID: "io.cozy.files.root-dir"}, placePersonal)
 	require.NoError(t, err)
 	require.True(t, ok)
 }
