@@ -168,6 +168,7 @@ func createFileHandler(c echo.Context, fs vfs.VFS, sharedDrive *sharing.Sharing)
 		}
 	}
 	doc.CozyMetadata, _ = CozyMetadataFromClaims(c, true)
+	MarkAuthor(c, doc)
 
 	err = checkPerm(c, "POST", nil, doc)
 	if err != nil {
@@ -825,6 +826,7 @@ func applyPatch(c echo.Context, fs vfs.VFS, patch *docPatch) (err error) {
 			inst := middlewares.GetInstance(c)
 			err = fs.DestroyDirAndContent(dir, pushTrashJob(inst))
 		} else {
+			MarkAuthor(c, file)
 			err = fs.DestroyFile(file)
 		}
 	} else if patch.Trash {
@@ -893,6 +895,7 @@ func applyPatches(c echo.Context, fs vfs.VFS, patches []*docPatch) (errors []*js
 				inst := middlewares.GetInstance(c)
 				errp = fs.DestroyDirAndContent(dir, pushTrashJob(inst))
 			} else if file != nil {
+				MarkAuthor(c, file)
 				errp = fs.DestroyFile(file)
 			}
 		} else if patch.Trash {
@@ -1805,6 +1808,7 @@ func Destroy(c echo.Context, sharedDrive *sharing.Sharing) error {
 	if dir != nil {
 		err = inst.VFS().DestroyDirAndContent(dir, pushTrashJob(inst))
 	} else {
+		MarkAuthor(c, file)
 		err = inst.VFS().DestroyFile(file)
 	}
 	if err != nil {
@@ -2724,6 +2728,7 @@ func instanceURL(c echo.Context) string {
 }
 
 func UpdateDirCozyMetadata(c echo.Context, dir *vfs.DirDoc) {
+	dir.MarkGesture(GestureOf(c))
 	fcm, _ := CozyMetadataFromClaims(c, false)
 	if dir.CozyMetadata == nil {
 		fcm.CreatedAt = dir.CreatedAt
@@ -2738,7 +2743,35 @@ func UpdateDirCozyMetadata(c echo.Context, dir *vfs.DirDoc) {
 	}
 }
 
+// MarkAuthor tells the file events who writes.
+func MarkAuthor(c echo.Context, file *vfs.FileDoc) {
+	file.MarkGesture(GestureOf(c))
+}
+
+// GestureOf tells who makes a request: a member of a shared drive writing at
+// its owner, the owner by one of their apps or clients, whoever holds a link.
+func GestureOf(c echo.Context) vfs.Gesture {
+	if !config.PointerPreview() {
+		return vfs.Gesture{}
+	}
+	if author, ok := middlewares.GetAuthor(c); ok {
+		return vfs.Gesture{By: vfs.ByMember, Author: &vfs.Author{Instance: author.Instance, Email: author.Email}}
+	}
+	pdoc, err := middlewares.GetPermission(c)
+	if err != nil {
+		return vfs.Gesture{}
+	}
+	switch pdoc.Type {
+	case permission.TypeWebapp, permission.TypeOauth, permission.TypeCLI:
+		return vfs.Gesture{By: vfs.ByOwner}
+	case permission.TypeShareByLink, permission.TypeSharePreview:
+		return vfs.Gesture{By: vfs.ByLink}
+	}
+	return vfs.Gesture{By: vfs.ByOther}
+}
+
 func UpdateFileCozyMetadata(c echo.Context, file *vfs.FileDoc, setUploadFields bool) {
+	MarkAuthor(c, file)
 	var oldSourceAccount, oldSourceIdentifier string
 	fcm, slug := CozyMetadataFromClaims(c, setUploadFields)
 	if file.CozyMetadata == nil {

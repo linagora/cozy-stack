@@ -269,3 +269,9 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent, to be confirmed by the cozy-stack maintainers.
 - Why: Item counts do not bound decode cost, and duplicate IDs should not multiply or populate log entries. Verify producer payloads before enabling the preview in production.
 - Scope: `model/pointer` batch validation.
+
+## 2026-12-07, [Architecture] Hold production activation of pointer integration
+
+- Decision: build and exercise the protocol in isolation. No production intake, event publication, or reinterpretation of existing file metadata until the internal identity, mixed-version writers, exact drive and single-file roots are accounted for. A MIME list alone must not enable these paths.
+- Status: local integration proposal for #5464, not a rollout decision.
+- Scope: pointer commands, Drive events, VFS and HTTP metadata paths.

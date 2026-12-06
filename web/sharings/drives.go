@@ -660,6 +660,7 @@ func applyPatch(c echo.Context, fs vfs.VFS, patch *docPatch) (err error) {
 		if dir != nil {
 			return fs.DestroyDirAndContent(dir, fs.EnsureErased)
 		}
+		files.MarkAuthor(c, file)
 		return fs.DestroyFile(file)
 	}
 
@@ -1721,6 +1722,9 @@ func proxyWithLinkMutationGuard(fn func(c echo.Context, inst *instance.Instance,
 				return err
 			}
 			SetSharedDriveMember(c, member)
+			if config.PointerPreview() && member != nil {
+				middlewares.SetAuthor(c, &middlewares.Author{Instance: member.Instance, Email: member.Email})
+			}
 			if err := guardSharedDriveRouteForMember(c, inst, s); err != nil {
 				return err
 			}
@@ -1772,6 +1776,9 @@ func proxyWithLinkMutationGuard(fn func(c echo.Context, inst *instance.Instance,
 			if !needsAuth {
 				middlewares.SetActor(c, &middlewares.Actor{Kind: vfs.TrashedByKindAnonymousShare})
 			}
+			// Read from the token of the request, before the drive token takes
+			// its place: a konnector or a link of the member is not the member
+			byPerson := needsAuth && files.GestureOf(c).By == vfs.ByOwner
 			c.Request().Header.Set(echo.HeaderAuthorization, "Bearer "+token)
 			middlewares.ForcePermission(c, nil)
 			c.Set("claims", nil)
@@ -1790,6 +1797,9 @@ func proxyWithLinkMutationGuard(fn func(c echo.Context, inst *instance.Instance,
 				return err
 			}
 			SetSharedDriveMember(c, ownerMember)
+			if ownerMember != nil && byPerson {
+				middlewares.SetAuthor(c, &middlewares.Author{Instance: ownerMember.Instance, Email: ownerMember.Email})
+			}
 			if err := guardSharedDriveRouteForMember(c, owner, ownerSharing); err != nil {
 				return err
 			}

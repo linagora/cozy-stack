@@ -158,6 +158,11 @@ type Config struct {
 
 	RabbitMQ RabbitMQ
 
+	// PointerMimes are the mime types of the pointer files of the apps: a file
+	// with metadata.externalId is a pointer only with one of them. An app that
+	// adds a kind of pointer adds its mime here.
+	PointerMimes []string
+
 	// SafeHTTPTrustedNetworks is a list of private CIDRs that safehttp
 	// callers are allowed to reach. For closed-network deployments only.
 	SafeHTTPTrustedNetworks []string
@@ -1341,6 +1346,7 @@ func UseViper(v *viper.Viper) error {
 
 			Contexts: makeSMS(v.GetStringMap("notifications.contexts")),
 		},
+		PointerMimes: v.GetStringSlice("pointers.mimes"),
 		Flagship: Flagship{
 			Contexts:                      v.GetStringMap("flagship.contexts"),
 			APKPackageNames:               v.GetStringSlice("flagship.apk_package_names"),
@@ -1648,6 +1654,12 @@ func makeCommonSettings(v *viper.Viper, section string) (map[string]CommonSettin
 	return settings, nil
 }
 
+// PointerPreview is unavailable in a Stack binary. The original metadata
+// is not proof of provenance, even when an operator lists a MIME.
+func PointerPreview() bool {
+	return testing.Testing() && GetConfig() != nil && len(GetConfig().PointerMimes) != 0
+}
+
 func createTestViper() *viper.Viper {
 	v := viper.New()
 	v.SetConfigName("cozy.test")
@@ -1665,6 +1677,8 @@ func createTestViper() *viper.Viper {
 	v.SetDefault("assets_polling_disabled", false)
 	v.SetDefault("assets_polling_interval", 2*time.Minute)
 	v.SetDefault("contexts", map[string]interface{}{DefaultInstanceContext: map[string]interface{}{}})
+	// The tests run a stack with the pointers of Docs
+	v.SetDefault("pointers.mimes", []string{"application/vnd.twake.docs"})
 	applyDefaults(v)
 	return v
 }
