@@ -126,10 +126,10 @@ type admissionAnswer struct {
 // maxAdmissionBody bounds what is read of an answer: it is a few lines of JSON.
 const maxAdmissionBody = 64 << 10
 
-// admissionHTTPClient calls the quota service. The deadline of a request is
-// the timeout of the configuration, set on its context. It does not follow
-// redirects: the address of the configuration is the one to call, with its key.
-var admissionHTTPClient = &http.Client{
+// quotaHTTPClient calls the quota service. The deadline of a request is set on
+// its context. It does not follow redirects: the address of the configuration
+// is the one to call, with its key.
+var quotaHTTPClient = &http.Client{
 	Transport: &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
 		DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
@@ -206,7 +206,7 @@ func askAdmission(ctx context.Context, cfg config.AIQuota, user string, detail A
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", build.UserAgent())
 
-	res, err := admissionHTTPClient.Do(req)
+	res, err := quotaHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

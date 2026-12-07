@@ -168,6 +168,7 @@ func Routes(router *echo.Group) {
 	router.POST("/chat/conversations/:id/cancel", CancelChat)
 	router.POST("/v1/chat/completions", OpenAICompletion)
 	router.POST("/v1/tools/execute", ExecuteTool)
+	router.GET("/usage", Usage)
 	router.POST("/index/status", IndexStatus)
 	router.GET("/index/files/:file-id", IndexFileState)
 	router.GET("/index/files/:file-id/content", IndexFileContent)

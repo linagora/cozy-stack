@@ -472,6 +472,64 @@ again by the next job; one that cannot be fixed is logged and skipped. The
 workspaces are reconciled as usual: the one of a folder that leaves the
 knowledge bases is removed, with the files only it held, without waiting.
 
+### GET /ai/usage
+
+The Settings app shows what the owner of the instance has used of their quota.
+It does not call the quota service: Settings runs on a host per user, and the
+quota service takes no token of a user. The stack calls `GET /v1/me/usage` with
+its `api_key`, and `X-Twake-On-Behalf-Of` set to `email:<address>`, the email of
+the instance, which names its owner. It gives the answer as it is.
+
+Only the Settings app reads it, with its own token, as for the other routes that
+are about the owner of the instance. The person is always the owner of the
+instance, never something of the request.
+
+#### Request
+
+```http
+GET /ai/usage HTTP/1.1
+Accept: application/json
+Authorization: Bearer <token of the Settings app>
+```
+
+#### Response
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+```
+
+```json
+{
+  "user": { "id": "uuid:f47ac10b-58cc-4372-a567-0e02b2c3d479", "email": "alice@example.org" },
+  "as_of": "2026-12-10T14:00:00Z",
+  "mode": "caps",
+  "timezone": "Europe/Paris",
+  "windows": [
+    { "name": "session", "state": "open", "used_pct": 62.5, "resets_at": "2026-12-10T17:12:08Z" },
+    { "name": "week", "state": "open", "used_pct": 40.0, "resets_at": "2026-12-13T23:00:00Z" },
+    { "name": "month", "state": "open", "used_pct": 28.5, "resets_at": "2026-12-31T23:00:00Z" },
+    { "name": "year", "state": "open", "used_pct": 30.0, "resets_at": "2027-03-01T23:00:00Z" }
+  ],
+  "background": { "used_pct": 17.0, "state": "running", "resets_at": "2026-12-31T23:00:00Z" },
+  "envelope": null,
+  "breakdown": [{ "group": "assistant", "units": 16670, "used_pct": 5.0 }]
+}
+```
+
+The body is the one of the quota service, which its contracts describe: the
+stack does not read it nor change it. The answer is never cached.
+
+| Status | When |
+| --- | --- |
+| `403 Forbidden` | the token is not the one of the Settings app |
+| `404 Not Found` | there is no usage to read: the deployment has no quota service, the instance has no email, or the quota service does not know its owner |
+| `503 Service Unavailable` | the quota service does not answer within 5 seconds, or does not give the usage: an error, a wrong key, something that is not JSON |
+
+The reason of a `503` (the status of the quota service, or the network error) is
+in the logs of the stack, and not in the answer.
+
 ## openRAG
 
 Some openRAG API are directly exposed through cozy-stack.

@@ -22,7 +22,10 @@ type QuotaRequest struct {
 	Path          string
 	Authorization string
 	ContentType   string
-	Body          map[string]interface{}
+	// OnBehalfOf is the person a service key acts for, in the header of the
+	// routes that read a user's data.
+	OnBehalfOf string
+	Body       map[string]interface{}
 }
 
 // FakeQuotaService is a quota service that answers the admission requests, and
@@ -52,6 +55,7 @@ func (f *FakeQuotaService) serve(w http.ResponseWriter, r *http.Request) {
 		Path:          r.URL.Path,
 		Authorization: r.Header.Get("Authorization"),
 		ContentType:   r.Header.Get("Content-Type"),
+		OnBehalfOf:    r.Header.Get("X-Twake-On-Behalf-Of"),
 	}
 	_ = json.Unmarshal(raw, &req.Body)
 	f.mu.Lock()
