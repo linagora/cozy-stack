@@ -14,6 +14,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// A second reader of the changes feed that is behind the checkpoint is not one:
+// it is the checkpoint, which went past it.
+func TestRemovalsPosition(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		cp   couchdb.Checkpoint
+		want string
+	}{
+		{"none", couchdb.Checkpoint{LastSeq: "10-a"}, "10-a"},
+		{"ahead", couchdb.Checkpoint{LastSeq: "10-a", RemovalsSeq: "25-b"}, "25-b"},
+		{"the same", couchdb.Checkpoint{LastSeq: "10-a", RemovalsSeq: "10-a"}, "10-a"},
+		{"behind", couchdb.Checkpoint{LastSeq: "10-a", RemovalsSeq: "7-b"}, "10-a"},
+		{"no checkpoint", couchdb.Checkpoint{}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, removalsPosition(tt.cp))
+		})
+	}
+}
+
 // TestDecodeMD5SumFromFileDoc pins the contract decodeMD5Sum relies on: a
 // FileDoc serializes its digest the way the changes feed then carries it, and
 // decoding that gives back the hexadecimal digest the RAG server is given.

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,6 +86,25 @@ func (f *FakeQuotaService) Admit() {
 // Refuse makes the quota service refuse every request with the window, as the
 // contracts write the answer: resetsAt is an instant in UTC, whole seconds.
 func (f *FakeQuotaService) Refuse(window, resetsAt string, retryAfterSeconds int) {
+	f.Answer(http.StatusOK, refusalBody(window, resetsAt, retryAfterSeconds))
+}
+
+// RefuseAfter makes the quota service admit the first n requests, and refuse the
+// following ones.
+func (f *FakeQuotaService) RefuseAfter(n int, window, resetsAt string, retryAfterSeconds int) {
+	refusal := refusalBody(window, resetsAt, retryAfterSeconds)
+	var asked atomic.Int32
+	f.Handle(func(w http.ResponseWriter, _ *http.Request) {
+		body := refusal
+		if int(asked.Add(1)) <= n {
+			body = `{"admitted": true, "refusal": null}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+	})
+}
+
+func refusalBody(window, resetsAt string, retryAfterSeconds int) string {
 	body, _ := json.Marshal(map[string]interface{}{
 		"admitted": false,
 		"refusal": map[string]interface{}{
@@ -94,7 +114,7 @@ func (f *FakeQuotaService) Refuse(window, resetsAt string, retryAfterSeconds int
 			"timezone":            "Europe/Paris",
 		},
 	})
-	f.Answer(http.StatusOK, string(body))
+	return string(body)
 }
 
 // Answer makes the quota service answer every request with the status and the

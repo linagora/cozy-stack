@@ -80,6 +80,9 @@ A chat on an assistant whose folder has no workspace yet (the job did not run
 since the assistant was created) fails with an error event saying the
 knowledge base is not indexed; it works once the job ran.
 
+When the deployment has a quota service, the job asks it before each batch and
+waits when it refuses (see [the indexing](#the-indexing) in the AI quotas).
+
 By default, only text-based files are indexed. Images, videos, and audio files
 can be indexed by enabling the following feature flags:
 
@@ -422,6 +425,52 @@ the chat completions API with the window and when it resets. A streamed request
 is refused the same way, before its stream starts.
 
 `POST /ai/v1/tools/execute` is not a chat completion and is not asked about.
+
+### The indexing
+
+The `rag-index` worker asks admission (`cozy-stack.indexing`, which is `system`
+work) before each batch of the changes feed, once it has found changes to index,
+and, in the job that walks a folder, before the first file and then before each
+batch of 100 files. It does not ask when there is nothing to index. The files
+wait the same way whether they go through the [RabbitMQ RAG
+indexer](#through-the-rabbitmq-rag-indexer) or are uploaded to openRAG.
+
+When the quota service refuses a batch, the job does not start it and ends
+without error. The checkpoint stays where it was and no attempt is counted, so
+no file is skipped for good, as a `4xx` of openRAG does, nor is the batch
+replayed up to 15 times, as a `5xx` does. The job sets an `@at` trigger on the
+`rag-index` worker, a minute after the reset time of the refusal (the clock of
+the quota service is not the one of the stack), with the message of the job: it
+runs again then, and asks again. A job that finds a wake-up of the same message
+that fires early enough keeps it, instead of adding another: the changes of a
+busy instance would pile up one trigger per job while the quota refuses.
+
+The trigger is saved, so it survives a restart of the stack: with Redis, the
+scheduler fires an overdue trigger when it polls, and the in-memory scheduler
+(for development) drops one that is more than a day late. The checkpoint has not
+moved, so the next change of a file starts the indexing again. A walk that was
+waiting for a new folder is started again with `POST
+/instances/:domain/rag/reconcile` (see [the operator tools](#operator-tools)). A
+walk that waits starts again from its first file at the wake-up: what is indexed
+is up to date, so the files that waited are the ones uploaded.
+
+Taking files off openRAG is no model work, so it never waits. The removals have
+a position of their own in the changes feed, which the checkpoint document keeps
+in `removals_seq` while it is ahead of `last_seq`. Before the batch, whether the
+quota admits it or not, the job goes through the feed from that position and
+does what takes files off openRAG: a file deleted or trashed, a file that left
+every knowledge base, the files of a folder trashed or moved out of them. A file
+deleted at any point of the feed leaves openRAG at once, however many changes
+come before it, and even when a file that fails keeps the batch before it from
+moving on. The batch does the removals of its changes too when it runs, and
+finds nothing to do there.
+
+What waits is what sends a file and what moves a file between knowledge bases,
+with the checkpoint, which stays where it was. A removal that fails on a
+transient error keeps the position of the removals where it was, to be tried
+again by the next job; one that cannot be fixed is logged and skipped. The
+workspaces are reconciled as usual: the one of a folder that leaves the
+knowledge bases is removed, with the files only it held, without waiting.
 
 ## openRAG
 

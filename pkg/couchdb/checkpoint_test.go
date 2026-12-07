@@ -27,6 +27,13 @@ func TestCheckpoint(t *testing.T) {
 	require.NoError(t, SaveCheckpoint(TestPrefix, doctype, id, Checkpoint{LastSeq: "5-abc", Retries: 2}))
 	assert.Equal(t, Checkpoint{LastSeq: "5-abc", Retries: 2}, load())
 
+	// A second position in the feed, ahead of the first, is kept with it, and
+	// dropped when it is empty
+	require.NoError(t, SaveCheckpoint(TestPrefix, doctype, id, Checkpoint{LastSeq: "5-abc", Retries: 2, RemovalsSeq: "9-xyz"}))
+	assert.Equal(t, Checkpoint{LastSeq: "5-abc", Retries: 2, RemovalsSeq: "9-xyz"}, load())
+	require.NoError(t, SaveCheckpoint(TestPrefix, doctype, id, Checkpoint{LastSeq: "5-abc", Retries: 2}))
+	assert.Equal(t, Checkpoint{LastSeq: "5-abc", Retries: 2}, load(), "an empty second position is not stored")
+
 	require.NoError(t, SaveCheckpoint(TestPrefix, doctype, id, Checkpoint{LastSeq: "3-def"}))
 	assert.Equal(t, Checkpoint{LastSeq: "5-abc", Retries: 2}, load(), "an older sequence does not overwrite a more recent one")
 
