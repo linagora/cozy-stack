@@ -391,6 +391,22 @@ the request was stopped, by the job or the client that went away, which is no
 failure of the quota service. While that count grows, the quota is not applied:
 it is the one to alert on.
 
+### The assistant
+
+The `rag-query` job asks admission before it asks openRAG for an answer, from
+the documents (`cozy-stack.rag`) or without them (`cozy-stack.direct`). It asks
+once for the query, whatever the number of completions it takes. It does not ask
+when the query goes with the key of the user (a non-empty `api_key` in
+`metadata.llm_override`, see [Calls to openRAG](#calls-to-openrag)): the user
+pays that provider, so there is nothing to count for Twake, and no `user` is
+named. It asks when the override has a model or a URL but no key, as for any
+other query: the user cannot turn the quota off by leaving the key out.
+
+When the quota service refuses, openRAG is not asked, the job ends without
+error, and the clients get an [error event](#error-message) that tells which
+window is spent and when it resets. Nothing is saved in the conversation: the
+user asks again when the window has reset.
+
 ## openRAG
 
 Some openRAG API are directly exposed through cozy-stack.
@@ -747,6 +763,25 @@ server > {"event": "CREATED",
                       "doc": {"object": "error", "message": "I don't want to talk today"}}}
 ```
 
+When the quota service refuses the query (see [AI quotas](#ai-quotas)), the
+event has the message of its contracts, and tells the window that is spent and
+when it resets, for the client to word it in the language and the time zone of
+the user:
+
+```
+server > {"event": "CREATED",
+          "payload": {"id": "eb17c3205bf1013ddea018c04daba326",
+                      "type": "io.cozy.ai.chat.events",
+                      "doc": {"object": "error",
+                              "message": "AI usage limit reached: week window. It resets at 2026-12-13T23:00:00Z.",
+                              "type": "ai_quota_exceeded",
+                              "window": "week",
+                              "resets_at": "2026-12-13T23:00:00Z"}}}
+```
+
+The `window` is `session`, `week`, `month`, `year` or `organization`, and
+`resets_at` is in UTC.
+
 ### Chat actions
 
 The assistant can propose an action of the client instead of a plain answer,
@@ -897,6 +932,9 @@ action, a `message_id` that never appears in the conversation.
 |---|---|---|---|---|
 | Answer, or action | partition, or none without the documents | `instance:<domain>`, or none with the key of the user | the conversation, after the prompt of the assistant, the instructions of the client and the rules of the tools; the `tools` | streamed text, or a tool call |
 | Answer without the tools | same | same | the conversation, after the prompt of the assistant and the instructions of the client | streamed text |
+
+Before the first of them, the stack asks the quota service whether the instance
+may consume (see [AI quotas](#ai-quotas)).
 
 The `user` is the instance, so that what it uses can be counted. It is left out
 only when the query goes with the key of the user: the assistant of the

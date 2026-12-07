@@ -151,8 +151,9 @@ var admissionHTTPClient = &http.Client{
 // stopped, as the job or the client goes away, is no failure of the quota
 // service: it is neither counted nor logged as one.
 //
-// A request that carries the key of the user to a provider is not asked about:
-// the caller does not call Admit for it.
+// A request that carries the key of the user to a provider (see
+// hasTheKeyOfTheUser) is not asked about: the caller does not call Admit for
+// it. An override without a key does not carry it, and is asked about.
 func Admit(ctx context.Context, inst *instance.Instance, log logger.Logger, detail AdmissionDetail) *RefusalError {
 	cfg := config.GetConfig().AIQuota
 	if cfg.URL == "" {

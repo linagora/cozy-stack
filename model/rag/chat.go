@@ -858,8 +858,22 @@ func Query(ctx context.Context, inst *instance.Instance, logger logger.Logger, q
 		publishError(inst, msg.ID, err)
 		return err
 	}
-	if override := buildLLMOverride(inst, assistant); override != nil {
+	override := buildLLMOverride(inst, assistant)
+	if override != nil {
 		metadata["llm_override"] = override
+	}
+	// The user pays the provider whose key it is: there is nothing to count
+	// for Twake, so the quota service is not asked about it. An override
+	// without a key is not that, openRAG may serve the call on the deployment:
+	// it is asked about, as the user it names is the instance.
+	if !hasTheKeyOfTheUser(override) {
+		if refusal := Admit(ctx, inst, logger, admissionDetail(query)); refusal != nil {
+			// openRAG is not asked. The job did what it had to: the user is
+			// told which window is spent, and when it resets.
+			logger.Infof("chat query refused: %s", refusal)
+			publishError(inst, msg.ID, refusal)
+			return nil
+		}
 	}
 	// Without the documents, the knowledge base of the assistant is not
 	// searched: its workspace does not have to be there.
@@ -891,6 +905,15 @@ func Query(ctx context.Context, inst *instance.Instance, logger logger.Logger, q
 		return q.answer(ctx)
 	}
 	return q.answerWithTools(ctx, query.Tools)
+}
+
+// admissionDetail is what the quota service is asked about for the query: an
+// answer from the documents, or from the LLM alone.
+func admissionDetail(query QueryMessage) AdmissionDetail {
+	if query.DirectLLM {
+		return AdmitDirect
+	}
+	return AdmitRAG
 }
 
 // body is the body of the query: from the documents with openRAG, or from
@@ -1181,14 +1204,20 @@ func publishAction(inst *instance.Instance, msgID, answerID string, action *Chat
 
 // publishError sends the `{object:"error"}` chat event, so a client waiting
 // on the realtime feed is never left hanging when the query cannot complete.
+// The refusal of the quota service says which window is spent and when it
+// resets, besides its message, for the client to word it.
 func publishError(inst *instance.Instance, msgID string, err error) {
-	doc := couchdb.JSONDoc{
-		Type: consts.ChatEvents,
-		M: map[string]interface{}{
-			"object":  "error",
-			"message": err.Error(),
-		},
+	event := map[string]interface{}{
+		"object":  "error",
+		"message": err.Error(),
 	}
+	var refusal *RefusalError
+	if errors.As(err, &refusal) {
+		event["type"] = RefusalType
+		event["window"] = refusal.Window
+		event["resets_at"] = refusal.ResetsAtString()
+	}
+	doc := couchdb.JSONDoc{Type: consts.ChatEvents, M: event}
 	doc.SetID(msgID)
 	realtime.GetHub().Publish(inst, realtime.EventCreate, &doc, nil)
 }
