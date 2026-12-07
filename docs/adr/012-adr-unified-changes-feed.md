@@ -33,7 +33,7 @@ We want one request and one cursor that cover the user's own files and every dri
 `GET /files/_changes?include_drives=true` returns the changes of the user's files and of all their shared drives.
 
 - It takes the parameters of `GET /files/_changes` (`since`, `limit`, `include_docs`, `fields`, `include_file_path`, `skip_deleted`, `skip_trashed`) and keeps its response shape, `{last_seq, pending, results}`.
-- The response adds `removed_drives` and `errors` (see below).
+- The response adds `removed_drives`, `reset_drives` and `errors` (see below).
 - Without `include_drives`, `GET /files/_changes` does not change: same results, raw CouchDB `last_seq`.
 
 ### Sources
@@ -49,27 +49,29 @@ The exclusions of a Desktop client follow decision 7 of the Desktop ADR for shar
 
 ### Cursor
 
-`last_seq` is an opaque cursor: base64url of a JSON object holding the position of each source.
+`last_seq` is an opaque cursor: base64url of a JSON object holding the position of each source, and for each drive the instance URL of its owner at that position.
 
 ```json
-{ "v": 1, "self": "<seq>", "drives": { "<sharing id>": "<seq>" } }
+{ "v": 1, "self": "<seq>", "drives": { "<sharing id>": { "seq": "<seq>", "owner": "<url>" } } }
 ```
 
 Clients store it and send it back as `since`, and never parse it. A `since` that is not a cursor is read as a raw sequence of `self`, with every drive starting from scratch: a client switches to the unified feed without syncing its own files again.
 
 ### Keys
 
-IDs are unique within the database of one instance, not across instances: some are the same on every instance (`io.cozy.files.root-dir`, `io.cozy.files.trash-dir`, `io.cozy.files.shared-with-me-dir`, `io.cozy.files.no-longer-shared-dir`, `io.cozy.files.shared-drives-dir`), and a drive feed makes up a deleted entry for the owner's trash. A doc also keeps its `_id` when it moves between two drives of one owner, or into or out of a drive the user owns.
+Clients key a doc by its `_id` alone, personal docs and drive docs alike.
 
-- Every entry of a received drive carries `driveOwner`, the instance URL of the owner, deleted entries included. Entries of `self` carry none.
-- Clients key a doc by (`driveOwner`, `_id`), `self` standing for an absent `driveOwner`. A move within one owner's database is then an update of the same key, whose `driveId` changes, appears or goes away.
-- The made-up deleted entries of the well-known IDs above are dropped.
+- The VFS lets CouchDB generate the IDs of files and directories (`couchdb.CreateDoc`). With its default `sequential` algorithm, each ID starts with 26 random hex characters, so two instances do not produce the same ID.
+- The exceptions are the well-known IDs that every instance has (`io.cozy.files.root-dir`, `io.cozy.files.trash-dir`, `io.cozy.files.shared-with-me-dir`, `io.cozy.files.no-longer-shared-dir`, `io.cozy.files.shared-drives-dir`). A drive never holds these docs, but a drive feed makes up a deleted entry for the owner's trash: the made-up deleted entries of these IDs are dropped.
+- A doc keeps its `_id` when it moves between two drives of one owner, into or out of a drive the user owns, or when the owner's instance moves: the import keeps the IDs and resets the revisions (`model/move/importer.go`). Each of these is an update of the same key, whose `driveId` changes, appears or goes away.
+- An identifier of the owner in the key would not survive an instance move: the URL of the owner changes (`ChangeOwnerAddress` in `model/sharing/oauth.go`), and no other identifier of the owner is known to the member.
 
 ### Deleted entries
 
-- A deleted entry made up by a drive source carries the `driveId` of that drive. The client applies it only if it still holds the doc under that drive. So when a doc moves from drive A to drive B of one owner, the deleted entry from A never removes the doc that B brought, whatever the order of the two sources.
+- A deleted entry made up by a drive source carries the `driveId` of that drive. The client applies it only if it still holds the doc under that drive. When a doc moves from drive A to drive B of one owner and the entry from B comes first, the deleted entry from A is ignored. When the deleted entry from A comes first, the holding rule below keeps it until the entry from B arrives and drops it.
 - A deleted entry without `driveId` (a doc gone from the owner's database) applies whatever the drive.
-- A move between two instances is a copy on the destination followed by a deletion of the source (`moveFileSameStackCore` in `web/sharings/move.go`), on two sources read one after the other. A response can hold the deletion without the copy, which comes at the latest in the next call. So the client holds the deletions of a page until it has reached `pending` 0 with a call started after that page, calling once more if needed, and drops a held deletion when an entry for the same doc arrives meanwhile.
+- A move between two instances is a copy on the destination followed by a deletion of the source, on two sources read one after the other: `moveFileSameStackCore`, `moveFileBetweenSharedDrives`, `moveFileToSharedDriveCore` and `moveFileFromSharedDriveCore` in `web/sharings/move.go` all work this way. A response can hold the deletion without the copy, which comes at the latest in the next call. So the client holds the deletions of a page until it has reached `pending` 0 with a call started after that page, calling once more if needed, and drops a held deletion when an entry for the same doc arrives meanwhile.
+- The holding rule gives no guarantee while a source is listed in `errors`: that source adds nothing to `pending`, so if it holds the copy of a move, the client applies the deletion and gets the doc back as a new one once the owner answers. This is rare, and costs one download.
 
 ### Paths
 
@@ -81,6 +83,7 @@ The stack lists the drives on each call (`sharing.ListDrives`) and compares them
 
 - A drive missing from the cursor starts from scratch.
 - A drive in the cursor but no longer listed (revoked, left) is named in `removed_drives` and dropped from the cursor. The client deletes its docs: the owner may no longer answer, so the stack cannot list them.
+- A drive whose owner URL differs from the one in the cursor has moved with its owner's instance: its position belongs to the old database. It is named in `reset_drives` and starts from scratch. The client reads it until `pending` is 0, then deletes the docs of that drive it did not get again, which were deleted between the last read and the move.
 
 ### Paging and failures
 
@@ -92,7 +95,7 @@ The stack lists the drives on each call (`sharing.ListDrives`) and compares them
 Phase 1 above reads the owner's database once per drive. Phase 2 reads it once per owner:
 
 - The owner exposes `POST /sharings/drives/_changes`, whose body lists the drives with one token each (`{"drives": {"<sharing id>": "<token>"}}`). Each token is checked as the drive feed checks it today, so a token never opens more than its own drive. The route does one `PostChanges` under one VFS lock and matches each doc against every drive root of the body.
-- A doc under nested drives comes once, with the most specific drive the member belongs to, as `preferredDrive` (`model/sharing/effective_access.go`) chooses. A doc that moves from drive A to drive B of the owner comes once with the `driveId` of B: same key, so the client updates it under B.
+- A doc under nested drives comes once, with the most specific drive the member belongs to, as `preferredDrive` (`model/sharing/effective_access.go`) chooses. A doc that moves from drive A to drive B of the owner comes once with the `driveId` of B: same `_id`, so the client updates it under B.
 - A doc outside every drive of the body comes as a deleted entry without `driveId`: the member reads no drive of that owner where it is.
 - The cursor then holds one position per owner instead of one per drive.
 - A drive added for an owner already in the cursor catches up alone, with its own position, while the owner's read already matches docs against its root. Once its `pending` is 0, it joins the owner's read from the owner's position. That position is older, so the overlap replays changes the client has already seen. Replaying a revision the client already has changes nothing, and CouchDB feeds already deliver some changes twice. Sequences of a CouchDB cluster cannot be compared, so the drives cannot be merged by sequence.
@@ -109,17 +112,17 @@ sequenceDiagram
   U->>U: self: _changes of io.cozy.files
   U->>O: drive feed (phase 1: per drive, phase 2: per owner)
   O-->>U: entries, last_seq
-  U->>U: add driveId and driveOwner, rewrite paths, drop well-known deleted IDs, build cursor
-  U-->>C: {last_seq: <cursor>, pending, results, removed_drives, errors}
+  U->>U: add driveId, rewrite paths, drop well-known deleted IDs, build cursor
+  U-->>C: {last_seq: <cursor>, pending, results, removed_drives, reset_drives, errors}
 ```
 
 ## Consequences
 
 - A client keeps one cursor and makes one call per page, for its own files and every drive.
 - Clients need these changes before they use the unified feed:
-  - `fetchChanges` in cozy-stack-client returns `removed_drives` and `errors`; it returns only `newLastSeq`, `pending` and `results` today (`packages/cozy-stack-client/src/FileCollection.js`, checked on the master of cozy-client, not on the `^57.2.0` that Desktop depends on).
-  - Desktop keys remote docs by (`driveOwner`, `_id`) instead of `_id` alone (`byRemoteId` view in `core/pouch/index.js`), holds the deletions as above, and deletes the docs of the `removed_drives`.
-  - The mobile apps read personal files with `fetchChanges` instead of the PouchDB protocol, as `cozy-pouch-link` already does for drives, and key docs the same way.
+  - `fetchChanges` in cozy-stack-client returns `removed_drives`, `reset_drives` and `errors`; it returns only `newLastSeq`, `pending` and `results` today (`packages/cozy-stack-client/src/FileCollection.js`, checked on the master of cozy-client, not on the `^57.2.0` that Desktop depends on).
+  - Desktop keeps keying remote docs by `_id` (`byRemoteId` view in `core/pouch/index.js`), applies made-up deletions only under their `driveId`, holds the deletions as above, and handles `removed_drives` and `reset_drives`.
+  - The mobile apps read personal files with `fetchChanges` instead of the PouchDB protocol, as `cozy-pouch-link` already does for drives, with the same rules.
 - Phase 1 changes nothing for the owner's instance: it still reads its database once per drive, and the unrelated deleted entries still come once per drive. Phase 2 brings both down to once per owner.
 - Code: `changesFeed` in `web/files/files.go` splits computing the feed from writing the response, and its filter accepts several roots. The cursor and the merge go in `model/sharing`. `docs/files.md` documents the parameter.
 - Delivery in three pull requests: the `changesFeed` split and the multi-root filter, then phase 1, then phase 2.
@@ -131,6 +134,7 @@ sequenceDiagram
 - A journal of drive changes pushed by the owner into the recipient's database: drives keep the files on the owner only (`docs/shared-drives.md`), and this would add a write path on every change.
 - A CouchDB filter or view per drive: a file doc stores no path, so CouchDB cannot tell which drive a doc belongs to.
 - Keying drive docs by (`driveId`, `_id`): a move between two drives of one owner, or into or out of an owned drive, would show up as a new doc, with no word on the old key.
+- Keying drive docs by (owner URL, `_id`): the URL changes when the owner's instance moves while the IDs stay, so every doc of that owner would show up as a new one.
 
 ## Open questions
 
