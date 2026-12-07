@@ -120,7 +120,7 @@ sequenceDiagram
 
 - A client keeps one cursor and makes one call per page, for its own files and every drive.
 - Clients need these changes before they use the unified feed:
-  - `fetchChanges` in cozy-stack-client returns `removed_drives`, `reset_drives` and `errors`; it returns only `newLastSeq`, `pending` and `results` today (`packages/cozy-stack-client/src/FileCollection.js`, checked on the master of cozy-client, not on the `^57.2.0` that Desktop depends on).
+  - `fetchChanges` in cozy-stack-client returns `removed_drives`, `reset_drives` and `errors`; it returns only `newLastSeq`, `pending` and `results` today (`packages/cozy-stack-client/src/FileCollection.js` on the master of cozy-client, and the same in the 57.2.0 that Desktop installs).
   - Desktop keeps keying remote docs by `_id` (`byRemoteId` view in `core/pouch/index.js`), applies made-up deletions only under their `driveId`, holds the deletions as above, and handles `removed_drives` and `reset_drives`.
   - The mobile apps read personal files with `fetchChanges` instead of the PouchDB protocol, as `cozy-pouch-link` already does for drives, with the same rules.
 - Phase 1 changes nothing for the owner's instance: it still reads its database once per drive, and the unrelated deleted entries still come once per drive. Phase 2 brings both down to once per owner.
