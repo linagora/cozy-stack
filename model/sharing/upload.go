@@ -658,7 +658,11 @@ func (s *Sharing) UploadNewFile(
 				Infof("Conflict for parent on file upload: %s", err)
 		}
 	} else if target.DocID == rule.Values[0] {
-		parentID := s.cleanShortcutID(inst)
+		parentID, cleanErr := s.cleanShortcutID(inst)
+		if cleanErr != nil {
+			inst.Logger().WithNamespace("upload").
+				Warnf("Cannot clean the shortcut of sharing %s: %s", s.SID, cleanErr)
+		}
 		if parentID != "" {
 			parent, err = fs.DirByID(parentID)
 		} else {

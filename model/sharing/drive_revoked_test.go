@@ -184,4 +184,5 @@ func TestRevokeByNotificationRetriesStaleRevision(t *testing.T) {
 	assert.False(t, stored.Active)
 	assert.Empty(t, stored.Credentials)
 	assert.Equal(t, MemberStatusRevoked, stored.Members[1].Status)
+	assert.Empty(t, stored.ShortcutID)
 }
