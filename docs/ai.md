@@ -80,6 +80,9 @@ A chat on an assistant whose folder has no workspace yet (the job did not run
 since the assistant was created) fails with an error event saying the
 knowledge base is not indexed; it works once the job ran.
 
+When the deployment has a quota service, the job asks it before each batch and
+waits when it refuses (see [the indexing](#the-indexing) in the AI quotas).
+
 By default, only text-based files are indexed. Images, videos, and audio files
 can be indexed by enabling the following feature flags:
 
@@ -322,6 +325,153 @@ A callback about a revision older than the one already saved is accepted but not
 saved, and answered with a `204`. One about the same revision describes the same
 indexation and is saved.
 
+## AI quotas
+
+A deployment can limit the AI usage of each user with a quota service. The
+stack does not count anything: it names the user of each request (the
+`instance:<domain>` of the `user` field, see [Calls to
+openRAG](#calls-to-openrag)) and, where this section says so, asks the quota
+service whether that user may still consume.
+
+### Configuration
+
+The `ai_quota` section of the config file names the quota service:
+
+```yaml
+ai_quota:
+  url: http://ai-quota:8080
+  api_key: $3cr3t
+  timeout: 500ms
+```
+
+- `url` is the base URL of the quota service (`http` or `https`, without query
+  or fragment). Without it, the stack asks nothing and works as if there was no
+  quota.
+- `api_key` is the key the stack presents to the quota service. It is mandatory
+  with a `url`.
+- `timeout` is how long the stack waits for an answer (`500ms` by default).
+
+The stack refuses to start with a `url` and no `api_key`, an invalid `url`, or
+an invalid `timeout`.
+
+### Admission
+
+Where this section says so, the stack asks the quota service whether the
+instance may still consume: `POST /v1/admission` on its `url`, with the
+`api_key` as a bearer token.
+
+```json
+{
+  "user": "instance:alice.example.net",
+  "service": "cozy-stack",
+  "service_detail": "cozy-stack.rag",
+  "initiator": "user"
+}
+```
+
+The `service_detail` says what the stack is about to do:
+
+| `service_detail`          | `initiator` | What it is                                         |
+| ------------------------- | ----------- | -------------------------------------------------- |
+| `cozy-stack.rag`          | `user`      | a question of the assistant over the documents     |
+| `cozy-stack.direct`       | `user`      | a question of the assistant without the documents  |
+| `cozy-stack.scribe-relay` | `user`      | a request on `POST /ai/v1/chat/completions`        |
+| `cozy-stack.indexing`     | `system`    | a batch of the indexing, which no person asked for |
+
+The answer is `{"admitted": true, "refusal": null}`, or a refusal with the
+`window` that blocks (`session`, `week`, `month`, `year` or `organization`,
+and `background` for the indexing only), when it `resets_at`, and the
+`retry_after_seconds` until then. The quota service describes it in its
+contracts.
+
+The stack asks once, and the work goes on when it does not get an answer it can
+use: the quota service is down or slower than the `timeout`, it answers an
+error, or something the contracts do not allow (an unknown window, no reset
+time, a delay of more than 400 days, or the `background` window for a question
+of a user). That is logged, and counted in `ai_admission_requests_total` with
+the outcome `error` (the other outcomes are `admitted` and `refused`), unless
+the request was stopped, by the job or the client that went away, which is no
+failure of the quota service. While that count grows, the quota is not applied:
+it is the one to alert on.
+
+### The assistant
+
+The `rag-query` job asks admission before it asks openRAG for an answer, from
+the documents (`cozy-stack.rag`) or without them (`cozy-stack.direct`). It asks
+once for the query, whatever the number of completions it takes. It does not ask
+when the query goes with the key of the user (a non-empty `api_key` in
+`metadata.llm_override`, see [Calls to openRAG](#calls-to-openrag)): the user
+pays that provider, so there is nothing to count for Twake, and no `user` is
+named. It asks when the override has a model or a URL but no key, as for any
+other query: the user cannot turn the quota off by leaving the key out.
+
+When the quota service refuses, openRAG is not asked, the job ends without
+error, and the clients get an [error event](#error-message) that tells which
+window is spent and when it resets. Nothing is saved in the conversation: the
+user asks again when the window has reset.
+
+### The relay
+
+[`POST /ai/v1/chat/completions`](#post-aiv1chatcompletions) asks admission
+(`cozy-stack.scribe-relay`) for a request it would forward, after it has checked
+the permissions and the model: a request it would refuse anyway is not asked
+about. Nothing a client sends turns that off, the key of the client included:
+the user is always the instance.
+
+When the quota service refuses, the stack answers as the Twake gateway does for
+a call that a quota refuses, so that an app that reads that answer from the
+gateway reads it here: a `429`, `Retry-After` in whole seconds, and the error of
+the chat completions API with the window and when it resets. A streamed request
+is refused the same way, before its stream starts.
+
+`POST /ai/v1/tools/execute` is not a chat completion and is not asked about.
+
+### The indexing
+
+The `rag-index` worker asks admission (`cozy-stack.indexing`, which is `system`
+work) before each batch of the changes feed, once it has found changes to index,
+and, in the job that walks a folder, before the first file and then before each
+batch of 100 files. It does not ask when there is nothing to index. The files
+wait the same way whether they go through the [RabbitMQ RAG
+indexer](#through-the-rabbitmq-rag-indexer) or are uploaded to openRAG.
+
+When the quota service refuses a batch, the job does not start it and ends
+without error. The checkpoint stays where it was and no attempt is counted, so
+no file is skipped for good, as a `4xx` of openRAG does, nor is the batch
+replayed up to 15 times, as a `5xx` does. The job sets an `@at` trigger on the
+`rag-index` worker, a minute after the reset time of the refusal (the clock of
+the quota service is not the one of the stack), with the message of the job: it
+runs again then, and asks again. A job that finds a wake-up of the same message
+that fires early enough keeps it, instead of adding another: the changes of a
+busy instance would pile up one trigger per job while the quota refuses.
+
+The trigger is saved, so it survives a restart of the stack: with Redis, the
+scheduler fires an overdue trigger when it polls, and the in-memory scheduler
+(for development) drops one that is more than a day late. The checkpoint has not
+moved, so the next change of a file starts the indexing again. A walk that was
+waiting for a new folder is started again with `POST
+/instances/:domain/rag/reconcile` (see [the operator tools](#operator-tools)). A
+walk that waits starts again from its first file at the wake-up: what is indexed
+is up to date, so the files that waited are the ones uploaded.
+
+Taking files off openRAG is no model work, so it never waits. The removals have
+a position of their own in the changes feed, which the checkpoint document keeps
+in `removals_seq` while it is ahead of `last_seq`. Before the batch, whether the
+quota admits it or not, the job goes through the feed from that position and
+does what takes files off openRAG: a file deleted or trashed, a file that left
+every knowledge base, the files of a folder trashed or moved out of them. A file
+deleted at any point of the feed leaves openRAG at once, however many changes
+come before it, and even when a file that fails keeps the batch before it from
+moving on. The batch does the removals of its changes too when it runs, and
+finds nothing to do there.
+
+What waits is what sends a file and what moves a file between knowledge bases,
+with the checkpoint, which stays where it was. A removal that fails on a
+transient error keeps the position of the removals where it was, to be tried
+again by the next job; one that cannot be fixed is logged and skipped. The
+workspaces are reconciled as usual: the one of a folder that leaves the
+knowledge bases is removed, with the files only it held, without waiting.
+
 ## openRAG
 
 Some openRAG API are directly exposed through cozy-stack.
@@ -337,7 +487,8 @@ and the caller also needs `GET` permission on all `io.cozy.files`. Client-suppli
 `metadata` is not forwarded. The `user` of the request is always
 `instance:<instance-domain>`: the stack replaces the one the client sends, and
 never leaves it out, as it does [with the key of the user](#calls-to-openrag) in
-the chat of an assistant.
+the chat of an assistant. When the instance has spent its quota, the request is
+refused (see [the relay](#the-relay) in the AI quotas).
 
 #### Request
 
@@ -397,6 +548,32 @@ Content-Type: application/json
 The response is openRAG's own: up to openRAG v2.2.0 (legacy), `extra` is a
 JSON-encoded string (`"{\"sources\": []}"`) and the metadata of a document
 source is flat instead of nested under `chunk`.
+
+#### Response when the quota is spent
+
+```http
+HTTP/1.1 429 Too Many Requests
+Content-Type: application/json
+Retry-After: 291600
+```
+
+```json
+{
+  "error": {
+    "message": "AI usage limit reached: week window. It resets at 2026-12-13T23:00:00Z.",
+    "type": "ai_quota_exceeded",
+    "param": null,
+    "code": "429",
+    "provider_specific_fields": {
+      "window": "week",
+      "resets_at": "2026-12-13T23:00:00Z"
+    }
+  }
+}
+```
+
+`Retry-After` is the number of seconds until `resets_at`. The `window` is
+`session`, `week`, `month`, `year` or `organization`, and `resets_at` is in UTC.
 
 ### POST /ai/v1/tools/execute
 
@@ -678,6 +855,25 @@ server > {"event": "CREATED",
                       "doc": {"object": "error", "message": "I don't want to talk today"}}}
 ```
 
+When the quota service refuses the query (see [AI quotas](#ai-quotas)), the
+event has the message of its contracts, and tells the window that is spent and
+when it resets, for the client to word it in the language and the time zone of
+the user:
+
+```
+server > {"event": "CREATED",
+          "payload": {"id": "eb17c3205bf1013ddea018c04daba326",
+                      "type": "io.cozy.ai.chat.events",
+                      "doc": {"object": "error",
+                              "message": "AI usage limit reached: week window. It resets at 2026-12-13T23:00:00Z.",
+                              "type": "ai_quota_exceeded",
+                              "window": "week",
+                              "resets_at": "2026-12-13T23:00:00Z"}}}
+```
+
+The `window` is `session`, `week`, `month`, `year` or `organization`, and
+`resets_at` is in UTC.
+
 ### Chat actions
 
 The assistant can propose an action of the client instead of a plain answer,
@@ -828,6 +1024,9 @@ action, a `message_id` that never appears in the conversation.
 |---|---|---|---|---|
 | Answer, or action | partition, or none without the documents | `instance:<domain>`, or none with the key of the user | the conversation, after the prompt of the assistant, the instructions of the client and the rules of the tools; the `tools` | streamed text, or a tool call |
 | Answer without the tools | same | same | the conversation, after the prompt of the assistant and the instructions of the client | streamed text |
+
+Before the first of them, the stack asks the quota service whether the instance
+may consume (see [AI quotas](#ai-quotas)).
 
 The `user` is the instance, so that what it uses can be counted. It is left out
 only when the query goes with the key of the user: the assistant of the

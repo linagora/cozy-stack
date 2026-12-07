@@ -13,6 +13,11 @@ type Checkpoint struct {
 	// Retries counts the failed attempts at the batch starting after
 	// LastSeq. Reset to 0 when LastSeq advances.
 	Retries int
+	// RemovalsSeq is the position of a second reader of the feed, when it is
+	// ahead of LastSeq: the job that follows the feed also goes through it for
+	// what takes files off its index, which must not wait for the rest of the
+	// work (see model/rag). Empty when it is not ahead.
+	RemovalsSeq string
 }
 
 // LoadCheckpoint reads a checkpoint. A missing checkpoint is an empty one.
@@ -29,6 +34,7 @@ func LoadCheckpoint(db prefixer.Prefixer, doctype, id string) (Checkpoint, error
 	if r, ok := result["retries"].(float64); ok {
 		cp.Retries = int(r)
 	}
+	cp.RemovalsSeq, _ = result["removals_seq"].(string)
 	return cp, nil
 }
 
@@ -48,6 +54,11 @@ func SaveCheckpoint(db prefixer.Prefixer, doctype, id string, cp Checkpoint) err
 	}
 	result["last_seq"] = cp.LastSeq
 	result["retries"] = cp.Retries
+	if cp.RemovalsSeq != "" {
+		result["removals_seq"] = cp.RemovalsSeq
+	} else {
+		delete(result, "removals_seq")
+	}
 	return PutLocal(db, doctype, id, result)
 }
 

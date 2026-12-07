@@ -82,7 +82,7 @@ func Index(jobCtx context.Context, inst *instance.Instance, logger logger.Logger
 		logger.Debugf("%s lock taken", indexLockName)
 	}
 
-	ctx := &indexContext{jobCtx: jobCtx, inst: inst, logger: logger, server: server}
+	ctx := &indexContext{jobCtx: jobCtx, inst: inst, logger: logger, server: server, msg: msg}
 	if pub != nil && brokerEnabled(inst.ContextName) {
 		ctx.pub = pub
 	}
@@ -155,7 +155,16 @@ func Index(jobCtx context.Context, inst *instance.Instance, logger logger.Logger
 		logger.Debugf("no change since the checkpoint %s: nothing to index", cp.LastSeq)
 		return nil
 	}
-	return ctx.runBatch(cp, feed)
+	// What takes files off openRAG is no model work, and waits for nothing: it has
+	// a position of its own in the feed, and goes through it whether the quota
+	// admits the batch or not.
+	cp, removalsErr := ctx.applyRemovals(cp, feed)
+	// A batch the quota service refuses is not started: the checkpoint stays
+	// where it is, so its files are indexed by the job the wake-up pushes.
+	if admitted, err := ctx.admitBatch(); !admitted {
+		return errors.Join(removalsErr, err)
+	}
+	return errors.Join(removalsErr, ctx.runBatch(cp, feed))
 }
 
 // indexContext is the state of one rag-index run.
@@ -164,6 +173,9 @@ type indexContext struct {
 	jobCtx context.Context
 	inst   *instance.Instance
 	logger logger.Logger
+	// msg is the message of the job: the wake-up of a paused indexing pushes the
+	// same one.
+	msg    IndexMessage
 	server config.RAGServer
 	flags  *feature.Flags
 	scopes *scopes
@@ -175,6 +187,10 @@ type indexContext struct {
 	// that job walks their subtree after this run, so the changes of the
 	// feed in those folders are left to it instead of being sent twice.
 	reconciling []string
+	// removalsOnly is set while a batch waits for the quota: the changes only
+	// remove files from openRAG, and what needs the model waits (see
+	// applyRemovals).
+	removalsOnly bool
 }
 
 // runBatch processes the (at most BatchSize) changes of the feed loaded after
@@ -218,6 +234,10 @@ func (ctx *indexContext) runBatch(cp couchdb.Checkpoint, feed *couchdb.ChangesRe
 	previous := cp.LastSeq
 	cp.LastSeq = feed.LastSeq
 	cp.Retries = 0
+	if !removalsAhead(cp) {
+		// The checkpoint is where the removals are, or went past them
+		cp.RemovalsSeq = ""
+	}
 	if err := couchdb.SaveCheckpoint(ctx.inst, consts.Files, checkpointDocID, cp); err != nil {
 		return errors.Join(errj, err)
 	}
@@ -304,6 +324,10 @@ func (ctx *indexContext) handleFile(f fileInfo) error {
 	}
 	desired := ctx.scopes.desiredFor(parentPath)
 	if len(desired) > 0 {
+		if ctx.removalsOnly {
+			// Sending the file is model work: it waits with the batch
+			return nil
+		}
 		if slices.ContainsFunc(desired, func(dirID string) bool { return slices.Contains(ctx.reconciling, dirID) }) {
 			ctx.logger.Debugf("file %s is in a folder whose reconcile job was just pushed: left to it", f.ID)
 			return nil
@@ -543,6 +567,10 @@ func (ctx *indexContext) reconcileFolder(dirID string) error {
 	// the latter would only replay the same walk to the same refusal.
 	var firstTransient error
 	var indexed, transient, duplicates, unsupported, skipped int
+	// walked counts the files the walk has gone through, to ask the quota service
+	// before the first one and then before each batch: the walk of a whole Drive
+	// is as long as many batches of the changes feed.
+	walked := 0
 	err = vfs.WalkAlreadyLocked(ctx.inst.VFS(), dir, func(_ string, _ *vfs.DirDoc, file *vfs.FileDoc, err error) error {
 		if err != nil {
 			return err
@@ -550,6 +578,16 @@ func (ctx *indexContext) reconcileFolder(dirID string) error {
 		if file == nil || file.Trashed {
 			return nil
 		}
+		if walked%reconcileAdmissionEvery == 0 {
+			admitted, err := ctx.admitBatch()
+			if err != nil {
+				return err
+			}
+			if !admitted {
+				return errIndexingPaused
+			}
+		}
+		walked++
 		switch err := ctx.handleFile(fileInfoFromDoc(file)); {
 		case err == nil:
 			indexed++
@@ -571,6 +609,12 @@ func (ctx *indexContext) reconcileFolder(dirID string) error {
 		}
 		return nil
 	})
+	if errors.Is(err, errIndexingPaused) {
+		// The wake-up walks the folder again: what is indexed is up to date, so
+		// the files that waited are the ones that get uploaded.
+		ctx.logger.Infof("reconcile: folder %s paused after %d file(s): the walk starts again at the wake-up", dirID, walked)
+		return nil
+	}
 	if err != nil {
 		// The subtree was not walked entirely: nothing else replays it.
 		return retryable(err)
@@ -939,6 +983,10 @@ func decodeMD5Sum(v interface{}) string {
 	return hex.EncodeToString(raw)
 }
 
+// changesWindow is the number of changes of the feed that a batch, or a window of
+// the removals, goes through at once. A variable so that tests can make it small.
+var changesWindow = BatchSize
+
 // callChangesFeed fetches the last changes from the changes feed
 // http://docs.couchdb.org/en/stable/api/database/changes.html
 func callChangesFeed(inst *instance.Instance, doctype, since string) (*couchdb.ChangesResponse, error) {
@@ -946,7 +994,7 @@ func callChangesFeed(inst *instance.Instance, doctype, since string) (*couchdb.C
 		DocType:     doctype,
 		IncludeDocs: true,
 		Since:       since,
-		Limit:       BatchSize,
+		Limit:       changesWindow,
 	})
 }
 

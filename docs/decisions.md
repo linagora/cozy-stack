@@ -255,3 +255,45 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: the cozy-stack maintainer who reviews [PR #5527](https://github.com/linagora/cozy-stack/pull/5527), in a [review comment](https://github.com/linagora/cozy-stack/pull/5527#discussion_r4822790210).
 - Why: the assistant and its account are documents of the user, who can leave the key out (no password, or credentials the stack cannot read). The override then carries a model or a URL only, and openRAG may serve the call with its own settings, on the deployment, counted for nobody. Only a key that is sent means that the user pays that provider.
 - Scope: `model/rag` (the `rag-query` job); the relay `POST /ai/v1/chat/completions` is unchanged, it never leaves the `user` out.
+
+## 2026-12-07, [Infra] The quota service is the `ai_quota` section of the config, and absent means off
+
+- Decision: the quota service of the deployment is named by `ai_quota.url`, `ai_quota.api_key` and `ai_quota.timeout` (500 ms unless set), one section for the whole stack and not one per RAG server, and without `ai_quota.url` the stack asks no admission and works as before, while a `url` with no `api_key`, an invalid `url` or an invalid `timeout` stops the stack at start.
+- Decided by: agent (the pull request stacked on [#5527](https://github.com/linagora/cozy-stack/pull/5527)), from the contracts of the quota service, to be confirmed by the cozy-stack maintainer who reviews it.
+- Why: the quota service is one per deployment, while the RAG servers are chosen per instance, so its address does not belong in the `rag` section; a deployment without it must not change, and a half-written section must not silently turn the quotas off.
+- Scope: `pkg/config/config` (`AIQuota`), `cozy.example.yaml`, `docs/ai.md`.
+
+## 2026-12-07, [Architecture] The stack asks the quota service once, and goes on when it has no answer to use
+
+- Decision: before the work that consumes AI units for an instance, the stack asks `POST /v1/admission` of the quota service, naming the instance as the user (`instance:<domain>`), once, within `ai_quota.timeout`, and when the answer does not come in time, is an error or is not an answer the contracts allow (an unknown window, no reset time, a delay of more than 400 days), the work goes on, the failure is logged and counted in `ai_admission_requests_total{outcome="error"}`, and the request is not tried again.
+- Decided by: agent (the pull request stacked on [#5527](https://github.com/linagora/cozy-stack/pull/5527)), to be confirmed by the cozy-stack maintainer who reviews it and by the quota service team: the contracts of the quota service have a caller time out after 500 ms and let the call go on, and its architecture decision leaves open what cozy-stack does when it has no answer, with letting the work go on as the expected rule; the single try, the counter to alert on and the limit of 400 days are the choice of the agent.
+- Why: the stack must not go down with the quota service, and a second try would hold the request of a user past the deadline the contracts give; a counter is what an operator can alert on, a line in the logs is not.
+- Scope: `model/rag` (`Admit`), `pkg/metrics`.
+
+## 2026-12-07, [Product] A refused query ends with an error event that gives the window and the reset time
+
+- Decision: when the quota service refuses a query of the assistant, the `rag-query` job does not call openRAG, publishes the `error` event of the chat with the message of the quota contracts (`AI usage limit reached: <window> window. It resets at <resets_at>.`) and the fields `type` (`ai_quota_exceeded`), `window` and `resets_at`, saves nothing in the conversation and ends without error, while a query that goes with the key of the user (a non-empty `api_key` in `metadata.llm_override`) is not asked about, so the quota never refuses it, and a query whose override has a model or a URL but no key is asked about like any other.
+- Decided by: agent (the pull request stacked on [#5527](https://github.com/linagora/cozy-stack/pull/5527)), from the contracts of the quota service, to be confirmed by the cozy-stack maintainer who reviews it and by the quota service team, which has not decided what the quota does for a call that names no user; not asking with the key of the user follows the decisions of 2026-12-06 and 2026-12-07 that only a query that sends the key of the user names no user.
+- Why: the clients already show the `error` event where they show `POST status code: 429` today, and the fields let them word the window and the time in the language and the zone of the user, while the message keeps the wording the apps parse. The user pays the provider whose key it is: there is nothing to count, and a call without a user is not asked about. An override without a key does not make the call the user's, and the user, who owns the account, could turn the quota off by leaving the key out.
+- Scope: `model/rag` (`Query`, the `error` event of the chat), `docs/ai.md`.
+
+## 2026-12-07, [Product] The chat completions relay refuses with the answer of the Twake gateway
+
+- Decision: when the quota service refuses a request on `POST /ai/v1/chat/completions`, the stack answers `429` with `Retry-After` in whole seconds and the error body of the quota contracts (`type` `ai_quota_exceeded`, `code` `"429"`, `provider_specific_fields` with `window` and `resets_at`), before any stream starts, for a streamed request as for the others, and it asks only for a request it would forward, whatever the body of the client says.
+- Decided by: agent (the pull request stacked on [#5527](https://github.com/linagora/cozy-stack/pull/5527)), from the refusal format of the contracts of the quota service, to be confirmed by the cozy-stack maintainer who reviews it.
+- Why: Scribe of Twake Chat reads the same answer from the gateway, so one reading serves both; a request refused by the stack anyway (permissions, model) does not need a question to the quota service.
+- Scope: `web/ai` (`POST /ai/v1/chat/completions`), `docs/ai.md`.
+
+## 2026-12-07, [Architecture] A refused indexing batch waits for a wake-up trigger and loses nothing
+
+- Decision: before a batch of the changes feed (when it has changes) and before each 100 files of the walk of a folder, the `rag-index` worker asks the quota service about `cozy-stack.indexing` as `system` work, and when it refuses it does not start the batch, leaves the checkpoint and its retry count as they are, sets an `@at` trigger on `rag-index` with the message of the job a minute after the reset time (counted from `retry_after_seconds`, so the clock of the quota service does not matter), keeps an existing wake-up of the same message that fires early enough instead of adding another, and ends without error, while the removals (next entry) and the reconciliation of the workspaces are not held back and a walk that waited starts again from its first file.
+- Decided by: agent (the pull request stacked on [#5527](https://github.com/linagora/cozy-stack/pull/5527)), from the contracts of the quota service (admission before an indexing batch) and the request that a refused batch waits until the reset time instead of failing, to be confirmed by the cozy-stack maintainer who reviews it.
+- Why: a refusal is neither a `4xx`, which skips a file for good, nor a `5xx`, which replays the batch up to 15 times and then gives up; a checkpoint left in place and a trigger at the reset time lose no file. An `@at` trigger has an absolute time and survives a restart of the stack, which an `@in` does not.
+- Scope: `model/rag` (`Index`, `reconcileFolder`), `docs/ai.md`.
+
+## 2026-12-07, [Architecture] The removals of the indexing have a position of their own in the changes feed
+
+- Decision: the `rag-index` job goes through the changes feed for what only takes files off openRAG (files deleted or trashed, files that left every knowledge base, the files of a folder trashed or moved out of them), from a position of its own that the checkpoint document keeps in `removals_seq` while it is ahead of `last_seq`, before the batch and whether the quota service admits the batch or not, so that a file deleted at any point of the feed leaves openRAG at once, while the batch, and what sends a file or moves a file between knowledge bases, stays at the checkpoint.
+- Decided by: the owner of the AI quotas work, in a session on 2026-12-07, among the options listed in [#5554](https://github.com/linagora/cozy-stack/issues/5554) (removals in the batch that waits only, a second position in the changes feed, or a question to the quota service only before a file is sent); the cozy-stack maintainer who reviews the pull request can still change it.
+- Why: taking a file off openRAG costs no AI unit, so it must wait neither for the quota nor for a batch whose files fail, and a file the user deleted must not stay retrievable until the window resets, which is the end of the month for the share kept for background work and longer for the year; the batch has to stay at the checkpoint, so one position cannot do both.
+- Scope: `model/rag` (`Index`), `pkg/couchdb` (`Checkpoint`), `docs/ai.md`.

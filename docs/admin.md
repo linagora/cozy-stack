@@ -860,6 +860,10 @@ The RAG indexing of an instance follows the knowledge base folders of its
 assistants (see [ai.md](ai.md)): there is one checkpoint for the instance,
 and no per-folder trigger any more. These routes are operator tools.
 
+With a quota service (see [ai.md](ai.md#the-indexing)), the jobs they push ask
+it before each batch, and wait for the quota to reset when it refuses: the
+routes still answer at once, and the files are indexed after the wake-up.
+
 Only `reset` runs under the lock the `rag-index` jobs take (`purge` takes it
 just to drop the checkpoint, after having emptied openRAG). Run `prune` and
 `purge` when no `rag-index` job is running, or they may fight with it.

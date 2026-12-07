@@ -1,6 +1,8 @@
 package rag
 
 import (
+	"time"
+
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/vfs"
 )
@@ -34,6 +36,31 @@ func SetReconcilePushForTest(fn func(inst *instance.Instance, dirID string) erro
 // transient failure), as opposed to one that is logged and skipped.
 func IsRetryableForTest(err error) bool {
 	return isRetryable(err)
+}
+
+// SetWakeUpMarginForTest replaces how long after its reset time a paused
+// indexing wakes up; it returns a function restoring the real one.
+func SetWakeUpMarginForTest(d time.Duration) func() {
+	old := wakeUpMargin
+	wakeUpMargin = d
+	return func() { wakeUpMargin = old }
+}
+
+// SetChangesWindowForTest replaces the number of changes of the feed that a
+// batch goes through at once; it returns a function restoring the real one.
+func SetChangesWindowForTest(n int) func() {
+	old := changesWindow
+	changesWindow = n
+	return func() { changesWindow = old }
+}
+
+// SetReconcileAdmissionEveryForTest replaces the number of files of a walk
+// between two questions to the quota service; it returns a function restoring
+// the real one.
+func SetReconcileAdmissionEveryForTest(n int) func() {
+	old := reconcileAdmissionEvery
+	reconcileAdmissionEvery = n
+	return func() { reconcileAdmissionEvery = old }
 }
 
 // SetUpdateConversationForTest replaces the write of the conversation that
