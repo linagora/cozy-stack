@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/rag"
@@ -103,6 +104,11 @@ func callAI(c echo.Context, path string) (*http.Response, error) {
 			return nil, err
 		}
 		contentType = "application/json"
+		// Asked last, for a request the stack would forward: nothing a client
+		// sends turns it off, as the instance is the user whatever the body says.
+		if refusal := rag.Admit(c.Request().Context(), inst, inst.Logger().WithNamespace("rag"), rag.AdmitScribeRelay); refusal != nil {
+			return nil, refusal
+		}
 	}
 	// TODO: handle streaming response
 	res, err := rag.CallRAGQuery(inst, http.MethodPost, body, path, contentType)
@@ -114,11 +120,37 @@ func callAI(c echo.Context, path string) (*http.Response, error) {
 
 func OpenAICompletion(c echo.Context) error {
 	res, err := callAI(c, "v1/chat/completions")
+	var refusal *rag.RefusalError
+	if errors.As(err, &refusal) {
+		return refuse(c, refusal)
+	}
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
 	return c.Stream(res.StatusCode, "application/json", res.Body)
+}
+
+// refuse answers a request that the quota service refuses as the Twake gateway
+// answers a call that a quota refuses: a 429 with Retry-After, in whole seconds,
+// and the error of the chat completions API, with the window and when it resets.
+// The apps that read that answer from the gateway read it here. A streamed
+// request is refused the same way, before its stream starts.
+func refuse(c echo.Context, refusal *rag.RefusalError) error {
+	middlewares.GetInstance(c).Logger().WithNamespace("rag").Infof("chat completion refused: %s", refusal)
+	c.Response().Header().Set("Retry-After", strconv.Itoa(refusal.RetryAfterSeconds))
+	return c.JSON(http.StatusTooManyRequests, map[string]interface{}{
+		"error": map[string]interface{}{
+			"message": refusal.Error(),
+			"type":    rag.RefusalType,
+			"param":   nil,
+			"code":    "429",
+			"provider_specific_fields": map[string]string{
+				"window":    refusal.Window,
+				"resets_at": refusal.ResetsAtString(),
+			},
+		},
+	})
 }
 
 func ExecuteTool(c echo.Context) error {

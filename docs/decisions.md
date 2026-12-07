@@ -276,3 +276,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent (the pull request stacked on [#5527](https://github.com/linagora/cozy-stack/pull/5527)), from the contracts of the quota service, to be confirmed by the cozy-stack maintainer who reviews it and by the quota service team, which has not decided what the quota does for a call that names no user; not asking with the key of the user follows the decisions of 2026-12-06 and 2026-12-07 that only a query that sends the key of the user names no user.
 - Why: the clients already show the `error` event where they show `POST status code: 429` today, and the fields let them word the window and the time in the language and the zone of the user, while the message keeps the wording the apps parse. The user pays the provider whose key it is: there is nothing to count, and a call without a user is not asked about. An override without a key does not make the call the user's, and the user, who owns the account, could turn the quota off by leaving the key out.
 - Scope: `model/rag` (`Query`, the `error` event of the chat), `docs/ai.md`.
+
+## 2026-12-07, [Product] The chat completions relay refuses with the answer of the Twake gateway
+
+- Decision: when the quota service refuses a request on `POST /ai/v1/chat/completions`, the stack answers `429` with `Retry-After` in whole seconds and the error body of the quota contracts (`type` `ai_quota_exceeded`, `code` `"429"`, `provider_specific_fields` with `window` and `resets_at`), before any stream starts, for a streamed request as for the others, and it asks only for a request it would forward, whatever the body of the client says.
+- Decided by: agent (the pull request stacked on [#5527](https://github.com/linagora/cozy-stack/pull/5527)), from the refusal format of the contracts of the quota service, to be confirmed by the cozy-stack maintainer who reviews it.
+- Why: Scribe of Twake Chat reads the same answer from the gateway, so one reading serves both; a request refused by the stack anyway (permissions, model) does not need a question to the quota service.
+- Scope: `web/ai` (`POST /ai/v1/chat/completions`), `docs/ai.md`.

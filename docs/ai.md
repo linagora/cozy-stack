@@ -407,6 +407,22 @@ error, and the clients get an [error event](#error-message) that tells which
 window is spent and when it resets. Nothing is saved in the conversation: the
 user asks again when the window has reset.
 
+### The relay
+
+[`POST /ai/v1/chat/completions`](#post-aiv1chatcompletions) asks admission
+(`cozy-stack.scribe-relay`) for a request it would forward, after it has checked
+the permissions and the model: a request it would refuse anyway is not asked
+about. Nothing a client sends turns that off, the key of the client included:
+the user is always the instance.
+
+When the quota service refuses, the stack answers as the Twake gateway does for
+a call that a quota refuses, so that an app that reads that answer from the
+gateway reads it here: a `429`, `Retry-After` in whole seconds, and the error of
+the chat completions API with the window and when it resets. A streamed request
+is refused the same way, before its stream starts.
+
+`POST /ai/v1/tools/execute` is not a chat completion and is not asked about.
+
 ## openRAG
 
 Some openRAG API are directly exposed through cozy-stack.
@@ -422,7 +438,8 @@ and the caller also needs `GET` permission on all `io.cozy.files`. Client-suppli
 `metadata` is not forwarded. The `user` of the request is always
 `instance:<instance-domain>`: the stack replaces the one the client sends, and
 never leaves it out, as it does [with the key of the user](#calls-to-openrag) in
-the chat of an assistant.
+the chat of an assistant. When the instance has spent its quota, the request is
+refused (see [the relay](#the-relay) in the AI quotas).
 
 #### Request
 
@@ -482,6 +499,32 @@ Content-Type: application/json
 The response is openRAG's own: up to openRAG v2.2.0 (legacy), `extra` is a
 JSON-encoded string (`"{\"sources\": []}"`) and the metadata of a document
 source is flat instead of nested under `chunk`.
+
+#### Response when the quota is spent
+
+```http
+HTTP/1.1 429 Too Many Requests
+Content-Type: application/json
+Retry-After: 291600
+```
+
+```json
+{
+  "error": {
+    "message": "AI usage limit reached: week window. It resets at 2026-12-13T23:00:00Z.",
+    "type": "ai_quota_exceeded",
+    "param": null,
+    "code": "429",
+    "provider_specific_fields": {
+      "window": "week",
+      "resets_at": "2026-12-13T23:00:00Z"
+    }
+  }
+}
+```
+
+`Retry-After` is the number of seconds until `resets_at`. The `window` is
+`session`, `week`, `month`, `year` or `organization`, and `resets_at` is in UTC.
 
 ### POST /ai/v1/tools/execute
 
