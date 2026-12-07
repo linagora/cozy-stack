@@ -33,7 +33,7 @@ We want one request and one cursor that cover the user's own files and every dri
 `GET /files/_changes?include_drives=true` returns the changes of the user's files and of all their shared drives.
 
 - It takes the parameters of `GET /files/_changes` (`since`, `limit`, `include_docs`, `fields`, `include_file_path`, `skip_deleted`, `skip_trashed`) and keeps its response shape, `{last_seq, pending, results}`.
-- The response adds `removed_drives`, `reset_drives` and `errors` (see below).
+- The response adds `errors` (see below).
 - Without `include_drives`, `GET /files/_changes` does not change: same results, raw CouchDB `last_seq`.
 
 ### Sources
@@ -82,8 +82,8 @@ The `path` of a drive entry, stored for directories and built for files with `in
 The stack lists the drives on each call (`sharing.ListDrives`) and compares them with the cursor:
 
 - A drive missing from the cursor starts from scratch.
-- A drive in the cursor but no longer listed (revoked, left) is named in `removed_drives` and dropped from the cursor. The client deletes its docs: the owner may no longer answer, so the stack cannot list them.
-- A drive whose owner URL differs from the one in the cursor has moved with its owner's instance: its position belongs to the old database. It is named in `reset_drives` and starts from scratch. The client reads it until `pending` is 0, then deletes the docs of that drive it did not get again, which were deleted between the last read and the move.
+- A drive in the cursor but no longer listed (revoked, left) is dropped from the cursor, and the feed says nothing more about it. The member's stack already destroys the shortcut of the drive when the member leaves it (`RevokeRecipientBySelf`) or is removed from it (`RevokeByNotification`), through `cleanShortcutID` in `model/sharing/sharing.go`. That deletion comes through `self`. The shortcut is referenced by the sharing, whose ID is the `driveId`, so the client deletes the docs of that drive when it gets the deletion of its shortcut.
+- A drive whose owner URL differs from the one in the cursor has moved with its owner's instance: its position belongs to the old database, so it starts from scratch, with nothing in the response to tell it apart. Its docs come again as updates of the same keys. A doc deleted between the last read of the client and the export of the owner's instance stays on the client: the window is short and an instance move is rare, so this is a known limit.
 
 ### Paging and failures
 
@@ -113,15 +113,15 @@ sequenceDiagram
   U->>O: drive feed (phase 1: per drive, phase 2: per owner)
   O-->>U: entries, last_seq
   U->>U: add driveId, rewrite paths, drop well-known deleted IDs, build cursor
-  U-->>C: {last_seq: <cursor>, pending, results, removed_drives, reset_drives, errors}
+  U-->>C: {last_seq: <cursor>, pending, results, errors}
 ```
 
 ## Consequences
 
 - A client keeps one cursor and makes one call per page, for its own files and every drive.
 - Clients need these changes before they use the unified feed:
-  - `fetchChanges` in cozy-stack-client returns `removed_drives`, `reset_drives` and `errors`; it returns only `newLastSeq`, `pending` and `results` today (`packages/cozy-stack-client/src/FileCollection.js` on the master of cozy-client, and the same in the 57.2.0 that Desktop installs).
-  - Desktop keeps keying remote docs by `_id` (`byRemoteId` view in `core/pouch/index.js`), applies made-up deletions only under their `driveId`, holds the deletions as above, and handles `removed_drives` and `reset_drives`.
+  - `fetchChanges` in cozy-stack-client returns `errors`; it returns only `newLastSeq`, `pending` and `results` today (`packages/cozy-stack-client/src/FileCollection.js` on the master of cozy-client, and the same in the 57.2.0 that Desktop installs).
+  - Desktop keeps keying remote docs by `_id` (`byRemoteId` view in `core/pouch/index.js`), applies made-up deletions only under their `driveId`, holds the deletions as above, and deletes the docs of a drive when its shortcut is deleted.
   - The mobile apps read personal files with `fetchChanges` instead of the PouchDB protocol, as `cozy-pouch-link` already does for drives, with the same rules.
 - Phase 1 changes nothing for the owner's instance: it still reads its database once per drive, and the unrelated deleted entries still come once per drive. Phase 2 brings both down to once per owner.
 - Code: `changesFeed` in `web/files/files.go` splits computing the feed from writing the response, and its filter accepts several roots. The cursor and the merge go in `model/sharing`. `docs/files.md` documents the parameter.
@@ -135,10 +135,13 @@ sequenceDiagram
 - A CouchDB filter or view per drive: a file doc stores no path, so CouchDB cannot tell which drive a doc belongs to.
 - Keying drive docs by (`driveId`, `_id`): a move between two drives of one owner, or into or out of an owned drive, would show up as a new doc, with no word on the old key.
 - Keying drive docs by (owner URL, `_id`): the URL changes when the owner's instance moves while the IDs stay, so every doc of that owner would show up as a new one.
+- Listing the removed drives in the response: the deletion of the shortcut already tells the client.
+- Listing the drives that restart after an owner move, for the client to delete the docs it does not get again: every client would track the docs of a full read for a short window of a rare event.
 
 ## Open questions
 
 - Nested drives: one entry with the most specific drive (proposed above), or one entry per drive?
 - The name of the parameter, `include_drives`.
+- A member who trashes the shortcut of a drive without leaving it: the drive stays in the feed, with no place in the member's tree for its paths.
 - Whether `GET /data/io.cozy.files/_changes` should follow.
 - Realtime: a client reads one feed but still needs one websocket per drive (`GET /sharings/drives/:id/realtime`) to know when to read it again. One subscription covering its own files and every drive would match the feed; the per-drive relay of `web/sharings/realtime.go` shows how the stack forwards the events of one drive.
