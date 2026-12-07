@@ -835,7 +835,10 @@ func (s *Sharing) RevokeRecipientBySelf(inst *instance.Instance, sharingDirTrash
 		if s.Drive {
 			// The recipient has no local copy of a shared drive, only a
 			// shortcut to it. Looking for the sharing dir would create one.
-			s.cleanShortcutID(inst)
+			if _, err := s.cleanShortcutID(inst); err != nil {
+				inst.Logger().WithNamespace("sharing").
+					Warnf("RevokeRecipientBySelf failed to clean the shortcut of %s: %s", s.ID(), err)
+			}
 		} else {
 			if err := s.FixRevokedNotes(inst); err != nil {
 				inst.Logger().WithNamespace("sharing").
@@ -917,8 +920,13 @@ func (s *Sharing) RevokeByNotification(inst *instance.Instance) error {
 	if s.Owner {
 		return ErrInvalidSharing
 	}
+	var shortcutCleared bool
 	if s.Drive {
-		s.cleanShortcutID(inst)
+		if _, err := s.cleanShortcutID(inst); err != nil {
+			inst.Logger().WithNamespace("sharing").
+				Warnf("RevokeByNotification failed to clean the shortcut of %s: %s", s.ID(), err)
+		}
+		shortcutCleared = s.ShortcutID == ""
 	} else {
 		if err := DeleteOAuthClient(inst, &s.Members[0], &s.Credentials[0]); err != nil {
 			return err
@@ -950,6 +958,9 @@ func (s *Sharing) RevokeByNotification(inst *instance.Instance) error {
 
 	s.markRevokedByNotification()
 	return updateSharingWithConflictRetry(inst, s, 2, func(latest *Sharing) bool {
+		if shortcutCleared {
+			latest.ShortcutID = ""
+		}
 		latest.markRevokedByNotification()
 		return false
 	})
@@ -1296,29 +1307,36 @@ func (s *Sharing) GetSharecodeFromShortcut(inst *instance.Instance) (string, err
 	return code, nil
 }
 
-func (s *Sharing) cleanShortcutID(inst *instance.Instance) string {
-	fs := inst.VFS()
+func (s *Sharing) cleanShortcutID(inst *instance.Instance) (string, error) {
+	return s.cleanShortcutWithFS(inst, inst.VFS())
+}
+
+// cleanShortcutWithFS destroys the shortcuts of the sharing, by ID and by
+// reference, and returns the directory of a destroyed shortcut. An error does
+// not stop the cleanup: every error is returned at the end.
+func (s *Sharing) cleanShortcutWithFS(inst *instance.Instance, fs vfs.VFS) (string, error) {
 	// remove a shortcut by id, as it before
-	parentID, deletedByID, err := destroyShortcutByID(fs, s.ShortcutID)
-	if err != nil {
-		return ""
+	parentID, _, errByID := destroyShortcutByID(fs, s.ShortcutID)
+	if errByID != nil {
+		errByID = fmt.Errorf("destroy shortcut %s: %w", s.ShortcutID, errByID)
 	}
-	shouldClearShortcutID := deletedByID || s.ShortcutID != ""
 
 	// remove shortcut reference from sharing
-	referencedParentID, deletedByRef, err := destroyReferencedShortcutFiles(inst, fs, s.SID)
-	if err == nil && parentID == "" {
+	referencedParentID, deletedByRef, errByRef := destroyReferencedShortcutFiles(inst, fs, s.SID)
+	if errByRef != nil {
+		errByRef = fmt.Errorf("destroy shortcuts referenced by sharing %s: %w", s.SID, errByRef)
+	}
+	if parentID == "" {
 		parentID = referencedParentID
 	}
-	if err == nil && deletedByRef {
-		shouldClearShortcutID = true
-	}
 
-	if shouldClearShortcutID {
+	// Keep the ID of a shortcut that could not be destroyed, for a later cleanup.
+	var errSave error
+	if errByID == nil && (s.ShortcutID != "" || deletedByRef) {
 		s.ShortcutID = ""
-		_ = couchdb.UpdateDoc(inst, s)
+		errSave = couchdb.UpdateDoc(inst, s)
 	}
-	return parentID
+	return parentID, errors.Join(errByID, errByRef, errSave)
 }
 
 func destroyShortcutByID(fs vfs.VFS, shortcutID string) (string, bool, error) {
@@ -1348,20 +1366,24 @@ func destroyReferencedShortcutFiles(inst *instance.Instance, fs vfs.VFS, sharing
 
 	var parentID string
 	var deleted bool
+	var firstErr error
 	for _, row := range res.Rows {
 		file, err := fs.FileByID(row.ID)
 		if err != nil || !isShortcutFile(file) {
 			continue
 		}
 		if err := fs.DestroyFile(file); err != nil {
-			return "", false, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		if parentID == "" {
 			parentID = file.DirID
 		}
 		deleted = true
 	}
-	return parentID, deleted, nil
+	return parentID, deleted, firstErr
 }
 
 func isShortcutFile(file *vfs.FileDoc) bool {
