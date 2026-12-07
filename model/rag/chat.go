@@ -905,6 +905,7 @@ func (q *chatQuery) body(defs []ToolDefinition) ([]byte, error) {
 	if q.direct {
 		payload = directLLMPayload(messages, q.stream, q.metadata)
 	}
+	withInstanceUser(payload, q.inst, q.metadata)
 	withTools(payload, defs, q.inst.RAGServer())
 	return json.Marshal(payload)
 }
@@ -985,6 +986,36 @@ func (q *chatQuery) fail(err error) error {
 	}
 	publishError(q.inst, q.msg.ID, err)
 	return err
+}
+
+// InstanceUser is the value of the `user` field of the chat completions the
+// stack asks openRAG, when they have one (see withInstanceUser): the instance,
+// as the typed identifier `instance:<domain>`. It is the instance the stack
+// has authenticated, never what a client says.
+func InstanceUser(inst *instance.Instance) string {
+	return "instance:" + inst.Domain
+}
+
+// withInstanceUser names the instance as the user of a query, unless the query
+// goes with the key of the user, in metadata.llm_override: the user pays that
+// provider, so there is nothing to count, and that provider should not receive
+// the identifier of the instance.
+func withInstanceUser(payload map[string]interface{}, inst *instance.Instance, metadata map[string]interface{}) {
+	override, _ := metadata["llm_override"].(map[string]interface{})
+	if !hasTheKeyOfTheUser(override) {
+		payload["user"] = InstanceUser(inst)
+	}
+}
+
+// hasTheKeyOfTheUser tells whether an override of the LLM (see buildLLMOverride)
+// gives openRAG the key of the user: a non-empty api_key. An override with a
+// model or a URL only (the account has no password, or credentials the stack
+// cannot read) does not: openRAG may serve that call with its own settings, on
+// the deployment, and the user, who owns the account, could turn the counting
+// off by leaving the key out.
+func hasTheKeyOfTheUser(override map[string]interface{}) bool {
+	apiKey, _ := override["api_key"].(string)
+	return apiKey != ""
 }
 
 // ragPayload is the body of a query to openRAG for an answer from the

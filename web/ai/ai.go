@@ -93,6 +93,11 @@ func callAI(c echo.Context, path string) (*http.Response, error) {
 			}
 		}
 		delete(payload, "metadata")
+		// The user of the request is the instance, not what the client says
+		payload["user"], err = json.Marshal(rag.InstanceUser(inst))
+		if err != nil {
+			return nil, err
+		}
 		body, err = json.Marshal(payload)
 		if err != nil {
 			return nil, err

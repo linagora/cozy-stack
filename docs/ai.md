@@ -334,7 +334,10 @@ This route directly follows the [openAI chat completion AI](https://platform.ope
 Omit `model` (or leave it empty) to use the LLM without retrieval. For retrieval,
 only `openrag-<instance-domain>` and `ragondin-<instance-domain>` are accepted,
 and the caller also needs `GET` permission on all `io.cozy.files`. Client-supplied
-`metadata` is not forwarded.
+`metadata` is not forwarded. The `user` of the request is always
+`instance:<instance-domain>`: the stack replaces the one the client sends, and
+never leaves it out, as it does [with the key of the user](#calls-to-openrag) in
+the chat of an assistant.
 
 #### Request
 
@@ -821,10 +824,27 @@ action, a `message_id` that never appears in the conversation.
 
 #### Calls to openRAG
 
-| Step | Model | Messages | Format |
-|---|---|---|---|
-| Answer, or action | partition, or none without the documents | the conversation, after the prompt of the assistant, the instructions of the client and the rules of the tools; the `tools` | streamed text, or a tool call |
-| Answer without the tools | same | the conversation, after the prompt of the assistant and the instructions of the client | streamed text |
+| Step | Model | User | Messages | Format |
+|---|---|---|---|---|
+| Answer, or action | partition, or none without the documents | `instance:<domain>`, or none with the key of the user | the conversation, after the prompt of the assistant, the instructions of the client and the rules of the tools; the `tools` | streamed text, or a tool call |
+| Answer without the tools | same | same | the conversation, after the prompt of the assistant and the instructions of the client | streamed text |
+
+The `user` is the instance, so that what it uses can be counted. It is left out
+only when the query goes with the key of the user: the assistant of the
+conversation uses an account of the user with an LLM provider, and
+`metadata.llm_override` has a non-empty `api_key`, the key of that account. The
+user pays that provider, so there is nothing to count, and the provider should
+not receive the identifier of the instance. It holds with and without the
+documents, and for an action as for an answer.
+
+Any other query names the instance. A query without a provider, with the
+provider of openRAG, or with an account that cannot be read or that gives no
+model, key nor URL goes to the LLM of openRAG. An account that gives a model or a
+URL but no key (it has no password, or credentials the stack cannot read) still
+sends its `llm_override` without `api_key`, and the user is named all the same:
+openRAG may serve that call with its own settings, on the deployment, and the
+user, who owns the account, must not be able to turn the counting off by leaving
+the key out.
 
 The stack sets no limit of its own on what it sends nor on what it gets:
 

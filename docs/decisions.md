@@ -241,3 +241,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Julien Ficheux, in an agent session on 2026-12-03, on a [review comment](https://github.com/linagora/cozy-stack/pull/5491#discussion_r4782736920) of Anton Shepilov.
 - Why: the instance email names the owner of the applicative accounts in the directory, so bringing back a drifted email on an unrelated update would silently switch the accounts the user manages.
 - Scope: `model/instance/lifecycle` (`Patch`), contexts with `app_accounts`.
+
+## 2026-12-06, [Architecture] Chat completions name the instance as their user, except with the key of the user
+
+- Decision: every chat completion the stack asks openRAG, for the assistant (with the documents or without them) or relayed on `POST /ai/v1/chat/completions`, carries the body field `user` set to `instance:<domain>`, the domain of the instance that makes the request, and the relay replaces the `user` its client sent. The one exception is a query of the assistant that goes with the key of the user (`metadata.llm_override`, built from the account of an external LLM provider): it carries no `user`.
+- Decided by: agent, from the proposal of [#5526](https://github.com/linagora/cozy-stack/issues/5526), in [PR #5527](https://github.com/linagora/cozy-stack/pull/5527); the exception of the key of the user was decided by the author of the PR on 2026-12-06; to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: the stack knows the instance behind every model request, and the `user` field of the body is where a gateway or openRAG reads whose a call is; the value must come from the instance the stack authenticated, never from a client. With the key of the user, the user pays that provider: there is nothing to count, and the provider should not receive the identifier of the instance. The relay never leaves the `user` out, so that no field of a client can turn it off.
+- Scope: `model/rag` (the `rag-query` job), `web/ai` (`POST /ai/v1/chat/completions`); `POST /ai/v1/tools/execute` is not a chat completion (its body is a multipart form) and is left as it was.
+
+## 2026-12-07, [Architecture] A query leaves the user out only when it sends the key of the user
+
+- Decision: a query of the assistant carries no `user` only when `metadata.llm_override` has a non-empty `api_key`; a query whose override gives a model or a URL but no key names the instance like any other. This replaces the exception of the decision of 2026-12-06 "Chat completions name the instance as their user, except with the key of the user", which left the user out whenever `llm_override` was there.
+- Decided by: the cozy-stack maintainer who reviews [PR #5527](https://github.com/linagora/cozy-stack/pull/5527), in a [review comment](https://github.com/linagora/cozy-stack/pull/5527#discussion_r4822790210).
+- Why: the assistant and its account are documents of the user, who can leave the key out (no password, or credentials the stack cannot read). The override then carries a model or a URL only, and openRAG may serve the call with its own settings, on the deployment, counted for nobody. Only a key that is sent means that the user pays that provider.
+- Scope: `model/rag` (the `rag-query` job); the relay `POST /ai/v1/chat/completions` is unchanged, it never leaves the `user` out.
