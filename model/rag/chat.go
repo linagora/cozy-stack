@@ -738,10 +738,8 @@ func withInstructions(messages []ragMessage, instructions string) []ragMessage {
 
 // directLLMPayload is the body of a chat completion without the documents.
 // openRAG takes a request without a partition as its model as one for the LLM
-// itself: no retrieval and no system prompt of openRAG. The user is the
-// instance, or none with the key of the user, as for an answer from the
-// documents.
-func directLLMPayload(inst *instance.Instance, messages []ragMessage, stream bool, metadata map[string]interface{}) map[string]interface{} {
+// itself: no retrieval and no system prompt of openRAG.
+func directLLMPayload(messages []ragMessage, stream bool, metadata map[string]interface{}) map[string]interface{} {
 	payload := map[string]interface{}{
 		"messages":    joinSystemMessages(messages),
 		"stream":      stream,
@@ -749,7 +747,6 @@ func directLLMPayload(inst *instance.Instance, messages []ragMessage, stream boo
 		"top_p":       TopP,
 		"logprobs":    LogProbs,
 	}
-	withInstanceUser(payload, inst, metadata)
 	kept := map[string]interface{}{}
 	if override, ok := metadata["llm_override"]; ok {
 		kept["llm_override"] = override
@@ -906,8 +903,9 @@ func (q *chatQuery) body(defs []ToolDefinition) ([]byte, error) {
 	}
 	payload := ragPayload(q.inst, messages, q.stream, q.metadata)
 	if q.direct {
-		payload = directLLMPayload(q.inst, messages, q.stream, q.metadata)
+		payload = directLLMPayload(messages, q.stream, q.metadata)
 	}
+	withInstanceUser(payload, q.inst, q.metadata)
 	withTools(payload, defs, q.inst.RAGServer())
 	return json.Marshal(payload)
 }
@@ -1023,7 +1021,7 @@ func hasTheKeyOfTheUser(override map[string]interface{}) bool {
 // ragPayload is the body of a query to openRAG for an answer from the
 // documents.
 func ragPayload(inst *instance.Instance, messages []ragMessage, stream bool, metadata map[string]interface{}) map[string]interface{} {
-	payload := map[string]interface{}{
+	return map[string]interface{}{
 		"model":       fmt.Sprintf("ragondin-%s", inst.Domain),
 		"messages":    messages,
 		"stream":      stream,
@@ -1032,8 +1030,6 @@ func ragPayload(inst *instance.Instance, messages []ragMessage, stream bool, met
 		"top_p":       TopP,
 		"logprobs":    LogProbs,
 	}
-	withInstanceUser(payload, inst, metadata)
-	return payload
 }
 
 // ragAnswer is the answer of openRAG to a query: its content, the reasoning

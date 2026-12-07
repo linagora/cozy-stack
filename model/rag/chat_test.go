@@ -697,19 +697,15 @@ func TestRAGRequest(t *testing.T) {
 	body, err := json.Marshal(ragPayload(inst, messages, true, map[string]interface{}{"workspace": "ws-1"}))
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"model":"ragondin-rag-request.example.net"`)
-	assert.Contains(t, string(body), `"user":"instance:rag-request.example.net"`)
 	assert.Contains(t, string(body), `"metadata":{"workspace":"ws-1"}`)
 	assert.Contains(t, string(body), `"stream":true`)
 	assert.NotContains(t, string(body), "max_tokens", "the default of openRAG")
 	assert.NotContains(t, string(body), "tools", "no actions, no tools")
 
-	// With the key of the user, the user pays that provider: no user to count
+	// The key of the user goes with the query in the metadata
 	withTheKey := map[string]interface{}{"llm_override": map[string]interface{}{"model": "a-model", "api_key": "key-of-the-user"}}
 	body, err = json.Marshal(ragPayload(inst, messages, true, withTheKey))
 	require.NoError(t, err)
-	var sentWithTheKey map[string]interface{}
-	require.NoError(t, json.Unmarshal(body, &sentWithTheKey))
-	assert.NotContains(t, sentWithTheKey, "user", "the provider of the user should not get the identifier of the instance")
 	assert.Contains(t, string(body), `"model":"ragondin-rag-request.example.net"`, "the rest of the query is the same")
 	assert.Contains(t, string(body), `"llm_override":{"api_key":"key-of-the-user","model":"a-model"}`)
 
@@ -722,20 +718,16 @@ func TestRAGRequest(t *testing.T) {
 	assert.Contains(t, string(body), `"tool_choice":"auto"`)
 	assert.NotContains(t, string(body), "parallel_tool_calls", "refused by some gateways")
 
-	direct := directLLMPayload(inst, messages, false, map[string]interface{}{})
+	direct := directLLMPayload(messages, false, map[string]interface{}{})
 	withTools(direct, []ToolDefinition{visio}, config.RAGServer{SingleToolCall: true})
 	body, err = json.Marshal(direct)
 	require.NoError(t, err)
-	assert.Contains(t, string(body), `"user":"instance:rag-request.example.net"`, "the LLM alone is told the instance too")
 	assert.Contains(t, string(body), `"tools":[{"function"`, "the LLM alone gets the tools too")
 	assert.Contains(t, string(body), `"parallel_tool_calls":false`, "one call at a time when the server asks for it")
 
-	// The LLM alone gets no user either with the key of the user
-	body, err = json.Marshal(directLLMPayload(inst, messages, false, withTheKey))
+	// The key of the user is kept for the LLM alone
+	body, err = json.Marshal(directLLMPayload(messages, false, withTheKey))
 	require.NoError(t, err)
-	var directSentWithTheKey map[string]interface{}
-	require.NoError(t, json.Unmarshal(body, &directSentWithTheKey))
-	assert.NotContains(t, directSentWithTheKey, "user", "the provider of the user should not get the identifier of the instance")
 	assert.Contains(t, string(body), `"metadata":{"llm_override":{"api_key":"key-of-the-user","model":"a-model"}}`, "the key of the user is kept")
 
 	// The chat template of Mistral refuses a second system message
@@ -744,12 +736,12 @@ func TestRAGRequest(t *testing.T) {
 		{Role: UserRole, Content: "Hello"},
 	}, "instructions"), "rules")
 	require.Len(t, withSystems, 4)
-	direct = directLLMPayload(inst, withSystems, false, map[string]interface{}{})
+	direct = directLLMPayload(withSystems, false, map[string]interface{}{})
 	assert.Equal(t, []ragMessage{
 		{Role: SystemRole, Content: "prompt\n\ninstructions\n\nrules"},
 		{Role: UserRole, Content: "Hello"},
 	}, direct["messages"])
-	direct = directLLMPayload(inst, messages, false, map[string]interface{}{})
+	direct = directLLMPayload(messages, false, map[string]interface{}{})
 	assert.Equal(t, messages, direct["messages"], "nothing to join")
 }
 
