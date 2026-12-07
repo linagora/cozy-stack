@@ -239,12 +239,22 @@ var theKeyOfTheUser = map[string]interface{}{
 // one that the stack calls with the key of the user.
 func newChatWithAProvider(t *testing.T, r *ragTest, docID, providerID string) rag.ChatConversation {
 	t.Helper()
-	account := couchdb.JSONDoc{Type: consts.Accounts, M: map[string]interface{}{
+	return newChatWithAnAccount(t, r, docID, providerID, map[string]interface{}{"password": "key-of-the-user"})
+}
+
+// newChatWithAnAccount is the same with the given `auth` for the account: none
+// when it is nil, as for an account the user has not given a password.
+func newChatWithAnAccount(t *testing.T, r *ragTest, docID, providerID string, auth map[string]interface{}) rag.ChatConversation {
+	t.Helper()
+	fields := map[string]interface{}{
 		"account_type": providerID,
 		"name":         "Provider of the user",
-		"auth":         map[string]interface{}{"password": "key-of-the-user"},
 		"data":         map[string]interface{}{"model": "a-model", "baseUrl": "https://llm.example.test/v1"},
-	}}
+	}
+	if auth != nil {
+		fields["auth"] = auth
+	}
+	account := couchdb.JSONDoc{Type: consts.Accounts, M: fields}
 	require.NoError(t, couchdb.CreateDoc(r.inst, &account))
 	assistant := couchdb.JSONDoc{Type: consts.ChatAssistants, M: map[string]interface{}{
 		"name": "Assistant of the user",
@@ -328,6 +338,46 @@ func TestQueryWithTheKeyOfTheUserAndTheActionsSendsNoUser(t *testing.T) {
 			sent, _ := completion["metadata"].(map[string]interface{})
 			require.Equal(t, theKeyOfTheUser, sent["llm_override"], "the query goes with the key of the user")
 		})
+	}
+}
+
+// The user controls its account, so it must not be able to turn the counting
+// off by leaving the key out: openRAG gets the model and the URL, and may serve
+// the call with its own settings.
+func TestQueryWithAnAccountWithoutAKeyNamesTheInstance(t *testing.T) {
+	r := newRAGTest(t)
+	tools := []rag.ToolDefinition{{Name: "start_visio", Description: "start a video call"}}
+	for _, account := range []struct {
+		name string
+		auth map[string]interface{}
+	}{
+		{"no password", nil},
+		{"an empty password", map[string]interface{}{"password": ""}},
+		{"credentials that cannot be read", map[string]interface{}{"credentials_encrypted": "not-a-valid-blob"}},
+	} {
+		for _, mode := range []struct {
+			name   string
+			direct bool
+		}{{"documents", false}, {"direct", true}} {
+			for _, actions := range []struct {
+				name  string
+				tools []rag.ToolDefinition
+			}{{"an answer", nil}, {"an action", tools}} {
+				name := account.name + ", " + mode.name + ", " + actions.name
+				t.Run(name, func(t *testing.T) {
+					docID := "conversation-without-a-key-" + strings.NewReplacer(", ", "-", " ", "-").Replace(name)
+					chat := newChatWithAnAccount(t, r, docID, "openai", account.auth)
+					query := rag.QueryMessage{Task: "chat-completion", DocID: chat.ID(), DirectLLM: mode.direct, Tools: actions.tools}
+					require.NoError(t, rag.Query(context.Background(), r.inst, rag.TestingLogger(), query))
+					completion := lastCompletion(t, r.fake)
+					require.Equal(t, "instance:"+r.inst.Domain, completion["user"],
+						"no key of the user is sent: the call may run on the deployment, and is counted for the instance")
+					sent, _ := completion["metadata"].(map[string]interface{})
+					require.Equal(t, map[string]interface{}{"model": "a-model", "base_url": "https://llm.example.test/v1"},
+						sent["llm_override"], "the model and the URL still go to openRAG, as before")
+				})
+			}
+		}
 	}
 }
 

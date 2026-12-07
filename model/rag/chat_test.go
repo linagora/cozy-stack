@@ -657,6 +657,40 @@ func TestAddToolCallDeltas(t *testing.T) {
 	}
 }
 
+func TestWithInstanceUser(t *testing.T) {
+	inst := &instance.Instance{Domain: "with-user.example.net"}
+	withAnOverride := func(override map[string]interface{}) map[string]interface{} {
+		return map[string]interface{}{"llm_override": override}
+	}
+	for _, tt := range []struct {
+		name     string
+		metadata map[string]interface{}
+		named    bool
+	}{
+		{"no metadata", nil, true},
+		{"no override", map[string]interface{}{"workspace": "ws-1"}, true},
+		{"a model without a key", withAnOverride(map[string]interface{}{"model": "a-model"}), true},
+		{"a URL without a key", withAnOverride(map[string]interface{}{"base_url": "https://llm.example.test/v1"}), true},
+		{"a model and a URL without a key", withAnOverride(map[string]interface{}{
+			"model": "a-model", "base_url": "https://llm.example.test/v1"}), true},
+		{"an empty key", withAnOverride(map[string]interface{}{"model": "a-model", "api_key": ""}), true},
+		{"a key that is not text", withAnOverride(map[string]interface{}{"model": "a-model", "api_key": 42}), true},
+		{"a model, a URL and a key", withAnOverride(map[string]interface{}{
+			"model": "a-model", "base_url": "https://llm.example.test/v1", "api_key": "key-of-the-user"}), false},
+		{"a key alone", withAnOverride(map[string]interface{}{"api_key": "key-of-the-user"}), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			payload := map[string]interface{}{}
+			withInstanceUser(payload, inst, tt.metadata)
+			if tt.named {
+				assert.Equal(t, "instance:with-user.example.net", payload["user"])
+			} else {
+				assert.NotContains(t, payload, "user", "the user pays that provider: nothing to count")
+			}
+		})
+	}
+}
+
 func TestRAGRequest(t *testing.T) {
 	inst := &instance.Instance{Domain: "rag-request.example.net"}
 	messages := []ragMessage{{Role: UserRole, Content: "Hello"}}

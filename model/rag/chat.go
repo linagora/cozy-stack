@@ -1003,9 +1003,21 @@ func InstanceUser(inst *instance.Instance) string {
 // provider, so there is nothing to count, and that provider should not receive
 // the identifier of the instance.
 func withInstanceUser(payload map[string]interface{}, inst *instance.Instance, metadata map[string]interface{}) {
-	if _, withTheKey := metadata["llm_override"]; !withTheKey {
+	override, _ := metadata["llm_override"].(map[string]interface{})
+	if !hasTheKeyOfTheUser(override) {
 		payload["user"] = InstanceUser(inst)
 	}
+}
+
+// hasTheKeyOfTheUser tells whether an override of the LLM (see buildLLMOverride)
+// gives openRAG the key of the user: a non-empty api_key. An override with a
+// model or a URL only (the account has no password, or credentials the stack
+// cannot read) does not: openRAG may serve that call with its own settings, on
+// the deployment, and the user, who owns the account, could turn the counting
+// off by leaving the key out.
+func hasTheKeyOfTheUser(override map[string]interface{}) bool {
+	apiKey, _ := override["api_key"].(string)
+	return apiKey != ""
 }
 
 // ragPayload is the body of a query to openRAG for an answer from the

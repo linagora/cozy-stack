@@ -830,14 +830,21 @@ action, a `message_id` that never appears in the conversation.
 | Answer without the tools | same | same | the conversation, after the prompt of the assistant and the instructions of the client | streamed text |
 
 The `user` is the instance, so that what it uses can be counted. It is left out
-when the assistant of the conversation uses an account of the user with an LLM
-provider: the stack gives openRAG the key of the user in `metadata.llm_override`.
-The user pays that provider, so there is nothing to count, and the provider
-should not receive the identifier of the instance. It holds with and without the
-documents, and for an action as for an answer. A query that does not go with the
-key of the user (no provider, the provider of openRAG, an account that cannot be
-read or that gives no model, key nor URL) goes to the LLM of openRAG and names
-the instance.
+only when the query goes with the key of the user: the assistant of the
+conversation uses an account of the user with an LLM provider, and
+`metadata.llm_override` has a non-empty `api_key`, the key of that account. The
+user pays that provider, so there is nothing to count, and the provider should
+not receive the identifier of the instance. It holds with and without the
+documents, and for an action as for an answer.
+
+Any other query names the instance. A query without a provider, with the
+provider of openRAG, or with an account that cannot be read or that gives no
+model, key nor URL goes to the LLM of openRAG. An account that gives a model or a
+URL but no key (it has no password, or credentials the stack cannot read) still
+sends its `llm_override` without `api_key`, and the user is named all the same:
+openRAG may serve that call with its own settings, on the deployment, and the
+user, who owns the account, must not be able to turn the counting off by leaving
+the key out.
 
 The stack sets no limit of its own on what it sends nor on what it gets:
 
