@@ -262,3 +262,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent (the pull request stacked on [#5527](https://github.com/linagora/cozy-stack/pull/5527)), from the contracts of the quota service, to be confirmed by the cozy-stack maintainer who reviews it.
 - Why: the quota service is one per deployment, while the RAG servers are chosen per instance, so its address does not belong in the `rag` section; a deployment without it must not change, and a half-written section must not silently turn the quotas off.
 - Scope: `pkg/config/config` (`AIQuota`), `cozy.example.yaml`, `docs/ai.md`.
+
+## 2026-12-07, [Architecture] The stack asks the quota service once, and goes on when it has no answer to use
+
+- Decision: before the work that consumes AI units for an instance, the stack asks `POST /v1/admission` of the quota service, naming the instance as the user (`instance:<domain>`), once, within `ai_quota.timeout`, and when the answer does not come in time, is an error or is not an answer the contracts allow (an unknown window, no reset time, a delay of more than 400 days), the work goes on, the failure is logged and counted in `ai_admission_requests_total{outcome="error"}`, and the request is not tried again.
+- Decided by: agent (the pull request stacked on [#5527](https://github.com/linagora/cozy-stack/pull/5527)), to be confirmed by the cozy-stack maintainer who reviews it and by the quota service team: the contracts of the quota service have a caller time out after 500 ms and let the call go on, and its architecture decision leaves open what cozy-stack does when it has no answer, with letting the work go on as the expected rule; the single try, the counter to alert on and the limit of 400 days are the choice of the agent.
+- Why: the stack must not go down with the quota service, and a second try would hold the request of a user past the deadline the contracts give; a counter is what an operator can alert on, a line in the logs is not.
+- Scope: `model/rag` (`Admit`), `pkg/metrics`.

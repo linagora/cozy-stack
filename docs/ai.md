@@ -351,6 +351,46 @@ ai_quota:
 The stack refuses to start with a `url` and no `api_key`, an invalid `url`, or
 an invalid `timeout`.
 
+### Admission
+
+Where this section says so, the stack asks the quota service whether the
+instance may still consume: `POST /v1/admission` on its `url`, with the
+`api_key` as a bearer token.
+
+```json
+{
+  "user": "instance:alice.example.net",
+  "service": "cozy-stack",
+  "service_detail": "cozy-stack.rag",
+  "initiator": "user"
+}
+```
+
+The `service_detail` says what the stack is about to do:
+
+| `service_detail`          | `initiator` | What it is                                         |
+| ------------------------- | ----------- | -------------------------------------------------- |
+| `cozy-stack.rag`          | `user`      | a question of the assistant over the documents     |
+| `cozy-stack.direct`       | `user`      | a question of the assistant without the documents  |
+| `cozy-stack.scribe-relay` | `user`      | a request on `POST /ai/v1/chat/completions`        |
+| `cozy-stack.indexing`     | `system`    | a batch of the indexing, which no person asked for |
+
+The answer is `{"admitted": true, "refusal": null}`, or a refusal with the
+`window` that blocks (`session`, `week`, `month`, `year` or `organization`,
+and `background` for the indexing only), when it `resets_at`, and the
+`retry_after_seconds` until then. The quota service describes it in its
+contracts.
+
+The stack asks once, and the work goes on when it does not get an answer it can
+use: the quota service is down or slower than the `timeout`, it answers an
+error, or something the contracts do not allow (an unknown window, no reset
+time, a delay of more than 400 days, or the `background` window for a question
+of a user). That is logged, and counted in `ai_admission_requests_total` with
+the outcome `error` (the other outcomes are `admitted` and `refused`), unless
+the request was stopped, by the job or the client that went away, which is no
+failure of the quota service. While that count grows, the quota is not applied:
+it is the one to alert on.
+
 ## openRAG
 
 Some openRAG API are directly exposed through cozy-stack.
