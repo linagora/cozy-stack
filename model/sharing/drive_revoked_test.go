@@ -186,3 +186,19 @@ func TestRevokeByNotificationRetriesStaleRevision(t *testing.T) {
 	assert.Equal(t, MemberStatusRevoked, stored.Members[1].Status)
 	assert.Empty(t, stored.ShortcutID)
 }
+
+func TestRevokeByNotificationKeepsShortcutIDItDidNotClear(t *testing.T) {
+	owner, recipient := setupTwoTestInstances(t)
+	_, drive := setupAcceptedDrive(t, owner, recipient)
+	stale := drive.Clone().(*Sharing)
+	stale.ShortcutID = ""
+	// Another shortcut is saved after the stale copy was loaded.
+	drive.ShortcutID = uuidv7()
+	require.NoError(t, couchdb.UpdateDoc(recipient, drive))
+
+	require.NoError(t, stale.RevokeByNotification(recipient))
+	stored, err := FindSharing(recipient, drive.ID())
+	require.NoError(t, err)
+	assert.False(t, stored.Active)
+	assert.Equal(t, drive.ShortcutID, stored.ShortcutID)
+}
