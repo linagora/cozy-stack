@@ -488,11 +488,12 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 // It returns the newly created destination file document.
 func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instance, srcFile *vfs.FileDoc, destDirID string, deleteSource bool) (*vfs.FileDoc, error) {
 	isNote := srcFile.Mime == consts.NoteMimeType
-	if isNote && srcInst.Domain != destInst.Domain {
-		// The other instance gets the note from its file, which may not have
-		// the last edits yet. A file that is not a valid note is copied as is.
+	if isNote {
+		// The file may not have the last edits and the last title yet.
 		err := note.Update(srcInst, srcFile.ID())
-		if err != nil && !errors.Is(err, note.ErrInvalidFile) {
+		if errors.Is(err, note.ErrInvalidFile) {
+			isNote = false // copied as is, like any other file
+		} else if err != nil {
 			return nil, files.WrapVfsError(err)
 		}
 		if srcFile, err = srcInst.VFS().FileByID(srcFile.ID()); err != nil {
@@ -516,7 +517,9 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 	}
 
 	if isNote {
-		err = copyNote(srcInst, destInst, srcFile, newFileDoc)
+		// Opening a note needs its cozyMetadata.
+		newFileDoc.CozyMetadata = vfs.NewCozyMetadata(destInst.PageURL("/", nil))
+		err = files.WrapVfsError(note.CopyFileToInstance(srcInst, destInst, srcFile, newFileDoc))
 	} else {
 		err = copyFileContent(destInst.VFS(), newFileDoc, srcInst.VFS(), srcFile)
 	}
@@ -529,22 +532,6 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 		}
 	}
 	return newFileDoc, nil
-}
-
-// copyNote copies a note with the metadata its editor needs and its images,
-// which a copy of the bytes loses.
-func copyNote(srcInst, destInst *instance.Instance, srcFile, newFileDoc *vfs.FileDoc) error {
-	// Opening a note needs its cozyMetadata.
-	newFileDoc.CozyMetadata = vfs.NewCozyMetadata(destInst.PageURL("/", nil))
-	if srcInst.Domain == destInst.Domain {
-		return files.WrapVfsError(note.CopyFile(srcInst, srcFile, newFileDoc))
-	}
-	content, err := srcInst.VFS().OpenFile(srcFile)
-	if err != nil {
-		return files.WrapVfsError(err)
-	}
-	defer content.Close()
-	return files.WrapVfsError(note.ImportFile(destInst, newFileDoc, nil, content))
 }
 
 func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *instance.Instance, fileID string, dirID string, sourceSharing, destSharing *sharing.Sharing, copy bool) error {
@@ -630,26 +617,32 @@ func moveFileFromSharedDriveCore(inst *instance.Instance, sourceInstanceURL stri
 		newFileDoc.ResetFullpath()
 	}
 
-	fd, err := inst.VFS().CreateFile(newFileDoc, nil)
-	if err != nil {
-		return nil, files.WrapVfsError(err)
-	}
-
 	rc, err := srcClient.DownloadByID(fileID)
 	if err != nil {
-		// Best-effort close to avoid leaking descriptors on error paths
-		_ = fd.Close()
 		return nil, wrapRemoteErr(inst, err, "could not download source file on the remote stack")
 	}
 	defer rc.Close()
 
-	if _, err := io.Copy(fd, rc); err != nil {
-		// Best-effort close to avoid leaking descriptors on error paths
-		_ = fd.Close()
-		return nil, files.WrapVfsError(err)
-	}
-	if err := fd.Close(); err != nil {
-		return nil, err
+	if srcFile.Attrs.Mime == consts.NoteMimeType {
+		// A note is rebuilt from its file, as an upload does: a copy of the
+		// bytes has no note metadata and does not open.
+		newFileDoc.CozyMetadata = vfs.NewCozyMetadata(inst.PageURL("/", nil))
+		if err := note.ImportFile(inst, newFileDoc, nil, rc); err != nil {
+			return nil, files.WrapVfsError(err)
+		}
+	} else {
+		fd, err := inst.VFS().CreateFile(newFileDoc, nil)
+		if err != nil {
+			return nil, files.WrapVfsError(err)
+		}
+		if _, err := io.Copy(fd, rc); err != nil {
+			// Best-effort close to avoid leaking descriptors on error paths
+			_ = fd.Close()
+			return nil, files.WrapVfsError(err)
+		}
+		if err := fd.Close(); err != nil {
+			return nil, err
+		}
 	}
 	if delete {
 		// fail-after-copy: the destination copy is already in place, so a
