@@ -20,6 +20,7 @@ import (
 	"github.com/cozy/cozy-stack/model/contact"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/note"
 	"github.com/cozy/cozy-stack/model/permission"
 	csettings "github.com/cozy/cozy-stack/model/settings"
 	"github.com/cozy/cozy-stack/model/vfs"
@@ -587,6 +588,14 @@ func CreateDrive(inst *instance.Instance, rootID, description, appSlug string) (
 		rootType = DriveRootTypeFile
 		rootName = file.DocName
 		rootMime = file.Mime
+		// The file of a note is renamed in the VFS some minutes after its title.
+		if rootMime == consts.NoteMimeType {
+			if last, err := note.GetFile(inst, file); err == nil {
+				rootName = last.DocName
+			} else {
+				inst.Logger().WithNamespace("sharing").Infof("note name for drive: %s", err)
+			}
+		}
 	}
 
 	s := &Sharing{

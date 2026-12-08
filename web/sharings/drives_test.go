@@ -1632,6 +1632,7 @@ func TestCreateDriveFromFolder(t *testing.T) {
 	require.NoError(t, err)
 	tsOwner := setup.GetTestServerMultipleRoutes(map[string]func(*echo.Group){
 		"/files":    files.Routes,
+		"/notes":    notes.Routes,
 		"/sharings": sharings.Routes,
 	}, func(r *echo.Echo) *echo.Echo {
 		r.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -1935,6 +1936,33 @@ func TestCreateDriveFromFolder(t *testing.T) {
 			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
 			Object().
 			Path("$.data.attributes.drive_root_type").String().IsEqual("file")
+	})
+
+	t.Run("UseTheLastTitleOfANote", func(t *testing.T) {
+		// The file is renamed in the VFS a few minutes after its title changed.
+		noteID := createNote(t, eOwner, "/notes", "", "", ownerAppToken)
+		eOwner.PUT("/notes/"+noteID+"/title").
+			WithHeader("Authorization", "Bearer "+ownerAppToken).
+			WithHeader("Content-Type", "application/vnd.api+json").
+			WithBytes([]byte(`{"data": {"type": "io.cozy.notes.documents", "attributes": {"sessionID": "1", "title": "Renamed"}}}`)).
+			Expect().Status(200)
+
+		attrs := eOwner.POST("/sharings/drives").
+			WithHeader("Authorization", "Bearer "+ownerAppToken).
+			WithHeader("Content-Type", "application/vnd.api+json").
+			WithBytes([]byte(fmt.Sprintf(`{
+				"data": {
+					"type": "%s",
+					"attributes": {
+						"file_id": "%s"
+					}
+				}
+			}`, consts.Sharings, noteID))).
+			Expect().Status(201).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.data.attributes").Object()
+		attrs.Value("description").String().IsEqual("Renamed.cozy-note")
+		attrs.Path("$.rules[0].title").String().IsEqual("Renamed.cozy-note")
 	})
 
 	t.Run("AllowOnDirectoryWithFileID", func(t *testing.T) {
