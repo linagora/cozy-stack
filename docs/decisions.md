@@ -325,3 +325,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent, in a session of Anton Shepilov on 2026-12-08, to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: most locks are held for a few milliseconds, and a fixed wait made every lock that was not free at the first try cost at least 100 ms.
 - Scope: `pkg/lock` (Redis locks); a caller that waits sends up to 4 more requests to Redis.
+
+## 2026-12-08, [Architecture] The stacks of a cluster share the read locks
+
+- Decision: a Redis lock held for reading is a sorted set at the key of the lock, with one member per reader of any stack, scored with the end of its lease on the clock of Redis. Held for writing, it stays a string with the token of the writer, at the same key: stacks of the previous version and of this one exclude each other during a deployment.
+- Decided by: Anton Shepilov, in an agent session on 2026-12-08.
+- Why: the readers were counted in the memory of the stack that held the key, so the readers of two stacks excluded each other like writers, which delayed the reads of the VFS of an instance used from several stacks, like the owner of a shared drive.
+- Scope: `pkg/lock` (Redis locks). The Redis user of the instance locks also needs `TYPE`, `TIME`, `ZADD`, `ZREM`, `ZREMRANGEBYSCORE`, `ZCARD`, `ZSCORE`, `ZREVRANGE` and `PEXPIREAT` when its ACL lists commands; a lock only taken for writing needs `TYPE`. Redis must be 5 or later.
+
+## 2026-12-08, [Tech] A writer that waits for a Redis lock stops the new readers
+
+- Decision: a writer that finds readers on a Redis lock adds a `!writer` member to the sorted set, valid for 3 retries (300 ms) and renewed at each retry. No stack accepts a new reader while it is there.
+- Decided by: agent, in a session of Anton Shepilov on 2026-12-08, to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: with the readers of every stack on one lock, readers that overlap never leave it free. In a local run of 25 s with 64 readers and 4 writers on 4 stacks, the writers got the lock 4 times and timed out 4 times without it, against 405 times and no timeout with it. The in-memory lock (`sync.RWMutex`) already does it.
+- Scope: `pkg/lock` (Redis locks). A goroutine must not take again a read lock that it holds, as with `sync.RWMutex`: no caller does.

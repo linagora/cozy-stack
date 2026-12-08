@@ -76,3 +76,167 @@ func TestRedisLockRetriesSoonerAtFirst(t *testing.T) {
 	waiter.Unlock()
 	require.False(t, rt.exists())
 }
+
+func TestRedisLockSharesReadersBetweenStacks(t *testing.T) {
+	rt := newRedisLockTester(t, "test-shared-readers")
+	a := rt.stack(5 * time.Second)
+	b := rt.stack(5 * time.Second)
+	c := rt.stack(5 * time.Second)
+	// This stack does not wait for long when the lock is not available
+	other := rt.stack(100 * time.Millisecond)
+
+	// Two stacks can read at the same time
+	require.NoError(t, a.RLock())
+	require.NoError(t, b.RLock())
+	require.NoError(t, b.RLock())
+	b.RUnlock()
+
+	// And they exclude the writer of another stack, until the last reader
+	// has released the lock
+	require.Equal(t, ErrTooManyRetries, other.Lock())
+	a.RUnlock()
+	require.Equal(t, ErrTooManyRetries, other.Lock())
+	b.RUnlock()
+	require.NoError(t, c.Lock())
+
+	// A writer excludes the readers and the writers of the other stacks
+	require.Equal(t, ErrTooManyRetries, other.RLock())
+	require.Equal(t, ErrTooManyRetries, other.Lock())
+	c.Unlock()
+	require.NoError(t, a.RLock())
+	a.RUnlock()
+
+	// Nothing is left in redis
+	require.False(t, rt.exists())
+}
+
+func TestRedisLockWriterIsNotStarvedByReaders(t *testing.T) {
+	rt := newRedisLockTester(t, "test-writer-waiting")
+	ctx := context.Background()
+	a := rt.stack(5 * time.Second)
+	b := rt.stack(100 * time.Millisecond)
+	c := rt.stack(5 * time.Second)
+
+	require.NoError(t, a.RLock())
+
+	locked := make(chan error)
+	go func() { locked <- c.Lock() }()
+	require.Eventually(t, func() bool {
+		return rt.client.ZScore(ctx, rt.key, writerWaiting).Err() == nil
+	}, time.Second, 5*time.Millisecond, "the writer has not told that it is waiting")
+
+	// The lock is only held by a reader, but a new reader would delay the
+	// writer that is waiting
+	require.Equal(t, ErrTooManyRetries, b.RLock())
+	select {
+	case err := <-locked:
+		t.Fatalf("the lock has been taken for writing with a reader: %v", err)
+	default:
+	}
+
+	a.RUnlock()
+	require.NoError(t, <-locked)
+	require.Equal(t, ErrTooManyRetries, b.RLock())
+	c.Unlock()
+
+	require.NoError(t, b.RLock())
+	b.RUnlock()
+	require.False(t, rt.exists())
+}
+
+func TestRedisLockForgetsWriterThatGaveUp(t *testing.T) {
+	rt := newRedisLockTester(t, "test-writer-gave-up")
+	a := rt.stack(5 * time.Second)
+	b := rt.stack(5 * time.Second)
+	c := rt.stack(100 * time.Millisecond)
+
+	require.NoError(t, a.RLock())
+	require.Equal(t, ErrTooManyRetries, c.Lock())
+
+	// The writer no longer waits: the readers are accepted again, way before
+	// the end of the lease of the first reader.
+	start := time.Now()
+	require.NoError(t, b.RLock())
+	assert.Less(t, time.Since(start), time.Second)
+
+	b.RUnlock()
+	a.RUnlock()
+	require.False(t, rt.exists())
+}
+
+func TestRedisLockForgetsReaderAfterItsLease(t *testing.T) {
+	rt := newRedisLockTester(t, "test-lost-reader")
+	lease := time.Second
+	lost := rt.stack(lease)
+	reader := rt.stack(lease)
+	writer := rt.stack(100 * time.Millisecond)
+
+	// A reader that never releases the lock, like a stack that has crashed
+	start := time.Now()
+	require.NoError(t, lost.RLock())
+
+	time.Sleep(600 * time.Millisecond)
+	require.NoError(t, reader.RLock())
+
+	// The lease of the lost reader has expired, not the lease of the other
+	// reader
+	time.Sleep(start.Add(lease + 200*time.Millisecond).Sub(time.Now()))
+	require.Equal(t, ErrTooManyRetries, writer.Lock())
+
+	reader.RUnlock()
+	require.NoError(t, writer.Lock())
+	writer.Unlock()
+	require.False(t, rt.exists())
+}
+
+func TestRedisLockWithStackOfPreviousVersion(t *testing.T) {
+	rt := newRedisLockTester(t, "test-previous-format")
+	ctx := context.Background()
+	l := rt.stack(100 * time.Millisecond)
+
+	// The previous versions take the lock with SETNX, for reading and writing
+	legacy := func() bool {
+		ok, err := rt.client.SetNX(ctx, rt.key, "legacy-token", time.Minute).Result()
+		require.NoError(t, err)
+		return ok
+	}
+
+	require.True(t, legacy())
+	require.Equal(t, ErrTooManyRetries, l.RLock())
+	require.Equal(t, ErrTooManyRetries, l.Lock())
+	require.NoError(t, rt.client.Del(ctx, rt.key).Err())
+
+	require.NoError(t, l.RLock())
+	require.False(t, legacy())
+	l.RUnlock()
+
+	require.NoError(t, l.Lock())
+	require.False(t, legacy())
+	l.Unlock()
+
+	require.True(t, legacy())
+}
+
+func TestRedisLockHammerSeveralStacks(t *testing.T) {
+	rt := newRedisLockTester(t, "test-hammer-stacks")
+
+	const (
+		nbStacks  = 3
+		nbReaders = 4
+	)
+	// Number of active readers + 10000 * number of active writers.
+	var activity int32
+	cdone := make(chan bool)
+	for i := 0; i < nbStacks; i++ {
+		l := rt.stack(30 * time.Second)
+		go writer(l, nb, &activity, cdone)
+		for j := 0; j < nbReaders; j++ {
+			go reader(l, nb, &activity, cdone)
+		}
+	}
+	for i := 0; i < nbStacks*(1+nbReaders); i++ {
+		<-cdone
+	}
+
+	require.False(t, rt.exists())
+}
