@@ -1833,6 +1833,45 @@ func TestSharedDrivesCopyKeepsMetadata(t *testing.T) {
 		requireNoteOpens(t, env.betty, src.ID())
 	})
 
+	t.Run("FromThePersonalDrive_KeepsTheLastEditsAndTheImages", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+		archive, err := os.ReadFile("../../tests/fixtures/note-with-an-image.cozy-note")
+		require.NoError(t, err)
+		srcID := eB.POST("/files/"+consts.RootDirID).
+			WithQuery("Type", "file").
+			WithQuery("Name", "Archived.cozy-note").
+			WithHeader("Authorization", "Bearer "+env.bettyToken).
+			WithHeader("Content-Type", "text/plain").
+			WithBytes(archive).
+			Expect().Status(201).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.data.id").String().NotEmpty().Raw()
+		src, err := env.betty.VFS().FileByID(srcID)
+		require.NoError(t, err)
+		// An edit that the notes-save trigger has not written to the file yet.
+		_, err = note.UpdateTitle(env.betty, src, "Renamed", "")
+		require.NoError(t, err)
+
+		obj := postMove(t, eB, env.bettyToken, `{
+			"source": {
+				"file_id": "`+srcID+`"
+			},
+			"dest": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"dir_id": "`+env.productDirID+`"
+			}
+		}`)
+		movedID := obj.Path("$.data.id").String().Raw()
+
+		moved, err := env.acme.VFS().FileByID(movedID)
+		require.NoError(t, err)
+		require.Equal(t, "Renamed", moved.Metadata["title"])
+		images, err := note.GetImages(env.acme, movedID)
+		require.NoError(t, err)
+		require.Len(t, images, 1)
+	})
+
 	t.Run("InsideADrive_KeepsTheQualification", func(t *testing.T) {
 		eA, eB, _ := env.createClients(t)
 		srcID := createFile(t, eA, env.meetingsDirID, "qualified.txt", env.acmeToken)
