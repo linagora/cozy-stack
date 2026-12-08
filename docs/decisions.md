@@ -437,3 +437,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov, in a session with an agent (Claude Code), 2026-12-13, as planned by ADR 015 ([#5524](https://github.com/linagora/cozy-stack/pull/5524)).
 - Why: the content job of ADR 015 writes `content`, `lang` and `content_md5` in the same documents; an `index` action replaces the whole document, so a rename would drop the text. An update reads and writes the whole document again: about 2 ms for a file with 16 KB of text, 130 ms for 1 MB (ADR 015 notes). A job sends up to 500 changes in one `_bulk` request and the client times out after 10 s, so the content step must bound the text per request or raise that timeout.
 - Scope: `model/search` (`bulkActions`), the `files_v1` index.
+
+## 2026-12-08, [Tech] Pointer items use the VFS filename syntax
+
+- Decision: Check `ensure` and `sync.wanted` names against the VFS rule after trimming. Every wanted entry is still checked before deduplication. Keep the extra folder checks and the item-level rejection contract. Trim the fallback instance without requiring it before use. Check the existing UTC year range before checking clock skew, so an unrepresentable `asOf` is reported as such.
+- Decided by: agent, to be confirmed by the cozy-stack maintainers during review of [#5528](https://github.com/linagora/cozy-stack/pull/5528).
+- Why: The parser should reject names the writer cannot use and distinguish an invalid UTC year from a valid timestamp too far ahead. Neither requires rejecting a whole batch or requiring an unused fallback instance.
+- Scope: `model/pointer` item validation; the VFS syntax rule itself is unchanged.

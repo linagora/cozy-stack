@@ -2,8 +2,10 @@ package pointer
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -37,6 +39,15 @@ func TestTheFolderOfABatchIsOneNameUnderTheRoot(t *testing.T) {
 	}
 }
 
+func TestFolderKeepsStricterCharacterRulesThanFileNames(t *testing.T) {
+	asOf := time.Now().UTC()
+	for _, name := range []string{"Notes\xff", "Notes\tFolder", "Notes\u200bFolder"} {
+		assert.ErrorContains(t, checkedEnsure(name, asOf, nil), "invalid folder", "%+q", name)
+		assert.ErrorContains(t, checkedEnsure("Docs", asOf, &Fallback{Instance: "fixture.example.net", Folder: name}), "invalid fallback folder", "%+q", name)
+	}
+	assert.NoError(t, checkedEnsure("Café", asOf, &Fallback{Instance: "fixture.example.net", Folder: "文書"}))
+}
+
 // The folder checked is the one the pointers go to, and so is the fallback's
 func TestTheFolderCheckedIsTheOneUsed(t *testing.T) {
 	asOf := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
@@ -58,20 +69,66 @@ func TestTheFolderCheckedIsTheOneUsed(t *testing.T) {
 	}
 }
 
-// An asOf is a read time of the service: never far ahead of the
-// clock, and always one the stack can write and read back
-func TestAnAsOfIsARecentReadTime(t *testing.T) {
-	now := time.Now().UTC()
-	far, err := time.Parse(time.RFC3339, "9999-12-31T23:59:59Z")
-	require.NoError(t, err)
-	beyond, err := time.Parse(time.RFC3339, "9999-12-31T23:59:59-01:00")
-	require.NoError(t, err)
-	before, err := time.Parse(time.RFC3339Nano, "0000-01-01T00:59:59.999999999+01:00")
-	require.NoError(t, err)
-	for name, asOf := range map[string]time.Time{"year 9999": far, "year 10000 in UTC": beyond, "before year 0": before, "an hour ahead": now.Add(time.Hour)} {
-		assert.Error(t, checkedEnsure("Docs", asOf, nil), name)
+func TestAsOfAllowsFiveMinutesOfClockSkew(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limit := time.Now().Add(5 * time.Minute)
+		assert.NoError(t, checkedEnsure("Docs", limit, nil))
+		assert.ErrorContains(t, checkedEnsure("Docs", limit.Add(time.Nanosecond), nil), "ahead of the clock")
+		far := time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
+		assert.ErrorContains(t, checkedEnsure("Docs", far, nil), "ahead of the clock")
+	})
+}
+
+func TestAsOfChecksTheYearAfterConvertingToUTC(t *testing.T) {
+	for _, stamp := range []string{"0001-01-01T00:59:59+01:00", "9999-12-31T23:59:59-01:00"} {
+		asOf, err := time.Parse(time.RFC3339, stamp)
+		require.NoError(t, err)
+		assert.ErrorContains(t, checkedEnsure("Docs", asOf, nil), "out of range", stamp)
 	}
-	assert.NoError(t, checkedEnsure("Docs", now.Add(time.Minute), nil), "a skew of a minute between the clocks")
+	asOf, err := time.Parse(time.RFC3339, "0000-12-31T23:30:01-01:00")
+	require.NoError(t, err)
+	assert.NoError(t, checkedEnsure("Docs", asOf, nil), "year 1 after converting to UTC")
+}
+
+func TestEnsureAndSyncWantedUseVFSNameSyntax(t *testing.T) {
+	b := &Batch{Folder: "Docs"}
+	for _, tc := range []struct {
+		label, name string
+		valid       bool
+	}{
+		{label: "empty", name: ""},
+		{label: "current dir", name: "."},
+		{label: "parent dir", name: ".."},
+		{label: "separator", name: "a/b"},
+		{label: "null", name: "a\x00b"},
+		{label: "line feed", name: "a\nb"},
+		{label: "carriage return", name: "a\rb"},
+		{label: "ordinary", name: "  Café plan.docs-note  ", valid: true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			ensure := BatchItem{Op: OpEnsure, Instance: "fixture.example.net", ExternalID: "doc", Name: tc.name, AsOf: time.Now().UTC()}
+			sync := BatchItem{Op: OpSync, Instance: ensure.Instance, Scope: ScopePersonal, AsOf: ensure.AsOf,
+				Wanted: []Wanted{{ExternalID: "doc", Name: tc.name}}}
+			ensureErr, syncErr := ensure.check(b), sync.check(b)
+			if tc.valid {
+				require.NoError(t, ensureErr)
+				require.NoError(t, syncErr)
+				require.Equal(t, "Café plan.docs-note", ensure.Name)
+				require.Equal(t, "Café plan.docs-note", sync.Wanted[0].Name)
+			} else {
+				require.ErrorContains(t, ensureErr, "invalid name")
+				require.ErrorContains(t, syncErr, "invalid wanted")
+			}
+		})
+	}
+}
+
+func TestFallbackInstanceIsTrimmedButNotRequiredBeforeUse(t *testing.T) {
+	for input, want := range map[string]string{"  alice.example.net\t": "alice.example.net", " \t ": "", "": ""} {
+		fallback := &Fallback{Instance: input, Folder: "Notes"}
+		require.NoError(t, checkedEnsure("Docs", time.Now().UTC(), fallback))
+		require.Equal(t, want, fallback.Instance)
+	}
 }
 
 // A sync wants each document once, its first entry kept
@@ -86,6 +143,58 @@ func TestASyncWantsEachDocumentOnce(t *testing.T) {
 		require.Len(t, b.Items[0].Wanted, 1)
 		assert.Equal(t, "First.docs-note", b.Items[0].Wanted[0].Name)
 	}
+}
+
+func TestSyncValidatesWantedNamesBeforeDeduplicating(t *testing.T) {
+	it := BatchItem{Op: OpSync, Instance: "fixture.example.net", Scope: ScopePersonal, AsOf: time.Now().UTC(), Wanted: []Wanted{
+		{ExternalID: "doc", Name: "Note.docs-note"}, {ExternalID: "doc", Name: "a\nb"},
+	}}
+	require.ErrorContains(t, it.check(&Batch{Folder: "Docs"}), "invalid wanted")
+}
+
+func TestSyncAcceptsExactlyMaxWanted(t *testing.T) {
+	wanted := make([]Wanted, MaxWanted)
+	for i := range wanted {
+		wanted[i] = Wanted{ExternalID: strconv.Itoa(i), Name: "Note.docs-note"}
+	}
+	it := BatchItem{Op: OpSync, Instance: "fixture.example.net", Scope: ScopePersonal, AsOf: time.Now().UTC(), Wanted: wanted}
+	require.NoError(t, it.check(&Batch{Folder: "Docs"}))
+	require.Len(t, it.Wanted, MaxWanted)
+}
+
+func TestItemCheckRejectsInvalidCommands(t *testing.T) {
+	for _, tc := range []struct {
+		label, message string
+		change         func(*Batch, *BatchItem)
+	}{
+		{"missing instance", "missing instance", func(_ *Batch, it *BatchItem) { it.Instance = " \t" }},
+		{"missing ID", "missing externalId", func(_ *Batch, it *BatchItem) { it.ExternalID = " " }},
+		{"missing time", "missing asOf", func(_ *Batch, it *BatchItem) { it.AsOf = time.Time{} }},
+		{"unknown op", "unknown op", func(_ *Batch, it *BatchItem) { it.Op = "unexpected" }},
+		{"unknown scope", "unknown scope", func(_ *Batch, it *BatchItem) { it.Scope = "unexpected" }},
+		{"sync without scope", "unknown scope", func(_ *Batch, it *BatchItem) { it.Op = OpSync }},
+		{"sync with drive scope", "unknown scope", func(_ *Batch, it *BatchItem) { it.Op = OpSync; it.Scope = ScopeDrive }},
+		{"sync without folder", "missing folder", func(b *Batch, it *BatchItem) { b.Folder = ""; it.Op = OpSync; it.Scope = ScopePersonal }},
+		{"too many wanted entries", "10001 wanted, at most 10000", func(_ *Batch, it *BatchItem) {
+			it.Op, it.Scope, it.Wanted = OpSync, ScopePersonal, make([]Wanted, MaxWanted+1)
+		}},
+		{"wanted without ID", "invalid wanted", func(_ *Batch, it *BatchItem) {
+			it.Op, it.Scope, it.Wanted = OpSync, ScopePersonal, []Wanted{{ExternalID: " ", Name: "Note.docs-note"}}
+		}},
+		{"ensure without destination", "missing dirId or folder", func(b *Batch, _ *BatchItem) { b.Folder = "" }},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			b := Batch{Folder: "Docs"}
+			it := BatchItem{Op: OpEnsure, Instance: "fixture.example.net", ExternalID: "doc", Name: "Note.docs-note", AsOf: time.Now().UTC()}
+			tc.change(&b, &it)
+			require.ErrorContains(t, it.check(&b), tc.message)
+		})
+	}
+}
+
+func TestEnsureWithDirIDDoesNotRequireBatchFolder(t *testing.T) {
+	it := BatchItem{Op: OpEnsure, Instance: "fixture.example.net", ExternalID: "doc", Name: "Note.docs-note", DirID: "folder-id", AsOf: time.Now().UTC()}
+	require.NoError(t, it.check(&Batch{}))
 }
 
 // The batch is shared by the instances applied in parallel: check never writes it
