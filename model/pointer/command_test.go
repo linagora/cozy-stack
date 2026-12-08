@@ -1,7 +1,9 @@
 package pointer
 
 import (
+	"bytes"
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 
@@ -45,6 +47,35 @@ func TestParseBatch(t *testing.T) {
 	_, err = ParseBatch([]byte("{"))
 	assert.ErrorIs(t, err, rabbitmq.ErrMalformed)
 }
+
+func TestParseBatchByteLimit(t *testing.T) {
+	const previewLimit = 16_777_216
+	wanted := make([]Wanted, MaxWanted)
+	for i := range wanted {
+		wanted[i] = Wanted{ExternalID: "doc-" + strconv.Itoa(i), Name: "Café & plans.docs-note", Role: "editor"}
+	}
+	valid := mustJSON(t, Batch{App: "docs-side-service", Mime: "application/vnd.twake.docs", Folder: "Docs",
+		Items: []BatchItem{{Op: OpSync, Instance: "fixture.example.net", Scope: ScopePersonal, Wanted: wanted}},
+	})
+	require.Less(t, len(valid), previewLimit)
+	exact := append(valid, bytes.Repeat([]byte(" "), previewLimit-len(valid))...)
+	require.Len(t, exact, previewLimit)
+	batch, err := ParseBatch(exact)
+	require.NoError(t, err)
+	require.Len(t, batch.Items, 1)
+	require.Equal(t, wanted, batch.Items[0].Wanted)
+
+	excess := append(exact, ' ')
+	require.Len(t, excess, previewLimit+1)
+	for _, first := range []byte{'{', '!'} {
+		excess[0] = first // The byte guard must precede JSON syntax errors as well.
+		batch, err := ParseBatch(excess)
+		require.ErrorIs(t, err, rabbitmq.ErrMalformed)
+		require.ErrorContains(t, err, "body exceeds 16777216 bytes")
+		require.Nil(t, batch)
+	}
+}
+
 func TestInvalidBatchFolderIsStillAnItemError(t *testing.T) {
 	for _, op := range []string{OpRemove, OpTrash, OpRestore} {
 		t.Run(op, func(t *testing.T) {
