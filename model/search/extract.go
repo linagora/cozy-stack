@@ -1,0 +1,242 @@
+package search
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/xml"
+	"errors"
+	"io"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"unicode/utf8"
+
+	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/consts"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+	"golang.org/x/text/unicode/norm"
+)
+
+const (
+	// maxTextBytes is the size of the text kept for a file. The highlighter of
+	// OpenSearch fails over 1,000,000 UTF-16 units, and a text never has more
+	// units than bytes.
+	maxTextBytes = 999_999
+	// maxFileSize is the size over which a file is not read: on Swift, ReadAt
+	// loads the whole object in memory.
+	maxFileSize = 100 << 20
+	// maxRawBytes is what is taken from a file before its spaces are collapsed.
+	maxRawBytes = 4 << 20
+
+	mimeDocx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	mimeXlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	mimePptx = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	mimeOdt  = "application/vnd.oasis.opendocument.text"
+	mimeOds  = "application/vnd.oasis.opendocument.spreadsheet"
+	mimeOdp  = "application/vnd.oasis.opendocument.presentation"
+)
+
+// maxInflatedBytes is what is read from the entries of a zip once inflated,
+// for the whole file: a small zip can hold gigabytes of XML (a variable for
+// the tests).
+var maxInflatedBytes int64 = 64 << 20
+
+// maxXMLDepth is the nesting of the elements over which an XML entry is no
+// longer read: the decoder keeps every open element in memory.
+const maxXMLDepth = 256
+
+// textMimes are the types read as text, with text/*.
+var textMimes = []string{
+	"application/json", "application/xml", "application/javascript",
+	"application/yaml", "application/x-yaml", "application/x-sh",
+}
+
+// officeParts gives, for an office file, the prefixes of its zip entries that
+// hold the text.
+var officeParts = map[string][]string{
+	mimeDocx: {"word/document", "word/footnotes", "word/endnotes", "word/header", "word/footer"},
+	// The text of the cells: the numbers and the sheet names are left out
+	mimeXlsx: {"xl/sharedStrings"},
+	mimePptx: {"ppt/slides/slide", "ppt/notesSlides/"},
+	mimeOdt:  {"content.xml"},
+	mimeOds:  {"content.xml"},
+	mimeOdp:  {"content.xml"},
+}
+
+// xmlBreaks are the elements of the office formats that end a word:
+// paragraphs, headings, cells, line breaks and tabs. A run of text does not,
+// as a word can be split in several runs.
+var xmlBreaks = []string{"p", "h", "si", "tc", "table-cell", "br", "line-break", "tab"}
+
+// markers removes the two private-use characters that mark the matches in the
+// snippets of a search: icon fonts put them in PDF and HTML files.
+var markers = strings.NewReplacer(string(rune(0xE000)), "", string(rune(0xE001)), "")
+
+// Content is the content of a file, read in sequence or, for the zip formats,
+// at random places.
+type Content interface {
+	io.Reader
+	io.ReaderAt
+}
+
+// ExtractText returns the plain text of a file for the content search (ADR
+// 015): composed (NFC), with single spaces, and cut at maxTextBytes. A type
+// with no extractor, a file over maxFileSize and a file that cannot be parsed
+// have no text. An error means that the file could not be read, or not in
+// time: the extraction can be tried again.
+//
+// A note is not read here: its text comes from its metadata.
+func ExtractText(ctx context.Context, mime string, content Content, size int64) (string, error) {
+	if size > maxFileSize || mime == consts.NoteMimeType {
+		return "", nil
+	}
+	c := &tracked{Content: content}
+	var raw []byte
+	var err error
+	switch {
+	case mime == "text/html":
+		raw = htmlText(c)
+	case strings.HasPrefix(mime, "text/"), slices.Contains(textMimes, mime):
+		// shortcut: another encoding than UTF-8 loses its non-ASCII letters,
+		// decode it with golang.org/x/net/html/charset if that matters
+		raw, _ = io.ReadAll(io.LimitReader(c, maxRawBytes))
+	case mime == "application/pdf":
+		raw, err = config.PDF().ExtractText(ctx, c, maxRawBytes)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			err = nil // Ghostscript cannot read this PDF
+		}
+	case officeParts[mime] != nil:
+		raw = zipText(c, size, officeParts[mime])
+	default:
+		return "", nil
+	}
+	if rerr := c.err.Load(); rerr != nil {
+		return "", *rerr
+	}
+	if err != nil {
+		return "", err
+	}
+	return cleanText(raw), nil
+}
+
+// tracked keeps the first read error of a content, to tell a file that cannot
+// be read now from a file that cannot be parsed. Ghostscript reads it from
+// another goroutine.
+type tracked struct {
+	Content
+	err atomic.Pointer[error]
+}
+
+func (c *tracked) Read(p []byte) (int, error) {
+	n, err := c.Content.Read(p)
+	c.keep(err)
+	return n, err
+}
+
+func (c *tracked) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.Content.ReadAt(p, off)
+	c.keep(err)
+	return n, err
+}
+
+func (c *tracked) keep(err error) {
+	if err != nil && err != io.EOF {
+		c.err.CompareAndSwap(nil, &err)
+	}
+}
+
+// cleanText returns a text as it is indexed: valid UTF-8, composed, with
+// single spaces, and cut at maxTextBytes on a character.
+func cleanText(raw []byte) string {
+	text := markers.Replace(strings.ToValidUTF8(string(raw), ""))
+	text = strings.Join(strings.Fields(norm.NFC.String(text)), " ")
+	if len(text) > maxTextBytes {
+		cut := maxTextBytes
+		for !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut]
+	}
+	return text
+}
+
+// htmlText returns the text of an HTML page, without its scripts and styles.
+func htmlText(r io.Reader) []byte {
+	var buf bytes.Buffer
+	z := html.NewTokenizer(r)
+	// shortcut: the text after a token over this size, like an inline image,
+	// is lost; raise it if such pages matter
+	z.SetMaxBuf(maxRawBytes)
+	skipped := false
+	for buf.Len() < maxRawBytes {
+		switch tt := z.Next(); tt {
+		case html.ErrorToken:
+			return buf.Bytes()
+		case html.TextToken:
+			if !skipped {
+				buf.Write(z.Text())
+			}
+		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
+			name, _ := z.TagName()
+			switch atom.Lookup(name) {
+			case atom.Script, atom.Style:
+				skipped = tt == html.StartTagToken
+			case atom.A, atom.B, atom.I, atom.U, atom.Em, atom.Strong, atom.Span, atom.Sub, atom.Sup,
+				atom.Small, atom.Code, atom.Font, atom.Mark:
+				// An inline element can be inside a word
+			default:
+				buf.WriteByte(' ')
+			}
+		}
+	}
+	return buf.Bytes()
+}
+
+// zipText returns the text nodes of the XML entries of a zip whose name has
+// one of the prefixes.
+func zipText(r io.ReaderAt, size int64, prefixes []string) []byte {
+	zr, err := zip.NewReader(r, size)
+	if err != nil {
+		return nil
+	}
+	var buf bytes.Buffer
+	budget := maxInflatedBytes
+	for _, f := range zr.File {
+		if budget <= 0 || buf.Len() >= maxRawBytes {
+			break
+		}
+		if !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(f.Name, p) }) {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			continue
+		}
+		inflated := &io.LimitedReader{R: rc, N: budget}
+		dec := xml.NewDecoder(inflated)
+		for depth := 0; depth < maxXMLDepth && buf.Len() < maxRawBytes; {
+			tok, err := dec.Token()
+			if err != nil {
+				break
+			}
+			switch t := tok.(type) {
+			case xml.StartElement:
+				depth++
+			case xml.CharData:
+				buf.Write(t)
+			case xml.EndElement:
+				depth--
+				if slices.Contains(xmlBreaks, t.Name.Local) {
+					buf.WriteByte(' ')
+				}
+			}
+		}
+		rc.Close()
+		budget = inflated.N
+	}
+	return buf.Bytes()
+}
