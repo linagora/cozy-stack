@@ -85,6 +85,11 @@ func TestIndicesWithOpenSearch(t *testing.T) {
 	assert.Equal(t, 1, count("QUART"))
 	assert.Equal(t, 0, count("zzz"))
 	assert.Equal(t, 0, count("invoice"))
+
+	require.NoError(t, RecreateIndices(ctx))
+	assert.Equal(t, 3, shards(FilesIndex), "a recreated index takes the shards of the config")
+	assert.Equal(t, 1, shards(ScopesIndex))
+	assert.Equal(t, 0, count("report"), "a recreated index is empty")
 }
 
 // deleteTestIndices deletes the indices of a test client at the end of the

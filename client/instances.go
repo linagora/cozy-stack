@@ -657,6 +657,17 @@ func (ac *AdminClient) SearchReset(domain string) error {
 	return err
 }
 
+// SearchRecreate deletes the search indices and creates them again from the
+// config.
+func (ac *AdminClient) SearchRecreate() error {
+	_, err := ac.Req(&request.Options{
+		Method:     "POST",
+		Path:       "/instances/search/recreate",
+		NoResponse: true,
+	})
+	return err
+}
+
 // SearchStatus returns the indexing status of an instance.
 func (ac *AdminClient) SearchStatus(domain string) (map[string]interface{}, error) {
 	res, err := ac.Req(&request.Options{

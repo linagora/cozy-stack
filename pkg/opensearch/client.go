@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -128,6 +129,16 @@ func (c *Client) IndexShards(ctx context.Context, name string) (int, error) {
 // CreateIndex creates an index with the given settings and mappings.
 func (c *Client) CreateIndex(ctx context.Context, name string, body any) error {
 	return c.doJSON(ctx, http.MethodPut, "/"+c.IndexName(name), body, nil)
+}
+
+// DeleteIndex deletes an index. A missing index is not an error.
+func (c *Client) DeleteIndex(ctx context.Context, name string) error {
+	err := c.do(ctx, http.MethodDelete, "/"+c.IndexName(name), "application/json", nil, nil)
+	var osErr *Error
+	if errors.As(err, &osErr) && osErr.Status == http.StatusNotFound {
+		return nil
+	}
+	return err
 }
 
 // Bulk sends NDJSON actions to an index. The action lines must not set

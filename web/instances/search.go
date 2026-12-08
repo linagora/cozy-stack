@@ -34,6 +34,15 @@ func searchReset(c echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
+// searchRecreate deletes the search indices and creates them again from the
+// config.
+func searchRecreate(c echo.Context) error {
+	if err := search.RecreateIndices(c.Request().Context()); err != nil {
+		return searchError(err)
+	}
+	return c.NoContent(http.StatusNoContent)
+}
+
 // searchStatus returns the indexing status of an instance.
 func searchStatus(c echo.Context) error {
 	inst, err := lifecycle.GetInstance(c.Param("domain"))

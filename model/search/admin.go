@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
@@ -55,6 +56,27 @@ func Reset(ctx context.Context, inst *instance.Instance) error {
 		return err
 	}
 	return pushJob(inst)
+}
+
+// RecreateIndices deletes the search indices and creates them again from the
+// config, for example with other shards. They are empty after it: the
+// instances must be reset.
+func RecreateIndices(ctx context.Context) error {
+	client := config.GetConfig().Search
+	if client == nil {
+		return ErrNotConfigured
+	}
+	for name, body := range indexBodies(client) {
+		if err := client.DeleteIndex(ctx, name); err != nil {
+			return fmt.Errorf("delete the %s index: %w", name, err)
+		}
+		// A write in between makes OpenSearch create the index with its own
+		// settings: the create then fails, and the command can be run again.
+		if err := client.CreateIndex(ctx, name, body); err != nil {
+			return fmt.Errorf("create the %s index: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // dropCheckpoints drops the checkpoints of an instance under the index lock, so

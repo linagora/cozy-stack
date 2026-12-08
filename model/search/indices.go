@@ -116,9 +116,14 @@ var scopesIndexBody = map[string]any{
 
 var keyword = map[string]any{"type": "keyword"}
 
+// indexBodies returns the definition of each search index.
+func indexBodies(client *opensearch.Client) map[string]any {
+	return map[string]any{FilesIndex: filesIndexBody(client.Shards()), ScopesIndex: scopesIndexBody}
+}
+
 // EnsureIndices creates the search indices that are missing.
 func EnsureIndices(ctx context.Context, client *opensearch.Client) error {
-	for name, body := range map[string]any{FilesIndex: filesIndexBody(client.Shards()), ScopesIndex: scopesIndexBody} {
+	for name, body := range indexBodies(client) {
 		err := client.CreateIndex(ctx, name, body)
 		var osErr *opensearch.Error
 		if errors.As(err, &osErr) && osErr.Status == http.StatusBadRequest &&
