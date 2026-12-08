@@ -491,7 +491,7 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 	if isNote {
 		// The file may not have the last edits and the last title yet.
 		err := note.Update(srcInst, srcFile.ID())
-		if errors.Is(err, note.ErrInvalidFile) {
+		if isInvalidNote(err) {
 			isNote = false // copied as is, like any other file
 		} else if err != nil {
 			return nil, files.WrapVfsError(err)
@@ -519,8 +519,12 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 	if isNote {
 		// Opening a note needs its cozyMetadata.
 		newFileDoc.CozyMetadata = vfs.NewCozyMetadata(destInst.PageURL("/", nil))
-		err = files.WrapVfsError(note.CopyFileToInstance(srcInst, destInst, srcFile, newFileDoc))
-	} else {
+		err = note.CopyFileToInstance(srcInst, destInst, srcFile, newFileDoc)
+		// The content is loaded before anything is written.
+		isNote = !isInvalidNote(err)
+		err = files.WrapVfsError(err)
+	}
+	if !isNote {
 		err = copyFileContent(destInst.VFS(), newFileDoc, srcInst.VFS(), srcFile)
 	}
 	if err != nil {
@@ -532,6 +536,12 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 		}
 	}
 	return newFileDoc, nil
+}
+
+// isInvalidNote tells if a note cannot be loaded because of its own data: it
+// is then copied as is, like any other file.
+func isInvalidNote(err error) bool {
+	return errors.Is(err, note.ErrInvalidFile) || errors.Is(err, note.ErrInvalidSchema)
 }
 
 func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *instance.Instance, fileID string, dirID string, sourceSharing, destSharing *sharing.Sharing, copy bool) error {

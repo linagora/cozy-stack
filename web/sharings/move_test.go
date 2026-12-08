@@ -1931,6 +1931,36 @@ func TestSharedDrivesCopyKeepsMetadata(t *testing.T) {
 		obj.Path("$.data.id").String().NotEqual(srcID)
 	})
 
+	t.Run("InsideADrive_CopiesANoteThatCannotBeLoadedAsIs", func(t *testing.T) {
+		eA, eB, _ := env.createClients(t)
+		srcID := createFileWithMime(t, eA, env.meetingsDirID, "unloadable.txt", env.acmeToken, consts.NoteMimeType)
+		src, err := env.acme.VFS().FileByID(srcID)
+		require.NoError(t, err)
+		unloadable := src.Clone().(*vfs.FileDoc)
+		unloadable.Metadata = vfs.Metadata{
+			"title":   "unloadable",
+			"version": 1,
+			"schema":  note.DefaultSchemaSpecs(),
+			"content": map[string]interface{}{},
+		}
+		require.NoError(t, env.acme.VFS().UpdateFileDoc(src, unloadable))
+
+		obj := postMove(t, eB, env.bettyToken, `{
+			"source": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"file_id": "`+srcID+`"
+			},
+			"dest": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"dir_id": "`+env.productDirID+`"
+			},
+			"copy": true
+		}`)
+		obj.Path("$.data.id").String().NotEqual(srcID)
+	})
+
 	t.Run("FromADriveOnAnotherStack_KeepsTheNote", func(t *testing.T) {
 		_, eB, _ := env.createClients(t)
 		src, err := note.Create(env.acme, &note.Document{
