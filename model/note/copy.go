@@ -1,6 +1,8 @@
 package note
 
 import (
+	"fmt"
+
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/prosemirror-go/model"
@@ -29,7 +31,7 @@ func CopyFileToInstance(srcInst, inst *instance.Instance, olddoc, newdoc *vfs.Fi
 	}
 	content, err := noteDoc.Content()
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInvalidFile, err)
 	}
 	srcImages, err := getImages(srcInst, olddoc.ID())
 	if err != nil {
