@@ -1,10 +1,14 @@
 package pdf
 
 import (
+	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,4 +39,61 @@ func Test_Extract_Page(t *testing.T) {
 	signature, err := cmd.Output()
 	require.NoError(t, err)
 	require.Equal(t, []byte(expected), signature)
+}
+
+func Test_Extract_Text(t *testing.T) {
+	if testing.Short() {
+		t.Skipf("this test require the \"gs\" binary, skip it due to the \"--short\" flag")
+	}
+	service := NewService("gs")
+	open := func(t *testing.T) *os.File {
+		input, err := os.Open("../../tests/fixtures/text.pdf")
+		require.NoError(t, err)
+		t.Cleanup(func() { input.Close() })
+		return input
+	}
+
+	t.Run("a PDF with text", func(t *testing.T) {
+		text, err := service.ExtractText(context.Background(), open(t), 1<<20)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"Quarterly", "report", "Café", "invoices", "2026"}, strings.Fields(string(text)))
+	})
+
+	t.Run("the text is cut at the limit", func(t *testing.T) {
+		text, err := service.ExtractText(context.Background(), open(t), 12)
+		require.NoError(t, err)
+		assert.Len(t, text, 12)
+	})
+
+	t.Run("not a PDF", func(t *testing.T) {
+		_, err := service.ExtractText(context.Background(), strings.NewReader("not a pdf"), 1<<20)
+		var exit *exec.ExitError
+		require.ErrorAs(t, err, &exit)
+	})
+
+	t.Run("a canceled context", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := service.ExtractText(ctx, open(t), 1<<20)
+		require.ErrorIs(t, err, context.Canceled)
+	})
+}
+
+// Ghostscript copies its input to a temporary file, and leaves it when it is
+// killed: a fake one shows that its directory is removed.
+func Test_Extract_Text_Cleans_Temporary_Files(t *testing.T) {
+	dir := t.TempDir()
+	record := filepath.Join(dir, "tmpdir")
+	script := filepath.Join(dir, "gs")
+	body := "#!/bin/sh\necho \"$TMPDIR\" > " + record + "\ntouch \"$TMPDIR/spool\"\nprintf 'more text than the limit'\nexec sleep 60\n"
+	require.NoError(t, os.WriteFile(script, []byte(body), 0o700))
+
+	text, err := NewService(script).ExtractText(context.Background(), strings.NewReader(""), 9)
+	require.NoError(t, err)
+	assert.Equal(t, "more text", string(text))
+
+	tmp, err := os.ReadFile(record)
+	require.NoError(t, err)
+	require.NotEmpty(t, strings.TrimSpace(string(tmp)))
+	assert.NoDirExists(t, strings.TrimSpace(string(tmp)))
 }
