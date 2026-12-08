@@ -222,6 +222,7 @@ OpenSearch best practice targets **10 GB – 30 GB per shard** for latency-sensi
 - **Production Large / Multi-Tenant (10M – 50M files, 8 GB – 40 GB)**:
   - `number_of_shards`: **2** (yielding ~20 GB per primary shard at 50M files)
   - `number_of_replicas`: **1** (or 2 for multi-AZ clusters)
+- **Size for the growth, not for today**: the shards are set when the index is created (`search.opensearch.shards`), and changing them needs a reindex. Each search runs on every shard, so the CPU per search grows with the shard count; not measured yet.
 - **Routing Strategy**: Use default hash-routing on `_id` (`resource_key`).
   > [!IMPORTANT]
   > Do **not** route by `owner_instance_id`. Users frequently search their personal files alongside files shared across different instances in a single request. Custom routing on `owner_instance_id` would force cross-shard scatter anyway or miss shared items.

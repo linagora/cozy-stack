@@ -49,6 +49,12 @@ func TestNewClientWithoutURL(t *testing.T) {
 	assert.Nil(t, NewClient(Options{}))
 }
 
+func TestShards(t *testing.T) {
+	urls := []*url.URL{{Scheme: "http", Host: "localhost:9200"}}
+	assert.Equal(t, 1, NewClient(Options{URLs: urls}).Shards(), "1 by default")
+	assert.Equal(t, 6, NewClient(Options{URLs: urls, Shards: 6}).Shards())
+}
+
 func TestCreateIndex(t *testing.T) {
 	c, rec := newTestClient(t, 200, `{"acknowledged":true}`)
 	err := c.CreateIndex(context.Background(), "files_v1", map[string]any{"settings": map[string]int{"number_of_shards": 1}})
@@ -59,6 +65,16 @@ func TestCreateIndex(t *testing.T) {
 	assert.Equal(t, "admin", rec.user)
 	assert.Equal(t, "secret", rec.pass)
 	assert.JSONEq(t, `{"settings":{"number_of_shards":1}}`, rec.body)
+}
+
+func TestIndexShards(t *testing.T) {
+	c, rec := newTestClient(t, 200, `{"test-files_v1":{"settings":{"index":{"number_of_shards":"6"}}}}`)
+	shards, err := c.IndexShards(context.Background(), "files_v1")
+	require.NoError(t, err)
+	assert.Equal(t, 6, shards)
+	assert.Equal(t, http.MethodGet, rec.method)
+	assert.Equal(t, "/test-files_v1/_settings", rec.path)
+	assert.Empty(t, rec.body)
 }
 
 func TestSearch(t *testing.T) {
@@ -72,13 +88,14 @@ func TestSearch(t *testing.T) {
 	}
 	require.NoError(t, c.Search(context.Background(), "files_v1", map[string]any{"size": 20}, &out))
 	assert.Equal(t, "/test-files_v1/_search", rec.path)
+	assert.Equal(t, "allow_partial_search_results=false", rec.query)
 	assert.JSONEq(t, `{"size":20}`, rec.body)
 	require.Len(t, out.Hits.Hits, 1)
 	assert.Equal(t, "a", out.Hits.Hits[0].ID)
 
 	require.NoError(t, c.SearchWithPreference(context.Background(), "files_v1", "bob.example.net", map[string]any{"size": 20}, &out))
 	assert.Equal(t, "/test-files_v1/_search", rec.path)
-	assert.Equal(t, "preference=bob.example.net", rec.query)
+	assert.Equal(t, "allow_partial_search_results=false&preference=bob.example.net", rec.query)
 }
 
 func TestMget(t *testing.T) {
