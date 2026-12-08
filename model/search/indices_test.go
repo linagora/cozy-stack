@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -35,7 +33,7 @@ func TestIndicesWithOpenSearch(t *testing.T) {
 	v.Set("search.opensearch.shards", 2)
 	require.NoError(t, config.UseViper(v))
 	client := config.GetConfig().Search
-	deleteTestIndices(t, url, client)
+	deleteTestIndices(t, client)
 	ctx := context.Background()
 
 	require.NoError(t, EnsureIndices(ctx, client))
@@ -90,20 +88,23 @@ func TestIndicesWithOpenSearch(t *testing.T) {
 	assert.Equal(t, 3, shards(FilesIndex), "a recreated index takes the shards of the config")
 	assert.Equal(t, 1, shards(ScopesIndex))
 	assert.Equal(t, 0, count("report"), "a recreated index is empty")
+
+	// A bulk request on a missing index makes OpenSearch create it with its own settings
+	require.NoError(t, client.DeleteIndex(ctx, FilesIndex))
+	require.NoError(t, client.Bulk(ctx, FilesIndex, ndjson.Bytes()))
+	assert.Equal(t, 1, shards(FilesIndex))
+	require.NoError(t, RecreateIndices(ctx))
+	assert.Equal(t, 3, shards(FilesIndex))
+	unknown := `{"index":{"_id":"x"}}` + "\n" + `{"unknown":"field"}` + "\n"
+	assert.Error(t, client.Bulk(ctx, FilesIndex, []byte(unknown)), "the recreated index has the strict mapping")
 }
 
 // deleteTestIndices deletes the indices of a test client at the end of the
 // test, so that they do not pile up on a local OpenSearch.
-func deleteTestIndices(t *testing.T, osURL string, client *opensearch.Client) {
+func deleteTestIndices(t *testing.T, client *opensearch.Client) {
 	t.Cleanup(func() {
 		for _, name := range []string{FilesIndex, ScopesIndex} {
-			u, err := url.JoinPath(osURL, client.IndexName(name))
-			require.NoError(t, err)
-			req, err := http.NewRequest(http.MethodDelete, u, nil)
-			require.NoError(t, err)
-			res, err := http.DefaultClient.Do(req)
-			require.NoError(t, err)
-			res.Body.Close()
+			require.NoError(t, client.DeleteIndex(context.Background(), name))
 		}
 	})
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/opensearch"
 )
 
 // ErrNotConfigured is returned when search is not configured on the stack.
@@ -66,17 +67,31 @@ func RecreateIndices(ctx context.Context) error {
 	if client == nil {
 		return ErrNotConfigured
 	}
-	for name, body := range indexBodies(client) {
-		if err := client.DeleteIndex(ctx, name); err != nil {
-			return fmt.Errorf("delete the %s index: %w", name, err)
-		}
-		// A write in between makes OpenSearch create the index with its own
-		// settings: the create then fails, and the command can be run again.
-		if err := client.CreateIndex(ctx, name, body); err != nil {
-			return fmt.Errorf("create the %s index: %w", name, err)
+	// A cancel between the delete and the create would leave no index
+	ctx = context.WithoutCancel(ctx)
+	bodies := indexBodies(client)
+	for _, name := range []string{FilesIndex, ScopesIndex} {
+		if err := recreateIndex(ctx, client, name, bodies[name]); err != nil {
+			return fmt.Errorf("recreate the %s index, run the rebuild again: %w", name, err)
 		}
 	}
 	return nil
+}
+
+// recreateIndex deletes an index and creates it again. A bulk request in
+// between makes OpenSearch create the index with its own settings: it is
+// deleted again, a few times.
+func recreateIndex(ctx context.Context, client *opensearch.Client, name string, body any) error {
+	var err error
+	for range 3 {
+		if err = client.DeleteIndex(ctx, name); err != nil {
+			return err
+		}
+		if err = client.CreateIndex(ctx, name, body); !alreadyExists(err) {
+			return err
+		}
+	}
+	return err
 }
 
 // dropCheckpoints drops the checkpoints of an instance under the index lock, so
