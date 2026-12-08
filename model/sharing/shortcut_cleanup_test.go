@@ -9,20 +9,33 @@ import (
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/shortcut"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-var errDestroyFailure = errors.New("destroy failure")
+var (
+	errReadFailure    = errors.New("read failure")
+	errDestroyFailure = errors.New("destroy failure")
+)
 
-// failingDestroyFS fails to destroy the files listed in failIDs.
-type failingDestroyFS struct {
+// failingFS fails to read the files listed in failRead, and to destroy the
+// files listed in failDestroy.
+type failingFS struct {
 	vfs.VFS
-	failIDs map[string]bool
+	failRead    map[string]bool
+	failDestroy map[string]bool
 }
 
-func (fs *failingDestroyFS) DestroyFile(doc *vfs.FileDoc) error {
-	if fs.failIDs[doc.DocID] {
+func (fs *failingFS) FileByID(fileID string) (*vfs.FileDoc, error) {
+	if fs.failRead[fileID] {
+		return nil, errReadFailure
+	}
+	return fs.VFS.FileByID(fileID)
+}
+
+func (fs *failingFS) DestroyFile(doc *vfs.FileDoc) error {
+	if fs.failDestroy[doc.DocID] {
 		return errDestroyFailure
 	}
 	return fs.VFS.DestroyFile(doc)
@@ -32,14 +45,11 @@ func (fs *failingDestroyFS) DestroyFile(doc *vfs.FileDoc) error {
 // referenced by the sharing.
 func createReferencedShortcut(t *testing.T, inst *instance.Instance, s *Sharing, name string) *vfs.FileDoc {
 	t.Helper()
-	doc, err := vfs.NewFileDoc(name, consts.RootDirID, -1, nil, consts.ShortcutMimeType, "shortcut", time.Now(), false, false, false, nil)
+	body := shortcut.Generate("https://example.net/")
+	doc, err := vfs.NewFileDoc(name, consts.RootDirID, int64(len(body)), nil, consts.ShortcutMimeType, "shortcut", time.Now(), false, false, false, nil)
 	require.NoError(t, err)
 	doc.AddReferencedBy(s.DocReference())
-	f, err := inst.VFS().CreateFile(doc, nil)
-	require.NoError(t, err)
-	_, err = f.Write([]byte("[InternetShortcut]\nURL=https://example.net/\n"))
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
+	require.NoError(t, createShortcutFile(inst.VFS(), doc, body))
 	return doc
 }
 
@@ -68,7 +78,7 @@ func TestCleanShortcutID(t *testing.T) {
 		_, s := setupAcceptedDrive(t, owner, inst)
 		shortcutID := s.ShortcutID
 		other := createReferencedShortcut(t, inst, s, "other.url")
-		fs := &failingDestroyFS{VFS: inst.VFS(), failIDs: map[string]bool{shortcutID: true}}
+		fs := &failingFS{VFS: inst.VFS(), failDestroy: map[string]bool{shortcutID: true}}
 
 		parentID, err := s.cleanShortcutWithFS(inst, fs)
 
@@ -76,6 +86,21 @@ func TestCleanShortcutID(t *testing.T) {
 		assert.Equal(t, consts.RootDirID, parentID)
 		assertFileKept(t, inst, shortcutID)
 		assertFileDestroyed(t, inst, other.ID())
+		assert.Equal(t, shortcutID, s.ShortcutID)
+		assert.Equal(t, shortcutID, storedShortcutID(t, inst, s))
+	})
+
+	t.Run("reading the shortcut by ID fails", func(t *testing.T) {
+		owner, inst := setupTwoTestInstances(t)
+		_, s := setupAcceptedDrive(t, owner, inst)
+		shortcutID := s.ShortcutID
+		fs := &failingFS{VFS: inst.VFS(), failRead: map[string]bool{shortcutID: true}}
+
+		_, err := s.cleanShortcutWithFS(inst, fs)
+
+		assert.ErrorIs(t, err, errReadFailure)
+		assertFileKept(t, inst, shortcutID)
+		assert.Equal(t, shortcutID, s.ShortcutID)
 		assert.Equal(t, shortcutID, storedShortcutID(t, inst, s))
 	})
 
@@ -89,7 +114,7 @@ func TestCleanShortcutID(t *testing.T) {
 		if second.ID() < first.ID() {
 			first, second = second, first
 		}
-		fs := &failingDestroyFS{VFS: inst.VFS(), failIDs: map[string]bool{first.ID(): true}}
+		fs := &failingFS{VFS: inst.VFS(), failDestroy: map[string]bool{first.ID(): true}}
 
 		parentID, err := s.cleanShortcutWithFS(inst, fs)
 
@@ -98,6 +123,7 @@ func TestCleanShortcutID(t *testing.T) {
 		assertFileDestroyed(t, inst, shortcutID)
 		assertFileKept(t, inst, first.ID())
 		assertFileDestroyed(t, inst, second.ID())
+		assert.Empty(t, s.ShortcutID)
 		assert.Empty(t, storedShortcutID(t, inst, s))
 	})
 
@@ -113,6 +139,7 @@ func TestCleanShortcutID(t *testing.T) {
 		assert.Equal(t, consts.RootDirID, parentID)
 		assertFileDestroyed(t, inst, shortcutID)
 		assertFileDestroyed(t, inst, other.ID())
+		assert.Empty(t, s.ShortcutID)
 		assert.Empty(t, storedShortcutID(t, inst, s))
 	})
 

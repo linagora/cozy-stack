@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -920,13 +921,14 @@ func (s *Sharing) RevokeByNotification(inst *instance.Instance) error {
 	if s.Owner {
 		return ErrInvalidSharing
 	}
+	oldShortcutID := s.ShortcutID
 	var shortcutCleared bool
 	if s.Drive {
 		if _, err := s.cleanShortcutID(inst); err != nil {
 			inst.Logger().WithNamespace("sharing").
 				Warnf("RevokeByNotification failed to clean the shortcut of %s: %s", s.ID(), err)
 		}
-		shortcutCleared = s.ShortcutID == ""
+		shortcutCleared = oldShortcutID != "" && s.ShortcutID == ""
 	} else {
 		if err := DeleteOAuthClient(inst, &s.Members[0], &s.Credentials[0]); err != nil {
 			return err
@@ -958,7 +960,8 @@ func (s *Sharing) RevokeByNotification(inst *instance.Instance) error {
 
 	s.markRevokedByNotification()
 	return updateSharingWithConflictRetry(inst, s, 2, func(latest *Sharing) bool {
-		if shortcutCleared {
+		// Clear only the ID this cleanup cleared, not one saved since.
+		if shortcutCleared && latest.ShortcutID == oldShortcutID {
 			latest.ShortcutID = ""
 		}
 		latest.markRevokedByNotification()
@@ -1316,7 +1319,7 @@ func (s *Sharing) cleanShortcutID(inst *instance.Instance) (string, error) {
 // not stop the cleanup: every error is returned at the end.
 func (s *Sharing) cleanShortcutWithFS(inst *instance.Instance, fs vfs.VFS) (string, error) {
 	// remove a shortcut by id, as it before
-	parentID, _, errByID := destroyShortcutByID(fs, s.ShortcutID)
+	parentID, errByID := destroyShortcutByID(fs, s.ShortcutID)
 	if errByID != nil {
 		errByID = fmt.Errorf("destroy shortcut %s: %w", s.ShortcutID, errByID)
 	}
@@ -1339,18 +1342,23 @@ func (s *Sharing) cleanShortcutWithFS(inst *instance.Instance, fs vfs.VFS) (stri
 	return parentID, errors.Join(errByID, errByRef, errSave)
 }
 
-func destroyShortcutByID(fs vfs.VFS, shortcutID string) (string, bool, error) {
+// destroyShortcutByID destroys the shortcut with the given ID, and returns its
+// directory. A shortcut that is not found is not an error.
+func destroyShortcutByID(fs vfs.VFS, shortcutID string) (string, error) {
 	if shortcutID == "" {
-		return "", false, nil
+		return "", nil
 	}
 	file, err := fs.FileByID(shortcutID)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
 	if err != nil {
-		return "", false, nil
+		return "", err
 	}
 	if err := fs.DestroyFile(file); err != nil {
-		return "", false, err
+		return "", err
 	}
-	return file.DirID, true, nil
+	return file.DirID, nil
 }
 
 func destroyReferencedShortcutFiles(inst *instance.Instance, fs vfs.VFS, sharingID string) (string, bool, error) {
@@ -1366,16 +1374,21 @@ func destroyReferencedShortcutFiles(inst *instance.Instance, fs vfs.VFS, sharing
 
 	var parentID string
 	var deleted bool
-	var firstErr error
+	var errs []error
 	for _, row := range res.Rows {
 		file, err := fs.FileByID(row.ID)
-		if err != nil || !isShortcutFile(file) {
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read %s: %w", row.ID, err))
+			continue
+		}
+		if !isShortcutFile(file) {
 			continue
 		}
 		if err := fs.DestroyFile(file); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
+			errs = append(errs, fmt.Errorf("destroy %s: %w", row.ID, err))
 			continue
 		}
 		if parentID == "" {
@@ -1383,7 +1396,7 @@ func destroyReferencedShortcutFiles(inst *instance.Instance, fs vfs.VFS, sharing
 		}
 		deleted = true
 	}
-	return parentID, deleted, firstErr
+	return parentID, deleted, errors.Join(errs...)
 }
 
 func isShortcutFile(file *vfs.FileDoc) bool {
