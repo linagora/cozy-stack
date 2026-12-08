@@ -32,6 +32,8 @@ const Queue = "stack.drive.pointers"
 // MaxItems is the largest batch.
 const MaxItems = 200
 
+const maxBatchBytes = 16 * 1024 * 1024
+
 // The operations of an item.
 const (
 	OpEnsure  = "ensure"
@@ -119,6 +121,9 @@ type Fallback struct {
 // ParseBatch decodes a batch. Its errors wrap rabbitmq.ErrMalformed, since a
 // redelivery cannot fix them. The items are checked one by one when applied.
 func ParseBatch(body []byte) (*Batch, error) {
+	if len(body) > maxBatchBytes {
+		return nil, malformed("body exceeds %d bytes", maxBatchBytes)
+	}
 	var b Batch
 	if err := json.Unmarshal(body, &b); err != nil {
 		return nil, malformed("%s", err)
@@ -186,6 +191,7 @@ func (it *Item) check(b *Batch) error {
 		// A document named twice keeps its first entry
 		seen := make(map[string]bool, len(it.Wanted))
 		kept := it.Wanted[:0]
+		duplicates := 0
 		for _, w := range it.Wanted {
 			w.ExternalID = strings.TrimSpace(w.ExternalID)
 			w.Name = strings.TrimSpace(w.Name)
@@ -193,7 +199,7 @@ func (it *Item) check(b *Batch) error {
 				return fmt.Errorf("invalid wanted %q %q", w.ExternalID, w.Name)
 			}
 			if seen[w.ExternalID] {
-				log.WithDomain(it.Instance).Warnf("sync: %s wanted twice, the first entry is kept", w.ExternalID)
+				duplicates++
 				continue
 			}
 			seen[w.ExternalID] = true
@@ -202,6 +208,9 @@ func (it *Item) check(b *Batch) error {
 		it.Wanted = kept
 		if folder == "" {
 			return fmt.Errorf("missing folder")
+		}
+		if duplicates > 0 {
+			log.WithDomain(it.Instance).Warnf("sync: ignored %d duplicate wanted entries (kept first occurrences)", duplicates)
 		}
 	case OpEnsure:
 		if vfs.CheckFileName(it.Name) != nil {

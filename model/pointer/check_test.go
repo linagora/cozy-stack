@@ -8,6 +8,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/sirupsen/logrus"
+	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -141,6 +143,53 @@ func TestASyncWantsEachDocumentOnce(t *testing.T) {
 		require.NoError(t, b.Items[0].check(b), "%q twice", strings.Join(ids[:], ","))
 		require.Len(t, b.Items[0].Wanted, 1)
 		assert.Equal(t, "First.docs-note", b.Items[0].Wanted[0].Name)
+	}
+}
+
+func TestSyncLogsOneSummaryForDuplicateWantedEntries(t *testing.T) {
+	oldHooks := logrus.StandardLogger().ReplaceHooks(make(logrus.LevelHooks))
+	t.Cleanup(func() { logrus.StandardLogger().ReplaceHooks(oldHooks) })
+	logs := logtest.NewGlobal()
+	const domain = "duplicate-logging.example.net"
+	first := Wanted{ExternalID: "fixture-one", Name: "First.docs-note"}
+	second := Wanted{ExternalID: "fixture-two", Name: "Second.docs-note"}
+	dupFirst := Wanted{ExternalID: " fixture-one ", Name: "Ignored.docs-note"}
+	dupSecond := Wanted{ExternalID: "fixture-two", Name: "Also ignored.docs-note"}
+	for _, tc := range []struct {
+		name     string
+		wanted   []Wanted
+		rejected bool
+		warns    bool
+	}{
+		{"duplicates", []Wanted{first, dupFirst, second, dupSecond}, false, true},
+		{"no duplicates", []Wanted{first, second}, false, false},
+		{"rejected after duplicate", []Wanted{first, dupFirst, {ExternalID: "invalid-name", Name: ""}}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs.Reset()
+			item := &Item{Op: OpSync, Instance: domain, Scope: ScopePersonal, AsOf: time.Now().UTC(), Wanted: tc.wanted}
+			err := item.check(&Batch{Folder: "Docs"})
+			if tc.rejected {
+				require.ErrorContains(t, err, "invalid wanted")
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, []Wanted{first, second}, item.Wanted)
+			}
+			var warnings []string
+			for _, entry := range logs.AllEntries() {
+				if entry.Level == logrus.WarnLevel && entry.Data["domain"] == domain {
+					warnings = append(warnings, entry.Message)
+				}
+			}
+			if !tc.warns {
+				require.Empty(t, warnings)
+				return
+			}
+			require.Len(t, warnings, 1)
+			require.Contains(t, warnings[0], "2 duplicate wanted entries")
+			require.NotContains(t, warnings[0], first.ExternalID)
+			require.NotContains(t, warnings[0], second.ExternalID)
+		})
 	}
 }
 

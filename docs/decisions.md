@@ -262,3 +262,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent, to be confirmed by the cozy-stack maintainers during review of [#5528](https://github.com/linagora/cozy-stack/pull/5528).
 - Why: The parser should reject names the writer cannot use and distinguish an invalid UTC year from a valid timestamp too far ahead. Neither requires rejecting a whole batch or requiring an unused fallback instance.
 - Scope: `model/pointer` item validation; the VFS syntax rule itself is unchanged.
+
+## 2026-12-08, [Architecture] Bound the encoded pointer command batch
+
+- Decision: Reject a `drive.pointer.batch` JSON body larger than 16 MiB before decoding. The 200-item and 10,000-wanted-per-sync limits still apply. Keep the first occurrence of each wanted ID and emit one count-only duplicate warning per valid sync item.
+- Decided by: agent, to be confirmed by the cozy-stack maintainers.
+- Why: Item counts do not bound decode cost, and duplicate IDs should not multiply or populate log entries. Verify producer payloads before enabling the preview in production.
+- Scope: `model/pointer` batch validation.
