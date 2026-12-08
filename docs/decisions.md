@@ -255,3 +255,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: to be decided by the cozy-stack maintainers reviewing ADR 013; proposed by Anton Shepilov on 2026-12-03.
 - Why: several sharing fixes since October added a mode check that a handler had forgotten, such as a drive accepted by the replication routes.
 - Scope: `model/sharing`, `web/sharings`, `web/auth` (the authorize pages), `web/middlewares` and `web/permissions` (the permission docs of a sharing), `worker/share`, starting with the replication routes.
+
+## 2026-12-08, [Tech] Pointer items use the VFS filename syntax
+
+- Decision: Check `ensure` and `sync.wanted` names against the VFS rule after trimming. Every wanted entry is still checked before deduplication. Keep the extra folder checks and the item-level rejection contract. Trim the fallback instance without requiring it before use. Check the existing UTC year range before checking clock skew, so an unrepresentable `asOf` is reported as such.
+- Decided by: agent, to be confirmed by the cozy-stack maintainers during review of [#5528](https://github.com/linagora/cozy-stack/pull/5528).
+- Why: The parser should reject names the writer cannot use and distinguish an invalid UTC year from a valid timestamp too far ahead. Neither requires rejecting a whole batch or requiring an unused fallback instance.
+- Scope: `model/pointer` item validation; the VFS syntax rule itself is unchanged.

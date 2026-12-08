@@ -219,7 +219,7 @@ func (f *FileDoc) SharingID() string {
 
 // NewFileDoc is the FileDoc constructor. The given name is validated.
 func NewFileDoc(name, dirID string, size int64, md5Sum []byte, mimeType, class string, cdate time.Time, executable, trashed, encrypted bool, tags []string) (*FileDoc, error) {
-	if err := checkFileName(name); err != nil {
+	if err := CheckFileName(name); err != nil {
 		return nil, err
 	}
 
