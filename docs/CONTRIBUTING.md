@@ -153,7 +153,8 @@ Go to https://github.com/username/cozy-stack and select your branch. Click the
 'Pull Request' button and fill out the form.
 
 Pull requests are usually reviewed within a few days. If there are comments to
-address, apply your changes in a separate commit and push that to your branch.
+address, fold your changes into the commits they belong to and force-push with
+`--force-with-lease`.
 
 ### AI-assisted review
 
