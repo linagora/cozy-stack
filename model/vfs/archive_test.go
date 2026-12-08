@@ -127,20 +127,46 @@ func TestArchiveServeAllow(t *testing.T) {
 	})
 }
 
+func (fs *archiveTestFS) DirOrFileByPath(name string) (*DirDoc, *FileDoc, error) {
+	return &DirDoc{DocID: "dir", DocName: "photos", Fullpath: "/photos"}, nil, nil
+}
+
 func TestArchiveServeSingleDirNamedAsArchive(t *testing.T) {
 	dir := &DirDoc{DocID: "dir", DocName: "photos", Fullpath: "/photos"}
+	top := &FileDoc{DocID: "top", DocName: "top.txt"}
+	photos := &FileDoc{DocID: "photos", DocName: "photos"}
 	fs := &archiveTestFS{
 		children: map[string][]interface{}{"dir": {&FileDoc{DocID: "a", DocName: "a.txt"}}},
 	}
-	a := &Archive{Name: "photos", entries: []ArchiveEntry{{root: "/photos", Dir: dir}}}
-	w := httptest.NewRecorder()
-	require.NoError(t, a.Serve(fs, w, nil))
-	body := w.Body.Bytes()
-	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
-	require.NoError(t, err)
-	names := []string{}
-	for _, f := range zr.File {
-		names = append(names, f.Name)
+	dirEntry := ArchiveEntry{root: "/photos", Dir: dir}
+
+	for _, tc := range []struct {
+		name     string
+		archive  *Archive
+		expected []string
+	}{
+		{"SameName", &Archive{Name: "photos", entries: []ArchiveEntry{dirEntry}},
+			[]string{"photos/", "photos/a.txt"}},
+		{"SameNameWithTrailingSlash", &Archive{Name: "photos", Files: []string{"/photos/"}},
+			[]string{"photos/", "photos/a.txt"}},
+		{"OtherName", &Archive{Name: "files", entries: []ArchiveEntry{dirEntry}},
+			[]string{"files/photos/", "files/photos/a.txt"}},
+		{"SeveralEntries", &Archive{Name: "photos", entries: []ArchiveEntry{dirEntry, {root: "/top.txt", File: top}}},
+			[]string{"photos/photos/", "photos/photos/a.txt", "photos/top.txt"}},
+		{"SingleFile", &Archive{Name: "photos", entries: []ArchiveEntry{{root: "/photos", File: photos}}},
+			[]string{"photos/photos"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			require.NoError(t, tc.archive.Serve(fs, w, nil))
+			body := w.Body.Bytes()
+			zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+			require.NoError(t, err)
+			names := []string{}
+			for _, f := range zr.File {
+				names = append(names, f.Name)
+			}
+			require.Equal(t, tc.expected, names)
+		})
 	}
-	require.Equal(t, []string{"photos/", "photos/a.txt"}, names)
 }

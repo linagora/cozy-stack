@@ -100,6 +100,8 @@ func (a *Archive) GetEntries(fs VFS) ([]ArchiveEntry, error) {
 			if err != nil {
 				return nil, err
 			}
+			// A path like "/Photos/" would make the directory "." in the zip
+			root = filepath.Clean(root)
 			entries = append(entries, ArchiveEntry{
 				root: root,
 				Dir:  d,

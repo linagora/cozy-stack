@@ -1785,8 +1785,9 @@ the PDF file, and `page` the page number (1 is the first page).
 The generated archive is temporary and is not persisted.
 
 The entries of the archive are put in a directory with the name of the archive.
-When the archive is a single directory with the same name as the archive, this
-directory is the root of the archive (no nested directory with the same name).
+When the archive is a single directory with exactly the same name as the
+archive (case and accents included), this directory is the root of the archive
+(no nested directory with the same name).
 
 When the antivirus is enabled, a file given in the request that can't be
 downloaded because of its antivirus status makes the request fail with a 451
