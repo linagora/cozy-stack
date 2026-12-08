@@ -679,6 +679,8 @@ func TestSharings(t *testing.T) {
 		require.NotNil(t, hugoContact)
 		idrisContact := addContactToGroup(t, aliceInstance, brothers, "Idris")
 		require.NotNil(t, idrisContact)
+		// Late jobs would invite Hugo and Idris again and race with the next subtests.
+		waitForShareGroupJobs(t, aliceInstance, hugoContact.ID(), idrisContact.ID())
 
 		obj := eA.POST("/sharings/"+sharingID+"/recipients").
 			WithHeader("Authorization", "Bearer "+aliceAppToken).
@@ -786,8 +788,8 @@ func TestSharings(t *testing.T) {
 		codes := perms.Codes
 		codes[newMemberMail] = fooShareCode
 		perms.PatchCodes(codes)
-		assert.NoError(t, couchdb.UpdateDoc(aliceInstance, perms))
-		assert.NoError(t, couchdb.UpdateDoc(aliceInstance, sharingDoc))
+		require.NoError(t, couchdb.UpdateDoc(aliceInstance, perms))
+		require.NoError(t, couchdb.UpdateDoc(aliceInstance, sharingDoc))
 
 		// Assert he has access to the sharing preview
 		eA.GET("/permissions/self").
@@ -797,14 +799,12 @@ func TestSharings(t *testing.T) {
 
 		// Check the member status has been updated to "seen"
 		sharingDoc, err = sharing.FindSharing(aliceInstance, sharingID)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		member, err := sharingDoc.FindMemberBySharecode(aliceInstance, fooShareCode)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, "seen", member.Status)
 
 		// Now, revoking the fresh user from the sharing
-		member, err = sharingDoc.FindMemberBySharecode(aliceInstance, fooShareCode)
-		assert.NoError(t, err)
 		index := 0
 		for i := range sharingDoc.Members {
 			if member == &sharingDoc.Members[i] {
@@ -1079,6 +1079,7 @@ func TestSharings(t *testing.T) {
 		require.NotNil(t, fionaContact)
 		gabyContact := addContactToGroup(t, aliceInstance, group, "Gaby")
 		require.NotNil(t, gabyContact)
+		waitForShareGroupJobs(t, aliceInstance, fionaContact.ID(), gabyContact.ID())
 
 		eA := httpexpect.Default(t, tsA.URL)
 
@@ -2274,6 +2275,32 @@ func waitForCollectedContactsJob(t *testing.T, inst *instance.Instance, emails .
 		}
 		return false
 	}, 5*time.Second, 25*time.Millisecond, "no job publishes %v as collected contacts", emails)
+}
+
+// waitForShareGroupJobs waits until the share-group job of each contact is finished.
+func waitForShareGroupJobs(t *testing.T, inst *instance.Instance, contactIDs ...string) {
+	t.Helper()
+
+	require.Eventually(t, func() bool {
+		var jobs []job.Job
+		if err := couchdb.GetAllDocs(inst, consts.Jobs, &couchdb.AllDocsRequest{}, &jobs); err != nil {
+			return false
+		}
+		finished := make(map[string]bool)
+		for _, j := range jobs {
+			var msg job.ShareGroupMessage
+			if j.WorkerType != "share-group" || json.Unmarshal(j.Message, &msg) != nil {
+				continue
+			}
+			finished[msg.ContactID] = j.State == job.Done || j.State == job.Errored
+		}
+		for _, id := range contactIDs {
+			if !finished[id] {
+				return false
+			}
+		}
+		return true
+	}, 5*time.Second, 25*time.Millisecond, "share-group jobs of %v are not finished", contactIDs)
 }
 
 func createContact(t *testing.T, inst *instance.Instance, name, email string) *contact.Contact {
