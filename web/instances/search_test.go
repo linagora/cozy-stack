@@ -33,6 +33,7 @@ func TestSearchRoutes(t *testing.T) {
 		e.POST(base+"enable").WithHeader("Authorization", auth).Expect().Status(503)
 		e.POST(base+"reset").WithHeader("Authorization", auth).Expect().Status(503)
 		e.GET(base+"status").WithHeader("Authorization", auth).Expect().Status(503)
+		e.POST("/instances/search/recreate").WithHeader("Authorization", auth).Expect().Status(503)
 	})
 
 	t.Run("unknown instance", func(t *testing.T) {

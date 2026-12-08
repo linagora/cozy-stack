@@ -1005,6 +1005,25 @@ POST /instances/alice.cozy.localhost/search/reset HTTP/1.1
 HTTP/1.1 204 No Content
 ```
 
+### POST /instances/search/recreate
+
+Deletes the search indices and creates them again from the configuration, for
+example after a change of `search.opensearch.shards`. They are empty after it:
+reset each instance to index its files again (`cozy-stack search rebuild` does
+both).
+
+#### Request
+
+```http
+POST /instances/search/recreate HTTP/1.1
+```
+
+#### Response
+
+```http
+HTTP/1.1 204 No Content
+```
+
 ### GET /instances/:domain/search/status
 
 Tells if the instance has the search trigger, and the last change of the

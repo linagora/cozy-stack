@@ -77,6 +77,19 @@ func TestIndexShards(t *testing.T) {
 	assert.Empty(t, rec.body)
 }
 
+func TestDeleteIndex(t *testing.T) {
+	c, rec := newTestClient(t, 200, `{"acknowledged":true}`)
+	require.NoError(t, c.DeleteIndex(context.Background(), "files_v1"))
+	assert.Equal(t, http.MethodDelete, rec.method)
+	assert.Equal(t, "/test-files_v1", rec.path)
+
+	c, _ = newTestClient(t, 404, `{"error":{"type":"index_not_found_exception"},"status":404}`)
+	require.NoError(t, c.DeleteIndex(context.Background(), "files_v1"), "a missing index is not an error")
+
+	c, _ = newTestClient(t, 403, `{"error":{"type":"security_exception"},"status":403}`)
+	require.Error(t, c.DeleteIndex(context.Background(), "files_v1"))
+}
+
 func TestSearch(t *testing.T) {
 	c, rec := newTestClient(t, 200, `{"hits":{"hits":[{"_id":"a"}]}}`)
 	var out struct {

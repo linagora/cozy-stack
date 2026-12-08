@@ -807,6 +807,7 @@ func Routes(router *echo.Group) {
 	router.POST("/:domain/search/enable", searchEnable)
 	router.POST("/:domain/search/reset", searchReset)
 	router.GET("/:domain/search/status", searchStatus)
+	router.POST("/search/recreate", searchRecreate)
 
 	// Config
 	router.POST("/redis", rebuildRedis)

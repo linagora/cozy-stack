@@ -1,9 +1,12 @@
 package cmd
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -71,6 +74,63 @@ var searchResetCmd = &cobra.Command{
 	},
 }
 
+var searchRebuildCmd = &cobra.Command{
+	Use:   "rebuild",
+	Short: "Delete the search indices, create them again from the config, and reset the instances",
+	Long: `
+cozy-stack search rebuild deletes the search indices and creates them again
+with the settings of the config, for example after a change of
+search.opensearch.shards. Then it resets the instances that have the search
+trigger: the search misses their files until their indexing job has run.
+`,
+	Example: "$ cozy-stack search rebuild",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return cmd.Usage()
+		}
+		ac := newAdminClient()
+		list, err := ac.ListInstances()
+		if err != nil {
+			return err
+		}
+		if !flagForce {
+			fmt.Print(`The search indices will be deleted, and the search will miss files until
+the instances are indexed again. Type "rebuild" to confirm: `)
+			answer, err := bufio.NewReader(os.Stdin).ReadString('\n')
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(answer) != "rebuild" {
+				return errors.New("Aborted")
+			}
+		}
+		if err := ac.SearchRecreate(); err != nil {
+			return err
+		}
+		failed := 0
+		for _, inst := range list {
+			domain := inst.Attrs.Domain
+			status, err := ac.SearchStatus(domain)
+			if err == nil && status["trigger"] != true {
+				continue // search is off for this instance
+			}
+			if err == nil {
+				err = ac.SearchReset(domain)
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "%s: %s\n", domain, err)
+				failed++
+				continue
+			}
+			fmt.Println(domain)
+		}
+		if failed > 0 {
+			return fmt.Errorf("the indices are recreated, but %d instances are not reset", failed)
+		}
+		return nil
+	},
+}
+
 var searchStatusCmd = &cobra.Command{
 	Use:     "status <domain>",
 	Short:   "Show if the search trigger exists, and the last change indexed",
@@ -93,6 +153,8 @@ func init() {
 	searchEnableCmd.Flags().BoolVar(&flagSearchAll, "all", false, "Enable search for all the instances")
 	searchCmdGroup.AddCommand(searchEnableCmd)
 	searchCmdGroup.AddCommand(searchResetCmd)
+	searchRebuildCmd.Flags().BoolVar(&flagForce, "force", false, "Rebuild without asking for confirmation")
+	searchCmdGroup.AddCommand(searchRebuildCmd)
 	searchCmdGroup.AddCommand(searchStatusCmd)
 	RootCmd.AddCommand(searchCmdGroup)
 }
