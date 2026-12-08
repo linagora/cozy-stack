@@ -181,12 +181,17 @@ func (u *ImageUpload) Close() error {
 // CopyImageToAnotherNote makes a copy of an image from one note to be used in
 // another note.
 func CopyImageToAnotherNote(inst *instance.Instance, imageID string, dstDoc *vfs.FileDoc) (*Image, error) {
+	return copyImage(inst, inst, imageID, dstDoc)
+}
+
+// copyImage copies an image of srcInst to a note of inst.
+func copyImage(srcInst, inst *instance.Instance, imageID string, dstDoc *vfs.FileDoc) (*Image, error) {
 	// Open the existing image
 	var image Image
-	if err := couchdb.GetDoc(inst, consts.NotesImages, imageID, &image); err != nil {
+	if err := couchdb.GetDoc(srcInst, consts.NotesImages, imageID, &image); err != nil {
 		return nil, err
 	}
-	thumb, err := inst.ThumbsFS().OpenNoteThumb(imageID, consts.NoteImageOriginalFormat)
+	thumb, err := srcInst.ThumbsFS().OpenNoteThumb(imageID, consts.NoteImageOriginalFormat)
 	if err != nil {
 		return nil, err
 	}

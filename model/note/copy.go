@@ -10,6 +10,12 @@ import (
 // CopyFile is an overloaded version of Fs.CopyFile that take care of also
 // copying the images in the note.
 func CopyFile(inst *instance.Instance, olddoc, newdoc *vfs.FileDoc) error {
+	return CopyFileToInstance(inst, inst, olddoc, newdoc)
+}
+
+// CopyFileToInstance is CopyFile for a note that may go to another instance of
+// the same stack.
+func CopyFileToInstance(srcInst, inst *instance.Instance, olddoc, newdoc *vfs.FileDoc) error {
 	// Check available disk space
 	_, _, _, err := vfs.CheckAvailableDiskSpace(inst.VFS(), newdoc)
 	if err != nil {
@@ -17,7 +23,7 @@ func CopyFile(inst *instance.Instance, olddoc, newdoc *vfs.FileDoc) error {
 	}
 
 	// Load data from the source note
-	noteDoc, err := get(inst, olddoc)
+	noteDoc, err := get(srcInst, olddoc)
 	if err != nil {
 		return err
 	}
@@ -25,7 +31,7 @@ func CopyFile(inst *instance.Instance, olddoc, newdoc *vfs.FileDoc) error {
 	if err != nil {
 		return err
 	}
-	srcImages, err := getImages(inst, olddoc.ID())
+	srcImages, err := getImages(srcInst, olddoc.ID())
 	if err != nil {
 		return err
 	}
@@ -37,13 +43,22 @@ func CopyFile(inst *instance.Instance, olddoc, newdoc *vfs.FileDoc) error {
 	// id of the image in the source doc -> image in the destination doc
 	mapping := make(map[string]*Image)
 	var dstImages []*Image
+	// When the note cannot be created, its images must not stay.
+	fail := func(err error) error {
+		for _, img := range dstImages {
+			img.seen = false
+			img.ToRemove = true
+		}
+		cleanImages(inst, dstImages)
+		return err
+	}
 	for _, img := range srcImages {
 		if img.ToRemove {
 			continue
 		}
-		copied, err := CopyImageToAnotherNote(inst, img.ID(), newdoc)
+		copied, err := copyImage(srcInst, inst, img.ID(), newdoc)
 		if err != nil {
-			return err
+			return fail(err)
 		}
 		mapping[img.ID()] = copied
 		dstImages = append(dstImages, copied)
@@ -65,14 +80,14 @@ func CopyFile(inst *instance.Instance, olddoc, newdoc *vfs.FileDoc) error {
 
 	file, err := inst.VFS().CreateFile(newdoc, nil)
 	if err != nil {
-		return err
+		return fail(err)
 	}
 	_, err = file.Write(body)
 	if cerr := file.Close(); cerr != nil && err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return err
+		return fail(err)
 	}
 	return SetupTrigger(inst, newdoc.ID())
 }
