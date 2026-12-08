@@ -381,3 +381,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov (author), in an agent session on 2026-12-11, [review comment](https://github.com/linagora/cozy-stack/pull/5611#discussion_r4886830437).
 - Why: the organization's plan is written on every member, so with the manager first a cluster admin could not change a flag of the plan for one organization.
 - Scope: `model/feature` (`GetFlags`, `resolveEnabled`).
+
+## 2026-12-08, [Tech] Pointer items use the VFS filename syntax
+
+- Decision: Check `ensure` and `sync.wanted` names against the VFS rule after trimming. Every wanted entry is still checked before deduplication. Keep the extra folder checks and the item-level rejection contract. Trim the fallback instance without requiring it before use. Check the existing UTC year range before checking clock skew, so an unrepresentable `asOf` is reported as such.
+- Decided by: agent, to be confirmed by the cozy-stack maintainers during review of [#5528](https://github.com/linagora/cozy-stack/pull/5528).
+- Why: The parser should reject names the writer cannot use and distinguish an invalid UTC year from a valid timestamp too far ahead. Neither requires rejecting a whole batch or requiring an unused fallback instance.
+- Scope: `model/pointer` item validation; the VFS syntax rule itself is unchanged.

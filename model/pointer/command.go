@@ -153,13 +153,15 @@ func (it *BatchItem) check(b *Batch) error {
 		return fmt.Errorf("missing externalId")
 	case it.AsOf.IsZero():
 		return fmt.Errorf("missing asOf")
+	case it.AsOf.UTC().Year() < 1 || it.AsOf.UTC().Year() > 9999:
+		// The stored RFC 3339 timestamp must round-trip in UTC.
+		return fmt.Errorf("asOf %s out of range", it.AsOf)
 	case it.AsOf.After(time.Now().Add(MaxAsOfSkew)):
 		return fmt.Errorf("asOf %s ahead of the clock", it.AsOf)
-	case it.AsOf.UTC().Year() < 1 || it.AsOf.UTC().Year() > 9999:
-		// Written in RFC 3339, it could not be read back
-		return fmt.Errorf("asOf %s out of range", it.AsOf)
 	}
 	if it.Fallback != nil {
+		// A fallback instance is required only if the fallback is used.
+		it.Fallback.Instance = strings.TrimSpace(it.Fallback.Instance)
 		it.Fallback.Folder = trimFolder(it.Fallback.Folder)
 		if !validFolder(it.Fallback.Folder) {
 			return fmt.Errorf("invalid fallback folder %q", it.Fallback.Folder)
@@ -188,7 +190,7 @@ func (it *BatchItem) check(b *Batch) error {
 		for _, w := range it.Wanted {
 			w.ExternalID = strings.TrimSpace(w.ExternalID)
 			w.Name = strings.TrimSpace(w.Name)
-			if w.ExternalID == "" || w.Name == "" || strings.ContainsAny(w.Name, "/\x00") {
+			if w.ExternalID == "" || vfs.CheckFileName(w.Name) != nil {
 				return fmt.Errorf("invalid wanted %q %q", w.ExternalID, w.Name)
 			}
 			if seen[w.ExternalID] {
@@ -203,7 +205,7 @@ func (it *BatchItem) check(b *Batch) error {
 			return fmt.Errorf("missing folder")
 		}
 	case OpEnsure:
-		if it.Name == "" || strings.ContainsAny(it.Name, "/\x00") {
+		if vfs.CheckFileName(it.Name) != nil {
 			return fmt.Errorf("invalid name %q", it.Name)
 		}
 		if it.DirID == "" && folder == "" {
@@ -227,8 +229,7 @@ func validFolder(name string) bool {
 	if !utf8.ValidString(name) || strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
 		return false
 	}
-	return name != "" && name != "." && name != ".." && strings.TrimSpace(name) == name &&
-		!strings.ContainsAny(name, vfs.ForbiddenFilenameChars) && !strings.HasPrefix(name, ".cozy_")
+	return vfs.CheckFileName(name) == nil && strings.TrimSpace(name) == name && !strings.HasPrefix(name, ".cozy_")
 }
 
 // trimFolder takes the spaces and the slashes around a folder, in any order.
