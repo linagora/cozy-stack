@@ -65,8 +65,9 @@ $ git checkout -b my-branch -t origin/master
 
 Well, I think you know how to do that. Just be sure to follow the coding
 guidelines from the Go community (gofmt,
-[Effective Go](https://golang.org/doc/effective_go.html), comment the code,
-etc.).
+[Effective Go](https://golang.org/doc/effective_go.html), etc.). Write doc
+comments on exported identifiers; other comments only explain a constraint that
+stays unclear after good naming.
 
 We are using [goimports](https://godoc.org/golang.org/x/tools/cmd/goimports) to
 format code, and [golangci-lint](https://github.com/golangci/golangci-lint) to
