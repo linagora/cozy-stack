@@ -126,3 +126,21 @@ func TestArchiveServeAllow(t *testing.T) {
 		}, serve(allow))
 	})
 }
+
+func TestArchiveServeSingleDirNamedAsArchive(t *testing.T) {
+	dir := &DirDoc{DocID: "dir", DocName: "photos", Fullpath: "/photos"}
+	fs := &archiveTestFS{
+		children: map[string][]interface{}{"dir": {&FileDoc{DocID: "a", DocName: "a.txt"}}},
+	}
+	a := &Archive{Name: "photos", entries: []ArchiveEntry{{root: "/photos", Dir: dir}}}
+	w := httptest.NewRecorder()
+	require.NoError(t, a.Serve(fs, w, nil))
+	body := w.Body.Bytes()
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	require.NoError(t, err)
+	names := []string{}
+	for _, f := range zr.File {
+		names = append(names, f.Name)
+	}
+	require.Equal(t, []string{"photos/", "photos/a.txt"}, names)
+}

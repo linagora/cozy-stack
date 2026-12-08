@@ -146,6 +146,12 @@ func (a *Archive) Serve(fs VFS, w http.ResponseWriter, allow func(*FileDoc) bool
 		return err
 	}
 
+	prefix := a.Name + "/"
+	if len(entries) == 1 && entries[0].Dir != nil && entries[0].Dir.DocName == a.Name {
+		// The directory is already the root of the archive
+		prefix = ""
+	}
+
 	for _, entry := range entries {
 		base := filepath.Dir(entry.root)
 		err = walk(fs, entry.root, entry.Dir, entry.File, func(name string, dir *DirDoc, file *FileDoc, err error) error {
@@ -157,14 +163,14 @@ func (a *Archive) Serve(fs VFS, w http.ResponseWriter, allow func(*FileDoc) bool
 				return fmt.Errorf("Invalid filepath <%s>: %s", name, err)
 			}
 			if dir != nil {
-				_, err = zw.Create(a.Name + "/" + name + "/")
+				_, err = zw.Create(prefix + name + "/")
 				return err
 			}
 			if allow != nil && !allow(file) {
 				return nil
 			}
 			header := &zip.FileHeader{
-				Name:     a.Name + "/" + name,
+				Name:     prefix + name,
 				Method:   zip.Deflate,
 				Modified: file.UpdatedAt,
 			}
