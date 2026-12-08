@@ -36,8 +36,12 @@ const (
 	// WaitTimeout is the maximum time to wait before returning control to caller.
 	WaitTimeout = 1 * time.Minute
 
-	// WaitRetry is the time to wait between retries.
+	// WaitRetry is the maximal time to wait between retries.
 	WaitRetry = 100 * time.Millisecond
+
+	// firstRetryDivisor gives the time to wait before the first retry, as a
+	// fraction of WaitRetry.
+	firstRetryDivisor = 16
 )
 
 var (
@@ -49,6 +53,12 @@ var (
 var redislocksMu sync.Mutex
 var redisRng = rand.New(rand.NewSource(time.Now().UnixNano()))
 var redisLogger = logger.WithNamespace("redis-lock")
+
+func newLockToken() string {
+	redislocksMu.Lock()
+	defer redislocksMu.Unlock()
+	return utils.RandomStringFast(redisRng, lockTokenSize)
+}
 
 type RedisLockGetter struct {
 	client redis.UniversalClient
@@ -98,22 +108,30 @@ type redisLock struct {
 }
 
 func (rl *redisLock) Lock() error {
+	token := newLockToken()
+	return rl.retry(func() (bool, error) { return rl.obtainsWriting(token) })
+}
+
+// retry calls obtains until it gives the lock, or the timeout of the lock.
+func (rl *redisLock) retry(obtains func() (bool, error)) error {
 	// Calculate the timestamp we are willing to wait for.
 	stop := time.Now().Add(rl.timeout)
 
-	redislocksMu.Lock()
-	token := utils.RandomStringFast(redisRng, lockTokenSize)
-	redislocksMu.Unlock()
-
+	// Most locks are held for a few milliseconds: the first retries are
+	// close, and the next ones are spaced out up to waitRetry.
+	wait := rl.waitRetry / firstRetryDivisor
 	for {
-		ok, err := rl.obtainsWriting(token)
+		ok, err := obtains()
 		if err != nil || ok {
 			return err
 		}
-		if time.Now().Add(rl.waitRetry).After(stop) {
+		if time.Now().Add(wait).After(stop) {
 			return ErrTooManyRetries
 		}
-		time.Sleep(rl.waitRetry)
+		time.Sleep(wait)
+		if wait *= 2; wait > rl.waitRetry || wait <= 0 {
+			wait = rl.waitRetry
+		}
 	}
 }
 
@@ -138,22 +156,8 @@ func (rl *redisLock) RLock() error {
 	// It may be improved, but I prefer to err on the safe side for now. And it
 	// still allows to have two readers on the same cozy-stack.
 
-	stop := time.Now().Add(rl.timeout)
-
-	redislocksMu.Lock()
-	token := utils.RandomStringFast(redisRng, lockTokenSize)
-	redislocksMu.Unlock()
-
-	for {
-		ok, err := rl.extendsOrObtainsReading(token)
-		if err != nil || ok {
-			return err
-		}
-		if time.Now().Add(rl.waitRetry).After(stop) {
-			return ErrTooManyRetries
-		}
-		time.Sleep(rl.waitRetry)
-	}
+	token := newLockToken()
+	return rl.retry(func() (bool, error) { return rl.extendsOrObtainsReading(token) })
 }
 
 func (rl *redisLock) obtainsWriting(token string) (bool, error) {

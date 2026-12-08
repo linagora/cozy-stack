@@ -318,3 +318,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov, splitting [#5588](https://github.com/linagora/cozy-stack/pull/5588) (Twake Hotspot finding 15 of the scenario `intent-session`).
 - Why: each login mapped the whole database file again, and each intent frame opened from another app is a login.
 - Scope: `model/session` (`lookupIP`).
+
+## 2026-12-08, [Tech] The first retries of a Redis lock are close
+
+- Decision: a caller that waits for a Redis lock tries again after 1/16 of `WaitRetry` (6 ms), then doubles the wait up to `WaitRetry` (100 ms), instead of waiting 100 ms before each retry.
+- Decided by: agent, in a session of Anton Shepilov on 2026-12-08, to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: most locks are held for a few milliseconds, and a fixed wait made every lock that was not free at the first try cost at least 100 ms.
+- Scope: `pkg/lock` (Redis locks); a caller that waits sends up to 4 more requests to Redis.
