@@ -1807,6 +1807,14 @@ func TestSharedDrivesCopyKeepsMetadata(t *testing.T) {
 		thumb, err := env.acme.ThumbsFS().OpenNoteThumb(images[0].ID(), consts.NoteImageOriginalFormat)
 		require.NoError(t, err)
 		require.NoError(t, thumb.Close())
+
+		// A copy that fails leaves no image behind.
+		failed, err := vfs.CreateFileDocCopy(src, "missing-dir", "")
+		require.NoError(t, err)
+		require.Error(t, note.CopyFile(env.acme, src, failed))
+		images, err = note.GetImages(env.acme, failed.ID())
+		require.NoError(t, err)
+		require.Empty(t, images)
 	})
 
 	t.Run("FromThePersonalDrive_KeepsTheNote", func(t *testing.T) {
@@ -1870,6 +1878,82 @@ func TestSharedDrivesCopyKeepsMetadata(t *testing.T) {
 		images, err := note.GetImages(env.acme, movedID)
 		require.NoError(t, err)
 		require.Len(t, images, 1)
+	})
+
+	t.Run("InsideADrive_KeepsARecentRename", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+		src, err := note.Create(env.acme, &note.Document{
+			Title:      "Old title",
+			DirID:      env.meetingsDirID,
+			SchemaSpec: note.DefaultSchemaSpecs(),
+		})
+		require.NoError(t, err)
+		_, err = note.UpdateTitle(env.acme, src, "New title", "")
+		require.NoError(t, err)
+
+		obj := postMove(t, eB, env.bettyToken, `{
+			"source": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"file_id": "`+src.ID()+`"
+			},
+			"dest": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"dir_id": "`+env.productDirID+`"
+			},
+			"copy": true
+		}`)
+
+		copied, err := env.acme.VFS().FileByID(obj.Path("$.data.id").String().Raw())
+		require.NoError(t, err)
+		require.Equal(t, "New title", copied.Metadata["title"])
+		require.Equal(t, "New title.cozy-note", copied.DocName)
+	})
+
+	t.Run("InsideADrive_CopiesAnInvalidNoteAsIs", func(t *testing.T) {
+		eA, eB, _ := env.createClients(t)
+		srcID := createFileWithMime(t, eA, env.meetingsDirID, "broken.txt", env.acmeToken, consts.NoteMimeType)
+
+		obj := postMove(t, eB, env.bettyToken, `{
+			"source": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"file_id": "`+srcID+`"
+			},
+			"dest": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"dir_id": "`+env.productDirID+`"
+			},
+			"copy": true
+		}`)
+		obj.Path("$.data.id").String().NotEqual(srcID)
+	})
+
+	t.Run("FromADriveOnAnotherStack_KeepsTheNote", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+		src, err := note.Create(env.acme, &note.Document{
+			Title:      "Remote note",
+			DirID:      env.meetingsDirID,
+			SchemaSpec: note.DefaultSchemaSpecs(),
+		})
+		require.NoError(t, err)
+		defer forceCrossStack(t, env.tsA.URL)()
+
+		obj := postMove(t, eB, env.bettyToken, `{
+			"source": {
+				"instance": "https://`+env.acme.Domain+`",
+				"sharing_id": "`+env.firstSharingID+`",
+				"file_id": "`+src.ID()+`"
+			},
+			"dest": {
+				"dir_id": "`+consts.RootDirID+`"
+			},
+			"copy": true
+		}`)
+
+		requireNoteOpens(t, env.betty, obj.Path("$.data.id").String().Raw())
 	})
 
 	t.Run("InsideADrive_KeepsTheQualification", func(t *testing.T) {
