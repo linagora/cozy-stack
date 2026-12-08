@@ -20,18 +20,21 @@ The stack's remote doctypes, which already proxy external APIs, do not fit: they
 
 ## Decision
 
-- The stack exposes three routes that forward to the LDAP-REST app-accounts API, and nothing more:
+- The stack exposes three routes that forward to the LDAP-REST app-accounts API:
   - `GET /settings/app-accounts` lists the accounts (`uid`, `name`).
   - `POST /settings/app-accounts` with `{ "name": "..." }` creates one, and returns its `uid`, `mail` and `pwd`. The password is returned this once only.
   - `DELETE /settings/app-accounts/:uid` revokes one.
-- On each call, the stack:
+- On each call to these three routes, the stack:
   1. accepts the Settings app only (`middlewares.RequireSettingsApp`);
   2. checks the `settings.applicative-accounts.enabled` flag (`feature.Enabled`, `feature.EnabledFresh` on creation), and answers `403 Forbidden` without it;
   3. sets the LDAP-REST `:user` to the instance owner's email (`SettingsEMail`), never to a value from the request, so a user only reaches their own accounts;
   4. signs the call with its LDAP-REST credential, which never reaches the browser;
   5. returns the LDAP-REST status and body as is.
-- No doctype: the stack stores nothing about applicative accounts, in CouchDB or elsewhere, and the routes do not use the JSON:API format. Settings calls them with `fetchJSON`.
-- The stack knows nothing about the server settings shown to the user (host, port and security per protocol). Each deployment sets them in a Settings flag in its context features.
+- Two more routes set up an account on an iPhone or iPad, without LDAP-REST (added on 2026-12-08, [linagora/cozy-settings#935](https://github.com/linagora/cozy-settings/issues/935)):
+  - `POST /settings/app-accounts/mobileconfig` with `{ "uid", "name", "password" }`, for the Settings app, returns a link valid for 8 minutes. The link holds a random token, under which the stack cache (Redis in production) keeps the account for this instance for 8 minutes.
+  - `GET /settings/app-accounts/mobileconfig/:token`, public since the phone is not signed in, returns an unsigned `.mobileconfig` profile with the password, built from the servers flag below. No device detection and no HTML page; Android is left to Settings.
+- No doctype: the stack stores nothing about applicative accounts in CouchDB, only the account of a profile link in its cache for 8 minutes, and the routes do not use the JSON:API format. Settings calls them with `fetchJSON`.
+- Each deployment sets the server settings shown to the user (host, port and security for IMAP and SMTP, a URL for CalDAV and CardDAV) in the `settings.applicative-accounts.servers` flag of its context features. The stack reads it only to build the iOS profile.
 
 ### Flow
 

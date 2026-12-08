@@ -8,12 +8,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/appaccount"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -380,5 +382,157 @@ func TestAppAccounts(t *testing.T) {
 		e := testutils.CreateTestClient(t, url)
 
 		e.GET("/settings/app-accounts").Expect().Status(http.StatusNotFound)
+	})
+}
+
+// mobileConfigPath returns the path of a valid profile link for inst.
+func mobileConfigPath(t *testing.T, inst *instance.Instance) string {
+	t.Helper()
+	creds := appaccount.Credentials{UID: "alice_c12345678", Name: "iPhone", Password: "AbC3@-2xYz!"}
+	token, _, err := appaccount.NewMobileConfigToken(inst, creds)
+	require.NoError(t, err)
+	return "/settings/app-accounts/mobileconfig/" + token
+}
+
+func TestAppAccountsMobileConfig(t *testing.T) {
+	config.UseTestFile(t)
+	flags := map[string]interface{}{
+		"settings.applicative-accounts.enabled": true,
+		"settings.applicative-accounts.servers": map[string]interface{}{
+			"caldav": map[string]interface{}{"url": "https://dav.example.com/calendars/"},
+		},
+	}
+	creds := map[string]string{"uid": "alice_c12345678", "name": "iPhone", "password": "AbC3@-2xYz!"}
+
+	t.Run("RejectOtherWebapps", func(t *testing.T) {
+		drivePerm := &permission.Permission{Type: permission.TypeWebapp, SourceID: consts.Apps + "/drive"}
+		e := testutils.CreateTestClient(t, setupAppAccounts(t, "", newAppAccountsInstance(flags), drivePerm))
+
+		e.POST("/settings/app-accounts/mobileconfig").WithJSON(creds).Expect().Status(http.StatusForbidden)
+	})
+
+	t.Run("RejectABlockedInstance", func(t *testing.T) {
+		inst := newAppAccountsInstance(flags)
+		inst.Blocked = true
+		inst.BlockingReason = instance.BlockedPaymentFailed.Code
+		e := testutils.CreateTestClient(t, setupAppAccounts(t, "", inst, settingsAppPermission()))
+
+		e.POST("/settings/app-accounts/mobileconfig").WithJSON(creds).Expect().Status(http.StatusPaymentRequired)
+		e.GET(mobileConfigPath(t, inst)).Expect().Status(http.StatusPaymentRequired)
+	})
+
+	t.Run("RejectWithoutFlag", func(t *testing.T) {
+		disabled := map[string]interface{}{"settings.applicative-accounts.enabled": false}
+		inst := newAppAccountsInstance(disabled)
+		path := mobileConfigPath(t, inst)
+		e := testutils.CreateTestClient(t, setupAppAccounts(t, "", inst, settingsAppPermission()))
+
+		e.POST("/settings/app-accounts/mobileconfig").WithJSON(creds).Expect().Status(http.StatusForbidden)
+		e.GET(path).Expect().Status(http.StatusNotFound)
+
+		enabled := testutils.CreateTestClient(t, setupAppAccounts(t, "", newAppAccountsInstance(flags), nil))
+		enabled.GET(path).Expect().Status(http.StatusOK)
+	})
+
+	t.Run("DenyWhenTheManagerFails", func(t *testing.T) {
+		var flag atomic.Value
+		flag.Store("unavailable")
+		useFlagManager(t, &flag)
+		conf := config.GetConfig()
+		oldContexts := conf.Contexts
+		conf.Contexts = map[string]interface{}{
+			"test-context": map[string]interface{}{"features": flags},
+		}
+		t.Cleanup(func() { conf.Contexts = oldContexts })
+		inst := newAppAccountsInstance(nil)
+		inst.FeatureSets = []string{"app-accounts-mobileconfig-manager-down"}
+		e := testutils.CreateTestClient(t, setupAppAccounts(t, "", inst, nil))
+
+		e.GET(mobileConfigPath(t, inst)).Expect().Status(http.StatusNotFound)
+	})
+
+	t.Run("AnswersNotFoundWithoutConfiguration", func(t *testing.T) {
+		inst := newAppAccountsInstance(flags)
+		e := testutils.CreateTestClient(t, setupAppAccounts(t, "", inst, settingsAppPermission()))
+		config.GetConfig().AppAccounts = nil
+
+		e.POST("/settings/app-accounts/mobileconfig").WithJSON(creds).Expect().Status(http.StatusNotFound)
+		e.GET(mobileConfigPath(t, inst)).Expect().Status(http.StatusNotFound)
+	})
+
+	t.Run("AnswersNotFoundWithoutEmail", func(t *testing.T) {
+		inst := newAppAccountsInstance(flags)
+		inst.Email = ""
+		e := testutils.CreateTestClient(t, setupAppAccounts(t, "", inst, settingsAppPermission()))
+
+		e.POST("/settings/app-accounts/mobileconfig").WithJSON(creds).Expect().Status(http.StatusNotFound)
+	})
+
+	t.Run("RejectAnOversizedRequest", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, setupAppAccounts(t, "", newAppAccountsInstance(flags), settingsAppPermission()))
+
+		e.POST("/settings/app-accounts/mobileconfig").
+			WithJSON(map[string]string{"uid": "alice_c12345678", "name": strings.Repeat("a", 5<<10), "password": "x"}).
+			Expect().Status(http.StatusRequestEntityTooLarge)
+	})
+
+	t.Run("RejectAnUnusableServer", func(t *testing.T) {
+		noScheme := map[string]interface{}{
+			"settings.applicative-accounts.enabled": true,
+			"settings.applicative-accounts.servers": map[string]interface{}{
+				"caldav": map[string]interface{}{"url": "dav.example.com/calendars/"},
+			},
+		}
+		e := testutils.CreateTestClient(t, setupAppAccounts(t, "", newAppAccountsInstance(noScheme), settingsAppPermission()))
+
+		e.POST("/settings/app-accounts/mobileconfig").WithJSON(creds).Expect().Status(http.StatusInternalServerError)
+	})
+
+	t.Run("RejectWithoutServerToSetUp", func(t *testing.T) {
+		imapOnly := map[string]interface{}{
+			"settings.applicative-accounts.enabled": true,
+			"settings.applicative-accounts.servers": map[string]interface{}{
+				"imap": map[string]interface{}{"host": "imap.example.com", "port": 993, "security": "SSL/TLS"},
+			},
+		}
+		e := testutils.CreateTestClient(t, setupAppAccounts(t, "", newAppAccountsInstance(imapOnly), settingsAppPermission()))
+
+		e.POST("/settings/app-accounts/mobileconfig").WithJSON(creds).Expect().Status(http.StatusNotFound)
+	})
+
+	t.Run("RequiresThePassword", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, setupAppAccounts(t, "", newAppAccountsInstance(flags), settingsAppPermission()))
+
+		e.POST("/settings/app-accounts/mobileconfig").
+			WithJSON(map[string]string{"uid": "alice_c12345678", "name": "iPhone"}).
+			Expect().Status(http.StatusUnprocessableEntity)
+	})
+
+	t.Run("ServesTheProfileOfTheLink", func(t *testing.T) {
+		settings := testutils.CreateTestClient(t, setupAppAccounts(t, "", newAppAccountsInstance(flags), settingsAppPermission()))
+
+		link := settings.POST("/settings/app-accounts/mobileconfig").WithJSON(creds).
+			Expect().Status(http.StatusOK).JSON().Object()
+		link.Value("expires_at").String().AsDateTime(time.RFC3339).
+			InRange(time.Now().Add(7*time.Minute), time.Now().Add(9*time.Minute))
+		linkURL, err := url.Parse(link.Value("url").String().Raw())
+		require.NoError(t, err)
+		assert.Equal(t, "alice.example.net", linkURL.Host)
+
+		phone := testutils.CreateTestClient(t, setupAppAccounts(t, "", newAppAccountsInstance(flags), nil))
+		res := phone.GET(linkURL.Path).Expect().Status(http.StatusOK)
+		res.Header("Content-Type").IsEqual("application/x-apple-aspen-config")
+		res.Header("Content-Disposition").HasPrefix("attachment")
+		res.Header("Cache-Control").IsEqual("no-store")
+		body := res.Body().Raw()
+		assert.Contains(t, body, "<string>com.apple.caldav.account</string>")
+		assert.NotContains(t, body, "com.apple.mail.managed")
+		assert.Contains(t, body, "<key>CalDAVPassword</key><string>AbC3@-2xYz!</string>")
+	})
+
+	t.Run("RejectAnInvalidToken", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, setupAppAccounts(t, "", newAppAccountsInstance(flags), settingsAppPermission()))
+
+		e.GET("/settings/app-accounts/mobileconfig/not-a-token").Expect().Status(http.StatusNotFound)
 	})
 }
