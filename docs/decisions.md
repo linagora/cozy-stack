@@ -241,3 +241,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Julien Ficheux, in an agent session on 2026-12-03, on a [review comment](https://github.com/linagora/cozy-stack/pull/5491#discussion_r4782736920) of Anton Shepilov.
 - Why: the instance email names the owner of the applicative accounts in the directory, so bringing back a drifted email on an unrelated update would silently switch the accounts the user manages.
 - Scope: `model/instance/lifecycle` (`Patch`), contexts with `app_accounts`.
+
+## 2026-12-08, [Architecture] The stack serves an iOS setup profile from a cached link
+
+- Decision: `POST /settings/app-accounts/mobileconfig` returns a link valid for 8 minutes holding a random token, under which the stack cache keeps the applicative account for this instance; the public `GET /settings/app-accounts/mobileconfig/:token` answers an unsigned `.mobileconfig` with the password, built from the `settings.applicative-accounts.servers` flag. The token is not encrypted with a stack-wide key. The stack detects no device, serves no HTML page and does nothing for Android, whose link Settings builds on its own.
+- Decided by: Julien Ficheux, in the feature conversation of 2026-12-07 (decisions 1, 2 and 5 of [linagora/cozy-settings#935](https://github.com/linagora/cozy-settings/issues/935)), the token changed after the [review of #5565](https://github.com/linagora/cozy-stack/pull/5565#discussion_r4838970779).
+- Why: the simplest path that sets up Mail, Calendar and Contacts on a phone without typing the password; a token encrypted with the credentials key could be minted for another instance through `io.cozy.accounts`, and read on a stack without vault keys.
+- Scope: `web/settings`, `model/appaccount`, ADR 011.

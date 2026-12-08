@@ -387,6 +387,8 @@ func (h *HTTPHandler) Register(router *echo.Group) {
 	router.GET("/app-accounts", h.listAppAccounts, middlewares.CheckInstanceBlocked)
 	router.POST("/app-accounts", h.createAppAccount, middlewares.CheckInstanceBlocked)
 	router.DELETE("/app-accounts/:uid", h.deleteAppAccount, middlewares.CheckInstanceBlocked)
+	router.POST("/app-accounts/mobileconfig", h.createMobileConfigLink, middlewares.CheckInstanceBlocked)
+	router.GET("/app-accounts/mobileconfig/:token", h.getMobileConfig, middlewares.CheckInstanceBlocked)
 
 	router.GET("/onboarded", h.onboarded)
 	router.GET("/install_flagship_app", h.installFlagshipApp)

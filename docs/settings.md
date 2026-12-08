@@ -1124,10 +1124,11 @@ HTTP/1.1 204 No Content
 An applicative account is a password, one per app or device, that a
 third-party client uses to sync mail, calendars and contacts over IMAP, SMTP,
 CalDAV and CardDAV. The accounts live in the directory, behind the LDAP-REST
-app-accounts API: these routes only forward to it, for the owner of the
-instance, and store nothing.
+app-accounts API: the routes below only forward to it, for the owner of the
+instance, and store nothing. The `mobileconfig` routes, last, set up an
+account on a phone.
 
-They are reserved to the Settings app, are refused to a blocked instance, and
+The list, creation and revocation routes are reserved to the Settings app, are refused to a blocked instance, and
 answer `403 Forbidden` without the `settings.applicative-accounts.enabled`
 flag, or when the flags cannot be read from the manager. They answer
 `404 Not Found` when the context has no `app_accounts` configuration or the
@@ -1223,6 +1224,98 @@ Content-Type: application/json
 
 ```json
 { "uid": "alice_c12345678" }
+```
+
+### POST /settings/app-accounts/mobileconfig
+
+Returns a link, valid for 8 minutes, to a configuration profile that sets up an
+applicative account on an iPhone or an iPad: mail, calendars and contacts, with
+its password. The Settings app shows it as a QR code. The link holds a random
+token: the stack keeps the account in its cache under this token for 8 minutes,
+and finds it on this instance only.
+
+The `uid`, `name` and `password` are required (`422 Unprocessable Entity`
+otherwise), in a body of 4 KiB at most. The access rules are those of the other
+routes: Settings app only, `403 Forbidden` without the flag, and
+`404 Not Found` without `app_accounts` configuration or instance email, or when
+the profile would set up nothing (see below). The login of the account is the
+instance email.
+
+#### Request
+
+```http
+POST /settings/app-accounts/mobileconfig HTTP/1.1
+Host: alice.example.com
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer settings-token
+```
+
+```json
+{
+  "uid": "alice_c12345678",
+  "name": "iPhone",
+  "password": "AbC3@-2xYz!-9pQr@-St4v!-mN8#-pQ5$"
+}
+```
+
+#### Response
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json
+```
+
+```json
+{
+  "url": "https://alice.example.com/settings/app-accounts/mobileconfig/bmFjbC...",
+  "expires_at": "2026-12-08T10:08:00Z"
+}
+```
+
+### GET /settings/app-accounts/mobileconfig/:token
+
+Downloads the configuration profile of a link from the route above. It is
+public, since the phone that scans the link is not signed in, and refused to a
+blocked instance. It answers `404 Not Found` for a token that is invalid,
+expired or minted by another instance, when the
+`settings.applicative-accounts.enabled` flag or the `app_accounts`
+configuration is missing, and when the profile would set up nothing.
+
+The profile is unsigned. It holds a mail payload when the
+`settings.applicative-accounts.servers` flag has both `imap` and `smtp`, a
+CalDAV payload with `caldav`, and a CardDAV payload with `carddav`. Mail uses
+TLS unless the `security` of the server is `none`. The `POST` answers
+`500 Internal Server Error` when the flag does not have this shape:
+
+```json
+{
+  "imap": { "host": "imap.example.com", "port": 993, "security": "SSL/TLS" },
+  "smtp": { "host": "smtp.example.com", "port": 587, "security": "STARTTLS" },
+  "caldav": { "url": "https://dav.example.com/calendars/" },
+  "carddav": { "url": "https://dav.example.com/contacts/" }
+}
+```
+
+`port` is a number, and `url` starts with `https://` or `http://`.
+
+The identifiers of the profile depend only on the instance and the account
+`uid`, so installing it again replaces it.
+
+#### Request
+
+```http
+GET /settings/app-accounts/mobileconfig/bmFjbC... HTTP/1.1
+Host: alice.example.com
+```
+
+#### Response
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/x-apple-aspen-config
+Content-Disposition: attachment; filename="app-account.mobileconfig"
+Cache-Control: no-store
 ```
 
 ## Avatar
