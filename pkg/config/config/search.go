@@ -48,6 +48,10 @@ func makeSearch(v *viper.Viper) (*opensearch.Client, error) {
 	if prefix != "" && !indexPrefixPattern.MatchString(prefix) {
 		return nil, fmt.Errorf("invalid search.opensearch.index_prefix config: %q", prefix)
 	}
+	shards := v.GetInt("search.opensearch.shards")
+	if v.IsSet("search.opensearch.shards") && shards < 1 {
+		return nil, fmt.Errorf("invalid search.opensearch.shards config: %q", v.GetString("search.opensearch.shards"))
+	}
 	client, _, err := tlsclient.NewHTTPClient(tlsclient.HTTPEndpoint{
 		Timeout:    10 * time.Second,
 		RootCAFile: v.GetString("search.opensearch.root_ca"),
@@ -60,6 +64,7 @@ func makeSearch(v *viper.Viper) (*opensearch.Client, error) {
 		Username:    v.GetString("search.opensearch.username"),
 		Password:    v.GetString("search.opensearch.password"),
 		IndexPrefix: prefix,
+		Shards:      shards,
 		HTTPClient:  client,
 	}), nil
 }

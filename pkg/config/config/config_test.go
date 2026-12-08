@@ -821,6 +821,25 @@ func TestSearchConfig(t *testing.T) {
 		})
 	}
 
+	t.Run("shards", func(t *testing.T) {
+		cfg := viper.New()
+		cfg.Set("search.opensearch.url", "https://opensearch.example.net:9200")
+		require.NoError(t, UseViper(cfg))
+		assert.Equal(t, 1, GetConfig().Search.Shards())
+		cfg.Set("search.opensearch.shards", "6")
+		require.NoError(t, UseViper(cfg))
+		assert.Equal(t, 6, GetConfig().Search.Shards())
+	})
+
+	for _, shards := range []string{"0", "-1", "six"} {
+		t.Run("invalid shards "+shards, func(t *testing.T) {
+			cfg := viper.New()
+			cfg.Set("search.opensearch.url", "https://opensearch.example.net:9200")
+			cfg.Set("search.opensearch.shards", shards)
+			require.ErrorContains(t, UseViper(cfg), "search.opensearch.shards")
+		})
+	}
+
 	t.Run("missing root_ca file makes UseViper fail", func(t *testing.T) {
 		cfg := viper.New()
 		cfg.Set("search.opensearch.url", "https://opensearch.example.net:9200")

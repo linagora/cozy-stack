@@ -32,6 +32,7 @@ func TestIndicesWithOpenSearch(t *testing.T) {
 	v := viper.New()
 	v.Set("search.opensearch.url", url)
 	v.Set("search.opensearch.index_prefix", fmt.Sprintf("test-%d", time.Now().UnixNano()))
+	v.Set("search.opensearch.shards", 2)
 	require.NoError(t, config.UseViper(v))
 	client := config.GetConfig().Search
 	deleteTestIndices(t, url, client)
@@ -39,6 +40,17 @@ func TestIndicesWithOpenSearch(t *testing.T) {
 
 	require.NoError(t, EnsureIndices(ctx, client))
 	require.NoError(t, EnsureIndices(ctx, client), "creating existing indices is not an error")
+	shards := func(name string) int {
+		n, err := client.IndexShards(ctx, name)
+		require.NoError(t, err)
+		return n
+	}
+	assert.Equal(t, 2, shards(FilesIndex))
+	assert.Equal(t, 1, shards(ScopesIndex), "the scopes index keeps 1 shard")
+	v.Set("search.opensearch.shards", 3)
+	require.NoError(t, config.UseViper(v))
+	require.NoError(t, EnsureIndices(ctx, config.GetConfig().Search), "other shards in the config are not an error")
+	assert.Equal(t, 2, shards(FilesIndex), "an existing index keeps its shards")
 
 	doc := FileDocument{
 		ResourceKey: "alice.example.net:f1", OwnerInstanceID: "alice.example.net",

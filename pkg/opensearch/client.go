@@ -13,6 +13,7 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,6 +49,7 @@ type Options struct {
 	Username    string
 	Password    string
 	IndexPrefix string
+	Shards      int          // Primary shards of the files index, 1 by default.
 	HTTPClient  *http.Client // Defaults to http.DefaultClient.
 }
 
@@ -74,6 +76,7 @@ func NewClient(opts Options) *Client {
 	if opts.HTTPClient == nil {
 		opts.HTTPClient = http.DefaultClient
 	}
+	opts.Shards = max(opts.Shards, 1)
 	// OpenSearch does not redirect, and a failed redirect must not send the
 	// request to the next node
 	httpClient := *opts.HTTPClient
@@ -99,6 +102,27 @@ func (c *Client) IndexName(name string) string {
 		return name
 	}
 	return c.opts.IndexPrefix + "-" + name
+}
+
+// Shards returns the number of primary shards of the files index.
+func (c *Client) Shards() int {
+	return c.opts.Shards
+}
+
+// IndexShards returns the number of primary shards of an existing index.
+func (c *Client) IndexShards(ctx context.Context, name string) (int, error) {
+	var res map[string]struct {
+		Settings struct {
+			Index struct {
+				NumberOfShards string `json:"number_of_shards"`
+			} `json:"index"`
+		} `json:"settings"`
+	}
+	index := c.IndexName(name)
+	if err := c.do(ctx, http.MethodGet, "/"+index+"/_settings", "application/json", nil, &res); err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(res[index].Settings.Index.NumberOfShards)
 }
 
 // CreateIndex creates an index with the given settings and mappings.
@@ -178,13 +202,17 @@ func (c *Client) Mget(ctx context.Context, index string, ids []string, out any) 
 
 // Search runs a search on an index. out receives the raw OpenSearch response.
 func (c *Client) Search(ctx context.Context, index string, body, out any) error {
-	return c.doJSON(ctx, http.MethodPost, "/"+c.IndexName(index)+"/_search", body, out)
+	return c.doJSON(ctx, http.MethodPost, "/"+c.IndexName(index)+"/_search?"+noPartialResults, body, out)
 }
+
+// noPartialResults makes a search fail when a shard fails, instead of
+// answering 200 with the hits of the other shards only.
+const noPartialResults = "allow_partial_search_results=false"
 
 // SearchWithPreference runs a search like Search, on the shard copies chosen
 // by preference: the searches with the same preference get the same scores.
 func (c *Client) SearchWithPreference(ctx context.Context, index, preference string, body, out any) error {
-	path := "/" + c.IndexName(index) + "/_search?preference=" + url.QueryEscape(preference)
+	path := "/" + c.IndexName(index) + "/_search?" + noPartialResults + "&preference=" + url.QueryEscape(preference)
 	return c.doJSON(ctx, http.MethodPost, path, body, out)
 }
 
