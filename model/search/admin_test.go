@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -14,6 +17,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/logger"
+	"github.com/cozy/cozy-stack/pkg/opensearch"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
@@ -25,8 +29,38 @@ func TestAdminWithoutSearch(t *testing.T) {
 	inst := &instance.Instance{Domain: "alice.example.net"}
 	assert.ErrorIs(t, Enable(context.Background(), inst), ErrNotConfigured)
 	assert.ErrorIs(t, Reset(context.Background(), inst), ErrNotConfigured)
+	assert.ErrorIs(t, RecreateIndices(context.Background()), ErrNotConfigured)
 	_, err := GetStatus(inst)
 	assert.ErrorIs(t, err, ErrNotConfigured)
+}
+
+func TestRecreateIndicesRetries(t *testing.T) {
+	// The first create of the files index finds it created again by a bulk
+	var requests []string
+	filesCreates := 0
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodPut && r.URL.Path == "/files_v1" {
+			filesCreates++
+			if filesCreates == 1 {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"type":"resource_already_exists_exception","reason":"r"},"status":400}`))
+				return
+			}
+		}
+		_, _ = w.Write([]byte(`{"acknowledged":true}`))
+	}))
+	t.Cleanup(fake.Close)
+	saved := config.GetConfig().Search
+	u, _ := url.Parse(fake.URL)
+	config.GetConfig().Search = opensearch.NewClient(opensearch.Options{URLs: []*url.URL{u}})
+	t.Cleanup(func() { config.GetConfig().Search = saved })
+
+	require.NoError(t, RecreateIndices(context.Background()))
+	assert.Equal(t, []string{
+		"DELETE /files_v1", "PUT /files_v1", "DELETE /files_v1", "PUT /files_v1",
+		"DELETE /share_scopes_v1", "PUT /share_scopes_v1",
+	}, requests)
 }
 
 func TestNoTriggerWithoutSearch(t *testing.T) {

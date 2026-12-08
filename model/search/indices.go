@@ -125,9 +125,7 @@ func indexBodies(client *opensearch.Client) map[string]any {
 func EnsureIndices(ctx context.Context, client *opensearch.Client) error {
 	for name, body := range indexBodies(client) {
 		err := client.CreateIndex(ctx, name, body)
-		var osErr *opensearch.Error
-		if errors.As(err, &osErr) && osErr.Status == http.StatusBadRequest &&
-			osErr.Type == "resource_already_exists_exception" {
+		if alreadyExists(err) {
 			if name == FilesIndex {
 				warnShards(ctx, client)
 			}
@@ -138,6 +136,13 @@ func EnsureIndices(ctx context.Context, client *opensearch.Client) error {
 		}
 	}
 	return nil
+}
+
+// alreadyExists tells if a create failed because the index exists.
+func alreadyExists(err error) bool {
+	var osErr *opensearch.Error
+	return errors.As(err, &osErr) && osErr.Status == http.StatusBadRequest &&
+		osErr.Type == "resource_already_exists_exception"
 }
 
 // warnShards logs when the files index has other shards than the config: they
