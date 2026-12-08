@@ -242,7 +242,8 @@ search:
     # Primary shards of the files index, 1 by default. Aim for 10 to 30 GB per
     # shard at the size the index will grow to, with about 1 KB per file or
     # folder. It is used when the index is created: an existing index keeps
-    # its shards.
+    # its shards. To change them, restart every stack with the new value, then
+    # run cozy-stack search rebuild.
     # shards: 1
     # CA certificate(s) of the cluster, when not installed on the system.
     # root_ca: /ca-certificates.pem
