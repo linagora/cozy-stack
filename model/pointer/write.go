@@ -1,12 +1,15 @@
 package pointer
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/metadata"
 )
 
@@ -41,7 +44,7 @@ func Ensure(inst *instance.Instance, b *Batch, it *Item, file *vfs.FileDoc) (*vf
 	}
 	dirID := it.DirID
 	if dirID == "" {
-		dir, err := vfs.MkdirAll(fs, "/"+b.Folder)
+		dir, err := resolveNamedFolder(fs, b.Folder)
 		if err != nil {
 			return nil, err
 		}
@@ -69,6 +72,39 @@ func Ensure(inst *instance.Instance, b *Batch, it *Item, file *vfs.FileDoc) (*vf
 	}
 	return doc, nil
 }
+
+// resolveNamedFolder only accepts the exact direct child of the instance root.
+// A CouchDB path match alone does not establish that it is that directory.
+func resolveNamedFolder(fs vfs.VFS, name string) (*vfs.DirDoc, error) {
+	if !validFolder(name) {
+		return nil, vfs.ErrIllegalFilename
+	}
+	pathname := "/" + name
+	dir, err := fs.DirByPath(pathname)
+	if errors.Is(err, os.ErrNotExist) {
+		dir, err = vfs.NewDirDocWithPath(name, consts.RootDirID, "/", nil)
+		if err != nil {
+			return nil, err
+		}
+		dir.CozyMetadata = vfs.NewCozyMetadata("")
+		err = fs.CreateDir(dir)
+		if errors.Is(err, os.ErrExist) {
+			dir, err = fs.DirByPath(pathname)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if dir == nil || dir.Type != consts.DirType || dir.DirID != consts.RootDirID || dir.Fullpath != pathname || dir.DocName != name {
+		return nil, fmt.Errorf("%w: named folder does not match the resolved directory", errDefinitive)
+	}
+	switch dir.ID() {
+	case "", consts.RootDirID, consts.TrashDirID, consts.SharedWithMeDirID, consts.NoLongerSharedDirID, consts.SharedDrivesDirID:
+		return nil, fmt.Errorf("%w: named folder is not an eligible destination", errDefinitive)
+	}
+	return dir, nil
+}
+
 func update(inst *instance.Instance, file *vfs.FileDoc, b *Batch, it *Item, meta vfs.Metadata) (*vfs.FileDoc, error) {
 	fs := inst.VFS()
 	patch := &vfs.DocPatch{}

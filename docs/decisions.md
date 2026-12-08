@@ -275,3 +275,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decision: build and exercise the protocol in isolation. No production intake, event publication, or reinterpretation of existing file metadata until the internal identity, mixed-version writers, exact drive and single-file roots are accounted for. A MIME list alone must not enable these paths.
 - Status: local integration proposal for #5464, not a rollout decision.
 - Scope: pointer commands, Drive events, VFS and HTTP metadata paths.
+
+## 2026-12-08, [Architecture] Check a named pointer destination after lookup
+
+- Decision: In the test-only pointer preview, a folder named by the batch or a fallback must resolve to the exact named child of the instance root with a non-system directory ID. Create a missing directory directly under the root; check the same invariant on a directory found after a creation conflict. Keep the existing rules for explicit `dirId` commands.
+- Decided by: agent, to be confirmed by the cozy-stack maintainers.
+- Why: CouchDB's path collation is not an identity check. Name validation alone is not enough to decide where to write. This guard does not change the preview-only status or authorize a production rollout.
+- Scope: `model/pointer` (pointer creation by folder name).
