@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 
+	"github.com/cozy/cozy-stack/client/request"
 	"github.com/spf13/cobra"
 )
 
@@ -78,20 +80,18 @@ var searchRebuildCmd = &cobra.Command{
 	Use:   "rebuild",
 	Short: "Delete the search indices, create them again from the config, and reset the instances",
 	Long: `
-cozy-stack search rebuild deletes the search indices and creates them again
-with the settings of the config, for example after a change of
-search.opensearch.shards. Then it resets the instances that have the search
-trigger: the search misses their files until their indexing job has run.
+cozy-stack search rebuild deletes the search indices and creates them again,
+for example after a change of search.opensearch.shards. Then it resets the
+instances that have the search trigger: the search misses their files until
+their indexing job has run.
+
+The indices take the settings that the stack behind the admin API loaded at
+startup: restart every stack with the new config first.
 `,
 	Example: "$ cozy-stack search rebuild",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if len(args) != 0 {
 			return cmd.Usage()
-		}
-		ac := newAdminClient()
-		list, err := ac.ListInstances()
-		if err != nil {
-			return err
 		}
 		if !flagForce {
 			fmt.Print(`The search indices will be deleted, and the search will miss files until
@@ -104,8 +104,15 @@ the instances are indexed again. Type "rebuild" to confirm: `)
 				return errors.New("Aborted")
 			}
 		}
+		ac := newAdminClient()
 		if err := ac.SearchRecreate(); err != nil {
 			return err
+		}
+		// Listed after the recreate: an instance created since indexes into
+		// the new indices by itself.
+		list, err := ac.ListInstances()
+		if err != nil {
+			return fmt.Errorf("the indices are recreated, but the instances are not listed, run the rebuild again: %w", err)
 		}
 		failed := 0
 		for _, inst := range list {
@@ -117,6 +124,10 @@ the instances are indexed again. Type "rebuild" to confirm: `)
 			if err == nil {
 				err = ac.SearchReset(domain)
 			}
+			var reqErr *request.Error
+			if errors.As(err, &reqErr) && reqErr.Title == http.StatusText(http.StatusNotFound) {
+				continue // destroyed since the list
+			}
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "%s: %s\n", domain, err)
 				failed++
@@ -125,7 +136,7 @@ the instances are indexed again. Type "rebuild" to confirm: `)
 			fmt.Println(domain)
 		}
 		if failed > 0 {
-			return fmt.Errorf("the indices are recreated, but %d instances are not reset", failed)
+			return fmt.Errorf("the indices are recreated, but %d instances are not reset: run cozy-stack search reset for each of them", failed)
 		}
 		return nil
 	},
