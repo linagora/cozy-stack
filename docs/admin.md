@@ -1007,10 +1007,11 @@ HTTP/1.1 204 No Content
 
 ### POST /instances/search/recreate
 
-Deletes the search indices and creates them again from the configuration, for
-example after a change of `search.opensearch.shards`. They are empty after it:
-reset each instance to index its files again (`cozy-stack search rebuild` does
-both).
+Deletes the search indices and creates them again, for example after a change
+of `search.opensearch.shards`. They take the settings that the stack loaded at
+startup: restart every stack with the new configuration first. They are empty
+after it: reset each instance to index its files again (`cozy-stack search
+rebuild` does both).
 
 #### Request
 
