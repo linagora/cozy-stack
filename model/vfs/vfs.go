@@ -920,7 +920,8 @@ func normalizeDocPatch(data, patch *DocPatch, cdate time.Time) (*DocPatch, error
 	return patch, nil
 }
 
-func checkFileName(str string) error {
+// CheckFileName checks the syntax of a single file or directory name.
+func CheckFileName(str string) error {
 	if str == "" || str == "." || str == ".." || strings.ContainsAny(str, ForbiddenFilenameChars) {
 		return ErrIllegalFilename
 	}
@@ -969,7 +970,7 @@ func CreateFileDocCopy(doc *FileDoc, newDirID, copyName string) (*FileDoc, error
 		newdoc.DirID = newDirID
 	}
 	if copyName != "" {
-		if err := checkFileName(copyName); err != nil {
+		if err := CheckFileName(copyName); err != nil {
 			return nil, err
 		}
 		newdoc.DocName = copyName
