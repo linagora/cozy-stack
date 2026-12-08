@@ -135,7 +135,9 @@ $ make run
 
 Writing
 [good commit messages](http://tbaggery.com/2008/04/19/a-note-about-git-commit-messages.html)
-is important. A commit message should describe what changed and why.
+is important. Use Conventional Commits: the subject says what changed; add a
+body only to explain why (or how the fix was found) when the diff does not show
+it.
 
 #### Step 6: Rebase
 
