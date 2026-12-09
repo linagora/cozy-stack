@@ -39,6 +39,10 @@ type Result struct {
 	URL string
 }
 
+// maxSize is how much of a .url file is read: splitting a whole upload in
+// lines takes many times its size in memory.
+const maxSize = 64 * 1024
+
 var (
 	section  = []byte("[InternetShortcut]")
 	urlField = []byte("URL")
@@ -47,8 +51,12 @@ var (
 // Parse extracts information from a .url file.
 func Parse(r io.Reader) (Result, error) {
 	var result Result
-	buf, err := io.ReadAll(r)
+	buf, err := io.ReadAll(io.LimitReader(r, maxSize))
 	if err != nil {
+		return result, err
+	}
+	// The writer of an upload pipe waits for its reader.
+	if _, err = io.Copy(io.Discard, r); err != nil {
 		return result, err
 	}
 	lines := bytes.Split(buf, []byte{'\n'})
