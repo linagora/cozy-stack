@@ -16,8 +16,10 @@ const contextRequestActor = "request_actor"
 
 // Actor describes the authenticated actor associated with the current request.
 type Actor struct {
-	Kind        string
-	DisplayName string
+	Kind string
+	// displayName is the name shown for the actor, given by Name: for the
+	// owner of the instance, it is only read from the settings when needed.
+	displayName string
 	Domain      string
 	// Instance is the actor's instance when it lives on this stack: the
 	// request instance for its owner's tokens, the instance of a sharing
@@ -40,6 +42,27 @@ type Actor struct {
 	// of the request, which the proxy has replaced with the sharing key. It is
 	// false for every other actor.
 	Flagship bool
+
+	// nameOf is the instance whose public name is the displayName, read by
+	// Name the first time it is asked.
+	nameOf *instance.Instance
+}
+
+// Name returns the display name of the actor. For the owner of the instance,
+// it reads the public name of the settings once: few requests need it (a
+// trash), and reading it for each request cost a CouchDB GET. Like the echo
+// context that holds the actor, it is for the goroutine of the request only.
+func (a *Actor) Name() string {
+	if a.nameOf != nil {
+		inst := a.nameOf
+		a.nameOf = nil
+		displayName, err := inst.SettingsPublicName()
+		if err != nil || displayName == "" {
+			displayName = inst.Domain
+		}
+		a.displayName = displayName
+	}
+	return a.displayName
 }
 
 // GetActor returns the actor associated with the request context.
@@ -109,15 +132,11 @@ func ResolveRequestActor(c echo.Context, inst *instance.Instance, pdoc *permissi
 }
 
 func actorFromInstance(inst *instance.Instance) *Actor {
-	displayName, err := inst.SettingsPublicName()
-	if err != nil || displayName == "" {
-		displayName = inst.Domain
-	}
 	return &Actor{
-		Kind:        vfs.TrashedByKindMember,
-		DisplayName: displayName,
-		Domain:      inst.Domain,
-		Instance:    inst,
+		Kind:     vfs.TrashedByKindMember,
+		Domain:   inst.Domain,
+		Instance: inst,
+		nameOf:   inst,
 	}
 }
 
@@ -175,7 +194,7 @@ func actorFromMember(inst *instance.Instance, member *sharing.Member) *Actor {
 	}
 	actor := &Actor{
 		Kind:        vfs.TrashedByKindMember,
-		DisplayName: displayName,
+		displayName: displayName,
 		Domain:      member.InstanceHost(),
 		Person:      true,
 	}

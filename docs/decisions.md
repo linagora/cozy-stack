@@ -311,3 +311,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent (Twake Hotspot finding 12 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: the link costs a `_find` on `io.cozy.permissions` at each serialization, and cozy-interapp reads only the attributes of the inlined intent. Dropping it from the REST answers too would save the other `_find`, but it changes a documented API: that is left to the maintainers.
 - Scope: `web/intents` (`NewAPIIntent`), `web/apps` (the intent of a service page).
+
+## 2026-12-09, [Tech] The actor of a request reads the owner's name when it is needed
+
+- Decision: the actor of a request made with a token of the instance owner gets its display name (the public name of the settings, or the domain) the first time `Actor.Name` is called, not when the permissions are resolved.
+- Decided by: agent (Twake Hotspot finding 13 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: every authenticated request read `io.cozy.settings.instance` for a name that only the trash of a file or a folder writes.
+- Scope: `web/middlewares` (`Actor`), `web/files` (`setTrashCozyMetadata`).
