@@ -135,7 +135,7 @@ type contextParameters struct {
 }
 
 func patchFeatureContext(c echo.Context) error {
-	id := fmt.Sprintf("%s.%s", consts.ContextFlagsSettingsID, c.Param("context"))
+	id := feature.ContextFlagsID(c.Param("context"))
 	var flags couchdb.JSONDoc
 	err := couchdb.GetDoc(prefixer.GlobalPrefixer, consts.Settings, id, &flags)
 	if err != nil && !couchdb.IsNotFoundError(err) {
@@ -161,6 +161,7 @@ func patchFeatureContext(c echo.Context) error {
 	if err := couchdb.Upsert(prefixer.GlobalPrefixer, &flags); err != nil {
 		return wrapError(err)
 	}
+	feature.RefreshGlobalFlagsCache(id)
 
 	delete(flags.M, "_id")
 	delete(flags.M, "_rev")
@@ -202,6 +203,7 @@ func patchFeatureDefaults(c echo.Context) error {
 	if err := couchdb.Upsert(prefixer.GlobalPrefixer, &defaults); err != nil {
 		return wrapError(err)
 	}
+	feature.RefreshGlobalFlagsCache(consts.DefaultFlagsSettingsID)
 
 	delete(defaults.M, "_id")
 	delete(defaults.M, "_rev")

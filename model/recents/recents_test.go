@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/feature"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/recents"
 	"github.com/cozy/cozy-stack/model/vfs"
@@ -455,7 +456,11 @@ func TestEnabledReadsTheOtherFlags(t *testing.T) {
 		},
 	}
 	require.NoError(t, couchdb.CreateNamedDocWithDB(prefixer.GlobalPrefixer, flags))
-	t.Cleanup(func() { _ = couchdb.DeleteDoc(prefixer.GlobalPrefixer, flags) })
+	feature.RefreshGlobalFlagsCache(flags.ID())
+	t.Cleanup(func() {
+		_ = couchdb.DeleteDoc(prefixer.GlobalPrefixer, flags)
+		feature.RefreshGlobalFlagsCache(flags.ID())
+	})
 
 	assert.True(t, recents.Enabled(inst), "a change of the context flag applies at once")
 
