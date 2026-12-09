@@ -120,22 +120,30 @@ func handleAppNotFound(c echo.Context, i *instance.Instance, slug string) error 
 // it into the served page. A nil return means the request is not the service
 // page of this intent (same app, same host, same route as the href of one of
 // its services): the caller then skips inlining and no framing is added.
-func handleIntent(c echo.Context, i *instance.Instance, webapp *app.WebappManifest, route app.Route, intentID string) *intent.Intent {
+// It also returns the apps it listed for frame-ancestors, so that frame-src
+// does not list them again.
+func handleIntent(c echo.Context, i *instance.Instance, webapp *app.WebappManifest, route app.Route, intentID string) (*intent.Intent, []*app.WebappManifest) {
 	in := &intent.Intent{}
 	if err := couchdb.GetDoc(i, consts.Intents, intentID, in); err != nil {
-		return nil
+		return nil, nil
 	}
 	if !isServicePage(c, webapp, route, in) {
-		return nil
+		return nil, nil
 	}
 	parts := strings.SplitN(in.Client, "/", 2)
 	if len(parts) < 2 || parts[0] != consts.Apps {
-		return nil
+		return nil, nil
 	}
-	if !config.GetConfig().CSPDisabled {
-		allowIntentFrame(c, i, parts[1])
+	if config.GetConfig().CSPDisabled {
+		return in, nil
 	}
-	return in
+	apps, err := app.ListIntentApps(i)
+	if err != nil {
+		i.Logger().WithNamespace("apps").
+			Errorf("Cannot list the apps that can frame intent %s: %s", intentID, err)
+	}
+	allowIntentFrame(c, i, parts[1], apps)
+	return in, apps
 }
 
 // isServicePage tells if the request is for the page of a service of the
@@ -164,11 +172,12 @@ func isServicePage(c echo.Context, webapp *app.WebappManifest, route app.Route, 
 // (cozy subdomain and client URL). An intent service can be nested several
 // iframes deep (e.g. a container app framing its external client, which
 // frames the intent client, which frames the service), and frame-ancestors
-// must list every ancestor in the chain.
-func allowIntentFrame(c echo.Context, i *instance.Instance, clientSlug string) {
+// must list every ancestor in the chain. apps are the apps listed by
+// app.ListIntentApps.
+func allowIntentFrame(c echo.Context, i *instance.Instance, clientSlug string, apps []*app.WebappManifest) {
 	flags, _ := feature.GetFlags(i) // nil flags give the cozy subdomains
 	var urls []string
-	for _, man := range listAllWebapps(i) {
+	for _, man := range apps {
 		if man.ClientURLFlag() == "" && man.Slug() != clientSlug {
 			continue
 		}
@@ -181,31 +190,21 @@ func allowIntentFrame(c echo.Context, i *instance.Instance, clientSlug string) {
 	}
 }
 
-// listAllWebapps follows the pagination of the installed webapps to the end.
-func listAllWebapps(i *instance.Instance) []*app.WebappManifest {
-	var all []*app.WebappManifest
-	next := ""
-	for {
-		page, nextKey, err := app.ListWebappsWithPagination(i, 0, next)
-		if err != nil {
-			return all
-		}
-		all = append(all, page...)
-		if nextKey == "" {
-			return all
-		}
-		next = nextKey
-	}
-}
-
 // allowExternalIntentServicesFrame adds to frame-src the origin of every
 // installed app whose intent services are hosted outside the cozy domain (via
 // its service_url_flag), so that any app can open their intents in an iframe.
-func allowExternalIntentServicesFrame(c echo.Context, i *instance.Instance) {
+// apps are the apps already listed by app.ListIntentApps, if any.
+func allowExternalIntentServicesFrame(c echo.Context, i *instance.Instance, apps []*app.WebappManifest) {
 	if config.GetConfig().CSPDisabled {
 		return
 	}
-	bases, err := app.ExternalServiceURLs(i)
+	var bases []*url.URL
+	var err error
+	if apps != nil {
+		bases, err = app.ExternalServiceURLsOf(i, apps)
+	} else {
+		bases, err = app.ExternalServiceURLs(i)
+	}
 	if err != nil {
 		return
 	}
@@ -346,12 +345,14 @@ func ServeAppFile(c echo.Context, i *instance.Instance, fs appfs.FileServer, web
 		}
 	}()
 
-	allowExternalIntentServicesFrame(c, i)
-
+	// The service page of an intent lists the apps once, for both of its CSP
+	// rules.
 	var intentDoc *intent.Intent
+	var intentApps []*app.WebappManifest
 	if intentID := c.QueryParam("intent"); intentID != "" {
-		intentDoc = handleIntent(c, i, webapp, route, intentID)
+		intentDoc, intentApps = handleIntent(c, i, webapp, route, intentID)
 	}
+	allowExternalIntentServicesFrame(c, i, intentApps)
 
 	if route.Public && slug == consts.DataProxySlug {
 		// Allow to dataproxy to be embedded in a iframe from the login page of the

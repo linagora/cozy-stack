@@ -272,6 +272,71 @@ func ExternalServiceURLFromFlags(ins *instance.Instance, slug, flagKey string, f
 	return u
 }
 
+// intentAppFields are the fields of a webapp document read by the intents:
+// the services they open and the origins their frames allow.
+var intentAppFields = []string{"_id", "slug", "intents", "client_url_flag", "service_url_flag"}
+
+// ListIntentApps lists the installed webapps with only the fields that the
+// intents read (slug, intents, client_url_flag and service_url_flag), in one
+// Mango query instead of the full manifests. The apps served from a directory
+// (development) are listed with their own manifest, in place of their
+// document if they have one, as GetWebappBySlug gives them precedence.
+func ListIntentApps(ins *instance.Instance) ([]*WebappManifest, error) {
+	var apps []*WebappManifest
+	bookmark := ""
+	for {
+		var page []json.RawMessage
+		// Do not add an index here: design docs break ListWebappsWithPagination.
+		req := &couchdb.FindRequest{
+			Selector: mango.Exists("slug"),
+			Fields:   intentAppFields,
+			Limit:    defaultAppListLimit,
+			Bookmark: bookmark,
+		}
+		res, err := couchdb.FindDocsUnoptimizedRaw(ins, consts.Apps, req, &page)
+		if err != nil {
+			if couchdb.IsNoDatabaseError(err) {
+				break
+			}
+			return nil, err
+		}
+		for _, raw := range page {
+			// A doc that does not decode (a flag that is not a string) is
+			// left out, instead of failing the intents of every app.
+			man := &WebappManifest{}
+			if err := json.Unmarshal(raw, man); err != nil {
+				ins.Logger().WithNamespace("apps").
+					Warnf("Cannot read the intents of an app: %s", err)
+				continue
+			}
+			apps = append(apps, man)
+		}
+		if len(page) < defaultAppListLimit || res.Bookmark == "" || res.Bookmark == "nil" {
+			break
+		}
+		bookmark = res.Bookmark
+	}
+	if len(appsdir) == 0 {
+		return apps, nil
+	}
+	fromDir := make(map[string]*WebappManifest, len(appsdir))
+	for slug := range appsdir {
+		if man, err := loadManifestFromDir(slug); err == nil {
+			fromDir[slug] = man
+		}
+	}
+	listed := apps[:0]
+	for _, man := range apps {
+		if _, ok := fromDir[man.Slug()]; !ok {
+			listed = append(listed, man)
+		}
+	}
+	for _, man := range fromDir {
+		listed = append(listed, man)
+	}
+	return listed, nil
+}
+
 // ExternalServiceURLs returns the configured external intent-handler base URLs.
 func ExternalServiceURLs(ins *instance.Instance) ([]*url.URL, error) {
 	var docs []struct {
@@ -300,6 +365,23 @@ func ExternalServiceURLs(ins *instance.Instance) ([]*url.URL, error) {
 			keys[slug] = man.ServiceURLFlag()
 		}
 	}
+	return externalServiceURLs(ins, keys)
+}
+
+// ExternalServiceURLsOf is ExternalServiceURLs for the apps already listed by
+// ListIntentApps.
+func ExternalServiceURLsOf(ins *instance.Instance, apps []*WebappManifest) ([]*url.URL, error) {
+	keys := make(map[string]string)
+	for _, man := range apps {
+		if key := man.ServiceURLFlag(); key != "" {
+			keys[man.Slug()] = key
+		}
+	}
+	return externalServiceURLs(ins, keys)
+}
+
+// externalServiceURLs resolves the service_url_flag of each slug.
+func externalServiceURLs(ins *instance.Instance, keys map[string]string) ([]*url.URL, error) {
 	if len(keys) == 0 {
 		return nil, nil
 	}
