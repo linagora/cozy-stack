@@ -62,8 +62,13 @@ func TestIndicesWithOpenSearch(t *testing.T) {
 	require.NoError(t, enc.Encode(doc))
 	require.NoError(t, enc.Encode(map[string]any{"index": map[string]string{"_id": "alice.example.net:f2"}}))
 	require.NoError(t, enc.Encode(map[string]any{
-		"resource_key": "alice.example.net:f2", "name": "Scan.pdf", "lang": "fr",
-		"content": map[string]any{"fr": "Veuillez trouver les factures de l'école"},
+		"resource_key": "alice.example.net:f2", "name": "Scan.pdf", "lang": "fr", "content_md5": "v1:abc",
+		"content": map[string]any{
+			"fr":  "Veuillez trouver les factures de l'école",
+			"en":  "John’s invoices",
+			"it":  "Le fatture dell'azienda",
+			"und": "Thành phố Hồ Chí Minh",
+		},
 	}))
 	require.NoError(t, client.Bulk(ctx, FilesIndex, ndjson.Bytes()))
 
@@ -92,6 +97,9 @@ func TestIndicesWithOpenSearch(t *testing.T) {
 	assert.Equal(t, 1, countIn("content.fr", "facture"), "the content is stemmed")
 	assert.Equal(t, 1, countIn("content.fr", "ecole"), "the article is cut and the accent folded")
 	assert.Equal(t, 1, countIn("content.fr.exact", "école"))
+	assert.Equal(t, 1, countIn("content.en", "john"), "the possessive is cut")
+	assert.Equal(t, 1, countIn("content.it", "azienda"), "the Italian article is cut")
+	assert.Equal(t, 1, countIn("content.und", "thanh pho"), "the other languages are folded, not stemmed")
 	assert.Equal(t, 0, countIn("content.fr.exact", "facture"), "the exact field is not stemmed")
 
 	require.NoError(t, RecreateIndices(ctx))
