@@ -318,3 +318,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent (Twake Hotspot finding 13 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: every authenticated request read `io.cozy.settings.instance` for a name that only the trash of a file or a folder writes.
 - Scope: `web/middlewares` (`Actor`), `web/files` (`setTrashCozyMetadata`).
+
+## 2026-12-09, [Tech] A session code writes its login entry in the background
+
+- Decision: when an app page trades a session code for a new session, the redirect does not wait for the login history entry: it is written in a goroutine, and a failure or a panic is logged. The other logins still write it before answering. The GeoIP database is opened once for each version of its file (path, inode, size and modification time) instead of at each login; a replaced reader is unmapped by its finalizer.
+- Decided by: agent (Twake Hotspot finding 15 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: each intent frame opened from another app trades a session code, and the write held its 303 for about 6 ms; the entry is an audit trail that nothing in the request reads. Skipping the entry for codes minted by the app token exchange would also be possible, but it changes what the connections page shows: it is left to the maintainers.
+- Scope: `model/session` (`StoreNewLoginEntryInBackground`, `lookupIP`), `web/apps` (the `session_code` of an app page).

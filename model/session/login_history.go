@@ -3,7 +3,9 @@ package session
 import (
 	"net"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
@@ -56,17 +58,48 @@ func (l *LoginEntry) Clone() couchdb.Doc {
 	return &clone
 }
 
+// geoDB is the GeoIP database, opened once for a version of its file: opening
+// it maps the whole file, which each login did before.
+var geoDB struct {
+	sync.Mutex
+	path   string
+	file   os.FileInfo
+	reader *maxminddb.Reader
+}
+
+// openGeoDB returns the reader of the GeoIP database at path, opened again
+// when the file is replaced (as geoipupdate does) or modified.
+func openGeoDB(path string) (*maxminddb.Reader, error) {
+	file, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	geoDB.Lock()
+	defer geoDB.Unlock()
+	if geoDB.reader != nil && geoDB.path == path && os.SameFile(geoDB.file, file) &&
+		geoDB.file.ModTime().Equal(file.ModTime()) && geoDB.file.Size() == file.Size() {
+		return geoDB.reader, nil
+	}
+	reader, err := maxminddb.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	// The former reader may still be in use by a lookup: it is not closed
+	// here, its finalizer unmaps the file once the GC collects it.
+	geoDB.path, geoDB.file, geoDB.reader = path, file, reader
+	return reader, nil
+}
+
 func lookupIP(ip, locale string) (city, subdivision, country, timezone string) {
 	geodb := config.GetConfig().GeoDB
 	if geodb == "" {
 		return
 	}
-	db, err := maxminddb.Open(geodb)
+	db, err := openGeoDB(geodb)
 	if err != nil {
 		logger.WithNamespace("sessions").Errorf("cannot open the geodb: %s", err)
 		return
 	}
-	defer db.Close()
 
 	var record struct {
 		City struct {
@@ -114,10 +147,31 @@ func lookupIP(ip, locale string) (city, subdivision, country, timezone string) {
 func StoreNewLoginEntry(i *instance.Instance, sessionID, clientID string,
 	req *http.Request, logMessage string,
 ) error {
-	ip := utils.ClientIP(req)
+	return storeLoginEntry(i, sessionID, clientID, utils.ClientIP(req), req.UserAgent(), logMessage)
+}
 
+// StoreNewLoginEntryInBackground is StoreNewLoginEntry without making the
+// request wait for the write: the error is logged.
+func StoreNewLoginEntryInBackground(i *instance.Instance, sessionID, clientID string,
+	req *http.Request, logMessage string,
+) {
+	ip, userAgent := utils.ClientIP(req), req.UserAgent()
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				i.Logger().WithNamespace("loginaudit").
+					Errorf("Could not store session history %q: panic: %v", sessionID, r)
+			}
+		}()
+		if err := storeLoginEntry(i, sessionID, clientID, ip, userAgent, logMessage); err != nil {
+			i.Logger().WithNamespace("loginaudit").
+				Errorf("Could not store session history %q: %s", sessionID, err)
+		}
+	}()
+}
+
+func storeLoginEntry(i *instance.Instance, sessionID, clientID, ip, rawUserAgent, logMessage string) error {
 	city, subdivision, country, timezone := lookupIP(ip, i.Locale)
-	rawUserAgent := req.UserAgent()
 	ua := user_agent.New(rawUserAgent)
 	os := ua.OS()
 	browser, _ := ua.Browser()
@@ -140,7 +194,7 @@ func StoreNewLoginEntry(i *instance.Instance, sessionID, clientID string,
 		City:               city,
 		Subdivision:        subdivision,
 		Country:            country,
-		UA:                 req.UserAgent(),
+		UA:                 rawUserAgent,
 		OS:                 os,
 		Browser:            browser,
 		ClientRegistration: clientID != "",
