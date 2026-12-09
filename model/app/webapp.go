@@ -216,23 +216,30 @@ func (m *WebappManifest) ClientURLFlag() string { return m.val.ClientURLFlag }
 // postMessage targetOrigin in intents and for CSP frame-ancestors.
 func ResolveClientURL(ins *instance.Instance, slug string) string {
 	manifest, err := GetWebappBySlug(ins, slug)
-	if err != nil {
-		return DefaultClientURL(ins, slug)
-	}
-	flagKey := manifest.ClientURLFlag()
-	if flagKey == "" {
+	if err != nil || manifest.ClientURLFlag() == "" {
 		return DefaultClientURL(ins, slug)
 	}
 	flags, err := feature.GetFlags(ins)
 	if err != nil {
 		return DefaultClientURL(ins, slug)
 	}
+	return ClientURLFromFlags(ins, manifest, flags)
+}
+
+// ClientURLFromFlags is ResolveClientURL for a manifest and a flags snapshot
+// already loaded: the value of the app's client_url_flag when it is a valid
+// URL, the cozy subdomain otherwise.
+func ClientURLFromFlags(ins *instance.Instance, man *WebappManifest, flags *feature.Flags) string {
+	flagKey := man.ClientURLFlag()
+	if flagKey == "" || flags == nil {
+		return DefaultClientURL(ins, man.Slug())
+	}
 	flagValue, ok := flags.M[flagKey].(string)
 	if !ok {
-		return DefaultClientURL(ins, slug)
+		return DefaultClientURL(ins, man.Slug())
 	}
 	if _, err := url.ParseRequestURI(flagValue); err != nil {
-		return DefaultClientURL(ins, slug)
+		return DefaultClientURL(ins, man.Slug())
 	}
 	return flagValue
 }
