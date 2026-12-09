@@ -17,6 +17,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
 	"github.com/cozy/cozy-stack/web/auth"
 	"github.com/cozy/cozy-stack/web/middlewares"
+	"github.com/gofrs/uuid/v5"
 	"github.com/labstack/echo/v4"
 )
 
@@ -116,12 +117,15 @@ func createIntent(c echo.Context) error {
 		return jsonapi.InvalidParameter("type", errors.New("Type is missing"))
 	}
 	intent.Client = RequestAppSourceID(grant.Permission)
-	intent.SetID("")
+	// The id is chosen here, as the hrefs of the services hold it, so that the
+	// intent is written once.
+	uid, err := uuid.NewV7()
+	if err != nil {
+		return jsonapi.InternalServerError(err)
+	}
+	intent.SetID(strings.ReplaceAll(uid.String(), "-", ""))
 	intent.SetRev("")
 	intent.Services = nil
-	if err = intent.Save(instance); err != nil {
-		return wrapIntentsError(err)
-	}
 	if err = intent.FillServices(instance); err != nil {
 		return wrapIntentsError(err)
 	}
@@ -131,7 +135,7 @@ func createIntent(c echo.Context) error {
 			return wrapIntentsError(err)
 		}
 	}
-	if err = intent.Save(instance); err != nil {
+	if err = couchdb.CreateNamedDocWithDB(instance, intent); err != nil {
 		return wrapIntentsError(err)
 	}
 	sessionCode := ""

@@ -283,3 +283,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent ([#5581](https://github.com/linagora/cozy-stack/issues/5581)), to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: these documents only change when an operator edits them, but each page of an app read both, usually a 404: 12 global GETs per Drive intent opened. A document written directly in CouchDB, or through another node without Redis, shows after at most one minute.
 - Scope: `model/feature`, `web/instances` (`PATCH /instances/feature/contexts/:context`, `PATCH /instances/feature/defaults`).
+
+## 2026-12-09, [Tech] The stack chooses the id of an intent
+
+- Decision: `POST /intents` gives the intent a UUIDv7 without dashes as its id before it fills the services, and writes the document once, with `CreateNamedDocWithDB`.
+- Decided by: agent ([#5584](https://github.com/linagora/cozy-stack/issues/5584)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: the hrefs of the services hold the id, which was the only reason to create the document empty and update it in the same request; the id keeps the 32 hex characters of a CouchDB one.
+- Scope: `web/intents` (`createIntent`).
