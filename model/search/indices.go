@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/cozy/cozy-stack/pkg/opensearch"
@@ -18,10 +19,89 @@ var filenameFold = []string{
 	"ё=>е", "Ё=>Е",
 }
 
-// filesIndexBody returns the definition of the files_v1 index (ADR 008),
-// with its number of primary shards. The n-gram analyzer is also used at
-// search time, so that words longer than the grams can match.
+// contentLangs are the languages whose content is stemmed (ADR 015), each in
+// its field content.<code>. The text of another language goes to content.und,
+// with its words as written.
+var contentLangs = []struct {
+	code     string
+	stemmers []string // languages of the stemmer filter of OpenSearch, in order
+	articles []string // cut by an elision filter before the stemmers ("l'école")
+}{
+	{"en", []string{"possessive_english", "porter2"}, nil},
+	{"fr", []string{"french"}, []string{"l", "m", "t", "qu", "n", "s", "j", "d", "c", "jusqu", "quoiqu", "lorsqu", "puisqu"}},
+	{"es", []string{"spanish"}, nil},
+	{"de", []string{"german"}, nil},
+	{"it", []string{"italian"}, []string{"c", "l", "all", "dall", "dell", "nell", "sull", "coll", "pell", "gl", "agl", "dagl", "degl", "negl", "sugl", "un", "m", "t", "s", "v", "d"}},
+	{"ru", []string{"russian"}, nil},
+}
+
+// addContent adds the filters and analyzers of the content to those of the
+// files index, and returns the fields of the content: content.<code> stemmed,
+// with its words as written in content.<code>.exact, and content.und. The
+// filters run in this order: lowercase, elision, stemmers, asciifolding, so
+// "ecole" finds "école".
+func addContent(filters, analyzers map[string]any) map[string]any {
+	analyzer := func(chain ...string) map[string]any {
+		return map[string]any{
+			"type":        "custom",
+			"char_filter": []string{"filename_fold"},
+			"tokenizer":   "standard",
+			"filter":      slices.Concat([]string{"greek_lowercase"}, chain, []string{"asciifolding"}),
+		}
+	}
+	elision := func(articles []string) map[string]any {
+		return map[string]any{"type": "elision", "articles_case": true, "articles": articles}
+	}
+	// The offsets let the highlighter find the matches without analyzing the text again
+	fields := map[string]any{"und": map[string]any{"type": "text", "analyzer": "content_exact", "index_options": "offsets"}}
+	var articles []string
+	for _, lang := range contentLangs {
+		var chain []string
+		if lang.articles != nil {
+			filters["elision_"+lang.code] = elision(lang.articles)
+			chain = append(chain, "elision_"+lang.code)
+			articles = append(articles, lang.articles...)
+		}
+		for _, stemmer := range lang.stemmers {
+			filters["stem_"+stemmer] = map[string]any{"type": "stemmer", "language": stemmer}
+			chain = append(chain, "stem_"+stemmer)
+		}
+		analyzers["content_"+lang.code] = analyzer(chain...)
+		fields[lang.code] = map[string]any{
+			"type": "text", "analyzer": "content_" + lang.code, "index_options": "offsets",
+			"fields": map[string]any{"exact": map[string]any{"type": "text", "analyzer": "content_exact"}},
+		}
+	}
+	// The words as written need the elision too: "école" finds "l'école"
+	filters["elision_all"] = elision(articles)
+	analyzers["content_exact"] = analyzer("elision_all")
+	return fields
+}
+
+// filesIndexBody returns the definition of the files_v1 index (ADR 008, and
+// the content of ADR 015), with its number of primary shards. The n-gram
+// analyzer is also used at search time, so that words longer than the grams
+// can match. An existing index keeps its definition: cozy-stack search
+// rebuild recreates it with this one.
 func filesIndexBody(shards int) map[string]any {
+	filters := map[string]any{
+		"greek_lowercase": map[string]any{"type": "lowercase", "language": "greek"},
+	}
+	analyzers := map[string]any{
+		"filename_index": map[string]any{
+			"type":        "custom",
+			"char_filter": []string{"filename_fold"},
+			"tokenizer":   "filename_ngram",
+			"filter":      []string{"greek_lowercase", "asciifolding"},
+		},
+		"filename_prefix": map[string]any{
+			"type":        "custom",
+			"char_filter": []string{"filename_fold"},
+			"tokenizer":   "standard",
+			"filter":      []string{"greek_lowercase", "asciifolding"},
+		},
+	}
+	content := addContent(filters, analyzers)
 	return map[string]any{
 		"settings": map[string]any{
 			"number_of_shards":     shards,
@@ -30,9 +110,7 @@ func filesIndexBody(shards int) map[string]any {
 				"char_filter": map[string]any{
 					"filename_fold": map[string]any{"type": "mapping", "mappings": filenameFold},
 				},
-				"filter": map[string]any{
-					"greek_lowercase": map[string]any{"type": "lowercase", "language": "greek"},
-				},
+				"filter": filters,
 				"normalizer": map[string]any{
 					"LowercaseAscii": map[string]any{
 						"type":        "custom",
@@ -48,20 +126,7 @@ func filesIndexBody(shards int) map[string]any {
 						"token_chars": []string{"letter", "digit"},
 					},
 				},
-				"analyzer": map[string]any{
-					"filename_index": map[string]any{
-						"type":        "custom",
-						"char_filter": []string{"filename_fold"},
-						"tokenizer":   "filename_ngram",
-						"filter":      []string{"greek_lowercase", "asciifolding"},
-					},
-					"filename_prefix": map[string]any{
-						"type":        "custom",
-						"char_filter": []string{"filename_fold"},
-						"tokenizer":   "standard",
-						"filter":      []string{"greek_lowercase", "asciifolding"},
-					},
-				},
+				"analyzer": analyzers,
 			},
 		},
 		"mappings": map[string]any{
@@ -87,6 +152,10 @@ func filesIndexBody(shards int) map[string]any {
 				"class":        keyword,
 				"updated_at":   map[string]any{"type": "date"},
 				"trashed":      map[string]any{"type": "boolean"},
+				// Written by the content job of ADR 015: empty until then
+				"lang":        keyword,
+				"content_md5": map[string]any{"type": "keyword", "index": false, "doc_values": false},
+				"content":     map[string]any{"properties": content},
 			},
 		},
 	}

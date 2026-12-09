@@ -60,11 +60,16 @@ func TestIndicesWithOpenSearch(t *testing.T) {
 	enc := json.NewEncoder(&ndjson)
 	require.NoError(t, enc.Encode(map[string]any{"index": map[string]string{"_id": doc.ResourceKey}}))
 	require.NoError(t, enc.Encode(doc))
+	require.NoError(t, enc.Encode(map[string]any{"index": map[string]string{"_id": "alice.example.net:f2"}}))
+	require.NoError(t, enc.Encode(map[string]any{
+		"resource_key": "alice.example.net:f2", "name": "Scan.pdf", "lang": "fr",
+		"content": map[string]any{"fr": "Veuillez trouver les factures de l'école"},
+	}))
 	require.NoError(t, client.Bulk(ctx, FilesIndex, ndjson.Bytes()))
 
-	count := func(text string) int {
+	countIn := func(field, text string) int {
 		query := map[string]any{"query": map[string]any{"match": map[string]any{
-			"name": map[string]any{"query": text, "minimum_should_match": "75%"},
+			field: map[string]any{"query": text, "minimum_should_match": "75%"},
 		}}}
 		var res struct {
 			Hits struct {
@@ -76,6 +81,7 @@ func TestIndicesWithOpenSearch(t *testing.T) {
 		assert.NoError(t, client.Search(ctx, FilesIndex, query, &res))
 		return len(res.Hits.Hits)
 	}
+	count := func(text string) int { return countIn("name", text) }
 
 	// Documents are searchable after the next refresh (1s by default)
 	require.Eventually(t, func() bool { return count("report") == 1 }, 5*time.Second, 200*time.Millisecond,
@@ -83,6 +89,10 @@ func TestIndicesWithOpenSearch(t *testing.T) {
 	assert.Equal(t, 1, count("QUART"))
 	assert.Equal(t, 0, count("zzz"))
 	assert.Equal(t, 0, count("invoice"))
+	assert.Equal(t, 1, countIn("content.fr", "facture"), "the content is stemmed")
+	assert.Equal(t, 1, countIn("content.fr", "ecole"), "the article is cut and the accent folded")
+	assert.Equal(t, 1, countIn("content.fr.exact", "école"))
+	assert.Equal(t, 0, countIn("content.fr.exact", "facture"), "the exact field is not stemmed")
 
 	require.NoError(t, RecreateIndices(ctx))
 	assert.Equal(t, 3, shards(FilesIndex), "a recreated index takes the shards of the config")
