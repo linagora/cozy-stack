@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -373,7 +374,11 @@ func appendCSPRule(currentRules, ruleType string, appendedValues ...string) stri
 		if len(fields) == 2 && fields[1] == "'none'" {
 			fields = fields[:1]
 		}
-		fields = append(fields, appendedValues...)
+		for _, value := range appendedValues {
+			if !slices.Contains(fields[1:], value) {
+				fields = append(fields, value)
+			}
+		}
 		leading := directive[:len(directive)-len(strings.TrimLeft(directive, " \t\r\n"))]
 		directives[i] = leading + strings.Join(fields, " ")
 		return strings.Join(directives, ";")

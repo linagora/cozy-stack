@@ -260,9 +260,13 @@ can open them. The external host must itself allow the client apps in its
 `frame-ancestors` directive.
 
 The stack cannot set the `frame-ancestors` of a page it does not serve. For a
-service it serves, it allows the client app only: its client URL and, when it
-is hosted elsewhere (`client_url_flag`), its cozy subdomain, which can frame
-it. The intent gives these origins in `frameAncestors`, so that an external
+service it serves, it allows the client app: its client URL and, when it is
+hosted elsewhere (`client_url_flag`), its cozy subdomain, which can frame it.
+It also allows the client URL and the cozy subdomain of every installed app
+with a `client_url_flag`, since such an app can frame the client app in turn
+(for example Chat framing Calendar, which opens the file picker of Drive), and
+`frame-ancestors` must list every ancestor. The intent gives the origins of
+the client app in `frameAncestors`, so that an external
 service can check who frames it, for example by comparing them with
 `location.ancestorOrigins` in browsers that have it. They are serialized as
 browsers serialize origins: host in lower case, internationalized domain

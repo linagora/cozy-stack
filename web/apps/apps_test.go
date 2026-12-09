@@ -526,6 +526,51 @@ func TestApps(t *testing.T) {
 		csp.Contains("frame-ancestors 'self' https://external.example.com https://clienturl-app.cozywithapps.example.net;")
 	})
 
+	t.Run("ServeWithIntentAllowsContainerAppsFrame", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		// chat frames calendar (the intent client), which opens the intent
+		// served by `slug`: chat must be in frame-ancestors too.
+		for _, name := range []string{"chat", "calendar"} {
+			doc := &couchdb.JSONDoc{
+				Type: consts.Apps,
+				M: map[string]interface{}{
+					"_id":             consts.Apps + "/" + name,
+					"name":            name,
+					"slug":            name,
+					"source":          "git://github.com/cozy/" + name + ".git",
+					"state":           apps.Ready,
+					"client_url_flag": name + "_csp_flag",
+					"routes":          apps.Routes{},
+					"permissions":     permission.Set{},
+					"version":         "1.0.0",
+				},
+			}
+			require.NoError(t, couchdb.CreateNamedDoc(testInstance, doc))
+			t.Cleanup(func() { _ = couchdb.DeleteDoc(testInstance, doc) })
+			testutils.WithFlag(t, testInstance, name+"_csp_flag", "https://"+name+".example.com")
+		}
+
+		intent := &intent.Intent{
+			Action:   "PICK",
+			Type:     "io.cozy.foos",
+			Client:   "io.cozy.apps/calendar",
+			Services: []intent.Service{{Slug: slug, Href: "/foo"}},
+		}
+		require.NoError(t, intent.Save(testInstance))
+
+		csp := e.GET("/foo").
+			WithHost(slug+"."+testInstance.Domain).
+			WithQueryString("intent="+intent.ID()).
+			WithCookie("cozysessid", cozysessID).
+			Expect().Status(200).
+			Header(echo.HeaderContentSecurityPolicy)
+
+		csp.Contains("https://calendar.example.com")
+		csp.Contains("https://chat.example.com")
+		csp.Contains("https://chat.cozywithapps.example.net")
+	})
+
 	t.Run("ServeDataProxyWithIntentAllowsContainerAppsFrame", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 

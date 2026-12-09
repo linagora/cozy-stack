@@ -153,10 +153,10 @@ func handleIntent(c echo.Context, i *instance.Instance, slug, intentID string) *
 
 // allowContainerAppsFrame adds to frame-ancestors the cozy subdomain and the
 // client URL (via its client_url_flag feature flag) of every installed app
-// that declares one. Dataproxy can be nested several iframes deep in an
-// intent flow (e.g. a container app framing its external client, which frames
-// the intent client, which frames dataproxy), and frame-ancestors must list
-// every ancestor in the chain.
+// that declares one. An intent service can be nested several iframes deep
+// (e.g. a container app framing its external client, which frames the intent
+// client, which frames the service, or dataproxy), and frame-ancestors must
+// list every ancestor in the chain.
 func allowContainerAppsFrame(c echo.Context, i *instance.Instance) {
 	if config.GetConfig().CSPDisabled {
 		return
@@ -333,7 +333,7 @@ func ServeAppFile(c echo.Context, i *instance.Instance, fs appfs.FileServer, web
 	if intentID := c.QueryParam("intent"); intentID != "" {
 		intentDoc = handleIntent(c, i, slug, intentID)
 
-		if intentDoc != nil && slug == consts.DataProxySlug {
+		if intentDoc != nil {
 			allowContainerAppsFrame(c, i)
 		}
 	}
