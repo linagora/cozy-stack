@@ -52,6 +52,9 @@ var (
 	// ErrFileNotFound is used when informations about a file is asked,
 	// but this file was not found
 	ErrFileNotFound = errors.New("This file was not found")
+	// ErrDriveNotReplicated is used when the replicator is asked to work on
+	// a drive: its files stay on the owner's instance
+	ErrDriveNotReplicated = errors.New("A drive is not replicated")
 	// ErrSafety is used when an operation is aborted due to the safety principal
 	ErrSafety = errors.New("Operation aborted")
 	// ErrAlreadyAccepted is used when someone tries to accept twice a sharing

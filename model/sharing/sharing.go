@@ -768,6 +768,10 @@ func (s *Sharing) CreateRequest(inst *instance.Instance) error {
 		if old.Active {
 			return ErrAlreadyAccepted
 		}
+		// The mode of a sharing never changes
+		if old.Drive != s.Drive {
+			return ErrInvalidSharing
+		}
 		s.ShortcutID = old.ShortcutID
 		s.SRev = old.SRev
 		err = couchdb.UpdateDoc(inst, s)
