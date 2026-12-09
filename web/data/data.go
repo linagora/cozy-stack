@@ -627,6 +627,14 @@ func copyDesignDoc(c echo.Context) error {
 	if destination == "" {
 		return c.JSON(http.StatusBadRequest, "You must set a Destination header")
 	}
+	// The route only asks for the right to read: the copy must be a new
+	// design doc, not a document or a design doc that already exists (?rev=),
+	// nor an index or a view of the stack.
+	name, isDesign := strings.CutPrefix(destination, "_design/")
+	if !isDesign || name == "" || strings.ContainsAny(name, "?/") ||
+		!couchdb.CheckDesignDocCanBeDeleted(doctype, name) {
+		return c.JSON(http.StatusBadRequest, "The destination must be a new design doc")
+	}
 	if err := permission.CheckReadable(doctype); err != nil {
 		return err
 	}

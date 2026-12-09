@@ -1306,6 +1306,36 @@ func TestData(t *testing.T) {
 			ValueEqual("rev", rev)
 	})
 
+	t.Run("CopyDesignDocOnlyToANewDesignDoc", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		srcDdoc := "indextocopyagain"
+		def := M{"index": M{"fields": S{"foo"}}, "ddoc": srcDdoc}
+		_, err := couchdb.DefineIndexRaw(testInstance, Type, &def)
+		require.NoError(t, err)
+		victim := couchdb.JSONDoc{Type: Type, M: map[string]interface{}{"_id": "copy-victim", "test": "kept"}}
+		require.NoError(t, couchdb.CreateNamedDoc(testInstance, &victim))
+
+		// The route only asks for the right to read the doctype.
+		for _, destination := range []string{
+			"copy-new-doc",
+			victim.ID() + "?rev=" + victim.Rev(),
+			"_design/indexcopied?rev=1-abc",
+		} {
+			e.POST("/data/"+Type+"/_design/"+srcDdoc+"/copy").
+				WithHeader("Authorization", "Bearer "+token).
+				WithHeader("Destination", destination).
+				Expect().Status(400)
+		}
+
+		var stored couchdb.JSONDoc
+		require.NoError(t, couchdb.GetDoc(testInstance, Type, victim.ID(), &stored))
+		assert.Equal(t, "kept", stored.M["test"])
+		e.GET("/data/"+Type+"/copy-new-doc").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(404)
+	})
+
 	t.Run("DeleteDatabase", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 

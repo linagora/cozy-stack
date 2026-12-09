@@ -656,6 +656,10 @@ Content-Type: application/json
 
 This is useful to duplicate a view or Mango index definition, without having to recompute the whole B-Tree. The original and the copy will both use the same index on disk. 
 
+The `Destination` must be a new design document (`_design/<name>`, without a
+`rev`), and not an index or a view of the stack: anything else is refused with
+a 400.
+
 
 ### Request
 
