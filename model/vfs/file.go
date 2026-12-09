@@ -137,6 +137,10 @@ func (f *FileDoc) Path(fp FilePather) (string, error) {
 	return f.fullpath, err
 }
 
+// EventPath implements the realtime.PathDoc interface. The VFS computes the
+// path before it publishes an event.
+func (f *FileDoc) EventPath() string { return f.fullpath }
+
 // ResetFullpath clears the fullpath, so it can be recomputed with Path()
 func (f *FileDoc) ResetFullpath() {
 	f.fullpath = ""

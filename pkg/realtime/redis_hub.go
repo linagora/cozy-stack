@@ -38,6 +38,7 @@ func newRedisHub(c redis.UniversalClient) *redisHub {
 type JSONDoc struct {
 	M    map[string]interface{}
 	Type string
+	Path string // the one of a PathDoc, which is not in its JSON
 }
 
 // ID returns the ID of the document
@@ -64,7 +65,7 @@ func toJSONDoc(d map[string]interface{}) *JSONDoc {
 	}
 	doctype, _ := d["_type"].(string)
 	delete(d, "_type")
-	return &JSONDoc{d, doctype}
+	return &JSONDoc{M: d, Type: doctype}
 }
 
 type jsonEvent struct {
@@ -89,9 +90,11 @@ func (j *jsonEvent) UnmarshalJSON(buf []byte) error {
 	j.Verb, _ = m["verb"].(string)
 	if doc, ok := m["doc"].(map[string]interface{}); ok {
 		j.Doc = toJSONDoc(doc)
+		j.Doc.Path, _ = m["doc_path"].(string)
 	}
 	if old, ok := m["old"].(map[string]interface{}); ok {
 		j.Old = toJSONDoc(old)
+		j.Old.Path, _ = m["old_path"].(string)
 	}
 	return nil
 }
@@ -133,7 +136,12 @@ func (h *redisHub) start() {
 func (h *redisHub) Publish(db prefixer.Prefixer, verb string, doc, oldDoc Doc) {
 	e := newEvent(db, verb, doc, oldDoc)
 	h.firehose.broadcast <- e
-	buf, err := json.Marshal(e)
+	// Out of the documents, which the notifications take from the clients
+	buf, err := json.Marshal(struct {
+		*Event
+		DocPath string `json:"doc_path,omitempty"`
+		OldPath string `json:"old_path,omitempty"`
+	}{e, eventPath(doc), eventPath(oldDoc)})
 	if err != nil {
 		log := logger.WithNamespace("realtime-redis")
 		log.Warnf("Error on publish: %s", err)

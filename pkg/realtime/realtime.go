@@ -21,6 +21,21 @@ type Doc interface {
 	DocType() string
 }
 
+// PathDoc is implemented by the documents that have a path out of their JSON,
+// like the files.
+type PathDoc interface {
+	// EventPath is the path when the event was published, or an empty string
+	// when it is not known.
+	EventPath() string
+}
+
+func eventPath(doc Doc) string {
+	if d, ok := doc.(PathDoc); ok {
+		return d.EventPath()
+	}
+	return ""
+}
+
 // Event is the basic message structure manipulated by the realtime package
 type Event struct {
 	Cluster int    `json:"cluster,omitempty"`
