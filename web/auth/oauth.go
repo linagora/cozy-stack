@@ -707,6 +707,9 @@ func (a *AuthorizeHTTPHandler) authorizeMoveForm(c echo.Context) error {
 	if !client.AcceptRedirectURI(redirectURI) {
 		return renderError(c, http.StatusBadRequest, "Error Incorrect redirect_uri")
 	}
+	if u, err := url.Parse(redirectURI); err != nil || !isMoveService(inst, u) {
+		return renderError(c, http.StatusBadRequest, "Error Incorrect redirect_uri")
+	}
 
 	if inst.HasForcedOIDC() {
 		if !middlewares.IsLoggedIn(c) {
@@ -834,6 +837,14 @@ func (a *AuthorizeHTTPHandler) authorizeMove(c echo.Context) error {
 	})
 }
 
+// isMoveService tells if a URL is on the move service of the instance. Any
+// OAuth client can be registered with its own redirect URI, so the client
+// alone does not say who gets a move code.
+func isMoveService(inst *instance.Instance, u *url.URL) bool {
+	moveURL, err := url.Parse(inst.MoveURL())
+	return err == nil && u.Scheme == moveURL.Scheme && u.Host == moveURL.Host
+}
+
 func moveSuccessURI(c echo.Context) (string, error) {
 	u, err := url.Parse(c.FormValue("redirect"))
 	if err != nil {
@@ -841,6 +852,10 @@ func moveSuccessURI(c echo.Context) (string, error) {
 	}
 
 	inst := middlewares.GetInstance(c)
+	// The code lets its holder replace the whole instance by an import.
+	if !isMoveService(inst, u) {
+		return "", echo.NewHTTPError(http.StatusBadRequest, "bad url: not the move service")
+	}
 	vault := settings.HasVault(inst)
 	used, quota, err := DiskInfo(inst.VFS())
 	if err != nil {

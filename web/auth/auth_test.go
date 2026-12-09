@@ -1237,6 +1237,46 @@ func TestAuth(t *testing.T) {
 			Contains("invalid csrf token")
 	})
 
+	t.Run("AuthorizeMoveOnlyForTheMoveService", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		previous := conf.Move.URL
+		conf.Move.URL = "https://move.example.net/"
+		t.Cleanup(func() {
+			conf.Move.URL = previous
+			// The next tests count the access codes.
+			require.NoError(t, couchdb.ResetDB(testInstance, consts.OAuthAccessCodes))
+		})
+
+		// Any registered client can ask for this page, with its own redirect.
+		for _, redirect := range []string{
+			"https://example.org/oauth/callback",
+			"http://move.example.net/callback/target",
+			"https://move.example.net.evil.example/callback/target",
+		} {
+			e.POST("/auth/authorize/move").
+				WithFormField("passphrase", "MyPassphrase").
+				WithFormField("csrf_token", csrfToken).
+				WithCookie("__Host-_csrf", csrfToken).
+				WithFormField("client_id", clientID).
+				WithFormField("state", "123456").
+				WithFormField("redirect", redirect).
+				WithHost(domain).
+				Expect().Status(400)
+		}
+
+		e.POST("/auth/authorize/move").
+			WithFormField("passphrase", "MyPassphrase").
+			WithFormField("csrf_token", csrfToken).
+			WithCookie("__Host-_csrf", csrfToken).
+			WithFormField("client_id", clientID).
+			WithFormField("state", "123456").
+			WithFormField("redirect", "https://move.example.net/callback/target").
+			WithHost(domain).
+			Expect().Status(200).
+			JSON().Object().Value("redirect").String().
+			HasPrefix("https://move.example.net/callback/target?").Contains("code=")
+	})
+
 	t.Run("AuthorizeWithNoState", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 

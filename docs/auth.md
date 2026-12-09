@@ -972,6 +972,9 @@ action (even if they are already logged-in). If the 2FA is activated, the code
 will be asked too. This strong action seems adequate for authorizing to erase
 the data in the Cozy before importing data from another Cozy.
 
+The redirect URI must be on the move service of the instance (same scheme and
+host as its `move_url`): any other one is refused with a 400.
+
 #### Request GET
 
 ```http
