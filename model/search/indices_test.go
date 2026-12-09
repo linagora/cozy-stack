@@ -89,7 +89,7 @@ func TestIndicesWithOpenSearch(t *testing.T) {
 	count := func(text string) int { return countIn("name", text) }
 
 	// Documents are searchable after the next refresh (1s by default)
-	require.Eventually(t, func() bool { return count("report") == 1 }, 5*time.Second, 200*time.Millisecond,
+	require.Eventually(t, func() bool { return count("report") == 1 && countIn("content.fr", "facture") == 1 }, 5*time.Second, 200*time.Millisecond,
 		"a word longer than the grams, without its accent, matches the name")
 	assert.Equal(t, 1, count("QUART"))
 	assert.Equal(t, 0, count("zzz"))
