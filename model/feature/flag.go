@@ -122,13 +122,14 @@ func Enabled(inst *instance.Instance, name string) bool {
 // returns the error of a Manager lookup instead of falling back to a
 // lower-priority source.
 func EnabledStrict(inst *instance.Instance, name string) (bool, error) {
-	return resolveEnabled(inst, name, getFlagsFromManager)
+	return resolveEnabled(inst, name, getFlagsFromManager, cachedGlobalFlags)
 }
 
 // EnabledFresh resolves a flag in source priority order without the Manager
-// cache. Do not authorize work from a lower-priority source on lookup failure.
+// cache nor the cache of the global flags documents. Do not authorize work from
+// a lower-priority source on lookup failure.
 func EnabledFresh(inst *instance.Instance, name string) (bool, error) {
-	return resolveEnabled(inst, name, fetchManagerFlags)
+	return resolveEnabled(inst, name, fetchManagerFlags, fetchGlobalFlags)
 }
 
 // NewFreshFlagResolver returns a resolver for one scan. It shares fresh
@@ -155,11 +156,11 @@ func NewFreshFlagResolver(name string) func(*instance.Instance) (bool, error) {
 		return result.flags, result.err
 	}
 	return func(inst *instance.Instance) (bool, error) {
-		return resolveEnabled(inst, name, manager)
+		return resolveEnabled(inst, name, manager, fetchGlobalFlags)
 	}
 }
 
-func resolveEnabled(inst *instance.Instance, name string, manager func(*instance.Instance) (map[string]interface{}, error)) (bool, error) {
+func resolveEnabled(inst *instance.Instance, name string, manager func(*instance.Instance) (map[string]interface{}, error), global globalFlagsLoader) (bool, error) {
 	if value, ok := inst.FeatureFlags[name]; ok {
 		enabled, _ := value.(bool)
 		return enabled, nil
@@ -175,7 +176,9 @@ func resolveEnabled(inst *instance.Instance, name string, manager func(*instance
 		}
 	}
 	flags := &Flags{M: make(map[string]interface{})}
-	for _, add := range []func(*instance.Instance) error{flags.addConfig, flags.addContext, flags.addDefaults} {
+	addContext := func(inst *instance.Instance) error { return flags.addContextFrom(inst, global) }
+	addDefaults := func(inst *instance.Instance) error { return flags.addDefaultsFrom(inst, global) }
+	for _, add := range []func(*instance.Instance) error{flags.addConfig, addContext, addDefaults} {
 		if err := add(inst); err != nil {
 			return false, err
 		}
@@ -365,19 +368,16 @@ func (f *Flags) addConfig(inst *instance.Instance) error {
 }
 
 func (f *Flags) addContext(inst *instance.Instance) error {
-	id := fmt.Sprintf("%s.%s", consts.ContextFlagsSettingsID, inst.ContextName)
-	var context Flags
-	err := couchdb.GetDoc(prefixer.GlobalPrefixer, consts.Settings, id, &context)
-	if couchdb.IsNotFoundError(err) {
-		return nil
-	} else if err != nil {
+	return f.addContextFrom(inst, cachedGlobalFlags)
+}
+
+func (f *Flags) addContextFrom(inst *instance.Instance, load globalFlagsLoader) error {
+	context, err := load(ContextFlagsID(inst.ContextName))
+	if err != nil || len(context.M) == 0 {
 		return err
 	}
-	if len(context.M) == 0 {
-		return nil
-	}
 	context.SetID(consts.ContextFlagsSettingsID)
-	f.Sources = append(f.Sources, &context)
+	f.Sources = append(f.Sources, context)
 	for k, v := range context.M {
 		if _, ok := f.M[k]; !ok {
 			if value := applyRatio(inst, k, v); value != nil {
@@ -386,6 +386,86 @@ func (f *Flags) addContext(inst *instance.Instance) error {
 		}
 	}
 	return nil
+}
+
+// ContextFlagsID returns the id of the global document with the flags of a
+// context.
+func ContextFlagsID(contextName string) string {
+	return fmt.Sprintf("%s.%s", consts.ContextFlagsSettingsID, contextName)
+}
+
+// globalFlagsCacheDuration bounds how long a node serves a global flags
+// document written without the admin API, or by another node when the cache
+// is not shared (no Redis).
+var globalFlagsCacheDuration = 1 * time.Minute
+
+// globalFlagsLoader reads a flags document of the global database. A missing
+// document gives a Flags without M.
+type globalFlagsLoader func(id string) (*Flags, error)
+
+type cachedFlags struct {
+	Rev string                 `json:"rev,omitempty"`
+	M   map[string]interface{} `json:"m,omitempty"`
+}
+
+func globalFlagsCacheKey(id string) string {
+	return "flags:global:" + id
+}
+
+// cachedGlobalFlags reads a flags document of the global database through the
+// cache. A missing document is cached as no flags: it is the usual case, and
+// every page of an app asks for the flags.
+func cachedGlobalFlags(id string) (*Flags, error) {
+	cache := config.GetConfig().CacheStorage
+	key := globalFlagsCacheKey(id)
+	if buf, ok := cache.Get(key); ok {
+		var cached cachedFlags
+		if err := json.Unmarshal(buf, &cached); err == nil {
+			return &Flags{DocID: id, DocRev: cached.Rev, M: cached.M}, nil
+		}
+	}
+	flags, err := fetchGlobalFlags(id)
+	if err != nil {
+		return nil, err
+	}
+	// SetNX: a copy read before a write of the admin API must not replace the
+	// one that RefreshGlobalFlagsCache stores after it.
+	if buf, err := json.Marshal(cachedFlags{Rev: flags.DocRev, M: flags.M}); err == nil {
+		cache.SetNX(key, buf, globalFlagsCacheDuration)
+	}
+	return flags, nil
+}
+
+// fetchGlobalFlags reads a flags document of the global database, without
+// the cache.
+func fetchGlobalFlags(id string) (*Flags, error) {
+	var flags Flags
+	err := couchdb.GetDoc(prefixer.GlobalPrefixer, consts.Settings, id, &flags)
+	if couchdb.IsNotFoundError(err) {
+		return &Flags{DocID: id}, nil
+	} else if err != nil {
+		return nil, err
+	}
+	flags.SetID(id)
+	return &flags, nil
+}
+
+// RefreshGlobalFlagsCache reads a flags document of the global database
+// again and stores it in the cache, after it has been written. It overwrites
+// the entry, as a request may have cached the former copy meanwhile.
+func RefreshGlobalFlagsCache(id string) {
+	cache := config.GetConfig().CacheStorage
+	key := globalFlagsCacheKey(id)
+	flags, err := fetchGlobalFlags(id)
+	if err != nil {
+		cache.Clear(key)
+		return
+	}
+	if buf, err := json.Marshal(cachedFlags{Rev: flags.DocRev, M: flags.M}); err == nil {
+		cache.Set(key, buf, globalFlagsCacheDuration)
+	} else {
+		cache.Clear(key)
+	}
 }
 
 const maxUint32 = 1<<32 - 1
@@ -418,18 +498,15 @@ func applyRatio(inst *instance.Instance, key string, data interface{}) interface
 }
 
 func (f *Flags) addDefaults(inst *instance.Instance) error {
-	var defaults Flags
-	err := couchdb.GetDoc(prefixer.GlobalPrefixer, consts.Settings, consts.DefaultFlagsSettingsID, &defaults)
-	if couchdb.IsNotFoundError(err) {
-		return nil
-	} else if err != nil {
+	return f.addDefaultsFrom(inst, cachedGlobalFlags)
+}
+
+func (f *Flags) addDefaultsFrom(_ *instance.Instance, load globalFlagsLoader) error {
+	defaults, err := load(consts.DefaultFlagsSettingsID)
+	if err != nil || len(defaults.M) == 0 {
 		return err
 	}
-	if len(defaults.M) == 0 {
-		return nil
-	}
-	defaults.SetID(consts.DefaultFlagsSettingsID)
-	f.Sources = append(f.Sources, &defaults)
+	f.Sources = append(f.Sources, defaults)
 	for k, v := range defaults.M {
 		if _, ok := f.M[k]; !ok {
 			f.M[k] = v

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/cozy/cozy-stack/model/feature"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/publiclink"
@@ -94,7 +95,11 @@ func TestRecordContextFlag(t *testing.T) {
 		publiclink.FlagEnabled: []interface{}{map[string]interface{}{"ratio": 1.0, "value": true}},
 	}}
 	require.NoError(t, couchdb.CreateNamedDocWithDB(prefixer.GlobalPrefixer, flags))
-	t.Cleanup(func() { _ = couchdb.DeleteDoc(prefixer.GlobalPrefixer, flags) })
+	feature.RefreshGlobalFlagsCache(flags.ID())
+	t.Cleanup(func() {
+		_ = couchdb.DeleteDoc(prefixer.GlobalPrefixer, flags)
+		feature.RefreshGlobalFlagsCache(flags.ID())
+	})
 	for _, action := range []publiclink.Action{publiclink.Created, publiclink.Updated, publiclink.Opened, publiclink.Downloaded} {
 		request(action)
 	}
