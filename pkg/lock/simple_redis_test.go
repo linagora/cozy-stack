@@ -2,6 +2,8 @@ package lock
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -116,10 +118,12 @@ func TestRedisLockWriterIsNotStarvedByReaders(t *testing.T) {
 	a := rt.stack(5 * time.Second)
 	b := rt.stack(100 * time.Millisecond)
 	c := rt.stack(5 * time.Second)
+	// The writer stays announced for 150ms, even on a slow runner
+	c.waitRetry = 50 * time.Millisecond
 
 	require.NoError(t, a.RLock())
 
-	locked := make(chan error)
+	locked := make(chan error, 1)
 	go func() { locked <- c.Lock() }()
 	require.Eventually(t, func() bool {
 		return rt.client.ZScore(ctx, rt.key, writerWaiting).Err() == nil
@@ -217,6 +221,78 @@ func TestRedisLockWithStackOfPreviousVersion(t *testing.T) {
 	require.True(t, legacy())
 }
 
+func TestRedisLockReleasesOldestReadLease(t *testing.T) {
+	rt := newRedisLockTester(t, "test-oldest-lease")
+	ctx := context.Background()
+	l := rt.stack(5 * time.Second)
+
+	require.NoError(t, l.RLock())
+	time.Sleep(20 * time.Millisecond)
+	require.NoError(t, l.RLock())
+	newest := l.readTokens[1]
+
+	l.RUnlock()
+	members, err := rt.client.ZRange(ctx, rt.key, 0, -1).Result()
+	require.NoError(t, err)
+	require.Equal(t, []string{newest}, members)
+
+	l.RUnlock()
+	require.False(t, rt.exists())
+}
+
+func TestRedisLockExtendKeepsOtherStacksOut(t *testing.T) {
+	rt := newRedisLockTester(t, "test-extend")
+	holder := rt.stack(300 * time.Millisecond)
+	other := rt.stack(100 * time.Millisecond)
+
+	require.NoError(t, holder.Lock())
+	require.NoError(t, holder.Extend())
+
+	// The first lease would have expired
+	time.Sleep(400 * time.Millisecond)
+	require.Equal(t, ErrTooManyRetries, other.Lock())
+
+	holder.Unlock()
+	require.False(t, rt.exists())
+}
+
+func TestRedisLockLateWriterLeavesReaders(t *testing.T) {
+	rt := newRedisLockTester(t, "test-late-writer")
+	ctx := context.Background()
+	late := rt.stack(200 * time.Millisecond)
+	reader := rt.stack(5 * time.Second)
+
+	// The lease of the writer expires before it releases the lock
+	require.NoError(t, late.Lock())
+	time.Sleep(300 * time.Millisecond)
+	require.NoError(t, reader.RLock())
+
+	require.Equal(t, errLockLost, late.Extend())
+	late.Unlock()
+	require.Equal(t, int64(1), rt.client.ZCard(ctx, rt.key).Val())
+
+	reader.RUnlock()
+	require.False(t, rt.exists())
+}
+
+func TestRedisLockLateReaderLeavesWriter(t *testing.T) {
+	rt := newRedisLockTester(t, "test-late-reader")
+	ctx := context.Background()
+	late := rt.stack(200 * time.Millisecond)
+	writer := rt.stack(5 * time.Second)
+
+	// The lease of the reader expires before it releases the lock
+	require.NoError(t, late.RLock())
+	time.Sleep(300 * time.Millisecond)
+	require.NoError(t, writer.Lock())
+
+	late.RUnlock()
+	require.Equal(t, writer.token, rt.client.Get(ctx, rt.key).Val())
+
+	writer.Unlock()
+	require.False(t, rt.exists())
+}
+
 func TestRedisLockHammerSeveralStacks(t *testing.T) {
 	rt := newRedisLockTester(t, "test-hammer-stacks")
 
@@ -225,18 +301,39 @@ func TestRedisLockHammerSeveralStacks(t *testing.T) {
 		nbReaders = 4
 	)
 	// Number of active readers + 10000 * number of active writers.
-	var activity int32
-	cdone := make(chan bool)
-	for i := 0; i < nbStacks; i++ {
-		l := rt.stack(30 * time.Second)
-		go writer(l, nb, &activity, cdone)
-		for j := 0; j < nbReaders; j++ {
-			go reader(l, nb, &activity, cdone)
+	var activity, broken atomic.Int32
+	var wg sync.WaitGroup
+	// The lock is held long enough for another stack to come in if it is not
+	// excluded, and the activity is checked when taking and releasing it.
+	hammer := func(lock func() error, unlock func(), delta int32, valid func(int32) bool) {
+		defer wg.Done()
+		for i := 0; i < nb; i++ {
+			if err := lock(); err != nil {
+				broken.Add(1)
+				return
+			}
+			before := activity.Add(delta)
+			time.Sleep(time.Millisecond)
+			after := activity.Add(-delta) + delta
+			unlock()
+			if !valid(before) || !valid(after) {
+				broken.Add(1)
+			}
 		}
 	}
-	for i := 0; i < nbStacks*(1+nbReaders); i++ {
-		<-cdone
-	}
+	reading := func(n int32) bool { return n >= 1 && n < 10000 }
+	writing := func(n int32) bool { return n == 10000 }
 
+	for i := 0; i < nbStacks; i++ {
+		l := rt.stack(30 * time.Second)
+		wg.Add(1 + nbReaders)
+		go hammer(l.Lock, l.Unlock, 10000, writing)
+		for j := 0; j < nbReaders; j++ {
+			go hammer(l.RLock, l.RUnlock, 1, reading)
+		}
+	}
+	wg.Wait()
+
+	require.Zero(t, broken.Load())
 	require.False(t, rt.exists())
 }
