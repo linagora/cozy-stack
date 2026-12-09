@@ -46,8 +46,9 @@ func Proxy(db prefixer.Prefixer, doctype, path string) *httputil.ReverseProxy {
 // ProxyBulkDocs generates a httputil.ReverseProxy to forward the couchdb
 // request on the _bulk_docs endpoint. This endpoint is specific since it will
 // mutate many document in database, the stack has to read the response from
-// couch to emit the correct realtime events.
-func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request) (*httputil.ReverseProxy, *http.Request, error) {
+// couch to emit the correct realtime events. A non-nil check can refuse or
+// change the documents before they are sent.
+func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request, check func([]JSONDoc) error) (*httputil.ReverseProxy, *http.Request, error) {
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
 		return nil, nil, err
@@ -74,6 +75,12 @@ func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request) (*ht
 		}
 		doc.Type = doctype
 		docs = append(docs, doc)
+	}
+
+	if check != nil {
+		if err = check(docs); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	// CouchDB does not read the JSON keys as Go does (case, duplicates): it

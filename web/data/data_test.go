@@ -110,6 +110,40 @@ func TestData(t *testing.T) {
 		assert.NotContains(t, authOf("new-account-with-box"), "credentials_encrypted")
 	})
 
+	t.Run("BulkDocsDropForeignEncryptedFields", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		_, token := setup.GetTestClient(consts.Accounts)
+		authOf := func(id string) map[string]interface{} {
+			var doc couchdb.JSONDoc
+			require.NoError(t, couchdb.GetDoc(testInstance, consts.Accounts, id, &doc))
+			auth, _ := doc.M["auth"].(map[string]interface{})
+			return auth
+		}
+
+		require.NoError(t, couchdb.EnsureDBExist(testInstance, consts.Accounts))
+		stored := couchdb.JSONDoc{Type: consts.Accounts, M: map[string]interface{}{
+			"_id":  "bulk-account-with-box",
+			"auth": map[string]interface{}{"credentials_encrypted": "stored"},
+		}}
+		require.NoError(t, couchdb.CreateNamedDoc(testInstance, &stored))
+		e.POST("/data/"+consts.Accounts+"/_bulk_docs").
+			WithHeader("Authorization", "Bearer "+token).
+			WithJSON(M{"docs": S{
+				M{
+					"_id":  stored.ID(),
+					"_rev": stored.Rev(),
+					"auth": M{"credentials_encrypted": "stored", "secret_encrypted": "foreign"},
+				},
+				M{"_id": "bulk-new-account-with-box", "auth": M{"credentials_encrypted": "foreign"}},
+			}}).
+			Expect().Status(201)
+
+		auth := authOf(stored.ID())
+		assert.Equal(t, "stored", auth["credentials_encrypted"])
+		assert.NotContains(t, auth, "secret_encrypted")
+		assert.NotContains(t, authOf("bulk-new-account-with-box"), "credentials_encrypted")
+	})
+
 	t.Run("AccountDeletionHookWithoutOldDoc", func(t *testing.T) {
 		// _bulk_docs has no old document to give to the hooks.
 		doc := couchdb.JSONDoc{Type: consts.Accounts, M: map[string]interface{}{
