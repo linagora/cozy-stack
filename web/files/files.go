@@ -38,6 +38,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/limits"
 	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/cozy/cozy-stack/pkg/metadata"
+	"github.com/cozy/cozy-stack/pkg/pdf"
 	"github.com/cozy/cozy-stack/pkg/safehttp"
 	"github.com/cozy/cozy-stack/pkg/utils"
 	"github.com/cozy/cozy-stack/web/middlewares"
@@ -2548,6 +2549,9 @@ func wrapVfsError(err error) *jsonapi.Error {
 	// disk, it must not be sent to the client.
 	if errors.Is(err, syscall.ENAMETOOLONG) {
 		return jsonapi.InvalidParameter("name", vfs.ErrIllegalFilename)
+	}
+	if errors.Is(err, pdf.ErrNotPDF) {
+		return jsonapi.InvalidParameter("Page", err)
 	}
 	switch err {
 	case ErrDocTypeInvalid:

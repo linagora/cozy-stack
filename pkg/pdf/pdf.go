@@ -14,18 +14,48 @@ import (
 	"github.com/cozy/cozy-stack/pkg/logger"
 )
 
+// ErrNotPDF is the error when the file to extract a page from is not a PDF.
+var ErrNotPDF = errors.New("the file is not a PDF")
+
+var pdfHeader = []byte("%PDF-")
+
 // Service provides methods for manipulating PDF files.
 type Service struct {
 	ghostscriptCmd string
+	// Ghostscript runs on files chosen by users: it is given a time limit
+	// and its output a size limit.
+	timeout   time.Duration
+	maxOutput int64
 }
 
 // NewService instantiate a new [Service].
 func NewService(ghostscriptCmd string) *Service {
-	return &Service{ghostscriptCmd}
+	return &Service{ghostscriptCmd, 30 * time.Second, 100 << 20}
+}
+
+// limitedBuffer is a buffer that refuses to grow over a limit. The buffer is
+// not embedded: io.Copy would use its ReadFrom and skip the limit.
+type limitedBuffer struct {
+	buf bytes.Buffer
+	max int64
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if int64(b.buf.Len()+len(p)) > b.max {
+		return 0, errors.New("the output is too large")
+	}
+	return b.buf.Write(p)
 }
 
 // ExtractPage extract a page from a PDF.
 func (s *Service) ExtractPage(stdin io.Reader, page int) (*bytes.Buffer, error) {
+	// Ghostscript also runs PostScript programs: only a PDF is given to it.
+	header := make([]byte, len(pdfHeader))
+	if _, err := io.ReadFull(stdin, header); err != nil || !bytes.Equal(header, pdfHeader) {
+		return nil, ErrNotPDF
+	}
+	stdin = io.MultiReader(bytes.NewReader(header), stdin)
+
 	args := []string{
 		"-q",
 		"-sDEVICE=pdfwrite",
@@ -38,19 +68,24 @@ func (s *Service) ExtractPage(stdin io.Reader, page int) (*bytes.Buffer, error) 
 		"-", // Use stdin for input
 	}
 
-	var stdout, stderr bytes.Buffer
-	cmd := exec.Command(s.ghostscriptCmd, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	defer cancel()
+	stdout := limitedBuffer{max: s.maxOutput}
+	stderr := limitedBuffer{max: 64 * 1024}
+	cmd := exec.CommandContext(ctx, s.ghostscriptCmd, args...)
 	cmd.Stdin = stdin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	// Do not wait for a child that keeps the output open after the kill.
+	cmd.WaitDelay = time.Second
 
 	if err := cmd.Run(); err != nil {
 		logger.WithNamespace("pdf").
-			WithField("stderr", stderr.String()).
+			WithField("stderr", stderr.buf.String()).
 			Errorf("ghostscript failed: %s", err)
 		return nil, fmt.Errorf("failed to run the cmd %q: %w", s.ghostscriptCmd, err)
 	}
-	return &stdout, nil
+	return &stdout.buf, nil
 }
 
 // textTimeout is the time given to Ghostscript to extract the text of a PDF

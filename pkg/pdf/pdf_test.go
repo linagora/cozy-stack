@@ -123,3 +123,32 @@ func Test_Extract_Text_Cleans_Temporary_Files(t *testing.T) {
 		})
 	}
 }
+
+// fakeGhostscript makes a command that ignores its arguments.
+func fakeGhostscript(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "gs")
+	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700))
+	return path
+}
+
+func TestExtractPageRefusesOtherFormats(t *testing.T) {
+	// Ghostscript runs PostScript too, and a program can loop forever.
+	service := NewService(fakeGhostscript(t, "exit 0"))
+	_, err := service.ExtractPage(strings.NewReader("%!PS\n{} loop\n"), 1)
+	require.ErrorIs(t, err, ErrNotPDF)
+}
+
+func TestExtractPageIsBounded(t *testing.T) {
+	service := NewService(fakeGhostscript(t, "sleep 5"))
+	service.timeout = 100 * time.Millisecond
+	start := time.Now()
+	_, err := service.ExtractPage(strings.NewReader("%PDF-1.7\n"), 1)
+	require.Error(t, err)
+	require.Less(t, time.Since(start), 3*time.Second)
+
+	service = NewService(fakeGhostscript(t, "head -c 4096 /dev/zero"))
+	service.maxOutput = 1024
+	_, err = service.ExtractPage(strings.NewReader("%PDF-1.7\n"), 1)
+	require.Error(t, err)
+}
