@@ -60,7 +60,7 @@ local readers = redis.call("zcard", KEYS[1])
 if redis.call("zscore", KEYS[1], ARGV[3]) then readers = readers - 1 end
 if readers > 0 then
   redis.call("zadd", KEYS[1], now + ARGV[4], ARGV[3])
-  local last = redis.call("zrevrange", KEYS[1], 0, 0, "withscores")
+  local last = redis.call("zrange", KEYS[1], -1, -1, "withscores")
   redis.call("pexpireat", KEYS[1], last[2])
   return 0
 end
@@ -83,7 +83,7 @@ if kind == "zset" then
   if redis.call("zscore", KEYS[1], ARGV[3]) then return 0 end
 end
 redis.call("zadd", KEYS[1], now + ARGV[2], ARGV[1])
-local last = redis.call("zrevrange", KEYS[1], 0, 0, "withscores")
+local last = redis.call("zrange", KEYS[1], -1, -1, "withscores")
 redis.call("pexpireat", KEYS[1], last[2])
 return 1
 `
@@ -95,16 +95,18 @@ return 1
 const luaRUnlock = `
 if redis.call("type", KEYS[1]).ok ~= "zset" then return 0 end
 local removed = redis.call("zrem", KEYS[1], ARGV[1])
-local last = redis.call("zrevrange", KEYS[1], 0, 0, "withscores")
+local last = redis.call("zrange", KEYS[1], -1, -1, "withscores")
 if last[2] then redis.call("pexpireat", KEYS[1], last[2]) end
 return removed
 `
 
-// luaRefresh and luaRelease extend and release the lease of a writer.
+// luaRefresh and luaRelease extend and release the lease of a writer. The
+// type is checked as readers may have taken the lock after the lease of the
+// writer has expired, and GET fails on a sorted set.
 //
 // ARGV: token, and the lease (ms) for luaRefresh.
-const luaRefresh = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`
-const luaRelease = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`
+const luaRefresh = `if redis.call("type", KEYS[1]).ok == "string" and redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`
+const luaRelease = `if redis.call("type", KEYS[1]).ok == "string" and redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`
 
 type subRedisInterface interface {
 	Eval(ctx context.Context, script string, keys []string, args ...interface{}) *redis.Cmd
@@ -230,9 +232,7 @@ func (rl *redisLock) retry(obtains func() (bool, error)) error {
 			return ErrTooManyRetries
 		}
 		time.Sleep(wait)
-		if wait *= 2; wait > rl.waitRetry || wait <= 0 {
-			wait = rl.waitRetry
-		}
+		wait = min(2*wait, rl.waitRetry)
 	}
 }
 
@@ -269,8 +269,8 @@ func (rl *redisLock) obtainsWriting(token string) (bool, error) {
 		canObtain = "0"
 	}
 	waiting := writerWaitingRetries * rl.waitRetry
-	ok, err := rl.run(luaLock, token, milliseconds(rl.timeout),
-		writerWaiting, milliseconds(waiting), canObtain)
+	ok, err := rl.run(luaLock, token, rl.timeout.Milliseconds(),
+		writerWaiting, waiting.Milliseconds(), canObtain)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -287,7 +287,7 @@ func (rl *redisLock) obtainsReading(token string) (bool, error) {
 		return false, nil
 	}
 
-	ok, err := rl.run(luaRLock, token, milliseconds(rl.timeout), writerWaiting)
+	ok, err := rl.run(luaRLock, token, rl.timeout.Milliseconds(), writerWaiting)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -302,7 +302,7 @@ func (rl *redisLock) extends() (bool, error) {
 	}
 
 	// we already have a lock, attempts to extends it
-	return rl.run(luaRefresh, rl.token, milliseconds(LockTimeout))
+	return rl.run(luaRefresh, rl.token, LockTimeout.Milliseconds())
 }
 
 func (rl *redisLock) Unlock() {
@@ -326,15 +326,27 @@ func (rl *redisLock) Unlock() {
 }
 
 func (rl *redisLock) RUnlock() {
+	token, ok := rl.popReadToken()
+	if !ok {
+		return
+	}
+	// Redis is called without mu, to not make the other readers of this
+	// cozy-stack wait. Until then, redis still refuses the writers.
+	if _, err := rl.run(luaRUnlock, token); err != nil {
+		redisLogger.Warnf("Failed to unlock: %s (%s)", err.Error(), rl.key)
+	}
+}
+
+func (rl *redisLock) popReadToken() (string, bool) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
 	if rl.writing {
 		redisLogger.Errorf("Invalid unlocking: false -1 (%s)", rl.key)
-		return
+		return "", false
 	}
 	if len(rl.readTokens) == 0 {
-		return
+		return "", false
 	}
 
 	// The readers cannot be told apart, so the oldest lease is released: the
@@ -344,10 +356,7 @@ func (rl *redisLock) RUnlock() {
 	if len(rl.readTokens) == 0 {
 		rl.readTokens = nil
 	}
-
-	if _, err := rl.run(luaRUnlock, token); err != nil {
-		redisLogger.Warnf("Failed to unlock: %s (%s)", err.Error(), rl.key)
-	}
+	return token, true
 }
 
 // run executes a script on the key of the lock, and returns true if the
@@ -358,8 +367,4 @@ func (rl *redisLock) run(script string, args ...interface{}) (bool, error) {
 		return false, err // most probably redis connectivity error
 	}
 	return ret == 1, nil
-}
-
-func milliseconds(d time.Duration) int64 {
-	return int64(d / time.Millisecond)
 }

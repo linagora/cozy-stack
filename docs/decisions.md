@@ -328,10 +328,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-12-08, [Architecture] The stacks of a cluster share the read locks
 
-- Decision: a Redis lock held for reading is a sorted set at the key of the lock, with one member per reader of any stack, scored with the end of its lease on the clock of Redis. Held for writing, it stays a string with the token of the writer, at the same key: stacks of the previous version and of this one exclude each other during a deployment.
+- Decision: a Redis lock held for reading is a sorted set at the key of the lock, with one member per reader of any stack, scored with the end of its lease on the clock of Redis. Held for writing, it stays a string with the token of the writer, at the same key: stacks of the previous version and of this one exclude each other during a deployment. Only the exclusion holds then: a stack of the previous version does not tell the readers that its writer waits, so its writes can time out on a busy instance, and its `RLock` fails while the readers of the new stacks hold the key. The deployment must not stay half done.
 - Decided by: Anton Shepilov, in an agent session on 2026-12-08.
 - Why: the readers were counted in the memory of the stack that held the key, so the readers of two stacks excluded each other like writers, which delayed the reads of the VFS of an instance used from several stacks, like the owner of a shared drive.
-- Scope: `pkg/lock` (Redis locks). The Redis user of the instance locks also needs `TYPE`, `TIME`, `ZADD`, `ZREM`, `ZREMRANGEBYSCORE`, `ZCARD`, `ZSCORE`, `ZREVRANGE` and `PEXPIREAT` when its ACL lists commands; a lock only taken for writing needs `TYPE`. Redis must be 5 or later.
+- Scope: `pkg/lock` (Redis locks). The Redis user of the instance locks also needs `TYPE`, `TIME`, `ZADD`, `ZREM`, `ZREMRANGEBYSCORE`, `ZCARD`, `ZSCORE`, `ZRANGE` and `PEXPIREAT` when its ACL lists commands; a lock only taken for writing needs `TYPE`. Redis must be 5 or later.
 
 ## 2026-12-08, [Tech] A writer that waits for a Redis lock stops the new readers
 
