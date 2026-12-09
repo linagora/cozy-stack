@@ -940,26 +940,7 @@ func (s *Sharing) RevokeRecipientBySelf(inst *instance.Instance, sharingDirTrash
 			Warnf("RevokeRecipientBySelf failed to remove shared refs (%s)': %s", s.ID(), err)
 	}
 	if !sharingDirTrashed {
-		if s.Drive {
-			// The recipient has no local copy of a shared drive, only a
-			// shortcut to it. Looking for the sharing dir would create one.
-			if _, err := s.cleanShortcutID(inst); err != nil {
-				inst.Logger().WithNamespace("sharing").
-					Warnf("RevokeRecipientBySelf failed to clean the shortcut of %s: %s", s.ID(), err)
-			}
-		} else {
-			if err := s.FixRevokedNotes(inst); err != nil {
-				inst.Logger().WithNamespace("sharing").
-					Warnf("RevokeRecipientBySelf failed to fix notes for revoked sharing %s: %s", s.ID(), err)
-			}
-
-			if rule := s.FirstFilesRule(); rule != nil && rule.Mime == "" {
-				if err := s.RemoveSharingDir(inst); err != nil {
-					inst.Logger().WithNamespace("sharing").
-						Warnf("RevokeRecipientBySelf failed to delete dir %s: %s", s.ID(), err)
-				}
-			}
-		}
+		s.mode().cleanupRecipientFiles(inst, s)
 	}
 	if rule := s.FirstBitwardenOrganizationRule(); rule != nil && len(rule.Values) > 0 {
 		if err := s.RemoveBitwardenOrganization(inst, rule.Values[0]); err != nil {
@@ -1029,40 +1010,9 @@ func (s *Sharing) RevokeByNotification(inst *instance.Instance) error {
 		return ErrInvalidSharing
 	}
 	oldShortcutID := s.ShortcutID
-	var shortcutCleared bool
-	if s.Drive {
-		if _, err := s.cleanShortcutID(inst); err != nil {
-			inst.Logger().WithNamespace("sharing").
-				Warnf("RevokeByNotification failed to clean the shortcut of %s: %s", s.ID(), err)
-		}
-		shortcutCleared = oldShortcutID != "" && s.ShortcutID == ""
-	} else {
-		if err := DeleteOAuthClient(inst, &s.Members[0], &s.Credentials[0]); err != nil {
-			return err
-		}
-		if err := s.RemoveTriggers(inst); err != nil {
-			return err
-		}
-		if err := s.ClearLastSequenceNumbers(inst, &s.Members[0]); err != nil {
-			return err
-		}
-		if err := s.FixRevokedNotes(inst); err != nil {
-			inst.Logger().WithNamespace("sharing").
-				Warnf("RevokeByNotification failed to fix notes for revoked sharing %s: %s", s.ID(), err)
-		}
-		if rule := s.FirstFilesRule(); rule != nil && rule.Mime == "" {
-			if err := s.RemoveSharingDir(inst); err != nil {
-				return err
-			}
-		}
-		if err := RemoveSharedRefs(inst, s.SID); err != nil {
-			return err
-		}
-		if rule := s.FirstBitwardenOrganizationRule(); rule != nil && len(rule.Values) > 0 {
-			if err := s.RemoveBitwardenOrganization(inst, rule.Values[0]); err != nil {
-				return err
-			}
-		}
+	shortcutCleared, err := s.mode().cleanupRecipient(inst, s)
+	if err != nil {
+		return err
 	}
 
 	s.markRevokedByNotification()
