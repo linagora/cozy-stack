@@ -290,3 +290,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent ([#5584](https://github.com/linagora/cozy-stack/issues/5584)), to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: the hrefs of the services hold the id, which was the only reason to create the document empty and update it in the same request; the id keeps the 32 hex characters of a CouchDB one.
 - Scope: `web/intents` (`createIntent`).
+
+## 2026-12-09, [Tech] A reused token exchange client is written once
+
+- Decision: the token exchange writes the OAuth client for its OIDC session only when the session id or `pending` changes, so a reused client is written once, for `last_refreshed_at`; a failure of that write is logged and the exchange still answers 200, as in the refresh token flow.
+- Decided by: agent ([#5583](https://github.com/linagora/cozy-stack/issues/5583)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: the first write stored an identical document under a new revision on every exchange, under the locks of the session and the client; it was also the only write whose failure turned a reuse into a 503.
+- Scope: `web/auth` (`bindTokenExchangeOIDCSession`), `POST /auth/token_exchange`.
