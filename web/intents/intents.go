@@ -28,6 +28,9 @@ type apiIntent struct {
 	// clientURL is the client URL of the app that asked the intent, resolved
 	// once by newAPIIntent
 	clientURL string
+	// inlined is the intent served in the page of its service, whose readers
+	// do not need the link to the permissions of the client
+	inlined bool
 }
 
 func (i *apiIntent) ID() string                             { return i.doc.ID() }
@@ -42,6 +45,10 @@ func (i *apiIntent) Links() *jsonapi.LinksList {
 	parts := strings.SplitN(i.doc.Client, "/", 2)
 	if len(parts) < 2 {
 		return nil
+	}
+	if i.inlined {
+		// The link to the permissions costs a _find on io.cozy.permissions
+		return &jsonapi.LinksList{Self: "/intents/" + i.ID()}
 	}
 	perms, err := permission.GetForWebapp(i.ins, parts[1])
 	if err != nil {
@@ -239,8 +246,12 @@ func wrapIntentsError(err error) error {
 	return jsonapi.InternalServerError(err)
 }
 
+// NewAPIIntent is the intent that the page of its service inlines: without
+// the link to the permissions of the client.
 func NewAPIIntent(doc *intent.Intent, ins *instance.Instance) *apiIntent {
-	return newAPIIntent(nil, doc, ins)
+	api := newAPIIntent(nil, doc, ins)
+	api.inlined = true
+	return api
 }
 
 // Routes sets the routing for the intents service
