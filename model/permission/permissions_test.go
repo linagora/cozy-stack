@@ -806,3 +806,46 @@ func (t *validableFile) Fetch(field string) []string {
 	}
 	return prefixes
 }
+
+func TestGetForWebappReadsTheCachedIDFresh(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	config.UseTestFile(t)
+	db := testPrefix(t)
+	require.NoError(t, couchdb.ResetDB(db, consts.Permissions))
+	for _, index := range couchdb.IndexesByDoctype(consts.Permissions) {
+		require.NoError(t, couchdb.DefineIndex(db, index))
+	}
+	key := sourceIDCacheKey(db, TypeWebapp, consts.Apps+"/memo")
+	t.Cleanup(func() { config.GetConfig().CacheStorage.Clear(key) })
+
+	read := Set{Rule{Type: consts.Files, Verbs: Verbs(GET)}}
+	created, err := CreateWebappSet(db, "memo", read, "1.0.0")
+	require.NoError(t, err)
+	got, err := GetForWebapp(db, "memo")
+	require.NoError(t, err)
+	assert.Equal(t, created.ID(), got.ID())
+	id, ok := config.GetConfig().CacheStorage.Get(key)
+	require.True(t, ok, "the id of the doc is cached")
+	assert.Equal(t, created.ID(), string(id))
+
+	write := Set{Rule{Type: consts.Files, Verbs: ALL}}
+	_, err = UpdateWebappSet(db, "memo", write)
+	require.NoError(t, err)
+	got, err = GetForWebapp(db, "memo")
+	require.NoError(t, err)
+	assert.True(t, got.Permissions.AllowWholeType(POST, consts.Files), "the doc is read again, not cached")
+
+	require.NoError(t, DestroyWebapp(db, "memo"))
+	_, err = GetForWebapp(db, "memo")
+	assert.True(t, couchdb.IsNotFoundError(err), "a deleted doc is not served from the cache: %v", err)
+
+	again, err := CreateWebappSet(db, "memo", read, "1.0.0")
+	require.NoError(t, err)
+	got, err = GetForWebapp(db, "memo")
+	require.NoError(t, err)
+	assert.Equal(t, again.ID(), got.ID(), "a new doc is found again")
+	assert.False(t, got.Permissions.AllowWholeType(POST, consts.Files))
+}

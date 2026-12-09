@@ -527,7 +527,7 @@ func tokenExchangeCORS(c echo.Context) bool {
 		return true
 	}
 	inst := middlewares.GetInstance(c)
-	if !tokenExchangeOriginAllowed(origin, inst) {
+	if !tokenExchangeOriginAllowed(c, origin, inst) {
 		return false
 	}
 
@@ -541,7 +541,7 @@ func tokenExchangeCORS(c echo.Context) bool {
 // Allow CORS from *.org_domain, from Cozy app subdomains of the instance, from
 // org-wide app domains resolved via client_url_flag, and from the owner's SaaS
 // admin panel.
-func tokenExchangeOriginAllowed(origin string, inst *instance.Instance) bool {
+func tokenExchangeOriginAllowed(c echo.Context, origin string, inst *instance.Instance) bool {
 	if inst == nil {
 		return false
 	}
@@ -556,7 +556,7 @@ func tokenExchangeOriginAllowed(origin string, inst *instance.Instance) bool {
 	if tokenExchangeAppOriginAllowed(origin, originHost, inst) {
 		return true
 	}
-	if tokenExchangeAppClientURLOriginAllowed(origin, inst) {
+	if tokenExchangeAppClientURLOriginAllowed(c, origin, inst) {
 		return true
 	}
 
@@ -586,7 +586,7 @@ func tokenExchangeAppOriginAllowed(origin, originHost string, inst *instance.Ins
 		tokenExchangeAppSlugAllowed(inst.ContextName, appSlug)
 }
 
-func tokenExchangeAppClientURLOriginAllowed(origin string, inst *instance.Instance) bool {
+func tokenExchangeAppClientURLOriginAllowed(c echo.Context, origin string, inst *instance.Instance) bool {
 	u, err := url.Parse(origin)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return false
@@ -604,7 +604,11 @@ func tokenExchangeAppClientURLOriginAllowed(origin string, inst *instance.Instan
 		if slug == "" {
 			continue
 		}
-		clientURL := app.ResolveClientURL(inst, slug)
+		// The exchange reads this manifest again (tokenExchangeAppClientParams)
+		clientURL := app.DefaultClientURL(inst, slug)
+		if manifest, err := middlewares.GetWebapp(c, inst, slug); err == nil {
+			clientURL = app.ClientURLFor(inst, manifest)
+		}
 		if clientURL == "" {
 			continue
 		}

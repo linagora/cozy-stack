@@ -462,7 +462,56 @@ func repairShareInteractPermissions(db prefixer.Prefixer, sharingID string, perm
 	return merged, nil
 }
 
+// sourceIDCacheDuration is how long the id of the permission doc of an app is
+// kept: the doc itself is read at each request, so only an id that no longer
+// names it can be stale, and it is then found again.
+var sourceIDCacheDuration = 1 * time.Hour
+
+func sourceIDCacheKey(db prefixer.Prefixer, permType, sourceID string) string {
+	return "perm:source:" + db.DBPrefix() + ":" + permType + ":" + sourceID
+}
+
+// getFromSource returns the permission doc of an app (or of another source).
+// For a webapp or a konnector, the id of the doc is cached, so that a request
+// reads it by key instead of a Mango query on each request made with the
+// token of an app. The share previews are not cached: there is one per
+// sharing, and most are read once.
 func getFromSource(db prefixer.Prefixer, permType, docType, slug string) (*Permission, error) {
+	if permType != TypeWebapp && permType != TypeKonnector {
+		return checkExpired(findFromSource(db, permType, docType, slug))
+	}
+	sourceID := docType + "/" + slug
+	cache := config.GetConfig().CacheStorage
+	key := sourceIDCacheKey(db, permType, sourceID)
+	if id, ok := cache.Get(key); ok {
+		perm := &Permission{}
+		err := couchdb.GetDoc(db, consts.Permissions, string(id), perm)
+		if err == nil && perm.Type == permType && perm.SourceID == sourceID {
+			return checkExpired(perm, nil)
+		}
+		// Deleted, replaced, or an error: the query below finds it again,
+		// with its retry.
+		cache.Clear(key)
+	}
+	perm, err := findFromSource(db, permType, docType, slug)
+	if err != nil {
+		return nil, err
+	}
+	cache.Set(key, []byte(perm.ID()), sourceIDCacheDuration)
+	return checkExpired(perm, nil)
+}
+
+func checkExpired(perm *Permission, err error) (*Permission, error) {
+	if err != nil {
+		return nil, err
+	}
+	if perm.Expired() {
+		return nil, ErrExpiredToken
+	}
+	return perm, nil
+}
+
+func findFromSource(db prefixer.Prefixer, permType, docType, slug string) (*Permission, error) {
 	var res []Permission
 	req := couchdb.FindRequest{
 		UseIndex: "by-source-and-type",
@@ -491,11 +540,7 @@ func getFromSource(db prefixer.Prefixer, permType, docType, slug string) (*Permi
 			Reason:     fmt.Sprintf("no permission doc for %v", slug),
 		}
 	}
-	perm := &res[0]
-	if perm.Expired() {
-		return nil, ErrExpiredToken
-	}
-	return perm, nil
+	return &res[0], nil
 }
 
 // GetForShareCode retrieves the Permission doc for a given sharing code

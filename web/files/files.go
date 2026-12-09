@@ -2880,7 +2880,7 @@ func setTrashCozyMetadata(c echo.Context, fcm *vfs.FilesCozyMetadata) {
 	if actor, ok := middlewares.GetActor(c); ok {
 		fcm.TrashedBy = &vfs.TrashedByEntry{
 			Kind:        actor.Kind,
-			DisplayName: actor.DisplayName,
+			DisplayName: actor.Name(),
 			Domain:      actor.Domain,
 		}
 		return

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -3632,8 +3633,13 @@ func TestTokenExchange(t *testing.T) {
 		require.NoError(t, err)
 		client.LastRefreshedAt = time.Now().Add(-time.Hour)
 		require.NoError(t, couchdb.UpdateDoc(testInstance, client))
+		revBefore := client.Rev()
 
 		second := exchange(t, sid, "admin", "io.cozy.contacts", "https://admin.example.com", http.StatusOK)
+		reused, err := oauth.FindClient(testInstance, id)
+		require.NoError(t, err)
+		require.Equal(t, revisionGeneration(t, revBefore)+1, revisionGeneration(t, reused.Rev()),
+			"a reused client is written once per exchange")
 		for _, field := range []string{"client_id", "client_secret", "registration_access_token"} {
 			second.ValueEqual(field, first.Value(field).Raw())
 		}
@@ -3802,11 +3808,13 @@ func TestTokenExchange(t *testing.T) {
 		id := first.Value("client_id").String().Raw()
 		before, _, err := oauth.GetAll(testInstance, 1000, "")
 		require.NoError(t, err)
-		for _, method := range []string{http.MethodGet, http.MethodPut} {
+		// A reused client is only written for last_refreshed_at, whose failure
+		// is logged, as in the refresh token flow.
+		for method, status := range map[string]int{http.MethodGet: http.StatusServiceUnavailable, http.MethodPut: http.StatusOK} {
 			t.Run(method, func(t *testing.T) {
 				couchTransport.failMethod.Store(method)
 				t.Cleanup(func() { couchTransport.failMethod.Store("") })
-				exchange(t, sid, "admin", "io.cozy.files", "https://admin.example.com", http.StatusServiceUnavailable)
+				exchange(t, sid, "admin", "io.cozy.files", "https://admin.example.com", status)
 			})
 			client, err := oauth.FindClient(testInstance, id)
 			require.NoError(t, err)
@@ -3872,6 +3880,17 @@ func fakeAPI(g *echo.Group) {
 		}
 		return c.String(http.StatusOK, content)
 	})
+}
+
+// revisionGeneration returns the number before the dash of a CouchDB
+// revision.
+func revisionGeneration(t *testing.T, rev string) int {
+	t.Helper()
+	generation, _, ok := strings.Cut(rev, "-")
+	require.True(t, ok, "revision %q", rev)
+	n, err := strconv.Atoi(generation)
+	require.NoError(t, err)
+	return n
 }
 
 func assertValidToken(t *testing.T, testInstance *instance.Instance, token, audience, subject, scope string) {

@@ -276,3 +276,66 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Erwan Guyader, in an agent session on 2026-12-02.
 - Why: the "Build assets" job pushes with a bot token that fails since 2026-09-04, so 7d409d608 reached production with a stale bundle; a check before the merge catches it without a secret or write access, and the post-merge job still covers updates that reach master directly, such as the Transifex integration.
 - Scope: `.github/workflows/assets-check.yml`, `.github/workflows/assets.yml`, `web/statik/statik.go`, every pull request that touches `assets/`.
+
+## 2026-12-09, [Tech] The global flags documents are cached for one minute
+
+- Decision: `GetFlags`, `Enabled` and `EnabledStrict` read the flags documents of a context and the default flags of the global database through the stack cache for one minute, a missing document included; a read only fills an empty entry (`SetNX`), and the admin API stores the copy it reads back after each write, so a read that started before the write cannot bring the old one back. `EnabledFresh` and `NewFreshFlagResolver` read CouchDB as before.
+- Decided by: agent ([#5581](https://github.com/linagora/cozy-stack/issues/5581)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: these documents only change when an operator edits them, but each page of an app read both, usually a 404: 12 global GETs per Drive intent opened. A document written directly in CouchDB, or through another node without Redis, shows after at most one minute.
+- Scope: `model/feature`, `web/instances` (`PATCH /instances/feature/contexts/:context`, `PATCH /instances/feature/defaults`).
+
+## 2026-12-09, [Tech] The stack chooses the id of an intent
+
+- Decision: `POST /intents` gives the intent a UUIDv7 without dashes as its id before it fills the services, and writes the document once, with `CreateNamedDocWithDB`.
+- Decided by: agent ([#5584](https://github.com/linagora/cozy-stack/issues/5584)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: the hrefs of the services hold the id, which was the only reason to create the document empty and update it in the same request; the id keeps the 32 hex characters of a CouchDB one.
+- Scope: `web/intents` (`createIntent`).
+
+## 2026-12-09, [Tech] A reused token exchange client is written once
+
+- Decision: the token exchange writes the OAuth client for its OIDC session only when the session id or `pending` changes, so a reused client is written once, for `last_refreshed_at`; a failure of that write is logged and the exchange still answers 200, as in the refresh token flow.
+- Decided by: agent ([#5583](https://github.com/linagora/cozy-stack/issues/5583)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: the first write stored an identical document under a new revision on every exchange, under the locks of the session and the client; it was also the only write whose failure turned a reuse into a 503.
+- Scope: `web/auth` (`bindTokenExchangeOIDCSession`), `POST /auth/token_exchange`.
+
+## 2026-12-09, [Tech] A request reads the manifest of a webapp once
+
+- Decision: `middlewares.GetWebapp` keeps the manifests read during a request in its echo context, keyed by instance and slug; the OAuth permissions of a linked app, the token exchange (CORS and client parameters), the session code grant and the JSON:API of an intent use it. `ParseJWT` empties it, so a websocket reads them again at each new token. `FillServices` uses the manifests it lists instead of reading each one again. Nothing is cached across requests.
+- Decided by: agent ([#5582](https://github.com/linagora/cozy-stack/issues/5582)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: an intent read the manifest of its client app 7 times over 3 requests; a cache across requests would have to follow installs, updates and uninstalls on every node, for permissions.
+- Scope: `web/middlewares` (`GetWebapp`, `GetForOauth`), `web/auth` (token exchange, `isAppTokenExchangeToken`), `web/intents`, `model/intent` (`FillServices`), `model/app` (`ClientURLFor` replaces `ResolveClientURL`; `ExternalServiceURL` is removed).
+
+## 2026-12-09, [Tech] The intent inlined in its service page has no permissions link
+
+- Decision: the intent that the page of its service inlines (`<script id="cozy-intent">`) keeps the `self` link but not the `permissions` link of the client app. `POST /intents` and `GET /intents/:id` keep both, as `docs/intents.md` documents them.
+- Decided by: agent (Twake Hotspot finding 12 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: the link costs a `_find` on `io.cozy.permissions` at each serialization, and cozy-interapp reads only the attributes of the inlined intent. Dropping it from the REST answers too would save the other `_find`, but it changes a documented API: that is left to the maintainers.
+- Scope: `web/intents` (`NewAPIIntent`), `web/apps` (the intent of a service page).
+
+## 2026-12-09, [Tech] The actor of a request reads the owner's name when it is needed
+
+- Decision: the actor of a request made with a token of the instance owner gets its display name (the public name of the settings, or the domain) the first time `Actor.Name` is called, not when the permissions are resolved.
+- Decided by: agent (Twake Hotspot finding 13 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: every authenticated request read `io.cozy.settings.instance` for a name that only the trash of a file or a folder writes.
+- Scope: `web/middlewares` (`Actor`), `web/files` (`setTrashCozyMetadata`).
+
+## 2026-12-09, [Tech] A session code writes its login entry in the background
+
+- Decision: when an app page trades a session code for a new session, the redirect does not wait for the login history entry: it is written in a goroutine, and a failure or a panic is logged. The other logins still write it before answering. The GeoIP database is opened once for each version of its file (path, inode, size and modification time) instead of at each login; a replaced reader is unmapped by its finalizer.
+- Decided by: agent (Twake Hotspot finding 15 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: each intent frame opened from another app trades a session code, and the write held its 303 for about 6 ms; the entry is an audit trail that nothing in the request reads. Skipping the entry for codes minted by the app token exchange would also be possible, but it changes what the connections page shows: it is left to the maintainers.
+- Scope: `model/session` (`StoreNewLoginEntryInBackground`, `lookupIP`), `web/apps` (the `session_code` of an app page).
+
+## 2026-12-09, [Tech] The id of an app's permission doc is cached
+
+- Decision: `getFromSource`, for the permission doc of a webapp or a konnector, keeps the id of the doc in the cache storage for one hour, per instance, type and source, and reads the doc by key. The doc itself is never served from the cache: when the read fails, or the id no longer names a doc of that source (deleted, recreated), the id is dropped and the Mango query runs again, with its retry. Nothing has to clear the cache when the doc is written. The share previews are not cached: there is one per sharing, and an in-memory cache would keep their keys.
+- Decided by: agent (Twake Hotspot finding 17 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: every request made with the token of an app ran a Mango `_find` on `io.cozy.permissions`, with a 1 s sleep on error. Caching the whole doc, as the finding suggests, would need its cache to be cleared on every write path of the doc (install, update, `ForceWebapp`, the permissions API, uninstall); caching only the id keeps the reads fresh and turns the query into a read by key.
+- Scope: `model/permission` (`getFromSource`).
+
+## 2026-12-09, [Tech] The intents list the apps with only the fields they read
+
+- Decision: `app.ListIntentApps` lists the installed webapps with a Mango query that returns `slug`, `intents`, `client_url_flag` and `service_url_flag`, followed to the end, and lists an app served from a directory with its own manifest instead of its document. `FillServices` uses it, and the service page of an intent, once its intent is checked, lists the apps once for both its `frame-ancestors` and `frame-src` rules. The other app pages, and a page whose `intent` parameter is not checked, keep the `_find` of `ExternalServiceURLs`. A doc that does not decode (a flag that is not a string) is left out with a warning instead of failing the listing; an app served from a directory without a readable manifest keeps its document.
+- Decided by: agent (Twake Hotspot finding 14 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: each intent read the full manifests of every app twice with `_all_docs` (`FillServices`, then the frame), plus a third `_find` for the external services, to use four fields. Before, `FillServices` read only the first 100 apps, and an app served from a directory that also had a document answered an intent twice. Caching the listing per instance, as the finding also suggests, would need its cache to be cleared on every install, update and uninstall: it is not done here.
+- Scope: `model/app` (`ListIntentApps`, `ExternalServiceURLsOf`), `model/intent` (`FillServices`), `web/apps` (the CSP of an intent page).

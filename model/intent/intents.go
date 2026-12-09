@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/cozy/cozy-stack/model/app"
+	"github.com/cozy/cozy-stack/model/feature"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -96,14 +97,19 @@ func (in *Intent) GenerateHref(base url.URL, target string) string {
 // FillServices looks at all the application that can answer this intent
 // and save them in the services field
 func (in *Intent) FillServices(instance *instance.Instance) error {
-	res, _, err := app.ListWebappsWithPagination(instance, 0, "")
+	res, err := app.ListIntentApps(instance)
 	if err != nil {
 		return err
 	}
+	var flags *feature.Flags
 	for _, man := range res {
 		if intent := man.FindIntent(in.Action, in.Type); intent != nil {
 			base := instance.SubDomain(man.Slug())
-			if external := app.ExternalServiceURL(instance, man.Slug()); external != nil {
+			flagKey := man.ServiceURLFlag()
+			if flagKey != "" && flags == nil {
+				flags, _ = feature.GetFlags(instance)
+			}
+			if external := app.ExternalServiceURLFromFlags(instance, man.Slug(), flagKey, flags); external != nil {
 				base = external
 				if intent.Href == "" || strings.HasPrefix(intent.Href, "#") {
 					base.Path = strings.TrimSuffix(base.Path, "/")

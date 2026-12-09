@@ -3,6 +3,7 @@ package intents
 import (
 	"encoding/json"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -236,9 +237,15 @@ func TestIntents(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, intentID, u.Query().Get("intent"))
 		require.Empty(t, u.Query().Get("session_code"))
+
+		stored := &intent.Intent{}
+		require.NoError(t, couchdb.GetDoc(ins, consts.Intents, intentID, stored))
+		require.True(t, strings.HasPrefix(stored.Rev(), "1-"), "the intent is written once, got %s", stored.Rev())
+		require.Len(t, stored.Services, 1)
+		require.Equal(t, href, stored.Services[0].Href)
 	})
 
-	t.Run("NewAPIIntentMatchesGetEndpoint", func(t *testing.T) {
+	t.Run("NewAPIIntentIsInlinedWithoutPermissionsLink", func(t *testing.T) {
 		doc := &intent.Intent{}
 		require.NoError(t, couchdb.GetDoc(ins, consts.Intents, intentID, doc))
 
@@ -259,6 +266,7 @@ func TestIntents(t *testing.T) {
 
 		links := got["links"].(map[string]interface{})
 		require.Equal(t, "/intents/"+intentID, links["self"])
+		require.NotContains(t, links, "permissions", "the inlined intent has no link to the permissions")
 	})
 
 	t.Run("GetIntent", func(t *testing.T) {
