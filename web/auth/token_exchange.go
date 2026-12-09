@@ -20,6 +20,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/limits"
 	"github.com/cozy/cozy-stack/pkg/utils"
+	"github.com/cozy/cozy-stack/web/middlewares"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
 )
@@ -88,7 +89,7 @@ func executeTokenExchange(c echo.Context, inst *instance.Instance, req tokenExch
 		if validated.AppConfig == nil {
 			return nil, echo.NewHTTPError(http.StatusBadRequest, "invalid token audience")
 		}
-		params, scope, err = tokenExchangeAppClientParams(inst, req, *validated.AppConfig)
+		params, scope, err = tokenExchangeAppClientParams(c, inst, req, *validated.AppConfig)
 	} else {
 		params, scope, err = tokenExchangeAdminClientParams(req)
 	}
@@ -162,7 +163,7 @@ func tokenExchangeAdminClientParams(req tokenExchangeRequest) (*tokenExchangeOAu
 	}, req.Scope, nil
 }
 
-func tokenExchangeAppClientParams(inst *instance.Instance, req tokenExchangeRequest, appConfig config.OIDCAppTokenExchangeAppConfig) (*tokenExchangeOAuthClientParams, string, error) {
+func tokenExchangeAppClientParams(c echo.Context, inst *instance.Instance, req tokenExchangeRequest, appConfig config.OIDCAppTokenExchangeAppConfig) (*tokenExchangeOAuthClientParams, string, error) {
 	if req.Scope != "" {
 		return nil, "", echo.NewHTTPError(http.StatusBadRequest, "scope is not allowed for app token exchange")
 	}
@@ -171,7 +172,7 @@ func tokenExchangeAppClientParams(inst *instance.Instance, req tokenExchangeRequ
 	if slug == "" {
 		return nil, "", echo.NewHTTPError(http.StatusBadRequest, "software_id must be a linked app")
 	}
-	manifest, err := app.GetWebappBySlug(inst, slug)
+	manifest, err := middlewares.GetWebapp(c, inst, slug)
 	if err != nil {
 		return nil, "", echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("%s is not installed", slug))
 	}

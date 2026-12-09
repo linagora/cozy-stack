@@ -210,23 +210,22 @@ func (m *WebappManifest) Editor() string { return m.val.Editor }
 // on a cozy subdomain.
 func (m *WebappManifest) ClientURLFlag() string { return m.val.ClientURLFlag }
 
-// ResolveClientURL returns the client URL for an app slug: the value of the
-// feature flag referenced by the app's "client_url_flag" manifest key when present
-// and valid, falling back to the cozy subdomain otherwise. It is used for
+// ClientURLFor returns the client URL of an app: the value of the feature
+// flag referenced by its "client_url_flag" manifest key when present and
+// valid, falling back to the cozy subdomain otherwise. It is used for
 // postMessage targetOrigin in intents and for CSP frame-ancestors.
-func ResolveClientURL(ins *instance.Instance, slug string) string {
-	manifest, err := GetWebappBySlug(ins, slug)
-	if err != nil || manifest.ClientURLFlag() == "" {
-		return DefaultClientURL(ins, slug)
+func ClientURLFor(ins *instance.Instance, manifest *WebappManifest) string {
+	if manifest.ClientURLFlag() == "" {
+		return DefaultClientURL(ins, manifest.Slug())
 	}
 	flags, err := feature.GetFlags(ins)
 	if err != nil {
-		return DefaultClientURL(ins, slug)
+		return DefaultClientURL(ins, manifest.Slug())
 	}
 	return ClientURLFromFlags(ins, manifest, flags)
 }
 
-// ClientURLFromFlags is ResolveClientURL for a manifest and a flags snapshot
+// ClientURLFromFlags is ClientURLFor with a flags snapshot
 // already loaded: the value of the app's client_url_flag when it is a valid
 // URL, the cozy subdomain otherwise.
 func ClientURLFromFlags(ins *instance.Instance, man *WebappManifest, flags *feature.Flags) string {
@@ -249,20 +248,6 @@ func (m *WebappManifest) ServiceURLFlag() string { return m.val.ServiceURLFlag }
 
 // safeServiceHost excludes characters that could inject a CSP directive.
 var safeServiceHost = regexp.MustCompile(`^[A-Za-z0-9.-]+(:[0-9]+)?$`)
-
-// ExternalServiceURL resolves the app's external intent-handler base URL.
-// It returns nil when the app has no valid external service URL.
-func ExternalServiceURL(ins *instance.Instance, slug string) *url.URL {
-	manifest, err := GetWebappBySlug(ins, slug)
-	if err != nil || manifest.ServiceURLFlag() == "" {
-		return nil
-	}
-	flags, err := feature.GetFlags(ins)
-	if err != nil {
-		return nil
-	}
-	return ExternalServiceURLFromFlags(ins, manifest.Slug(), manifest.ServiceURLFlag(), flags)
-}
 
 // ExternalServiceURLFromFlags resolves an intent handler's base URL from loaded
 // flags. It returns nil for missing or invalid values, or the app's Cozy host.
