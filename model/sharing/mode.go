@@ -15,6 +15,15 @@ type sharingMode interface {
 	// run in a goroutine, and logs its errors. Setup holds the lock of the
 	// sharing when it calls it.
 	setupMember(inst *instance.Instance, s *Sharing, m *Member)
+	// cleanupMember is called on the owner for a member that is revoked,
+	// before its status and credentials are cleared.
+	cleanupMember(inst *instance.Instance, s *Sharing, m *Member, c *Credentials) error
+	// revocationToken gives the token to tell a member, or the owner, that
+	// the sharing is revoked for a member.
+	revocationToken(inst *instance.Instance, s *Sharing, m *Member, c *Credentials) (string, error)
+	// cleanupSharing is called on the owner when a recipient has left: it
+	// saves the sharing, and closes it if nobody is left.
+	cleanupSharing(inst *instance.Instance, s *Sharing) error
 	// check looks for the inconsistencies of a sharing, for CheckSharings.
 	check(inst *instance.Instance, s *Sharing, skipFSConsistency bool) ([]map[string]interface{}, error)
 }
