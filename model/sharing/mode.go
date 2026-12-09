@@ -24,6 +24,14 @@ type sharingMode interface {
 	// cleanupSharing is called on the owner when a recipient has left: it
 	// saves the sharing, and closes it if nobody is left.
 	cleanupSharing(inst *instance.Instance, s *Sharing) error
+	// cleanupRecipient is called on a recipient that the owner has revoked,
+	// before the sharing is saved as revoked. It tells if it has cleared the
+	// shortcut ID of the sharing, which the caller has then to save.
+	cleanupRecipient(inst *instance.Instance, s *Sharing) (shortcutCleared bool, err error)
+	// cleanupRecipientFiles is called on a recipient that leaves the
+	// sharing, except when its directory is already in the trash. It logs
+	// its errors.
+	cleanupRecipientFiles(inst *instance.Instance, s *Sharing)
 	// check looks for the inconsistencies of a sharing, for CheckSharings.
 	check(inst *instance.Instance, s *Sharing, skipFSConsistency bool) ([]map[string]interface{}, error)
 }
