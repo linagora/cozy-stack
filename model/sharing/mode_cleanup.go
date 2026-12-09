@@ -102,3 +102,70 @@ func (driveMode) cleanupSharing(inst *instance.Instance, s *Sharing) error {
 	}
 	return s.deleteRevokedDriveSharing(inst)
 }
+
+// cleanupRecipient removes what the replicator needs, and the copy of the
+// shared directory.
+func (syncMode) cleanupRecipient(inst *instance.Instance, s *Sharing) (bool, error) {
+	if err := DeleteOAuthClient(inst, &s.Members[0], &s.Credentials[0]); err != nil {
+		return false, err
+	}
+	if err := s.RemoveTriggers(inst); err != nil {
+		return false, err
+	}
+	if err := s.ClearLastSequenceNumbers(inst, &s.Members[0]); err != nil {
+		return false, err
+	}
+	if err := s.FixRevokedNotes(inst); err != nil {
+		inst.Logger().WithNamespace("sharing").
+			Warnf("RevokeByNotification failed to fix notes for revoked sharing %s: %s", s.ID(), err)
+	}
+	if rule := s.FirstFilesRule(); rule != nil && rule.Mime == "" {
+		if err := s.RemoveSharingDir(inst); err != nil {
+			return false, err
+		}
+	}
+	if err := RemoveSharedRefs(inst, s.SID); err != nil {
+		return false, err
+	}
+	if rule := s.FirstBitwardenOrganizationRule(); rule != nil && len(rule.Values) > 0 {
+		if err := s.RemoveBitwardenOrganization(inst, rule.Values[0]); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// cleanupRecipient removes the shortcut to the drive.
+func (driveMode) cleanupRecipient(inst *instance.Instance, s *Sharing) (bool, error) {
+	oldShortcutID := s.ShortcutID
+	if _, err := s.cleanShortcutID(inst); err != nil {
+		inst.Logger().WithNamespace("sharing").
+			Warnf("RevokeByNotification failed to clean the shortcut of %s: %s", s.ID(), err)
+	}
+	return oldShortcutID != "" && s.ShortcutID == "", nil
+}
+
+// cleanupRecipientFiles gives back the notes to the recipient, and removes
+// the copy of the shared directory.
+func (syncMode) cleanupRecipientFiles(inst *instance.Instance, s *Sharing) {
+	if err := s.FixRevokedNotes(inst); err != nil {
+		inst.Logger().WithNamespace("sharing").
+			Warnf("RevokeRecipientBySelf failed to fix notes for revoked sharing %s: %s", s.ID(), err)
+	}
+
+	if rule := s.FirstFilesRule(); rule != nil && rule.Mime == "" {
+		if err := s.RemoveSharingDir(inst); err != nil {
+			inst.Logger().WithNamespace("sharing").
+				Warnf("RevokeRecipientBySelf failed to delete dir %s: %s", s.ID(), err)
+		}
+	}
+}
+
+// cleanupRecipientFiles removes the shortcut to the drive. The recipient has
+// no local copy of it: looking for the sharing dir would create one.
+func (driveMode) cleanupRecipientFiles(inst *instance.Instance, s *Sharing) {
+	if _, err := s.cleanShortcutID(inst); err != nil {
+		inst.Logger().WithNamespace("sharing").
+			Warnf("RevokeRecipientBySelf failed to clean the shortcut of %s: %s", s.ID(), err)
+	}
+}
