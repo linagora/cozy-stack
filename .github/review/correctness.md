@@ -19,7 +19,8 @@ affected by a changed signature, result, error or side effect. Look for:
 - Coordination between processes, stale caches, and mismatches between stored
   data, notifications and replication.
 - Changes to HTTP status, JSON, permissions, CLI/config defaults, client behavior
-  or stored-document compatibility.
+  or stored-document compatibility, including renamed doctypes, JSON fields,
+  config keys, routes, CLI flags and job types.
 
 Use existing tests to understand expected behavior. Suggest a focused regression
 test for each bug. Keep fixes compatible with CouchDB and the current codebase.

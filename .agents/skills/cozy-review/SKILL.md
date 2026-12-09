@@ -77,16 +77,19 @@ Each agent returns:
   severity (high, medium or low), a short title, path and line range at the
   reviewed revision, the trigger and supporting code evidence, impact, and a
   suggested fix. Mark optional improvements as suggestions with low severity.
+  A misleading or inconsistent name is a naming finding, not a suggestion.
 - What it inspected and what it could not verify. Reading tests is not running
   them. Do not include hidden reasoning or confidence scores as evidence.
 
 ## Combine the results and discuss them
 
 Wait for every direction to finish. Check each candidate against the fixed
-source revision and its callers or guards. Drop unsupported claims and merge
-duplicates, retaining the contributing directions. Keep unresolved candidates
-separate from confirmed findings and explain the missing evidence. Agreement
-between agents does not prove a finding.
+source revision and its callers or guards. A naming finding stands on the
+names, files and lines it cites, not on a bug: check those, and keep it when
+they hold. Drop unsupported claims and merge duplicates, retaining the
+contributing directions. Keep unresolved candidates separate from confirmed
+findings and explain the missing evidence. Agreement between agents does not
+prove a finding.
 
 Present one report in this conversation:
 
@@ -96,7 +99,8 @@ Present one report in this conversation:
   appear as a clean review.
 - Findings ordered by severity, with stable IDs such as `R1`, explicit labels
   (`🔴 High`, `🟠 Medium`, `🔵 Low`), clickable code references and evidence.
-  Separate optional suggestions from bugs.
+  Separate bugs, naming findings and optional suggestions: a misleading or
+  inconsistent name is not optional, even at low severity.
 - Limits of the review, including that no project code or tests were run.
 
 Keep the individual reports and agent IDs in the session for follow-up questions.

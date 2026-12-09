@@ -62,7 +62,7 @@ and exactly one direction prompt:
 | --- | --- |
 | [security.md](security.md) | Does this PR create or expose a security hole? |
 | [correctness.md](correctness.md) | Can it break behavior, data or compatibility? |
-| [simplicity.md](simplicity.md) | Can the same behavior use simpler code? |
+| [simplicity.md](simplicity.md) | Can the same behavior use simpler code and clearer names? |
 | [alternatives.md](alternatives.md) | Is there a better approach worth using here? |
 | [tests-performance.md](tests-performance.md) | Are useful tests missing? Can this get slow? |
 
