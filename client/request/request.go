@@ -167,8 +167,12 @@ func Req(opts *Options) (*http.Response, error) {
 	return res, nil
 }
 
+// maxErrorBody is how much of an error response is read: the other side can
+// be any server, and its body is kept in memory.
+const maxErrorBody = 64 * 1024
+
 func parseError(opts *Options, res *http.Response) error {
-	b, err := io.ReadAll(res.Body)
+	b, err := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
 	if cerr := res.Body.Close(); err == nil && cerr != nil {
 		err = cerr
 	}
