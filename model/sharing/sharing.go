@@ -834,7 +834,8 @@ func (s *Sharing) revoke(inst *instance.Instance, opts revokeOptions) error {
 	if err := couchdb.UpdateDoc(inst, s); err != nil {
 		return err
 	}
-	if s.Drive && errm == nil {
+	if errm == nil {
+		// It does nothing for a synchronized share
 		return s.deleteRevokedDriveSharing(inst)
 	}
 	return errm
@@ -1114,44 +1115,7 @@ func (s *Sharing) RevokeRecipientByNotification(inst *instance.Instance, m *Memb
 
 // NoMoreRecipient keeps empty org drives active and cleans up other sharings.
 func (s *Sharing) NoMoreRecipient(inst *instance.Instance) error {
-	if s.Drive {
-		if s.hasRemainingRecipients() || s.OrgDrive {
-			return couchdb.UpdateDoc(inst, s)
-		}
-		if err := s.RemoveTriggers(inst); err != nil {
-			return err
-		}
-		if err := RemoveSharedRefs(inst, s.SID); err != nil {
-			return err
-		}
-		if err := s.RemoveReferenceForSharing(inst, s.FirstFilesRule()); err != nil {
-			return err
-		}
-		if err := s.RevokeInteractPermissions(inst); err != nil {
-			return err
-		}
-		s.Active = false
-		if err := couchdb.UpdateDoc(inst, s); err != nil {
-			return err
-		}
-		return s.deleteRevokedDriveSharing(inst)
-	}
-	for _, m := range s.Members {
-		if m.Status == MemberStatusReady {
-			return couchdb.UpdateDoc(inst, s)
-		}
-	}
-	if err := s.RemoveTriggers(inst); err != nil {
-		return err
-	}
-	if err := s.RemoveReferenceForSharing(inst, s.FirstFilesRule()); err != nil {
-		return err
-	}
-	s.Active = false
-	if err := couchdb.UpdateDoc(inst, s); err != nil {
-		return err
-	}
-	return RemoveSharedRefs(inst, s.SID)
+	return s.mode().cleanupSharing(inst, s)
 }
 
 func (s *Sharing) hasRemainingRecipients() bool {
