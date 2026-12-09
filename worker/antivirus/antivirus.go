@@ -158,6 +158,11 @@ func updateScanStatus(inst *instance.Instance, file *vfs.FileDoc, scan *vfs.Anti
 			return updateVersionsScanStatus(inst, file, scan)
 		}
 		newdoc := f.Clone().(*vfs.FileDoc)
+		// Ensure that fullpath is filled because it's used in realtime/@events
+		if _, errp := newdoc.Path(fs); errp != nil {
+			inst.Logger().WithNamespace("antivirus").
+				Warnf("No path for the event of file %s: %s", file.DocID, errp)
+		}
 		newdoc.AntivirusScan = scan
 		err = couchdb.UpdateDoc(fs, newdoc)
 		if err == nil {
