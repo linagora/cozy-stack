@@ -1886,6 +1886,8 @@ func CheckSharings(inst *instance.Instance, skipFSConsistency bool) ([]map[strin
 			return nil
 		}
 
+		checks = append(checks, s.checkModeFields()...)
+
 		accepted := false
 		for _, m := range s.Members {
 			if m.Status == MemberStatusReady {
@@ -2037,6 +2039,40 @@ func CheckSharings(inst *instance.Instance, skipFSConsistency bool) ([]map[strin
 		return nil
 	})
 	return checks, err
+}
+
+// checkModeFields reports the fields that only the other mode sets: they are
+// the sign of a sharing left half set up or half cleaned up.
+func (s *Sharing) checkModeFields() []map[string]interface{} {
+	var fields []string
+	if s.Drive {
+		t := s.Triggers
+		if t.TrackID != "" || len(t.TrackIDs) > 0 || t.ReplicateID != "" || t.UploadID != "" {
+			fields = append(fields, "triggers")
+		}
+	} else {
+		if s.DriveRootType != "" {
+			fields = append(fields, "drive_root_type")
+		}
+		if s.OrgDrive {
+			fields = append(fields, "org_drive")
+		}
+		for _, c := range s.Credentials {
+			if c.DriveToken != "" {
+				fields = append(fields, "drive_token")
+				break
+			}
+		}
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	return []map[string]interface{}{{
+		"id":     s.SID,
+		"type":   "fields_of_other_mode",
+		"drive":  s.Drive,
+		"fields": fields,
+	}}
 }
 
 // findParentFileSharingID returns the first sharing found accepting the root of
