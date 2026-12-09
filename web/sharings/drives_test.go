@@ -1632,6 +1632,7 @@ func TestCreateDriveFromFolder(t *testing.T) {
 	require.NoError(t, err)
 	tsOwner := setup.GetTestServerMultipleRoutes(map[string]func(*echo.Group){
 		"/files":    files.Routes,
+		"/notes":    notes.Routes,
 		"/sharings": sharings.Routes,
 	}, func(r *echo.Echo) *echo.Echo {
 		r.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -1935,6 +1936,40 @@ func TestCreateDriveFromFolder(t *testing.T) {
 			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
 			Object().
 			Path("$.data.attributes.drive_root_type").String().IsEqual("file")
+	})
+
+	t.Run("FollowTheTitleOfANote", func(t *testing.T) {
+		noteID := createNote(t, eOwner, "/notes", "", "", ownerAppToken)
+		sharingID := eOwner.POST("/sharings/drives").
+			WithHeader("Authorization", "Bearer "+ownerAppToken).
+			WithHeader("Content-Type", "application/vnd.api+json").
+			WithBytes([]byte(fmt.Sprintf(`{
+				"data": {
+					"type": "%s",
+					"attributes": {
+						"file_id": "%s"
+					}
+				}
+			}`, consts.Sharings, noteID))).
+			Expect().Status(201).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.data.id").String().NotEmpty().Raw()
+
+		eOwner.PUT("/notes/"+noteID+"/title").
+			WithHeader("Authorization", "Bearer "+ownerAppToken).
+			WithHeader("Content-Type", "application/vnd.api+json").
+			WithBytes([]byte(`{"data": {"type": "io.cozy.notes.documents", "attributes": {"sessionID": "1", "title": "Renamed"}}}`)).
+			Expect().Status(200)
+		// The notes app asks for it when the note is closed.
+		eOwner.POST("/notes/"+noteID+"/sync").
+			WithHeader("Authorization", "Bearer "+ownerAppToken).
+			Expect().Status(204)
+
+		require.Eventually(t, func() bool {
+			s, err := sharing.FindSharing(ownerInstance, sharingID)
+			return err == nil && s.Description == "Renamed.cozy-note" &&
+				s.Rules[0].Title == "Renamed.cozy-note"
+		}, 5*time.Second, 50*time.Millisecond)
 	})
 
 	t.Run("AllowOnDirectoryWithFileID", func(t *testing.T) {

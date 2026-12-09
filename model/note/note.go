@@ -321,6 +321,7 @@ func writeFile(inst *instance.Instance, doc *Document, oldDoc *vfs.FileDoc) (fil
 	}
 	cleanImages(inst, images)
 
+	renamed := false
 	if oldDoc == nil {
 		fileDoc, err = newFileDoc(inst, doc)
 		if err != nil {
@@ -336,6 +337,7 @@ func writeFile(inst *instance.Instance, doc *Document, oldDoc *vfs.FileDoc) (fil
 			if err != nil {
 				return nil, err
 			}
+			renamed = true
 			fileDoc.DocName = oldDoc.DocName
 			fileDoc.ResetFullpath()
 		}
@@ -372,8 +374,36 @@ func writeFile(inst *instance.Instance, doc *Document, oldDoc *vfs.FileDoc) (fil
 		if doc, _ := fromMetadata(fileDoc); doc != nil {
 			_ = saveToCache(inst, doc)
 		}
+		if renamed {
+			renameDrives(inst, fileDoc)
+		}
 	}
 	return fileDoc, err
+}
+
+// renameDrives gives the new name of the note to the drives it is the root
+// of, as a rename by the files API does. The job is pushed by hand because
+// model/sharing imports this package.
+func renameDrives(inst *instance.Instance, file *vfs.FileDoc) {
+	for _, ref := range file.ReferencedBy {
+		if ref.Type != consts.Sharings {
+			continue
+		}
+		msg, err := job.NewMessage(map[string]string{
+			"sharing_id":      ref.ID,
+			"new_description": file.DocName,
+		})
+		if err == nil {
+			_, err = job.System().PushJob(inst, &job.JobRequest{
+				WorkerType: "share-update",
+				Message:    msg,
+			})
+		}
+		if err != nil {
+			inst.Logger().WithNamespace("notes").
+				Warnf("Cannot rename the drive %s: %s", ref.ID, err)
+		}
+	}
 }
 
 // forceRename will update the FileDoc in CouchDB with the new name (but the
