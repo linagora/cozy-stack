@@ -12,6 +12,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
+	"github.com/cozy/cozy-stack/pkg/realtime"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -107,6 +108,16 @@ func TestData(t *testing.T) {
 			WithJSON(M{"auth": M{"credentials_encrypted": "foreign"}}).
 			Expect().Status(200)
 		assert.NotContains(t, authOf("new-account-with-box"), "credentials_encrypted")
+	})
+
+	t.Run("AccountDeletionHookWithoutOldDoc", func(t *testing.T) {
+		// _bulk_docs has no old document to give to the hooks.
+		doc := couchdb.JSONDoc{Type: consts.Accounts, M: map[string]interface{}{
+			"_id": "account-deleted-in-bulk", "_rev": "2-abc", "_deleted": true,
+		}}
+		require.NotPanics(t, func() {
+			couchdb.RTEvent(testInstance, realtime.EventDelete, &doc, nil)
+		})
 	})
 
 	t.Run("SuccessGet", func(t *testing.T) {

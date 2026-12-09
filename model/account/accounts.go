@@ -279,7 +279,7 @@ func init() {
 	couchdb.AddHook(consts.Accounts, couchdb.EventDelete,
 		func(db prefixer.Prefixer, doc couchdb.Doc, old couchdb.Doc) error {
 			logger.WithDomain(db.DomainName()).
-				WithField("account_id", old.ID()).
+				WithField("account_id", doc.ID()).
 				Info("Executing account deletion hook")
 
 			manualCleaning := false

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/cozy/cozy-stack/pkg/realtime"
 	"github.com/labstack/echo/v4"
@@ -151,7 +152,16 @@ func (t *bulkTransport) RoundTrip(req *http.Request) (resp *http.Response, err e
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusCreated {
-		go t.OnResponseRead(b)
+		go func() {
+			// The response is already sent: a panic in a hook would stop the
+			// whole stack.
+			defer func() {
+				if r := recover(); r != nil {
+					logger.WithNamespace("couchdb").Errorf("panic after _bulk_docs: %v", r)
+				}
+			}()
+			t.OnResponseRead(b)
+		}()
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(b))
 	return resp, nil
