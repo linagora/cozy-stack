@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cozy/cozy-stack/model/app"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/oauth"
@@ -142,13 +141,13 @@ func AuthorizeSessionCodeToken(c echo.Context, inst *instance.Instance) (Session
 	if pdoc.Permissions.IsMaximal() {
 		return SessionCodeGrant{Permission: pdoc, Source: SessionCodeSourceFlagship}, true
 	}
-	if claims, ok := c.Get("claims").(permission.Claims); ok && isAppTokenExchangeToken(inst, pdoc, claims) {
+	if claims, ok := c.Get("claims").(permission.Claims); ok && isAppTokenExchangeToken(c, inst, pdoc, claims) {
 		return SessionCodeGrant{Permission: pdoc, Source: SessionCodeSourceAppTokenExchange}, true
 	}
 	return SessionCodeGrant{Permission: pdoc}, false
 }
 
-func isAppTokenExchangeToken(inst *instance.Instance, pdoc *permission.Permission, claims permission.Claims) bool {
+func isAppTokenExchangeToken(c echo.Context, inst *instance.Instance, pdoc *permission.Permission, claims permission.Claims) bool {
 	if pdoc.Type != permission.TypeOauth || pdoc.Client == nil {
 		return false
 	}
@@ -173,7 +172,7 @@ func isAppTokenExchangeToken(inst *instance.Instance, pdoc *permission.Permissio
 	if !tokenExchangeAppSlugAllowed(inst.ContextName, slug) {
 		return false
 	}
-	if _, err := app.GetWebappBySlug(inst, slug); err != nil {
+	if _, err := middlewares.GetWebapp(c, inst, slug); err != nil {
 		return false
 	}
 	return true

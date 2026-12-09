@@ -98,6 +98,12 @@ func parseLinkedAppScope(scope string) (*linkedAppScope, error) {
 
 // GetForOauth create a non-persisted permissions doc from a oauth token scopes
 func GetForOauth(instance *instance.Instance, claims *permission.Claims, client *oauth.Client) (*permission.Permission, error) {
+	return getForOauth(nil, instance, claims, client)
+}
+
+// getForOauth is GetForOauth that reads the manifest of a linked webapp once
+// per request (GetWebapp).
+func getForOauth(c echo.Context, instance *instance.Instance, claims *permission.Claims, client *oauth.Client) (*permission.Permission, error) {
 	var set permission.Set
 	linkedAppScope, err := parseLinkedAppScope(claims.Scope)
 
@@ -118,7 +124,12 @@ func GetForOauth(instance *instance.Instance, claims *permission.Claims, client 
 	} else if err == nil && linkedAppScope != nil {
 		// Translate to a real scope
 		at := consts.NewAppType(linkedAppScope.Doctype)
-		manifest, err := app.GetBySlug(instance, linkedAppScope.Slug, at)
+		var manifest app.Manifest
+		if at == consts.WebappType {
+			manifest, err = GetWebapp(c, instance, linkedAppScope.Slug)
+		} else {
+			manifest, err = app.GetBySlug(instance, linkedAppScope.Slug, at)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -292,6 +303,9 @@ func ParseJWT(c echo.Context, instance *instance.Instance, token string) (*permi
 	// The shared drive proxy calls this again on the same context, with another
 	// token and another instance: the member of the former token must not stay.
 	c.Set(contextShareMember, nil)
+	// A websocket parses each of its tokens on the context of its upgrade
+	// request: a new token reads the manifests again.
+	c.Set(contextWebapps, nil)
 
 	token, err := TransformShortcodeToJWT(instance, token)
 	if err != nil {
@@ -325,7 +339,7 @@ func ParseJWT(c echo.Context, instance *instance.Instance, token string) (*permi
 			c.Response().Header().Set(echo.HeaderWWWAuthenticate, `Bearer error="invalid_token"`)
 			return nil, permission.ErrInvalidToken
 		}
-		return GetForOauth(instance, claims, client)
+		return getForOauth(c, instance, claims, client)
 
 	case consts.CLIAudience:
 		// do not check client existence
