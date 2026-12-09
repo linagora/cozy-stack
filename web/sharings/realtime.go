@@ -513,9 +513,11 @@ func wsProxy(c echo.Context, inst *instance.Instance, s *sharing.Sharing, token 
 			Path:   fmt.Sprintf("/sharings/drives/%s/realtime", s.SID),
 		}
 
-		ownerWS, _, err := websocket.DefaultDialer.Dial(wsURL.String(), nil)
+		ownerWS, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL.String(), nil)
 		if err != nil {
-			log.Errorf("wsProxy: failed to dial owner %s: %s", wsURL.String(), err)
+			if ctx.Err() == nil { // not a client that left during the dial
+				log.Errorf("wsProxy: failed to dial owner %s: %s", wsURL.String(), err)
+			}
 			return
 		}
 		defer ownerWS.Close()
