@@ -50,7 +50,7 @@ func addContent(filters, analyzers map[string]any) map[string]any {
 		}
 	}
 	elision := func(articles []string) map[string]any {
-		return map[string]any{"type": "elision", "articles_case": true, "articles": articles}
+		return map[string]any{"type": "elision", "articles": articles}
 	}
 	// The offsets let the highlighter find the matches without analyzing the text again
 	fields := map[string]any{"und": map[string]any{"type": "text", "analyzer": "content_exact", "index_options": "offsets"}}
