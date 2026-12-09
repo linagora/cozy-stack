@@ -30,8 +30,10 @@ const (
 	// Time allowed to read the next pong message from the peer
 	pongWait = 60 * time.Second
 
-	// Send pings to peer with this period (must be less than pongWait)
-	pingPeriod = (pongWait * 9) / 10
+	// Send pings to peer with this period. The pong has the rest of pongWait
+	// to come back: more than writeWait, as a stack proxying a shared drive
+	// answers late while it writes to a slow browser.
+	pingPeriod = pongWait / 2
 
 	// Maximum message size allowed from peer
 	maxMessageSize = 1024
