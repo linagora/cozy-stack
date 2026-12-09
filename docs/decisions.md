@@ -325,3 +325,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent (Twake Hotspot finding 15 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: each intent frame opened from another app trades a session code, and the write held its 303 for about 6 ms; the entry is an audit trail that nothing in the request reads. Skipping the entry for codes minted by the app token exchange would also be possible, but it changes what the connections page shows: it is left to the maintainers.
 - Scope: `model/session` (`StoreNewLoginEntryInBackground`, `lookupIP`), `web/apps` (the `session_code` of an app page).
+
+## 2026-12-09, [Tech] The id of an app's permission doc is cached
+
+- Decision: `getFromSource`, for the permission doc of a webapp or a konnector, keeps the id of the doc in the cache storage for one hour, per instance, type and source, and reads the doc by key. The doc itself is never served from the cache: when the read fails, or the id no longer names a doc of that source (deleted, recreated), the id is dropped and the Mango query runs again, with its retry. Nothing has to clear the cache when the doc is written. The share previews are not cached: there is one per sharing, and an in-memory cache would keep their keys.
+- Decided by: agent (Twake Hotspot finding 17 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: every request made with the token of an app ran a Mango `_find` on `io.cozy.permissions`, with a 1 s sleep on error. Caching the whole doc, as the finding suggests, would need its cache to be cleared on every write path of the doc (install, update, `ForceWebapp`, the permissions API, uninstall); caching only the id keeps the reads fresh and turns the query into a read by key.
+- Scope: `model/permission` (`getFromSource`).
