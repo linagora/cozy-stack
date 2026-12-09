@@ -51,6 +51,9 @@ type UpdateMsg struct {
 
 // Replicate starts a replicator on this sharing.
 func (s *Sharing) Replicate(inst *instance.Instance, errorsCount int) error {
+	if s.Drive {
+		return ErrDriveNotReplicated
+	}
 	mu := config.Lock().ReadWrite(inst, "sharings/"+s.SID)
 	if err := mu.Lock(); err != nil {
 		return err
