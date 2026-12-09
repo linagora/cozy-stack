@@ -108,6 +108,10 @@ func TestSecure(t *testing.T) {
 		r = appendCSPRule("frame-ancestors 1 2 3 ;", "frame-ancestors", "new-rule")
 		assert.Equal(t, "frame-ancestors 1 2 3 new-rule;", r)
 
+		// A source already present is not added twice.
+		r = appendCSPRule("frame-ancestors 'self' a;", "frame-ancestors", "a", "b")
+		assert.Equal(t, "frame-ancestors 'self' a b;", r)
+
 		r = appendCSPRule("frame-ancestors 1 2 3 ;", "frame-ancestors", "new-rule", "new-rule-2")
 		assert.Equal(t, "frame-ancestors 1 2 3 new-rule new-rule-2;", r)
 

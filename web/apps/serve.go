@@ -117,64 +117,84 @@ func handleAppNotFound(c echo.Context, i *instance.Instance, slug string) error 
 
 // handleIntent will allow iframes from another app if the current app is
 // opened as an intent. It returns the loaded intent so the caller can inline
-// it into the served page. A nil return means the intent could not be used
-// in that case the caller simply skips inlining, preserving the previous behavior.
-func handleIntent(c echo.Context, i *instance.Instance, slug, intentID string) *intent.Intent {
-	intent := &intent.Intent{}
-	if err := couchdb.GetDoc(i, consts.Intents, intentID, intent); err != nil {
+// it into the served page. A nil return means the request is not the service
+// page of this intent (same app, same host, same route as the href of one of
+// its services): the caller then skips inlining and no framing is added.
+func handleIntent(c echo.Context, i *instance.Instance, webapp *app.WebappManifest, route app.Route, intentID string) *intent.Intent {
+	in := &intent.Intent{}
+	if err := couchdb.GetDoc(i, consts.Intents, intentID, in); err != nil {
 		return nil
 	}
-	allowed := false
-	for _, service := range intent.Services {
-		if slug == service.Slug {
-			allowed = true
-		}
-	}
-	if !allowed {
+	if !isServicePage(c, webapp, route, in) {
 		return nil
 	}
-	parts := strings.SplitN(intent.Client, "/", 2)
+	parts := strings.SplitN(in.Client, "/", 2)
 	if len(parts) < 2 || parts[0] != consts.Apps {
 		return nil
 	}
-	from := app.ResolveClientURL(i, parts[1])
 	if !config.GetConfig().CSPDisabled {
-		middlewares.AppendCSPRule(c, "frame-ancestors", from)
-		// When the client app is hosted on a non-cozy domain (via its
-		// client_url_flag), it can itself be framed by its cozy subdomain
-		// parent. frame-ancestors must list every ancestor in the iframe
-		// chain, so also allow the cozy subdomain.
-		if defaultFrom := app.DefaultClientURL(i, parts[1]); defaultFrom != from {
-			middlewares.AppendCSPRule(c, "frame-ancestors", defaultFrom)
-		}
+		allowIntentFrame(c, i, parts[1])
 	}
-	return intent
+	return in
 }
 
-// allowContainerAppsFrame adds to frame-ancestors the cozy subdomain and the
-// client URL (via its client_url_flag feature flag) of every installed app
-// that declares one. An intent service can be nested several iframes deep
-// (e.g. a container app framing its external client, which frames the intent
-// client, which frames the service, or dataproxy), and frame-ancestors must
-// list every ancestor in the chain.
-func allowContainerAppsFrame(c echo.Context, i *instance.Instance) {
-	if config.GetConfig().CSPDisabled {
-		return
-	}
-	manifests, _, err := app.ListWebappsWithPagination(i, 0, "")
-	if err != nil {
-		return
-	}
-	for _, manifest := range manifests {
-		if manifest.ClientURLFlag() == "" {
+// isServicePage tells if the request is for the page of a service of the
+// intent: the slug of the app, the host and the route of its href.
+func isServicePage(c echo.Context, webapp *app.WebappManifest, route app.Route, in *intent.Intent) bool {
+	for _, service := range in.Services {
+		if service.Slug != webapp.Slug() {
 			continue
 		}
-		from := app.ResolveClientURL(i, manifest.Slug())
-		defaultFrom := app.DefaultClientURL(i, manifest.Slug())
-		middlewares.AppendCSPRule(c, "frame-ancestors", from)
-		if defaultFrom != from {
-			middlewares.AppendCSPRule(c, "frame-ancestors", defaultFrom)
+		u, err := url.Parse(service.Href)
+		if err != nil || (u.Host != "" && !strings.EqualFold(u.Host, c.Request().Host)) {
+			continue
 		}
+		// A href with a fragment only has the base path
+		hrefRoute, _ := webapp.FindRoute(path.Clean("/" + u.Path))
+		if hrefRoute == route {
+			return true
+		}
+	}
+	return false
+}
+
+// allowIntentFrame adds to frame-ancestors the origins that can frame an
+// intent service: the client app (its client URL, and its cozy subdomain
+// when it is hosted elsewhere) and every installed app with a client_url_flag
+// (cozy subdomain and client URL). An intent service can be nested several
+// iframes deep (e.g. a container app framing its external client, which
+// frames the intent client, which frames the service), and frame-ancestors
+// must list every ancestor in the chain.
+func allowIntentFrame(c echo.Context, i *instance.Instance, clientSlug string) {
+	flags, _ := feature.GetFlags(i) // nil flags give the cozy subdomains
+	var urls []string
+	for _, man := range listAllWebapps(i) {
+		if man.ClientURLFlag() == "" && man.Slug() != clientSlug {
+			continue
+		}
+		urls = append(urls, app.ClientURLFromFlags(i, man, flags), app.DefaultClientURL(i, man.Slug()))
+	}
+	// The client app, even when it is not listed (apps dir, race)
+	urls = append(urls, app.DefaultClientURL(i, clientSlug))
+	if origins := app.FrameAncestorOrigins(urls...); len(origins) > 0 {
+		middlewares.AppendCSPRule(c, "frame-ancestors", origins...)
+	}
+}
+
+// listAllWebapps follows the pagination of the installed webapps to the end.
+func listAllWebapps(i *instance.Instance) []*app.WebappManifest {
+	var all []*app.WebappManifest
+	next := ""
+	for {
+		page, nextKey, err := app.ListWebappsWithPagination(i, 0, next)
+		if err != nil {
+			return all
+		}
+		all = append(all, page...)
+		if nextKey == "" {
+			return all
+		}
+		next = nextKey
 	}
 }
 
@@ -331,11 +351,7 @@ func ServeAppFile(c echo.Context, i *instance.Instance, fs appfs.FileServer, web
 
 	var intentDoc *intent.Intent
 	if intentID := c.QueryParam("intent"); intentID != "" {
-		intentDoc = handleIntent(c, i, slug, intentID)
-
-		if intentDoc != nil {
-			allowContainerAppsFrame(c, i)
-		}
+		intentDoc = handleIntent(c, i, webapp, route, intentID)
 	}
 
 	if route.Public && slug == consts.DataProxySlug {

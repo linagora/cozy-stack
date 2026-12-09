@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -566,9 +567,11 @@ func TestApps(t *testing.T) {
 			Expect().Status(200).
 			Header(echo.HeaderContentSecurityPolicy)
 
-		csp.Contains("https://calendar.example.com")
-		csp.Contains("https://chat.example.com")
-		csp.Contains("https://chat.cozywithapps.example.net")
+		ancestors := frameAncestors(csp.Raw())
+		assert.Contains(t, ancestors, "'self'")
+		assert.Contains(t, ancestors, "https://calendar.example.com")
+		assert.Contains(t, ancestors, "https://chat.example.com")
+		assert.Contains(t, ancestors, "https://chat.cozywithapps.example.net")
 	})
 
 	t.Run("ServeDataProxyWithIntentAllowsContainerAppsFrame", func(t *testing.T) {
@@ -616,6 +619,155 @@ func TestApps(t *testing.T) {
 		csp.Contains("https://container-app.cozywithapps.example.net")
 		// Apps without a client_url_flag are not added
 		csp.NotContains("https://mini.cozywithapps.example.net")
+	})
+
+	// installContainerApp creates an app declaring a client_url_flag set to
+	// flagValue, and returns its slug.
+	installContainerApp := func(t *testing.T, name, flagValue string) {
+		t.Helper()
+		doc := &couchdb.JSONDoc{
+			Type: consts.Apps,
+			M: map[string]interface{}{
+				"_id":             consts.Apps + "/" + name,
+				"name":            name,
+				"slug":            name,
+				"source":          "git://github.com/cozy/" + name + ".git",
+				"state":           apps.Ready,
+				"client_url_flag": name + "_csp_flag",
+				"routes":          apps.Routes{},
+				"permissions":     permission.Set{},
+				"version":         "1.0.0",
+			},
+		}
+		require.NoError(t, couchdb.CreateNamedDoc(testInstance, doc))
+		t.Cleanup(func() { _ = couchdb.DeleteDoc(testInstance, doc) })
+		testutils.WithFlag(t, testInstance, name+"_csp_flag", flagValue)
+	}
+
+	// intentServedBySlug saves a PICK intent from client whose only service
+	// is the route href of the mini app.
+	intentServedBySlug := func(t *testing.T, client, serviceSlug, href string) *intent.Intent {
+		t.Helper()
+		in := &intent.Intent{
+			Action:   "PICK",
+			Type:     "io.cozy.foos",
+			Client:   "io.cozy.apps/" + client,
+			Services: []intent.Service{{Slug: serviceSlug, Href: href}},
+		}
+		require.NoError(t, in.Save(testInstance))
+		return in
+	}
+
+	t.Run("ServeWithIntentFrameAncestorsHoldOriginsOnly", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		installContainerApp(t, "chat", "https://chat.example.com:8443/app/")
+		installContainerApp(t, "calendar", "https://calendar.example.com/some/path/")
+		in := intentServedBySlug(t, "calendar", slug, "/foo")
+
+		csp := e.GET("/foo").
+			WithHost(slug+"."+testInstance.Domain).
+			WithQueryString("intent="+in.ID()).
+			WithCookie("cozysessid", cozysessID).
+			Expect().Status(200).
+			Header(echo.HeaderContentSecurityPolicy).Raw()
+
+		ancestors := frameAncestors(csp)
+		assert.Contains(t, ancestors, "https://chat.example.com:8443")
+		assert.Contains(t, ancestors, "https://calendar.example.com")
+		assert.Contains(t, ancestors, "https://chat.cozywithapps.example.net")
+		assert.Contains(t, ancestors, "https://calendar.cozywithapps.example.net")
+		for _, token := range ancestors {
+			assert.NotContains(t, token, "/app", "frame-ancestors must not hold a path")
+			assert.NotContains(t, token, "/some/path", "frame-ancestors must not hold a path")
+		}
+	})
+
+	t.Run("ServeWithIntentFrameAncestorsOnlyOnTheServiceRoute", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		installContainerApp(t, "chat", "https://chat.example.com")
+		installContainerApp(t, "calendar", "https://calendar.example.com")
+		// The service is the /foo route of the mini app; /bar is another route
+		// of the same app.
+		in := intentServedBySlug(t, "calendar", slug, "/foo")
+
+		get := func(path string) []string {
+			return frameAncestors(e.GET(path).
+				WithHost(slug+"."+testInstance.Domain).
+				WithQueryString("intent="+in.ID()).
+				WithCookie("cozysessid", cozysessID).
+				Expect().Status(200).
+				Header(echo.HeaderContentSecurityPolicy).Raw())
+		}
+
+		onService := get("/foo")
+		assert.Contains(t, onService, "https://chat.example.com")
+		assert.Contains(t, onService, "https://calendar.example.com")
+
+		onOtherRoute := get("/bar/")
+		assert.NotContains(t, onOtherRoute, "https://chat.example.com")
+		assert.NotContains(t, onOtherRoute, "https://calendar.example.com")
+	})
+
+	t.Run("ServeWithoutMatchingIntentDoesNotAllowContainerAppsFrame", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		installContainerApp(t, "chat", "https://chat.example.com")
+		installContainerApp(t, "calendar", "https://calendar.example.com")
+		otherService := intentServedBySlug(t, "calendar", "another-slug", "/foo")
+
+		for name, query := range map[string]string{
+			"no intent":                    "",
+			"intent served by another app": "intent=" + otherService.ID(),
+			"unknown intent":               "intent=does-not-exist",
+		} {
+			csp := e.GET("/foo").
+				WithHost(slug+"."+testInstance.Domain).
+				WithQueryString(query).
+				WithCookie("cozysessid", cozysessID).
+				Expect().Status(200).
+				Header(echo.HeaderContentSecurityPolicy).Raw()
+			assert.NotContains(t, frameAncestors(csp), "https://chat.example.com", name)
+			assert.NotContains(t, csp, "https://chat.example.com", name)
+		}
+	})
+
+	t.Run("ServeWithIntentAllowsContainerAppBeyondTheFirstHundredApps", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		// 100 apps whose ids sort before the container app fill the first
+		// page of the apps listing.
+		for n := 0; n < 100; n++ {
+			doc := &couchdb.JSONDoc{
+				Type: consts.Apps,
+				M: map[string]interface{}{
+					"_id":         fmt.Sprintf("%s/aaa-filler-%03d", consts.Apps, n),
+					"name":        "filler",
+					"slug":        fmt.Sprintf("aaa-filler-%03d", n),
+					"source":      "git://github.com/cozy/filler.git",
+					"state":       apps.Ready,
+					"routes":      apps.Routes{},
+					"permissions": permission.Set{},
+					"version":     "1.0.0",
+				},
+			}
+			require.NoError(t, couchdb.CreateNamedDoc(testInstance, doc))
+			t.Cleanup(func() { _ = couchdb.DeleteDoc(testInstance, doc) })
+		}
+		installContainerApp(t, "zz-container", "https://chat.example.com")
+		// The intent client is another app: the container app is reached only
+		// through the listing of the installed apps.
+		in := intentServedBySlug(t, slug, slug, "/foo")
+
+		csp := e.GET("/foo").
+			WithHost(slug+"."+testInstance.Domain).
+			WithQueryString("intent="+in.ID()).
+			WithCookie("cozysessid", cozysessID).
+			Expect().Status(200).
+			Header(echo.HeaderContentSecurityPolicy).Raw()
+
+		assert.Contains(t, frameAncestors(csp), "https://chat.example.com")
 	})
 
 	t.Run("ServeAddsNoExternalIntentServiceWithoutServiceURLFlag", func(t *testing.T) {
@@ -1262,4 +1414,16 @@ func assertRedirect(e *httpexpect.Expect, slug, domain, path string, code int, l
 		WithRedirectPolicy(httpexpect.DontFollowRedirects).
 		Expect().Status(code).
 		Header("Location").IsEqual(location)
+}
+
+// frameAncestors returns the sources of the frame-ancestors directive of a
+// Content-Security-Policy header.
+func frameAncestors(csp string) []string {
+	for _, directive := range strings.Split(csp, ";") {
+		fields := strings.Fields(directive)
+		if len(fields) > 0 && strings.EqualFold(fields[0], "frame-ancestors") {
+			return fields[1:]
+		}
+	}
+	return nil
 }
