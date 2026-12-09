@@ -179,6 +179,11 @@ func checkSourceToken(inst *instance.Instance, source RequestCredentials) error 
 	if claims.Expired() {
 		return permission.ErrExpiredToken
 	}
+	// Every sharing peer and connected app holds an access token of the
+	// instance: only one made for a move can ask for a move.
+	if claims.Scope != MoveScope {
+		return permission.ErrInvalidToken
+	}
 
 	c, err := oauth.FindClient(inst, claims.Subject)
 	if err != nil {
