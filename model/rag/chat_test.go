@@ -845,15 +845,18 @@ func TestRAGMessagesWithAResult(t *testing.T) {
 		}}
 		declared := []ToolDefinition{{Name: "create_draft"}}
 		messages := ragMessages(chat, nil, declared)
-		require.Len(t, messages, 4)
+		require.Len(t, messages, 5)
 		assert.Equal(t, AssistantRole, messages[1].Role)
-		assert.Equal(t, "Here it is", messages[1].Content)
+		assert.Empty(t, messages[1].Content)
 		require.Len(t, messages[1].ToolCalls, 1)
 		assert.Equal(t, "call_2", messages[1].ToolCalls[0].ID)
 		assert.Equal(t, "create_draft", messages[1].ToolCalls[0].Function.Name)
 		assert.JSONEq(t, `{"subject":"Re"}`, messages[1].ToolCalls[0].Function.Arguments)
 		assert.Equal(t, ragMessage{Role: ToolRole, ToolCallID: "call_2", Content: "Proposed to the user; the app gave no result."}, messages[2])
-		assert.Equal(t, ragMessage{Role: UserRole, Content: "Thanks"}, messages[3])
+		assert.Equal(t, ragMessage{Role: AssistantRole, Content: "Here it is"}, messages[3],
+			"no user message right after a tool message")
+		assert.Equal(t, ragMessage{Role: UserRole, Content: "Thanks"}, messages[4])
+		assert.Equal(t, "Draft a reply Thanks", userText(messages))
 
 		chat.Messages[1].Action = action("done", "https://mail.example.net/1")
 		assert.Equal(t, "Done: https://mail.example.net/1", ragMessages(chat, nil, declared)[2].Content)
@@ -861,6 +864,9 @@ func TestRAGMessagesWithAResult(t *testing.T) {
 		assert.Equal(t, "Done.", ragMessages(chat, nil, declared)[2].Content)
 		chat.Messages[1].Action = action("cancelled", "")
 		assert.Equal(t, "Cancelled by the user.", ragMessages(chat, nil, declared)[2].Content)
+		chat.Messages[1].Content = ""
+		assert.Equal(t, ragMessage{Role: AssistantRole, Content: "Cancelled by the user."}, ragMessages(chat, nil, declared)[3],
+			"an answer without a text is closed with the outcome")
 	})
 }
 
