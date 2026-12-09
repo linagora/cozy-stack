@@ -1699,6 +1699,18 @@ func TestCreateDriveFromFolder(t *testing.T) {
 		rule.Value("values").Array().Value(0).String().IsEqual(dirID)
 	})
 
+	t.Run("CreateDriveByNameWithoutPermissionLeavesNoFolder", func(t *testing.T) {
+		body := []byte(fmt.Sprintf(`{"data": {"type": "%s", "attributes": {"name": "AnonymousDrive"}}}`, consts.Sharings))
+		status := eOwner.POST("/sharings/drives").
+			WithHeader("Content-Type", "application/vnd.api+json").
+			WithBytes(body).
+			Expect().Raw().StatusCode
+		require.Contains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, status)
+
+		_, err := ownerInstance.VFS().DirByPath("/AnonymousDrive")
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+
 	t.Run("CreateDriveWithoutRecipients", func(t *testing.T) {
 		// Create a directory
 		dirID := createRootDirectory(t, eOwner, "NoRecipientsFolder", ownerAppToken)

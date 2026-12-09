@@ -224,11 +224,16 @@ func CreateSharedDrive(c echo.Context) error {
 	if attrs.Name != "" {
 		// The name is validated as is: a path built from it would be cleaned first
 		newDir, err = vfs.NewDirDocWithPath(attrs.Name, consts.RootDirID, "/", nil)
-		if err == nil {
-			newDir.CozyMetadata = vfs.NewCozyMetadata("")
-			err = inst.VFS().CreateDir(newDir)
-		}
 		if err != nil {
+			return wrapDriveNameErrors(err)
+		}
+		// The permissions on the drive are checked once its folder exists:
+		// the caller must first be allowed to create this folder.
+		if err = middlewares.AllowVFS(c, permission.POST, newDir); err != nil {
+			return err
+		}
+		newDir.CozyMetadata = vfs.NewCozyMetadata("")
+		if err = inst.VFS().CreateDir(newDir); err != nil {
 			return wrapDriveNameErrors(err)
 		}
 		attrs.FolderID = newDir.DocID
