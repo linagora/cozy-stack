@@ -144,7 +144,7 @@ Added to the mapping of the files index, one `content.<lang>` per stemmed langua
 {
   "filter": {
     "stem_fr": { "type": "stemmer", "language": "french" },
-    "elision_fr": { "type": "elision", "articles_case": true, "articles": ["l", "m", "t", "qu", "n", "s", "j", "d", "c", "jusqu", "quoiqu", "lorsqu", "puisqu"] }
+    "elision_fr": { "type": "elision", "articles": ["l", "m", "t", "qu", "n", "s", "j", "d", "c", "jusqu", "quoiqu", "lorsqu", "puisqu"] }
   },
   "analyzer": {
     "content_fr": {
