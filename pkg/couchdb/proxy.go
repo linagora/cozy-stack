@@ -55,7 +55,7 @@ func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request) (*ht
 
 	var reqValue struct {
 		Docs     []JSONDoc `json:"docs"`
-		NewEdits *bool     `json:"new_edits"`
+		NewEdits *bool     `json:"new_edits,omitempty"`
 	}
 
 	if err = json.Unmarshal(body, &reqValue); err != nil {
@@ -64,6 +64,9 @@ func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request) (*ht
 	}
 
 	var docs []JSONDoc
+	if reqValue.Docs != nil {
+		docs = make([]JSONDoc, 0, len(reqValue.Docs))
+	}
 	for _, doc := range reqValue.Docs {
 		if strings.HasPrefix(doc.ID(), "_design/") {
 			return nil, nil, echo.NewHTTPError(http.StatusBadRequest,
@@ -73,8 +76,14 @@ func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request) (*ht
 		docs = append(docs, doc)
 	}
 
-	// reset body to proxy
+	// CouchDB does not read the JSON keys as Go does (case, duplicates): it
+	// gets the documents that were checked, not the body of the client.
+	reqValue.Docs = docs
+	if body, err = json.Marshal(reqValue); err != nil {
+		return nil, nil, err
+	}
 	req.Body = io.NopCloser(bytes.NewReader(body))
+	req.ContentLength = int64(len(body))
 
 	p := Proxy(db, doctype, "_bulk_docs")
 	p.Transport = &bulkTransport{
@@ -108,6 +117,9 @@ func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request) (*ht
 				}
 
 				for i, r := range respValues {
+					if i >= len(docs) {
+						break
+					}
 					if r.Error != "" || !r.OK {
 						continue
 					}

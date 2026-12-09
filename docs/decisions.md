@@ -472,3 +472,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: the PR author after [review of #5528](https://github.com/linagora/cozy-stack/pull/5528#discussion_r4885898385).
 - Why: This makes the operation vocabulary explicit in Go without changing the JSON strings or rejecting unknown operations at the batch level.
 - Scope: `model/pointer` command types and validation tests.
+
+## 2026-12-09, [Tech] `_bulk_docs` sends CouchDB the documents the stack checked
+
+- Decision: `POST /data/:doctype/_bulk_docs` forwards a body rebuilt from the `docs` and `new_edits` the stack decoded, not the body of the client; any other top-level key is dropped.
+- Decided by: agent (GHSA-gmqv-cxjp-j56p), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: Go matches JSON keys whatever their case and CouchDB does not, so a body with `docs` and `Docs` passed the checks on one list while CouchDB wrote the other: a design document went through, and the events read past the end of the list.
+- Scope: `pkg/couchdb` (`ProxyBulkDocs`), every client that writes with `_bulk_docs`; numbers go through the Go JSON decoder, as on the other data routes.

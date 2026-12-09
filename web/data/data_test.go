@@ -1205,6 +1205,25 @@ func TestData(t *testing.T) {
 			Expect().Status(404)
 	})
 
+	t.Run("BulkDocsSendsOnlyTheCheckedDocs", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		// Go reads the last key that matches "docs" whatever its case, when
+		// CouchDB only reads "docs".
+		e.POST("/data/"+Type+"/_bulk_docs").
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "application/json").
+			WithBytes([]byte(`{"docs":[{"_id":"_design/bulk-folded","views":{}},{"_id":"bulk-folded-doc"}],"Docs":[]}`)).
+			Expect().Status(201)
+
+		e.GET("/data/"+Type+"/_design/bulk-folded").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(404)
+		e.GET("/data/"+Type+"/bulk-folded-doc").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(404)
+	})
+
 	t.Run("CopyDesignDoc", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
