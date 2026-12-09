@@ -150,7 +150,10 @@ func wsWrite(ws *websocket.Conn, ch chan *wsResponse, errc chan *wsError) error 
 			if err := ws.WriteJSON(e); err != nil {
 				return nil
 			}
-		case res := <-ch:
+		case res, ok := <-ch:
+			if !ok {
+				return nil
+			}
 			if err := ws.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
 				return nil
 			}
