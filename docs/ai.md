@@ -859,7 +859,9 @@ by vLLM with its tool call parser.
   `tool` message. Without it, when the query declares its tool, as the tool
   call answered by a `tool` message of the stack: the outcome the client
   wrote (`Done: <url>`, `Done.`, `Cancelled by the user.`), or `Proposed to
-  the user; the app gave no result.`. Written as text, the LLM wrote its next
+  the user; the app gave no result.`, then the text of the answer (the
+  outcome again when it has none), as some LLMs refuse a `user` message
+  right after a `tool` one. Written as text, the LLM wrote its next
   calls as that text. When the query does not declare its tool, as
   `(Proposed to the user: name {params})`: a tool call needs the definition
   of its tool.

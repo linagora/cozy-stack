@@ -676,9 +676,10 @@ func (m ragMessage) MarshalJSON() ([]byte, error) {
 //
 // An action with a result is a tool call answered by a tool message. An
 // action without one is a tool call too when the query declares its tool,
-// answered by a tool message of the stack: described as text, it made the LLM
-// write its next calls as that text. Otherwise it is described in the content
-// of its message: a tool call needs the definition of its tool.
+// answered by a tool message of the stack, then by the text of the answer:
+// described as text, it made the LLM write its next calls as that text.
+// Otherwise it is described in the content of its message: a tool call needs
+// the definition of its tool.
 func ragMessages(chat *ChatConversation, assistant *chatAssistant, defs []ToolDefinition) []ragMessage {
 	messages := make([]ragMessage, 0, len(chat.Messages)+1)
 	if assistant != nil {
@@ -709,11 +710,18 @@ func ragMessages(chat *ChatConversation, assistant *chatAssistant, defs []ToolDe
 			callIDs[msg.ID] = call.ID
 			out.ToolCalls = []toolCall{call}
 			if !answered[msg.ID] {
-				messages = append(messages, out, ragMessage{
-					Role:       ToolRole,
-					ToolCallID: call.ID,
-					Content:    unansweredContent(msg.Action),
-				})
+				// The text of the answer closes the turn: the chat template
+				// of some LLMs, like Mistral, refuses a user message right
+				// after a tool one.
+				outcome := unansweredContent(msg.Action)
+				closing := ragMessage{Role: AssistantRole, Content: msg.Content}
+				if closing.Content == "" {
+					closing.Content = outcome
+				}
+				out.Content = ""
+				messages = append(messages, out,
+					ragMessage{Role: ToolRole, ToolCallID: call.ID, Content: outcome},
+					closing)
 				continue
 			}
 		} else if msg.Action != nil {
