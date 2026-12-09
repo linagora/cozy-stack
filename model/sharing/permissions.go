@@ -376,3 +376,48 @@ func (s *Sharing) FindMemberByCode(perms *permission.Permission, sharecode strin
 	}
 	return nil, ErrMemberNotFound
 }
+
+// memberInteractCode returns the share-interact code of a member, or an
+// empty string if it has none.
+func (s *Sharing) memberInteractCode(inst *instance.Instance, m *Member) (string, error) {
+	interact, err := permission.GetForShareInteract(inst, s.ID())
+	if err != nil {
+		return "", err
+	}
+	if code, ok := interact.Codes[m.Instance]; ok {
+		return code, nil
+	}
+	return interact.Codes[m.Email], nil
+}
+
+// MemberOfCode returns the member that a code of a share-preview or
+// share-interact doc was made for. The code of a revoked member is no longer
+// valid, and a member that uses its code has seen the invitation.
+func MemberOfCode(inst *instance.Instance, pdoc *permission.Permission, code string) (*Member, error) {
+	sharingID := strings.Split(pdoc.SourceID, "/")
+	s, err := FindSharing(inst, sharingID[1])
+	if err != nil {
+		return nil, err
+	}
+
+	var member *Member
+	if pdoc.Type == permission.TypeSharePreview {
+		member, err = s.FindMemberBySharecode(inst, code)
+	} else {
+		member, err = s.FindMemberByInteractCode(inst, code)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if member.Status == MemberStatusRevoked {
+		return nil, permission.ErrInvalidToken
+	}
+
+	if member.Status == MemberStatusMailNotSent ||
+		member.Status == MemberStatusPendingInvitation {
+		member.Status = MemberStatusSeen
+		_ = couchdb.UpdateDoc(inst, s)
+	}
+	return member, nil
+}

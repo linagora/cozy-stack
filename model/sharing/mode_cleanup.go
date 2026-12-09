@@ -2,7 +2,6 @@ package sharing
 
 import (
 	"github.com/cozy/cozy-stack/model/instance"
-	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 )
 
@@ -50,14 +49,7 @@ func (driveMode) revocationToken(inst *instance.Instance, s *Sharing, m *Member,
 		}
 		return c.DriveToken, nil
 	}
-	interact, err := permission.GetForShareInteract(inst, s.ID())
-	if err != nil {
-		return "", err
-	}
-	if code, ok := interact.Codes[m.Instance]; ok {
-		return code, nil
-	}
-	return interact.Codes[m.Email], nil
+	return s.memberInteractCode(inst, m)
 }
 
 // cleanupSharing closes a synchronized share when no member is ready.
