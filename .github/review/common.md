@@ -30,7 +30,8 @@ an exhaustive checklist.
   standard library. Keep validation, error handling, data integrity, concurrency
   guarantees and accessibility.
 - Skip style preferences, arbitrary size limits and modernization without a
-  benefit. Refer to supplied CI/linter failures without duplicating comments.
+  benefit. A misleading or inconsistent name is not a style preference. Refer
+  to supplied CI/linter failures without duplicating comments.
 - No findings is a valid result. Model confidence scores and agreement between
   reviewers are not evidence.
 - If needed context is missing, explain what you could not check.

@@ -58,8 +58,10 @@ investigations. All five count as the assigned direction in the shared rules.
 
 Build context once and follow code paths relevant to the change or a concrete
 candidate finding. Check each candidate against callers, guards and tests as you
-investigate it. Drop unsupported claims and duplicates during the review; do not
-repeat the whole review after drafting the report.
+investigate it. A naming finding stands on the names, files and lines it cites,
+not on a bug: check those, and keep it when they hold. Drop unsupported claims
+and duplicates during the review; do not repeat the whole review after drafting
+the report.
 
 Do not search for redesigns or suggestions just to fill a direction. Stop when
 the changed behavior and its relevant callers have been checked and the concrete
@@ -93,8 +95,10 @@ Use this format instead of Warden's output schema in `common.md`:
   the prompt source revision with any local prompt changes.
 - Findings ordered by severity, with stable IDs such as `R1`, explicit labels
   (`🔴 High`, `🟠 Medium`, `🔵 Low`), clickable code references and evidence.
-  Include the trigger, impact and suggested fix. Separate optional suggestions
-  and unresolved questions from confirmed bugs. Say explicitly if none were found.
+  Include the trigger, impact and suggested fix. Separate confirmed bugs,
+  naming findings, optional suggestions and unresolved questions: a misleading
+  or inconsistent name is not optional, even at low severity. Say explicitly if
+  none were found.
 - Coverage limits, including any omitted files or perspectives, missing context
   and tool failures. Reading tests is not running them; no project code or tests
   were run. Do not present incomplete coverage as a clean review.
