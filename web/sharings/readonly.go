@@ -106,6 +106,11 @@ func authorizeDelegatedReadOnlyChange(c echo.Context, s *sharing.Sharing) error 
 	}
 
 	if !s.Drive {
+		// The replication gives every recipient this permission: only an open
+		// sharing lets them manage the other members.
+		if !s.Open {
+			return echo.NewHTTPError(http.StatusForbidden)
+		}
 		return nil
 	}
 

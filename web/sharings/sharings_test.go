@@ -1914,6 +1914,76 @@ func TestReadOnlyRecipientCannotPromoteSelfToEditor(t *testing.T) {
 	require.False(t, recipientNotified.Load(), "recipient should not receive upgrade credentials")
 }
 
+// A recipient holds io.cozy.sharings:ALL on the owner for the replication, and
+// that must not let them change the read-only flag of another member unless
+// the sharing is open.
+func TestRecipientCannotChangeReadOnlyOnClosedSharing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	config.UseTestFile(t)
+	build.BuildMode = build.ModeDev
+	testutils.NeedCouchdb(t)
+
+	setup := testutils.NewSetup(t, t.Name()+"_owner")
+	inst := setup.GetTestInstance(&lifecycle.Options{
+		Email:      "owner@example.net",
+		PublicName: "Owner",
+	})
+	ts := setup.GetTestServerMultipleRoutes(map[string]func(*echo.Group){
+		"/sharings": sharings.Routes,
+	})
+	ts.Config.Handler.(*echo.Echo).HTTPErrorHandler = errors.ErrorHandler
+	t.Cleanup(ts.Close)
+
+	sharingID := "closed-sharing-readonly-change"
+	editor := sharing.Member{
+		Status:   sharing.MemberStatusReady,
+		Email:    "editor@example.net",
+		Instance: "https://editor.example",
+	}
+	cli, err := sharing.CreateOAuthClient(inst, &editor)
+	require.NoError(t, err)
+	access, err := sharing.CreateAccessToken(inst, cli, sharingID, permission.ALL)
+	require.NoError(t, err)
+
+	s := &sharing.Sharing{
+		SID:    sharingID,
+		Active: true,
+		Owner:  true,
+		Rules: []sharing.Rule{{
+			Title:   "Shared folder",
+			DocType: consts.Files,
+			Values:  []string{"shared-folder-root"},
+		}},
+		Members: []sharing.Member{
+			{Status: sharing.MemberStatusOwner, Email: "owner@example.net", Instance: "https://owner.example"},
+			editor,
+			{Status: sharing.MemberStatusPendingInvitation, Email: "reader@example.net", ReadOnly: true},
+			{Status: sharing.MemberStatusPendingInvitation, Email: "writer@example.net"},
+		},
+		Credentials: []sharing.Credentials{
+			{AccessToken: access, InboundClientID: cli.ClientID, XorKey: sharing.MakeXorKey()},
+			{}, {},
+		},
+	}
+	require.NoError(t, couchdb.CreateNamedDocWithDB(inst, s))
+
+	e := httpexpect.Default(t, ts.URL)
+	e.DELETE("/sharings/"+sharingID+"/recipients/2/readonly").
+		WithHeader("Authorization", "Bearer "+access.AccessToken).
+		Expect().Status(http.StatusForbidden)
+	e.POST("/sharings/"+sharingID+"/recipients/3/readonly").
+		WithHeader("Authorization", "Bearer "+access.AccessToken).
+		Expect().Status(http.StatusForbidden)
+
+	stored, err := sharing.FindSharing(inst, sharingID)
+	require.NoError(t, err)
+	require.True(t, stored.Members[2].ReadOnly)
+	require.False(t, stored.Members[3].ReadOnly)
+}
+
 // createSharingAndGetState creates a sharing and returns its ID and state
 func createSharingAndGetState(t *testing.T, e *httpexpect.Expect, inst *instance.Instance, token, value string) (string, string) {
 	t.Helper()
