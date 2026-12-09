@@ -25,6 +25,9 @@ type apiIntent struct {
 	doc         *intent.Intent
 	ins         *instance.Instance
 	sessionCode string
+	// clientURL is the client URL of the app that asked the intent, resolved
+	// once by newAPIIntent
+	clientURL string
 }
 
 func (i *apiIntent) ID() string                             { return i.doc.ID() }
@@ -67,7 +70,7 @@ func (i *apiIntent) MarshalJSON() ([]byte, error) {
 	if len(parts) < 2 {
 		output.Client = ""
 	} else {
-		output.Client = i.resolveClientURL(parts[1])
+		output.Client = i.clientURL
 		// As handleIntent: only a webapp client can frame a service
 		if parts[0] == consts.Apps {
 			ancestors = app.FrameAncestorOrigins(output.Client, app.DefaultClientURL(i.ins, parts[1]))
@@ -79,8 +82,17 @@ func (i *apiIntent) MarshalJSON() ([]byte, error) {
 	return json.Marshal(apiIntentAttributes{Intent: output, FrameAncestors: ancestors})
 }
 
-func (i *apiIntent) resolveClientURL(slug string) string {
-	return app.ResolveClientURL(i.ins, slug)
+// newAPIIntent resolves the client URL of the intent, with the manifest of
+// the client app read once per request (a nil context reads it).
+func newAPIIntent(c echo.Context, doc *intent.Intent, ins *instance.Instance) *apiIntent {
+	api := &apiIntent{doc: doc, ins: ins}
+	if _, slug, ok := strings.Cut(doc.Client, "/"); ok {
+		api.clientURL = app.DefaultClientURL(ins, slug)
+		if manifest, err := middlewares.GetWebapp(c, ins, slug); err == nil {
+			api.clientURL = app.ClientURLFor(ins, manifest)
+		}
+	}
+	return api
 }
 
 func RequestAppSourceID(pdoc *permission.Permission) string {
@@ -145,7 +157,8 @@ func createIntent(c echo.Context) error {
 			return jsonapi.InternalServerError(err)
 		}
 	}
-	api := &apiIntent{doc: intent, ins: instance, sessionCode: sessionCode}
+	api := newAPIIntent(c, intent, instance)
+	api.sessionCode = sessionCode
 	return jsonapi.Data(c, http.StatusOK, api, nil)
 }
 
@@ -216,8 +229,7 @@ func getIntent(c echo.Context) error {
 	if !allowed {
 		return echo.NewHTTPError(http.StatusForbidden)
 	}
-	api := &apiIntent{doc: intent, ins: instance}
-	return jsonapi.Data(c, http.StatusOK, api, nil)
+	return jsonapi.Data(c, http.StatusOK, newAPIIntent(c, intent, instance), nil)
 }
 
 func wrapIntentsError(err error) error {
@@ -228,7 +240,7 @@ func wrapIntentsError(err error) error {
 }
 
 func NewAPIIntent(doc *intent.Intent, ins *instance.Instance) *apiIntent {
-	return &apiIntent{doc: doc, ins: ins}
+	return newAPIIntent(nil, doc, ins)
 }
 
 // Routes sets the routing for the intents service

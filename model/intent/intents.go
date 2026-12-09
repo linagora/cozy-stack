@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/cozy/cozy-stack/model/app"
+	"github.com/cozy/cozy-stack/model/feature"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -100,10 +101,24 @@ func (in *Intent) FillServices(instance *instance.Instance) error {
 	if err != nil {
 		return err
 	}
+	// An app served from a directory (--appdir) is also listed with its
+	// document, if it has one: its own manifest names the service URL flag,
+	// as GetWebappBySlug gives it precedence.
+	serviceURLFlags := make(map[string]string, len(res))
+	for _, man := range res {
+		if _, seen := serviceURLFlags[man.Slug()]; !seen || man.FromAppsDir {
+			serviceURLFlags[man.Slug()] = man.ServiceURLFlag()
+		}
+	}
+	var flags *feature.Flags
 	for _, man := range res {
 		if intent := man.FindIntent(in.Action, in.Type); intent != nil {
 			base := instance.SubDomain(man.Slug())
-			if external := app.ExternalServiceURL(instance, man.Slug()); external != nil {
+			flagKey := serviceURLFlags[man.Slug()]
+			if flagKey != "" && flags == nil {
+				flags, _ = feature.GetFlags(instance)
+			}
+			if external := app.ExternalServiceURLFromFlags(instance, man.Slug(), flagKey, flags); external != nil {
 				base = external
 				if intent.Href == "" || strings.HasPrefix(intent.Href, "#") {
 					base.Path = strings.TrimSuffix(base.Path, "/")

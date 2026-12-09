@@ -297,3 +297,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent ([#5583](https://github.com/linagora/cozy-stack/issues/5583)), to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: the first write stored an identical document under a new revision on every exchange, under the locks of the session and the client; it was also the only write whose failure turned a reuse into a 503.
 - Scope: `web/auth` (`bindTokenExchangeOIDCSession`), `POST /auth/token_exchange`.
+
+## 2026-12-09, [Tech] A request reads the manifest of a webapp once
+
+- Decision: `middlewares.GetWebapp` keeps the manifests read during a request in its echo context, keyed by instance and slug; the OAuth permissions of a linked app, the token exchange (CORS and client parameters), the session code grant and the JSON:API of an intent use it. `ParseJWT` empties it, so a websocket reads them again at each new token. `FillServices` uses the manifests it lists instead of reading each one again. Nothing is cached across requests.
+- Decided by: agent ([#5582](https://github.com/linagora/cozy-stack/issues/5582)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: an intent read the manifest of its client app 7 times over 3 requests; a cache across requests would have to follow installs, updates and uninstalls on every node, for permissions.
+- Scope: `web/middlewares` (`GetWebapp`, `GetForOauth`), `web/auth` (token exchange, `isAppTokenExchangeToken`), `web/intents`, `model/intent` (`FillServices`), `model/app` (`ClientURLFor` replaces `ResolveClientURL`; `ExternalServiceURL` is removed).
