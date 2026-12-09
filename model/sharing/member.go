@@ -10,7 +10,6 @@ import (
 	stdmail "net/mail"
 	"net/url"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -921,67 +920,6 @@ func (s *Sharing) readyMemberOf(inst *instance.Instance) *Member {
 		}
 	}
 	return nil
-}
-
-// FindMemberBySharecode returns the member that is linked to the sharing by
-// the given sharecode
-func (s *Sharing) FindMemberBySharecode(db prefixer.Prefixer, sharecode string) (*Member, error) {
-	perms, err := permission.GetForSharePreview(db, s.SID)
-	if err != nil {
-		return nil, err
-	}
-	return s.FindMemberByCode(perms, sharecode)
-}
-
-// FindMemberByInteractCode returns the member that is linked to the sharing by
-// the given sharecode via a share-interact permission.
-func (s *Sharing) FindMemberByInteractCode(db prefixer.Prefixer, sharecode string) (*Member, error) {
-	perms, err := permission.GetForShareInteract(db, s.SID)
-	if err != nil {
-		return nil, err
-	}
-	return s.FindMemberByCode(perms, sharecode)
-}
-
-// FindMemberByCode returns the member that is linked to the sharing by the
-// given code.
-func (s *Sharing) FindMemberByCode(perms *permission.Permission, sharecode string) (*Member, error) {
-	var emailOrInstance string
-	for e, code := range perms.Codes {
-		if code == sharecode {
-			emailOrInstance = e
-			break
-		}
-	}
-	if emailOrInstance == "" {
-		for e, code := range perms.ShortCodes {
-			if code == sharecode {
-				emailOrInstance = e
-				break
-			}
-		}
-	}
-	if emailOrInstance == "" {
-		return nil, ErrMemberNotFound
-	}
-
-	for i, m := range s.Members {
-		if m.Email == emailOrInstance {
-			return &s.Members[i], nil
-		}
-	}
-	for i, m := range s.Members {
-		if m.Instance == emailOrInstance {
-			return &s.Members[i], nil
-		}
-	}
-	if strings.HasPrefix(emailOrInstance, "index:") {
-		i, err := strconv.Atoi(strings.TrimPrefix(emailOrInstance, "index:"))
-		if err == nil && i > 0 && i < len(s.Members) {
-			return &s.Members[i], nil
-		}
-	}
-	return nil, ErrMemberNotFound
 }
 
 // FindMemberByInboundClientID returns the member that have used this client
