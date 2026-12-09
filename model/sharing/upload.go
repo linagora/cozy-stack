@@ -37,6 +37,9 @@ type fileCreatorWithContent func(fs vfs.VFS, newdoc, olddoc *vfs.FileDoc) error
 
 // Upload starts uploading files for this sharing
 func (s *Sharing) Upload(inst *instance.Instance, ctx context.Context, errors int) error {
+	if s.Drive {
+		return ErrDriveNotReplicated
+	}
 	mu := config.Lock().ReadWrite(inst, "sharings/"+s.SID+"/upload")
 	if err := mu.Lock(); err != nil {
 		return err
@@ -596,6 +599,9 @@ func (s *Sharing) updateFileMetadata(inst *instance.Instance, target *FileDocWit
 // HandleFileUpload is used to receive a file upload when synchronizing just
 // the metadata was not enough.
 func (s *Sharing) HandleFileUpload(inst *instance.Instance, key string, create fileCreatorWithContent) error {
+	if s.Drive {
+		return ErrDriveNotReplicated
+	}
 	target, err := getStore().Get(inst, key)
 	if err != nil {
 		return err
