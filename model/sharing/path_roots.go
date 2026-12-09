@@ -33,15 +33,7 @@ func (scope FilePathScope) Relative(p string) string {
 // RelativeDoc rewrites the paths of the JSON of a file or folder like Relative,
 // and removes those that are not visible in this scope.
 func (scope FilePathScope) RelativeDoc(doc map[string]interface{}) {
-	for _, key := range []string{"path", "restore_path"} {
-		if p, ok := doc[key].(string); ok {
-			if rel := scope.Relative(p); rel != "" {
-				doc[key] = rel
-			} else {
-				delete(doc, key)
-			}
-		}
-	}
+	vfs.RewriteJSONPaths(doc, func(_, _, p string) string { return scope.Relative(p) })
 }
 
 // Absolute returns the VFS path corresponding to a path visible in this scope.
@@ -87,7 +79,7 @@ func (s *Sharing) LimitDrivePaths(perm *permission.Permission) {
 	}
 }
 
-// ResolveFilePaths finds the roots for HTTP responses and realtime events.
+// ResolveFilePaths finds the roots for HTTP responses.
 func ResolveFilePaths(inst *instance.Instance, perm *permission.Permission) (FilePathScope, error) {
 	var scope FilePathScope
 	switch perm.Type {

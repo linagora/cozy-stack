@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
@@ -182,7 +183,7 @@ func withoutSecrets(doc realtime.Doc) interface{} {
 }
 
 func readPump(ctx context.Context, c echo.Context, i *instance.Instance, ws *websocket.Conn,
-	ds *realtime.Subscriber, errc chan *wsError, withAuthentication bool) {
+	ds *realtime.Subscriber, errc chan *wsError, withAuthentication bool, hidePaths *atomic.Bool) {
 	defer close(errc)
 
 	var err error
@@ -206,6 +207,10 @@ func readPump(ctx context.Context, c echo.Context, i *instance.Instance, ws *web
 		if err != nil {
 			sendErr(ctx, errc, unauthorized(auth))
 			return
+		}
+		switch pdoc.Type {
+		case permission.TypeShareByLink, permission.TypeSharePreview, permission.TypeShareInteract:
+			hidePaths.Store(true)
 		}
 	}
 
@@ -307,7 +312,8 @@ func Ws(c echo.Context) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errc := make(chan *wsError)
-	go readPump(ctx, c, inst, ws, ds, errc, withAuthentication)
+	var hidePaths atomic.Bool
+	go readPump(ctx, c, inst, ws, ds, errc, withAuthentication, &hidePaths)
 
 	ticker := time.NewTicker(pingPeriod)
 	defer ticker.Stop()
@@ -328,12 +334,16 @@ func Ws(c echo.Context) error {
 			if err := ws.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
 				return err
 			}
+			doc := e.Doc
+			if hidePaths.Load() && doc.DocType() == consts.Files {
+				doc = vfs.RewriteEventPaths(doc, func(_, _, _ string) string { return "" })
+			}
 			res := wsResponse{
 				Event: e.Verb,
 				Payload: wsResponsePayload{
 					Type: e.Doc.DocType(),
 					ID:   e.Doc.ID(),
-					Doc:  withoutSecrets(e.Doc),
+					Doc:  withoutSecrets(doc),
 				},
 			}
 			if err := ws.WriteJSON(res); err != nil {
