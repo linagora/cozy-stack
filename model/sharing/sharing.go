@@ -1877,6 +1877,8 @@ func CheckSharings(inst *instance.Instance, skipFSConsistency bool) ([]map[strin
 			return err
 		}
 
+		checks = append(checks, s.checkModeFields()...)
+
 		if err := s.ValidateRules(); err != nil {
 			checks = append(checks, map[string]interface{}{
 				"id":    s.SID,
@@ -1885,8 +1887,6 @@ func CheckSharings(inst *instance.Instance, skipFSConsistency bool) ([]map[strin
 			})
 			return nil
 		}
-
-		checks = append(checks, s.checkModeFields()...)
 
 		accepted := false
 		for _, m := range s.Members {
@@ -2041,8 +2041,9 @@ func CheckSharings(inst *instance.Instance, skipFSConsistency bool) ([]map[strin
 	return checks, err
 }
 
-// checkModeFields reports the fields that only the other mode sets: they are
-// the sign of a sharing left half set up or half cleaned up.
+// checkModeFields reports the fields that only the other mode sets. The stack
+// checks the mode before it sets them, so they come from a document written by
+// hand, by an older version, or imported.
 func (s *Sharing) checkModeFields() []map[string]interface{} {
 	var fields []string
 	if s.Drive {

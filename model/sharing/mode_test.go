@@ -100,6 +100,8 @@ func TestCheckModeFields(t *testing.T) {
 	require.Len(t, checks, 1)
 	require.Equal(t, "fields_of_other_mode", checks[0]["type"])
 	require.Equal(t, []string{"triggers"}, checks[0]["fields"])
+	// The field of the documents from before the multiple track triggers
+	require.Len(t, (&Sharing{Drive: true, Triggers: Triggers{TrackID: "t"}}).checkModeFields(), 1)
 
 	checks = (&Sharing{
 		DriveRootType: DriveRootTypeFile, OrgDrive: true,
