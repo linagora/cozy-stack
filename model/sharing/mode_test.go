@@ -2,10 +2,14 @@ package sharing
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/cozy/cozy-stack/client/auth"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/permission"
+	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -116,4 +120,44 @@ func TestADriveHasNoRecipientSetup(t *testing.T) {
 	drive := &Sharing{Drive: true, Rules: []Rule{{Title: "dir", DocType: consts.Files, Values: []string{"dir"}}}}
 	require.NoError(t, drive.SetupReceiver(nil))
 	require.Equal(t, Triggers{}, drive.Triggers)
+}
+
+func TestOnlyADriveNotifiesAPendingMemberOfItsRevocation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+
+	// safehttp blocks loopback addresses outside dev mode; enable it so the
+	// in-memory httptest server is reachable.
+	oldBuildMode := build.BuildMode
+	build.BuildMode = build.ModeDev
+	t.Cleanup(func() { build.BuildMode = oldBuildMode })
+
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+
+	pending := &Member{Status: MemberStatusPendingInvitation, Instance: srv.URL, Email: "bob@example.net"}
+	require.NoError(t, couchdb.CreateDoc(inst, &permission.Permission{
+		Type:     permission.TypeShareInteract,
+		SourceID: consts.Sharings + "/pending-member",
+		Codes:    map[string]string{srv.URL: "interact-code"},
+	}))
+	cleanup := func(drive bool) error {
+		s := &Sharing{SID: "pending-member", Drive: drive, Owner: true, Active: true}
+		return s.mode().cleanupMember(inst, s, pending, &Credentials{})
+	}
+
+	require.NoError(t, cleanup(false))
+	require.Empty(t, calls)
+
+	// The recipient of a drive may already have its shortcut
+	require.NoError(t, cleanup(true))
+	require.Equal(t, []string{"DELETE /sharings/pending-member Bearer interact-code"}, calls)
 }
