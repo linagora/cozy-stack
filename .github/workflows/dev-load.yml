@@ -49,7 +49,9 @@ jobs:
           docker info --format '{{.ServerVersion}}'
           docker compose version
           node --version
-          echo 'Connected to the load VM.' >> "$GITHUB_STEP_SUMMARY"
+          harness_sha=$(git rev-parse --verify HEAD)
+          if ! git diff --quiet HEAD -- .; then harness_sha+=" (local changes)"; fi
+          printf 'Connected to the load VM. Harness commit %s.\n' "$harness_sha" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run selected scenarios
         if: inputs.upload || inputs.shared_drive || inputs.fanout || inputs.mixed
