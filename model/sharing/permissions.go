@@ -394,18 +394,24 @@ func (s *Sharing) memberInteractCode(inst *instance.Instance, m *Member) (string
 // share-interact doc was made for. The code of a revoked member is no longer
 // valid, and a member that uses its code has seen the invitation.
 func MemberOfCode(inst *instance.Instance, pdoc *permission.Permission, code string) (*Member, error) {
-	sharingID := strings.Split(pdoc.SourceID, "/")
-	s, err := FindSharing(inst, sharingID[1])
+	parts := strings.SplitN(pdoc.SourceID, "/", 2)
+	if len(parts) != 2 {
+		return nil, ErrInvalidSharing
+	}
+	find := (*Sharing).FindMemberBySharecode
+	switch pdoc.Type {
+	case permission.TypeSharePreview:
+	case permission.TypeShareInteract:
+		find = (*Sharing).FindMemberByInteractCode
+	default:
+		return nil, ErrInvalidSharing
+	}
+	s, err := FindSharing(inst, parts[1])
 	if err != nil {
 		return nil, err
 	}
 
-	var member *Member
-	if pdoc.Type == permission.TypeSharePreview {
-		member, err = s.FindMemberBySharecode(inst, code)
-	} else {
-		member, err = s.FindMemberByInteractCode(inst, code)
-	}
+	member, err := find(s, inst, code)
 	if err != nil {
 		return nil, err
 	}
