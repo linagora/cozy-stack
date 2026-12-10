@@ -112,7 +112,18 @@ func ExtractText(ctx context.Context, mime string, content Content, size int64) 
 		// decode it with golang.org/x/net/html/charset if that matters
 		raw, _ = io.ReadAll(io.LimitReader(c, maxRawBytes))
 	case mime == "application/pdf":
-		raw, err = config.PDF().ExtractText(ctx, c, maxRawBytes)
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		input := bufio.NewReader(c)
+		ok, readErr := skipPDFPreamble(input)
+		if readErr != nil {
+			return "", readErr
+		}
+		if !ok {
+			break
+		}
+		raw, err = config.PDF().ExtractText(ctx, input, maxRawBytes)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && !pdfInterrupted(exit) {
 			err = nil // Ghostscript cannot read this PDF
@@ -130,6 +141,23 @@ func ExtractText(ctx context.Context, mime string, content Content, size int64) 
 		return "", err
 	}
 	return cleanText(raw), nil
+}
+
+// skipPDFPreamble leaves Ghostscript positioned at the PDF signature.
+func skipPDFPreamble(r *bufio.Reader) (bool, error) {
+	header, err := r.Peek(1024)
+	if err != nil && err != io.EOF {
+		return false, err
+	}
+	const whitespace = " \t\r\n\f"
+	start := bytes.TrimLeft(header, whitespace)
+	start = bytes.TrimPrefix(start, []byte("\ufeff"))
+	start = bytes.TrimLeft(start, whitespace)
+	if !bytes.HasPrefix(start, []byte("%PDF-")) {
+		return false, nil
+	}
+	_, err = r.Discard(len(header) - len(start))
+	return true, err
 }
 
 func pdfInterrupted(exit *exec.ExitError) bool {

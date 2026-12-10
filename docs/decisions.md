@@ -304,3 +304,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: [PR #5597 review](https://github.com/linagora/cozy-stack/pull/5597#discussion_r4873227990).
 - Why: a shutdown can interrupt a readable file. SIGKILL also covers memory pressure, so the indexing job must bound retries.
 - Scope: PDF content extraction in `model/search` and the future content indexing job.
+
+## 2026-12-10, [Tech] Search accepts a short preamble on PDF uploads
+
+- Decision: the PDF signature must fit in the first 1024 bytes. Search skips ASCII whitespace and an optional UTF-8 byte order mark before passing the signature and the remaining bytes to Ghostscript.
+- Decided by: [PR #5597 review](https://github.com/linagora/cozy-stack/pull/5597#discussion_r4873228031).
+- Why: PDFs with a leading newline or byte order mark can contain readable text, and Ghostscript also interprets other formats.
+- Scope: PDF content extraction in `model/search`.
