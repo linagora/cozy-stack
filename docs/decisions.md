@@ -290,3 +290,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent following the [review of #5576](https://github.com/linagora/cozy-stack/pull/5576#discussion_r4849495862), limits to be confirmed by the cozy-stack maintainer.
 - Why: the ZIP reader builds the directory in memory before it returns, and even an empty entry takes work to open.
 - Scope: Office file content extraction in `model/search`.
+
+## 2026-12-10, [Tech] Office text extraction limits each XML token
+
+- Decision: the extractor gives the XML decoder 1 MiB per token and keeps up to 4 MiB of raw text across the archive.
+- Decided by: agent following the [review of #5576](https://github.com/linagora/cozy-stack/pull/5576#discussion_r4849495856), token limit to be confirmed by the cozy-stack maintainer.
+- Why: the decoder must build an entire token before the extractor can copy its text.
+- Scope: Office file content extraction in `model/search`.

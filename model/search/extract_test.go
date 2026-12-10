@@ -87,6 +87,17 @@ func zipOf(t *testing.T, files map[string]string) []byte {
 	return buf.Bytes()
 }
 
+func TestAppendXMLTextLimits(t *testing.T) {
+	const doc = "<p>text</p><p>more</p>"
+	var buf bytes.Buffer
+	appendXMLText(t.Context(), &buf, strings.NewReader(doc), 12, 7)
+	assert.Equal(t, "text mo", buf.String())
+
+	buf.Reset()
+	appendXMLText(t.Context(), &buf, strings.NewReader("<doc><p>ok</p><paragraph>later</paragraph></doc>"), 6, 100)
+	assert.Equal(t, "ok ", buf.String())
+}
+
 func TestOfficeArchiveLimits(t *testing.T) {
 	const summary = "<p>report</p>"
 	// Each row is a small XML token. Only the stored entry exceeds the directory budget.
