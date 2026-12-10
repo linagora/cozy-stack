@@ -20,6 +20,10 @@ import (
 
 var managerHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
+// ErrPlanOverridden is returned when the organization's plan is patched on an
+// instance that has its own plan.
+var ErrPlanOverridden = errors.New("the instance has its own plan")
+
 // AskReupload is the function that will be called when the disk quota is
 // increased to ask reuploading files from the sharings. A package variable is
 // used to avoid a dependency on the model/sharing package (which would lead to
@@ -49,6 +53,11 @@ func Patch(i *instance.Instance, opts *Options) error {
 			if err != nil {
 				return err
 			}
+		}
+
+		// Checked on each retry: the flag may be set while the patch conflicts
+		if opts.OrganizationPlan && i.PlanOverridden {
+			return ErrPlanOverridden
 		}
 
 		needUpdate := false
@@ -104,6 +113,11 @@ func Patch(i *instance.Instance, opts *Options) error {
 
 		if opts.MagicLink != nil && *opts.MagicLink != i.MagicLink {
 			i.MagicLink = *opts.MagicLink
+			needUpdate = true
+		}
+
+		if opts.PlanOverridden != nil && *opts.PlanOverridden != i.PlanOverridden {
+			i.PlanOverridden = *opts.PlanOverridden
 			needUpdate = true
 		}
 

@@ -202,6 +202,9 @@ func modifyHandler(c echo.Context) error {
 	if magicLink, err := strconv.ParseBool(c.QueryParam("MagicLink")); err == nil {
 		opts.MagicLink = &magicLink
 	}
+	if overridden, err := strconv.ParseBool(c.QueryParam("PlanOverridden")); err == nil {
+		opts.PlanOverridden = &overridden
+	}
 	// Deprecated: the Debug parameter should no longer be used, but is kept
 	// for compatibility.
 	if debug, err := strconv.ParseBool(c.QueryParam("Debug")); err == nil {

@@ -847,6 +847,50 @@ func TestHandlers(t *testing.T) {
 		require.ElementsMatch(t, inst.FeatureSets, updated.FeatureSets)
 	})
 
+	t.Run("ChangeOrganizationSubscriptionSkipsOverriddenPlan", func(t *testing.T) {
+		orgDomain := "overridden.example.com"
+		follower, err := lifecycle.Create(&lifecycle.Options{
+			Domain:    "follower.local",
+			OrgDomain: orgDomain,
+		})
+		require.NoError(t, err)
+		overridden, err := lifecycle.Create(&lifecycle.Options{
+			Domain:      "overridden.local",
+			OrgDomain:   orgDomain,
+			FeatureSets: []string{"member-plan"},
+			DiskQuota:   7000000000,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_ = lifecycle.Destroy(follower.Domain)
+			_ = lifecycle.Destroy(overridden.Domain)
+		})
+		flag := true
+		require.NoError(t, lifecycle.Patch(overridden, &lifecycle.Options{PlanOverridden: &flag}))
+
+		body, err := json.Marshal(rabbitmq.DomainSubscriptionChangedMessage{
+			Domain: orgDomain,
+			Features: rabbitmq.SubscriptionFeatures{
+				Stack: rabbitmq.SubscriptionStackFeatures{
+					FeatureSets: []string{"organization-plan"},
+					DiskQuota:   50000000000,
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.NoError(t, rabbitmq.NewDomainSubscriptionChangedHandler().Handle(testCtx(t), amqp.Delivery{Body: body}))
+
+		updated, err := lifecycle.GetInstance(follower.Domain)
+		require.NoError(t, err)
+		require.Equal(t, []string{"organization-plan"}, updated.FeatureSets)
+
+		updated, err = lifecycle.GetInstance(overridden.Domain)
+		require.NoError(t, err)
+		require.True(t, updated.PlanOverridden)
+		require.Equal(t, []string{"member-plan"}, updated.FeatureSets)
+		require.Equal(t, int64(7000000000), updated.DiskQuota())
+	})
+
 	t.Run("InstallApp", func(t *testing.T) {
 		// Configure RabbitMQ before starting the stack so it is initialized by the stack
 		setup := setUpRabbitMQConfig(t, MQ, "InstallApp")

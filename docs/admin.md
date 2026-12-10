@@ -157,6 +157,7 @@ query string; only the ones provided are updated.
 | `OnboardingFinished` | bool    | `true` or `false` — whether onboarding is finished                          |
 | `MagicLink`          | bool    | `true` or `false` — enable magic links via email                            |
 | `Blocked`            | bool    | `true` or `false` — block or unblock the instance                           |
+| `PlanOverridden`     | bool    | `true` or `false`: the member keeps their own plan when the organization's plan changes (`domain.subscription.changed` skips the instance) |
 | `FromCloudery`       | bool    | `true` to indicate the update comes from Cloudery (skips Cloudery callback) |
 | `Deleting`           | bool    | `true` or `false` — mark the instance as being deleted                      |
 | `Debug`              | bool    | _Deprecated_ — kept for compatibility                                       |

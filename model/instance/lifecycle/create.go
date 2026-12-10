@@ -62,6 +62,8 @@ type Options struct {
 	OnboardingFinished *bool
 	Blocked            *bool
 	BlockingReason     string
+	PlanOverridden     *bool
+	OrganizationPlan   bool // Fail with ErrPlanOverridden if the instance has its own plan
 	FromCloudery       bool // Do not call the cloudery when the changes come from it
 }
 
