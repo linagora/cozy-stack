@@ -644,6 +644,24 @@ func TestLifecycle(t *testing.T) {
 		assert.Empty(t, emailOf(dave))
 	})
 
+	t.Run("OrgPlanSkipsOverriddenAfterConflict", func(t *testing.T) {
+		domain := fmt.Sprintf("overridden-%d.example", time.Now().UnixNano())
+		stale, err := lifecycle.Create(&lifecycle.Options{Domain: domain, FeatureSets: []string{"member-plan"}})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = lifecycle.Destroy(domain) })
+
+		current, err := lifecycle.GetInstance(domain)
+		require.NoError(t, err)
+		overridden := true
+		require.NoError(t, lifecycle.Patch(current, &lifecycle.Options{PlanOverridden: &overridden}))
+
+		err = lifecycle.Patch(stale, &lifecycle.Options{FeatureSets: []string{"organization-plan"}, FromOrgPlan: true})
+		require.ErrorIs(t, err, lifecycle.ErrPlanOverridden)
+		current, err = lifecycle.GetInstance(domain)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"member-plan"}, current.FeatureSets)
+	})
+
 	t.Run("SetEmail", func(t *testing.T) {
 		suffix := fmt.Sprintf("%d.example", time.Now().UnixNano())
 		domain := "sync-" + suffix

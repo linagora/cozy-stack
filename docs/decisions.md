@@ -276,3 +276,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Erwan Guyader, in an agent session on 2026-12-02.
 - Why: the "Build assets" job pushes with a bot token that fails since 2026-09-04, so 7d409d608 reached production with a stale bundle; a check before the merge catches it without a secret or write access, and the post-merge job still covers updates that reach master directly, such as the Transifex integration.
 - Scope: `.github/workflows/assets-check.yml`, `.github/workflows/assets.yml`, `web/statik/statik.go`, every pull request that touches `assets/`.
+
+## 2026-12-10, [Product] A member on their own plan keeps it when the organization's plan changes
+
+- Decision: an instance with `plan_overridden` is skipped by `domain.subscription.changed`; its feature sets and disk quota change only through the admin API. The Cloudery sets the flag with the member's plan, and puts the organization's plan back when it clears it.
+- Decided by: Khaled FERJANI, on 2026-12-10.
+- Why: an organization's admin can put a member on another plan than the organization's.
+- Scope: `pkg/rabbitmq` (`DomainSubscriptionChangedHandler`), `model/instance/lifecycle`, `PATCH /instances/:domain`.

@@ -11,6 +11,8 @@ import (
 	"github.com/cozy/cozy-stack/web/middlewares"
 	"github.com/gavv/httpexpect/v2"
 	"github.com/labstack/echo/v4"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestInstances(t *testing.T) {
@@ -120,6 +122,31 @@ func TestInstances(t *testing.T) {
 			Expect().Status(200).
 			JSON().Object().
 			Value("container").String().IsEqual("cozy-v3-" + inst.DBPrefix())
+	})
+
+	t.Run("ModifyPlanInOneRequest", func(t *testing.T) {
+		domain := "own-plan.cozy.localhost"
+		t.Cleanup(func() { _ = lifecycle.Destroy(domain) })
+
+		e := testutils.CreateTestClient(t, ts.URL)
+		e.POST("/instances").
+			WithQuery("Domain", domain).
+			WithQuery("Locale", "en").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(201)
+
+		e.PATCH("/instances/"+domain).
+			WithQuery("PlanOverridden", "true").
+			WithQuery("feature_sets", "plan-b,plan-a").
+			WithQuery("DiskQuota", "7000000000").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200)
+
+		inst, err := lifecycle.GetInstance(domain)
+		require.NoError(t, err)
+		assert.True(t, inst.PlanOverridden)
+		assert.Equal(t, []string{"plan-a", "plan-b"}, inst.FeatureSets)
+		assert.Equal(t, int64(7000000000), inst.DiskQuota())
 	})
 
 	t.Run("MigrateStorage", func(t *testing.T) {

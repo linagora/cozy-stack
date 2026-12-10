@@ -79,6 +79,7 @@ type Instance struct {
 	PasswordDefined    *bool `json:"password_defined"`              // 3 possibles states: true, false, and unknown (for legacy reasons)
 
 	BytesDiskQuota    int64 `json:"disk_quota,string,omitempty"` // The total size in bytes allowed to the user
+	PlanOverridden    bool  `json:"plan_overridden,omitempty"`   // The member is on their own plan, not the organization's
 	IndexViewsVersion int   `json:"indexes_version,omitempty"`
 
 	CommonSettingsVersion int `json:"common_settings_version,omitempty"`

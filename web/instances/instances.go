@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -201,6 +202,13 @@ func modifyHandler(c echo.Context) error {
 	}
 	if magicLink, err := strconv.ParseBool(c.QueryParam("MagicLink")); err == nil {
 		opts.MagicLink = &magicLink
+	}
+	if overridden, err := strconv.ParseBool(c.QueryParam("PlanOverridden")); err == nil {
+		opts.PlanOverridden = &overridden
+	}
+	if featureSets := c.QueryParam("feature_sets"); featureSets != "" {
+		opts.FeatureSets = strings.Split(featureSets, ",")
+		sort.Strings(opts.FeatureSets)
 	}
 	// Deprecated: the Debug parameter should no longer be used, but is kept
 	// for compatibility.
