@@ -702,6 +702,7 @@ Content-Type: application/vnd.api+json
       "CozyFonts": "...",
       "DefaultWallpaper": "...",
       "Domain": "cozy.example.net",
+      "DriveI18nOverrides": "...",
       "Favicon": "...",
       "Flags": "{}",
       "IconPath": "icon.svg",

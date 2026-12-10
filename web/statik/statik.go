@@ -949,6 +949,13 @@ YokBEUlij5ChCH49Zp2Ql5h7pHohEYbQ+Pd3wmI1TgrxZpEMRRETY+WI6LtePUCW
 nwGBrAfpas+ACgkI0vWfCWOBH/LDGQiQ0CFd7ZmILMfFbgM=
 -----END COZY ASSET-----
 -----BEGIN COZY ASSET-----
+Name: /drive/i18n-overrides.js
+Size: 50
+
+ixiALyogTm8gY3VzdG9tIHdvcmRpbmcgb2YgVHdha2UgRHJpdmUgYnkgZGVmYXVs
+dCAqLwoD
+-----END COZY ASSET-----
+-----BEGIN COZY ASSET-----
 Name: /favicon.ico
 Size: 4286
 

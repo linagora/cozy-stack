@@ -16,6 +16,7 @@ var FuncsMap template.FuncMap
 
 var fontsTemplate *template.Template
 var themeTemplate *template.Template
+var driveI18nOverridesTemplate *template.Template
 var faviconTemplate *template.Template
 
 // BuildTemplates ensure that the cozy-ui can be injected in templates
@@ -25,6 +26,9 @@ func BuildTemplates() {
 	))
 	themeTemplate = template.Must(template.New("theme").Funcs(FuncsMap).Parse(`` +
 		`<link rel="stylesheet" type="text/css" href="{{asset .Domain "/styles/theme.css" .ContextName}}">`,
+	))
+	driveI18nOverridesTemplate = template.Must(template.New("drive-i18n-overrides").Funcs(FuncsMap).Parse(`` +
+		`<script defer src="{{asset .Domain "/drive/i18n-overrides.js" .ContextName}}"></script>`,
 	))
 	faviconTemplate = template.Must(template.New("favicon").Funcs(FuncsMap).Parse(`
 	<link rel="icon" href="{{asset .Domain "/favicon.ico" .ContextName}}">
@@ -57,6 +61,20 @@ func CozyFonts(i *instance.Instance) template.HTML {
 func ThemeCSS(i *instance.Instance) template.HTML {
 	buf := new(bytes.Buffer)
 	err := themeTemplate.Execute(buf, echo.Map{
+		"Domain":      i.ContextualDomain(),
+		"ContextName": i.ContextName,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return template.HTML(buf.String())
+}
+
+// DriveI18nOverrides returns an HTML template for inserting the HTML tag for the
+// custom wording of Twake Drive
+func DriveI18nOverrides(i *instance.Instance) template.HTML {
+	buf := new(bytes.Buffer)
+	err := driveI18nOverridesTemplate.Execute(buf, echo.Map{
 		"Domain":      i.ContextualDomain(),
 		"ContextName": i.ContextName,
 	})
