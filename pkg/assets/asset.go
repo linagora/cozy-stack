@@ -59,6 +59,9 @@ func Head(name, context string) (*model.Asset, bool) {
 	key := fmt.Sprintf("dyn-assets:%s/%s", context, name)
 	cache := config.GetConfig().CacheStorage
 	if data, ok := cache.Get(key); ok {
+		if len(data) == 0 {
+			return nil, false
+		}
 		asset := &model.Asset{}
 		if err := json.Unmarshal(data, asset); err == nil {
 			return asset, true
@@ -66,6 +69,9 @@ func Head(name, context string) (*model.Asset, bool) {
 	}
 	asset, ok := Get(name, context)
 	if !ok {
+		// A missing asset is cached as an empty value, for a shorter time as
+		// the miss may come from an error of the storage.
+		cache.Set(key, []byte{}, time.Hour)
 		return nil, false
 	}
 	if data, err := json.Marshal(asset); err == nil {
