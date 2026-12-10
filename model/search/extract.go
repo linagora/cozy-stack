@@ -2,6 +2,7 @@ package search
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/xml"
@@ -50,6 +51,9 @@ var maxInflatedBytes int64 = 64 << 20
 // maxXMLDepth is the nesting of the elements over which an XML entry is no
 // longer read: the decoder keeps every open element in memory.
 const maxXMLDepth = 256
+
+// maxXMLTokenBytes bounds the decoder's allocations for a single text node or tag.
+const maxXMLTokenBytes = 1 << 20
 
 // textMimes are the types read as text, with text/*.
 var textMimes = []string{
@@ -223,28 +227,36 @@ func zipText(ctx context.Context, r io.ReaderAt, size int64, prefixes []string) 
 			continue
 		}
 		inflated := &io.LimitedReader{R: rc, N: budget}
-		dec := xml.NewDecoder(inflated)
-		for depth := 0; depth < maxXMLDepth && buf.Len() < maxRawBytes; {
-			tok, err := dec.Token()
-			if err != nil {
-				break
-			}
-			switch t := tok.(type) {
-			case xml.StartElement:
-				depth++
-			case xml.CharData:
-				buf.Write(t)
-			case xml.EndElement:
-				depth--
-				if slices.Contains(xmlBreaks, t.Name.Local) {
-					buf.WriteByte(' ')
-				}
-			}
-		}
+		appendXMLText(ctx, &buf, inflated, maxXMLTokenBytes, maxRawBytes)
 		rc.Close()
 		budget = inflated.N
 	}
 	return buf.Bytes()
+}
+
+func appendXMLText(ctx context.Context, buf *bytes.Buffer, r io.Reader, tokenLimit int64, rawLimit int) {
+	tokenInput := &io.LimitedReader{R: r}
+	buffered := bufio.NewReader(tokenInput)
+	dec := xml.NewDecoder(buffered)
+	for depth := 0; depth < maxXMLDepth && buf.Len() < rawLimit && ctx.Err() == nil; {
+		// Bytes read ahead during the previous token count toward the next one.
+		tokenInput.N = tokenLimit - int64(buffered.Buffered())
+		tok, err := dec.Token()
+		if err != nil {
+			return
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			depth++
+		case xml.CharData:
+			buf.Write(t[:min(len(t), rawLimit-buf.Len())])
+		case xml.EndElement:
+			depth--
+			if slices.Contains(xmlBreaks, t.Name.Local) {
+				buf.WriteByte(' ')
+			}
+		}
+	}
 }
 
 // zipInput serves the extractor's sequential ReadAt calls from a read-ahead
