@@ -1480,6 +1480,10 @@ This will be raised if a sharing has fields that only the other mode sets:
 fields will be available in the `fields` attribute, and the mode of the sharing
 in `drive`.
 
+The stack checks the mode before it sets these fields, so such a sharing was
+written by hand, by an older version of the stack, or imported: it is not the
+sign of a setup that stopped halfway.
+
 ===
 
 Other error types include `missing_trigger_on_active_sharing`,
