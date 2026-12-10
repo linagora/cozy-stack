@@ -48,25 +48,14 @@ jobs:
             couchdb-version: '3.2.3'
         shard: [1, 2, 3, 4]
     steps:
-      - name: Install CouchDB
+      # Same image and settings as docker-compose.test.yml, which explains them
+      - name: Start CouchDB
         run: |
-          curl https://couchdb.apache.org/repo/keys.asc | gpg --dearmor | sudo tee /usr/share/keyrings/couchdb-archive-keyring.gpg
-          source /etc/os-release
-          echo "deb [signed-by=/usr/share/keyrings/couchdb-archive-keyring.gpg] https://apache.jfrog.io/artifactory/couchdb-deb/ ${VERSION_CODENAME} main" | sudo tee /etc/apt/sources.list.d/couchdb.list
-          sudo apt-get update
-          sudo debconf-set-selections <<-EOF
-                couchdb couchdb/mode select standalone
-                couchdb couchdb/mode seen true
-                couchdb couchdb/bindaddress string 127.0.0.1
-                couchdb couchdb/bindaddress seen true
-                couchdb couchdb/adminpass password password
-                couchdb couchdb/adminpass seen true
-                couchdb couchdb/adminpass_again password password
-                couchdb couchdb/adminpass_again seen true
-                couchdb couchdb/cookie string elmo
-                couchdb couchdb/cookie seen true
-          EOF
-          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y --force-yes couchdb=${{ matrix.versions.couchdb-version }}*
+          docker run -d --name couchdb -p 127.0.0.1:5984:5984 \
+            --ulimit nofile=65536:65536 --tmpfs /opt/couchdb/data \
+            -e COUCHDB_USER=admin -e COUCHDB_PASSWORD=password \
+            couchdb:${{ matrix.versions.couchdb-version }}
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://localhost:5984/_up
           echo "COZY_COUCHDB_URL=http://admin:password@localhost:5984/" >> $GITHUB_ENV
 
       - name: Install ghostscript
