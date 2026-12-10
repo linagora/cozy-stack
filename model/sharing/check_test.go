@@ -1,6 +1,7 @@
 package sharing
 
 import (
+	"github.com/cozy/cozy-stack/client/auth"
 	"testing"
 	"time"
 
@@ -699,4 +700,33 @@ func TestCheckSharingsReportsTheFieldsOfTheOtherMode(t *testing.T) {
 	// The other checks still run, and invalid rules don't hide the fields
 	require.ElementsMatch(t, []string{"fields_of_other_mode", "missing_matching_root_doc"}, types[missingRoot.SID])
 	require.ElementsMatch(t, []string{"fields_of_other_mode", "invalid_rules"}, types[invalidRules.SID])
+}
+
+func TestCheckSharingsSynchronizedShare_MissingTriggers(t *testing.T) {
+	ownerInst, recipientInst := setupTwoTestInstances(t)
+
+	s := &Sharing{
+		SID:    uuidv7(),
+		Owner:  true,
+		Active: true,
+		Rules:  []Rule{{Title: "Projects", DocType: consts.Files, Values: []string{uuidv7()}}},
+		Members: []Member{
+			{Status: MemberStatusOwner, Instance: "https://" + ownerInst.Domain},
+			{Status: MemberStatusReady, Instance: "https://" + recipientInst.Domain},
+		},
+		Credentials: []Credentials{{
+			Client:      &auth.Client{ClientID: "client-id"},
+			AccessToken: &auth.AccessToken{AccessToken: "token"},
+		}},
+	}
+	require.NoError(t, couchdb.CreateNamedDoc(ownerInst, s))
+
+	checks, err := CheckSharings(ownerInst, true)
+	require.NoError(t, err)
+	var triggers []interface{}
+	for _, check := range checks {
+		require.Equal(t, "missing_trigger_on_active_sharing", check["type"])
+		triggers = append(triggers, check["trigger"])
+	}
+	require.ElementsMatch(t, []interface{}{"track", "replicate", "upload"}, triggers)
 }
