@@ -126,7 +126,7 @@ func TestData(t *testing.T) {
 			"auth": map[string]interface{}{"credentials_encrypted": "stored"},
 		}}
 		require.NoError(t, couchdb.CreateNamedDoc(testInstance, &stored))
-		e.POST("/data/"+consts.Accounts+"/_bulk_docs").
+		rows := e.POST("/data/"+consts.Accounts+"/_bulk_docs").
 			WithHeader("Authorization", "Bearer "+token).
 			WithJSON(M{"docs": S{
 				M{
@@ -135,13 +135,21 @@ func TestData(t *testing.T) {
 					"auth": M{"credentials_encrypted": "stored", "secret_encrypted": "foreign"},
 				},
 				M{"_id": "bulk-new-account-with-box", "auth": M{"credentials_encrypted": "foreign"}},
+				M{"auth": M{"credentials_encrypted": "foreign"}},
 			}}).
-			Expect().Status(201)
+			Expect().Status(201).
+			JSON().Array()
+		// _bulk_docs answers 201 even when a row fails.
+		rows.Length().Equal(3)
+		for _, row := range rows.Iter() {
+			row.Object().ValueEqual("ok", true)
+		}
 
 		auth := authOf(stored.ID())
 		assert.Equal(t, "stored", auth["credentials_encrypted"])
 		assert.NotContains(t, auth, "secret_encrypted")
 		assert.NotContains(t, authOf("bulk-new-account-with-box"), "credentials_encrypted")
+		assert.NotContains(t, authOf(rows.Element(2).Object().Value("id").String().Raw()), "credentials_encrypted")
 	})
 
 	t.Run("AccountDeletionHookWithoutOldDoc", func(t *testing.T) {
@@ -1247,7 +1255,7 @@ func TestData(t *testing.T) {
 		e.POST("/data/"+Type+"/_bulk_docs").
 			WithHeader("Authorization", "Bearer "+token).
 			WithHeader("Content-Type", "application/json").
-			WithBytes([]byte(`{"docs":[{"_id":"_design/bulk-folded","views":{}},{"_id":"bulk-folded-doc"}],"Docs":[]}`)).
+			WithBytes([]byte(`{"docs":[{"_id":"_design/bulk-folded","views":{}}],"Docs":[{"_id":"bulk-folded-doc"}]}`)).
 			Expect().Status(201)
 
 		e.GET("/data/"+Type+"/_design/bulk-folded").
@@ -1255,7 +1263,22 @@ func TestData(t *testing.T) {
 			Expect().Status(404)
 		e.GET("/data/"+Type+"/bulk-folded-doc").
 			WithHeader("Authorization", "Bearer "+token).
-			Expect().Status(404)
+			Expect().Status(200)
+	})
+
+	t.Run("BulkDocsKeepsReplicatedRevs", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		// PouchDB replication sends the revisions it already has.
+		e.POST("/data/"+Type+"/_bulk_docs").
+			WithHeader("Authorization", "Bearer "+token).
+			WithJSON(M{"new_edits": false, "docs": S{M{"_id": "bulk-replicated", "_rev": "1-abc"}}}).
+			Expect().Status(201)
+
+		e.GET("/data/"+Type+"/bulk-replicated").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200).
+			JSON().Object().ValueEqual("_rev", "1-abc")
 	})
 
 	t.Run("CopyDesignDoc", func(t *testing.T) {
