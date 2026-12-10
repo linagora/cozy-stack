@@ -273,15 +273,37 @@ test('DEV dispatch checks the deployed version before starting the selected step
   deepEqual(stopped.targets, ['upload-capacity'])
   match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /upload-capacity \| inconclusive[^\n]*\n\| mixed-capacity \| Not run \| \|/)
 
-  for (const change of [
-    { EXPECTED_STACK_SHA: 'b'.repeat(40) }, { DEV_LOAD_STEPS: '' }, { DEV_LOAD_STEPS: 'unknown' },
-    { DEV_LOAD_STEPS: 'shared-drive-ramp mixed-capacity', MIXED_DOMAIN: 'other.example' },
-  ]) {
+  const refusals: [Record<string, string>, RegExp][] = [
+    [{ EXPECTED_STACK_SHA: 'b'.repeat(40) }, /DEV reported a different Stack revision/],
+    [{ DEV_LOAD_STEPS: '' }, /Select at least one DEV step/],
+    [{ DEV_LOAD_STEPS: 'unknown' }, /Unknown DEV step: unknown/],
+    [{ DEV_INSTANCE: '' }, /DEV fixture hostname is missing or invalid/],
+    [{ DEV_LOAD_STEPS: 'shared-drive-ramp mixed-capacity', MIXED_DOMAIN: 'other.example' }, /Could not read the deployed Stack version/],
+  ]
+  for (const [change, reason] of refusals) {
     const refused = await runCampaign(t, '', {}, undefined, { campaign: 'dev-load', env: { ...env, ...change } })
     equal(refused.code, 2, refused.log)
     deepEqual(refused.targets, [])
+    match(refused.log, reason)
   }
-  match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /DEV reported a different Stack revision/)
+  match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /Could not read the deployed Stack version/)
+
+  const manifest = join(dir, 'orgs.json')
+  const org = { role: 'organization', fqdn: env.DEV_INSTANCE }
+  for (const organizations of [[], [org], [org, org]]) {
+    writeFileSync(manifest, JSON.stringify({ instances: [{ role: 'member' }, ...organizations] }))
+    const result = await runCampaign(t, '', { 'org-drive-fanout': { report: fanout } }, undefined, {
+      campaign: 'dev-load', env: { ...env, DEV_LOAD_STEPS: 'org-drive-fanout', SEED_CLOUDERY_MANIFEST: manifest },
+    })
+    if (organizations.length === 1) {
+      equal(result.code, 0, result.log)
+      deepEqual(result.targets, ['org-drive-fanout'])
+    } else {
+      equal(result.code, 2, result.log)
+      deepEqual(result.targets, [])
+      match(result.log, /fixture manifest with exactly one organization/)
+    }
+  }
 })
 
 test('a shared DEV campaign stops after a failed or inconclusive step', async t => {
