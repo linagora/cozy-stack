@@ -383,7 +383,7 @@ func (c *TestSetup) InstallMiniApp() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	err = createFile(instance, bardir, "index.html", "{{.CozyBar}}{{.DriveI18nOverrides}}")
+	err = createFile(instance, bardir, "index.html", "{{.CozyBar}}{{.I18nOverrides}}")
 	if err != nil {
 		return "", err
 	}

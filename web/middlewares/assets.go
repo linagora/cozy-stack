@@ -6,6 +6,7 @@ import (
 	"html/template"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/pkg/assets"
 	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/labstack/echo/v4"
 )
@@ -16,7 +17,7 @@ var FuncsMap template.FuncMap
 
 var fontsTemplate *template.Template
 var themeTemplate *template.Template
-var driveI18nOverridesTemplate *template.Template
+var i18nOverridesTemplate *template.Template
 var faviconTemplate *template.Template
 
 // BuildTemplates ensure that the cozy-ui can be injected in templates
@@ -27,8 +28,8 @@ func BuildTemplates() {
 	themeTemplate = template.Must(template.New("theme").Funcs(FuncsMap).Parse(`` +
 		`<link rel="stylesheet" type="text/css" href="{{asset .Domain "/styles/theme.css" .ContextName}}">`,
 	))
-	driveI18nOverridesTemplate = template.Must(template.New("drive-i18n-overrides").Funcs(FuncsMap).Parse(`` +
-		`<script defer src="{{asset .Domain "/drive/i18n-overrides.js" .ContextName}}"></script>`,
+	i18nOverridesTemplate = template.Must(template.New("i18n-overrides").Funcs(FuncsMap).Parse(`` +
+		`<script defer src="{{asset .Domain .Name .ContextName}}"></script>`,
 	))
 	faviconTemplate = template.Must(template.New("favicon").Funcs(FuncsMap).Parse(`
 	<link rel="icon" href="{{asset .Domain "/favicon.ico" .ContextName}}">
@@ -70,12 +71,17 @@ func ThemeCSS(i *instance.Instance) template.HTML {
 	return template.HTML(buf.String())
 }
 
-// DriveI18nOverrides returns an HTML template for inserting the HTML tag for the
-// custom wording of Twake Drive
-func DriveI18nOverrides(i *instance.Instance) template.HTML {
+// I18nOverrides returns an HTML template for inserting the HTML tag for the
+// custom wording of an app, or nothing when its context has none.
+func I18nOverrides(i *instance.Instance, slug string) template.HTML {
+	name := "/" + slug + "/i18n-overrides.js"
+	if _, ok := assets.Head(name, i.ContextName); !ok {
+		return ""
+	}
 	buf := new(bytes.Buffer)
-	err := driveI18nOverridesTemplate.Execute(buf, echo.Map{
+	err := i18nOverridesTemplate.Execute(buf, echo.Map{
 		"Domain":      i.ContextualDomain(),
+		"Name":        name,
 		"ContextName": i.ContextName,
 	})
 	if err != nil {
