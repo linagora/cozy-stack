@@ -13,6 +13,23 @@ HARNESS_DIR=$(cd "$(dirname "$0")/.." && pwd)
 CAMPAIGN=${1:?usage: run-campaign.sh <campaign>}
 DEFINITION="$HARNESS_DIR/campaigns/$CAMPAIGN.sh"
 
+if [[ ${2:-} == --watch-dispatch ]]; then
+  if [[ -f "$HOME/.config/cozy-load/dev.env" ]]; then
+    set -a
+    # shellcheck source=/dev/null
+    source "$HOME/.config/cozy-load/dev.env" < /dev/null || exit 2
+    set +a
+  fi
+  # The user service gets only the settings written by actions-campaign.sh.
+  # A closed pipe before the blank record means GitHub already cancelled.
+  while :; do
+    IFS= read -r -d '' setting || exit 2
+    [[ -n $setting ]] || break
+    declare -x -- "$setting"
+  done
+  export LOAD_TARGET=dev
+fi
+
 if [ ! -f "$DEFINITION" ] || [ "$CAMPAIGN" = run-campaign ]; then
   echo "Unknown campaign '$CAMPAIGN'. Available: $(cd "$HARNESS_DIR/campaigns" && ls *.sh | grep -v '^run-campaign' | sed 's/\.sh$//' | tr '\n' ' ')" >&2
   exit 2
@@ -68,6 +85,7 @@ FINISHED=
 on_exit() {
   local status=$?
   kill "$STATS_PID" 2>/dev/null
+  if [[ -n ${dispatch_watcher:-} ]]; then kill "$dispatch_watcher" 2>/dev/null; fi
   # An abort before the summary (an unset variable in a definition) is
   # inconclusive, never a correctness failure.
   [ -n "$FINISHED" ] || exit 2
@@ -80,6 +98,12 @@ trap on_exit EXIT
 INTERRUPTED=
 trap 'INTERRUPTED=INT' INT
 trap 'INTERRUPTED=TERM' TERM
+
+if [[ ${2:-} == --watch-dispatch ]]; then
+  # Read from the Actions pipe explicitly because background jobs default to /dev/null.
+  { IFS= read -r _; kill -TERM "$$"; } <&0 &
+  dispatch_watcher=$!
+fi
 
 {
   echo "campaign=$CAMPAIGN"
@@ -113,7 +137,14 @@ run_step() {
   # reads the terminal from the background.
   set -m
   # On the command line, the campaign's target outranks any LOAD_TARGET in .env.
-  make "$@" LOAD_TARGET="$LOAD_TARGET" RECORD_EXIT="bash campaigns/lib/record-exit.sh $exit_file" < /dev/null &
+  (
+    # make may exit on TERM before its producer has stopped k6. Keep the step
+    # alive until the last producer closes its output, including during cleanup.
+    set +m
+    trap ':' INT TERM
+    make "$@" LOAD_TARGET="$LOAD_TARGET" RECORD_EXIT="bash campaigns/lib/record-exit.sh $exit_file" 2>&1 |
+      (trap '' INT TERM; exec cat)
+  ) < /dev/null &
   pid=$!
   set +m
   # wait also returns when a trapped signal arrives.

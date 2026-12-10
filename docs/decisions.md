@@ -289,6 +289,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decision: a manual workflow on master runs the selected scenarios from the load VM against the Stack revision already deployed on shared DEV.
 - Decided by: Anton Shepilov, in a private discussion on 2026-12-10.
 - Why: developers need to repeat individual workloads after deploying a change and compare the results with earlier runs in Grafana. The VM already owns the fixture credentials, DEV lock, budgets and report history.
+- Cancellation: the runner user's systemd manager owns the campaign. Closing the dispatch pipe signals the campaign to stop and lets fixture cleanup finish under the DEV lock after the Actions shell exits. [PR review](https://github.com/linagora/cozy-stack/pull/5599#discussion_r4873196448)
 - Scope: the DEV load workflow, the load VM and `tests/load`.
 
 ## 2026-12-10, [Tech] Search bounds work on Office archive directories
