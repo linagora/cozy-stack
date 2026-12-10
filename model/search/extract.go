@@ -30,6 +30,9 @@ const (
 	maxFileSize = 100 << 20
 	// maxRawBytes is what is taken from a file before its spaces are collapsed.
 	maxRawBytes = 4 << 20
+	// Bound the directory work done by zip.NewReader before it returns the entries.
+	maxZipDirectoryBytes = 1 << 20
+	maxZipEntries        = 4096
 
 	mimeDocx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 	mimeXlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -110,7 +113,8 @@ func ExtractText(ctx context.Context, mime string, content Content, size int64) 
 			err = nil // Ghostscript cannot read this PDF
 		}
 	case officeParts[mime] != nil:
-		raw = zipText(c, size, officeParts[mime])
+		raw = zipText(ctx, c, size, officeParts[mime])
+		err = ctx.Err()
 	default:
 		return "", nil
 	}
@@ -198,15 +202,17 @@ func htmlText(r io.Reader) []byte {
 
 // zipText returns the text nodes of the XML entries of a zip whose name has
 // one of the prefixes.
-func zipText(r io.ReaderAt, size int64, prefixes []string) []byte {
-	zr, err := zip.NewReader(r, size)
-	if err != nil {
+func zipText(ctx context.Context, r io.ReaderAt, size int64, prefixes []string) []byte {
+	input := &zipInput{ctx: ctx, src: io.NewSectionReader(r, 0, size), directoryBytesLeft: maxZipDirectoryBytes}
+	zr, err := zip.NewReader(input, size)
+	if err != nil || len(zr.File) > maxZipEntries {
 		return nil
 	}
+	input.directoryBytesLeft = -1
 	var buf bytes.Buffer
 	budget := maxInflatedBytes
 	for _, f := range zr.File {
-		if budget <= 0 || buf.Len() >= maxRawBytes {
+		if ctx.Err() != nil || budget <= 0 || buf.Len() >= maxRawBytes {
 			break
 		}
 		if !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(f.Name, p) }) {
@@ -239,4 +245,47 @@ func zipText(r io.ReaderAt, size int64, prefixes []string) []byte {
 		budget = inflated.N
 	}
 	return buf.Bytes()
+}
+
+// zipInput serves the extractor's sequential ReadAt calls from a read-ahead
+// window. Each miss is a range request on S3.
+type zipInput struct {
+	ctx                context.Context
+	src                *io.SectionReader
+	directoryBytesLeft int // -1 after the directory has been read
+	window             [64 << 10]byte
+	start              int64
+	length             int
+}
+
+func (r *zipInput) ReadAt(p []byte, off int64) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if off < 0 || off >= r.src.Size() {
+		return 0, io.EOF
+	}
+	if r.directoryBytesLeft >= 0 {
+		if len(p) > r.directoryBytesLeft {
+			return 0, errors.New("zip directory read limit exceeded")
+		}
+		r.directoryBytesLeft -= len(p)
+	}
+	index := off - r.start
+	if index >= 0 && index <= int64(r.length-len(p)) {
+		return copy(p, r.window[index:r.length]), nil
+	}
+	if len(p) > len(r.window) {
+		return r.src.ReadAt(p, off)
+	}
+	n, err := r.src.ReadAt(r.window[:], off)
+	r.start, r.length = off, n
+	if err != nil && err != io.EOF {
+		return 0, err
+	}
+	n = copy(p, r.window[:n])
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
 }
