@@ -10,10 +10,16 @@ import (
 )
 
 func TestErrorBodyIsBounded(t *testing.T) {
-	// The other side can be any server, like the Cozy a recipient gives.
+	// The other side can be any server, like the Cozy a recipient gives: its
+	// body never ends, so the client must stop reading on its own.
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write(bytes.Repeat([]byte("a"), 4*maxErrorBody))
+		chunk := bytes.Repeat([]byte("a"), 4096)
+		for r.Context().Err() == nil {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
 	}))
 	t.Cleanup(ts.Close)
 
