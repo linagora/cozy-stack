@@ -55,10 +55,6 @@ func Parse(r io.Reader) (Result, error) {
 	if err != nil {
 		return result, err
 	}
-	// The writer of an upload pipe waits for its reader.
-	if _, err = io.Copy(io.Discard, r); err != nil {
-		return result, err
-	}
 	lines := bytes.Split(buf, []byte{'\n'})
 	firstLine := bytes.TrimSuffix(lines[0], []byte{'\r'})
 	if len(lines) < 2 || !bytes.Equal(firstLine, section) {
