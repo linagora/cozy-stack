@@ -283,9 +283,8 @@ func upsertActivity(actor *instance.Instance, item *activityItem, kind Kind, at 
 			doc.describe(item)
 			mergeActivity(&doc, kind, stamp)
 			err = couchdb.CreateNamedDocWithDB(actor, &doc)
-			// The row, or the database, has been created meanwhile by a
-			// concurrent activity: the row is read again.
-			if couchdb.IsConflictError(err) || couchdb.IsFileExists(err) {
+			// A concurrent activity created the row: read it again.
+			if couchdb.IsConflictError(err) {
 				continue
 			}
 			if err != nil {

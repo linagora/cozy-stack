@@ -713,8 +713,8 @@ func CreateNamedDoc(db prefixer.Prefixer, doc Doc) error {
 func CreateNamedDocWithDB(db prefixer.Prefixer, doc Doc) error {
 	err := CreateNamedDoc(db, doc)
 	if IsNoDatabaseError(err) {
-		err = CreateDB(db, doc.DocType())
-		if err != nil {
+		// Another request may have created the database meanwhile
+		if err = CreateDB(db, doc.DocType()); err != nil && !IsFileExists(err) {
 			return err
 		}
 		return CreateNamedDoc(db, doc)

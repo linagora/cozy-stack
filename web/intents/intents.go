@@ -17,6 +17,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
 	"github.com/cozy/cozy-stack/web/auth"
 	"github.com/cozy/cozy-stack/web/middlewares"
+	"github.com/gofrs/uuid/v5"
 	"github.com/labstack/echo/v4"
 )
 
@@ -116,12 +117,10 @@ func createIntent(c echo.Context) error {
 		return jsonapi.InvalidParameter("type", errors.New("Type is missing"))
 	}
 	intent.Client = RequestAppSourceID(grant.Permission)
-	intent.SetID("")
+	// The hrefs of the services hold the id: pick it here to write the intent once
+	intent.SetID(uuid.Must(uuid.NewV7()).String())
 	intent.SetRev("")
 	intent.Services = nil
-	if err = intent.Save(instance); err != nil {
-		return wrapIntentsError(err)
-	}
 	if err = intent.FillServices(instance); err != nil {
 		return wrapIntentsError(err)
 	}

@@ -339,3 +339,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent, in a session of Anton Shepilov on 2026-12-08, to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: with the readers of every stack on one lock, readers that overlap never leave it free. In a local run of 25 s with 64 readers and 4 writers on 4 stacks, the writers got the lock 4 times and timed out 4 times without it, against 405 times and no timeout with it. The in-memory lock (`sync.RWMutex`) already does it.
 - Scope: `pkg/lock` (Redis locks). A goroutine must not take again a read lock that it holds, as with `sync.RWMutex`: no caller does.
+
+## 2026-12-10, [Tech] The stack picks the id of a new intent
+
+- Decision: `POST /intents` gives the intent a UUIDv7 in hex (32 characters, like a CouchDB id) before it fills the services, and writes it once: `Intent.Save` creates an intent without a revision, with its id when it has one.
+- Decided by: Anton Shepilov, splitting [#5588](https://github.com/linagora/cozy-stack/pull/5588) ([#5584](https://github.com/linagora/cozy-stack/issues/5584)).
+- Why: the hrefs of the services hold the id, which was the only reason to create the intent empty and update it in the same request.
+- Scope: `web/intents` (`createIntent`), `model/intent` (`Save`).
+
+## 2026-12-11, [Tech] Intent ids use the standard UUID format
+
+- Decision: Replaces the id format in the decision of 2026-12-10, "The stack picks the id of a new intent": `POST /intents` uses the dashed UUIDv7 string.
+- Decided by: Anton Shepilov, accepting the [review suggestion](https://github.com/linagora/cozy-stack/pull/5608#discussion_r4878146301) in the agent session of 2026-12-11.
+- Why: intent ids are passed as strings, and the standard UUID format already appears in the API examples and elsewhere in the stack.
+- Scope: `web/intents` (`createIntent`), intent ids in API responses and service URLs.
