@@ -95,6 +95,9 @@ func (s *Sharing) Upload(inst *instance.Instance, ctx context.Context, errors in
 
 // InitialUpload uploads files to just a member, for the first time
 func (s *Sharing) InitialUpload(inst *instance.Instance, m *Member) error {
+	if s.Drive {
+		return ErrDriveNotReplicated
+	}
 	mu := config.Lock().ReadWrite(inst, "sharings/"+s.SID+"/upload")
 	if err := mu.Lock(); err != nil {
 		return err

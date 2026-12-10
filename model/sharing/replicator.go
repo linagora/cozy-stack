@@ -165,6 +165,9 @@ func (s *Sharing) retryWorker(inst *instance.Instance, worker string, errors int
 }
 
 func (s *Sharing) InitialReplication(inst *instance.Instance, m *Member) error {
+	if s.Drive {
+		return ErrDriveNotReplicated
+	}
 	for i := 0; i < 1000; i++ {
 		pending, err := s.ReplicateTo(inst, m, true)
 		if err != nil {
