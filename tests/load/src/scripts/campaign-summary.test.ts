@@ -1,4 +1,4 @@
-import { deepEqual, equal, match } from 'node:assert/strict'
+import { deepEqual, doesNotMatch, equal, match } from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
@@ -8,6 +8,7 @@ import {
   classifyStep,
   describeStepResult,
   formatCampaignSummary,
+  formatDevLoadSummary,
   parseEnvironment,
   parseSteps,
   type CampaignStep,
@@ -223,6 +224,21 @@ describe('buildGrafanaLink', (): void => {
 
   it('has no link for steps without a campaign', (): void => {
     equal(buildGrafanaLink('http://grafana.test', { ...uploadStep, id: '', kind: 'prepare' }), null)
+  })
+})
+
+describe('formatDevLoadSummary', () => {
+  it('exports the classified outcome and time-window link without private diagnostics', () => {
+    const input = {
+      name: 'dev-load', runId: 'run', steps: [uploadStep], results: new Map(),
+      environment: { host: 'private-runner' }, grafanaUrl: 'https://private-grafana',
+    }
+    const summary = formatDevLoadSummary(input, 'https://team.example')
+    match(summary, /upload-capacity \| inconclusive \| \[Grafana\]\(https:\/\/team\.example\//)
+    match(summary, /var-run=run-upload-1m/)
+    match(summary, /from=\d+&to=\d+/)
+    doesNotMatch(summary, /private-|no result file/)
+    match(formatDevLoadSummary(input), /\| run-upload-1m \|/)
   })
 })
 

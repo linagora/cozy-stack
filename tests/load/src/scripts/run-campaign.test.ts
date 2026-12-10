@@ -68,14 +68,20 @@ async function runCampaign(
   mkdirSync(join(dir, 'data', 'results'), { recursive: true })
   mkdirSync(bin)
   mkdirSync(steps)
-  for (const file of ['run-campaign.sh', 'lib/record-exit.sh', 'lib/shared-dev-lock.sh', 'capacity.sh', 'smoke.sh']) {
+  for (const file of ['run-campaign.sh', 'lib/record-exit.sh', 'lib/shared-dev-lock.sh', 'capacity.sh', 'smoke.sh', 'dev-load.sh']) {
     copyFileSync(join(harness, 'campaigns', file), join(dir, 'campaigns', file))
   }
   // A copy, not a link: the summary only runs when invoked by its real path.
   cpSync(join(harness, 'src'), join(dir, 'src'), { recursive: true })
   symlinkSync(join(harness, 'node_modules'), join(dir, 'node_modules'))
   writeFileSync(join(dir, 'campaigns', 'scenario.sh'), `campaign() {\n${definition}\n}\n`)
-  for (const [name, body] of [['make', fakeMake], ['docker', '#!/bin/sh\nexit 0\n']]) {
+  const versionProbe = `#!/bin/bash
+case "$*" in
+  *' https://fixture.example/version') echo '{"version":"pkg-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' ;;
+  *) exit 22 ;;
+esac
+`
+  for (const [name, body] of [['make', fakeMake], ['docker', '#!/bin/sh\nexit 0\n'], ['curl', versionProbe]]) {
     writeFileSync(join(bin, name!), body!)
     chmodSync(join(bin, name!), 0o700)
   }
@@ -237,6 +243,34 @@ test('an interruption stops the running step once, skips the rest and still summ
 
 const lockScript = join(harness, 'campaigns', 'lib', 'shared-dev-lock.sh')
 const hasFlock = () => spawnSync('sh', ['-c', 'command -v flock']).status === 0
+
+test('DEV dispatch checks the deployed version before starting the selected steps', async t => {
+  if (!hasFlock()) return t.skip('flock is not installed')
+  const dir = mkdtempSync(join(tmpdir(), 'dev-dispatch-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const env = {
+    LOAD_TARGET: 'dev', DEV_LOCK_FILE: join(dir, 'lock'), DEV_LOAD_SCENARIOS: 'shared-drive-ramp',
+    DEV_LOAD_PROFILE: 'smoke', EXPECTED_STACK_SHA: 'a'.repeat(40), DEV_INSTANCE: 'fixture.example',
+    GITHUB_STEP_SUMMARY: join(dir, 'job-summary.md'),
+  }
+  const run = await runCampaign(t, '', { 'shared-drive-ramp': { report: ramp('lower_bound') } },
+    undefined, { campaign: 'dev-load', env })
+  equal(run.code, 0, run.log)
+  deepEqual(run.targets, ['shared-drive-ramp'])
+  match(run.commands[0]!, /CAPACITY_MAX=2/)
+  match(run.commands[0]!, /MAX_VUS=96/)
+  match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /shared-drive-ramp \| completed/)
+
+  for (const change of [
+    { EXPECTED_STACK_SHA: 'b'.repeat(40) }, { DEV_LOAD_SCENARIOS: '' }, { DEV_LOAD_SCENARIOS: 'unknown' },
+    { DEV_LOAD_SCENARIOS: 'shared-drive-ramp mixed-capacity', MIXED_DOMAIN: 'other.example' },
+  ]) {
+    const refused = await runCampaign(t, '', {}, undefined, { campaign: 'dev-load', env: { ...env, ...change } })
+    equal(refused.code, 2, refused.log)
+    deepEqual(refused.targets, [])
+  }
+  match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /DEV reported a different Stack revision/)
+})
 
 test('a shared DEV campaign stops after a failed or inconclusive step', async t => {
   if (!hasFlock()) return t.skip('flock is not installed')

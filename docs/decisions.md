@@ -284,6 +284,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: an organization's admin can put a member on another plan than the organization's.
 - Scope: `pkg/rabbitmq` (`DomainSubscriptionChangedHandler`), `model/instance/lifecycle`, `PATCH /instances/:domain`.
 
+## 2026-12-10, [Infra] GitHub dispatches shared DEV load tests to the load VM
+
+- Decision: a manual workflow on master runs the selected scenarios from the load VM against the Stack revision already deployed on shared DEV.
+- Decided by: Anton Shepilov, in a private discussion on 2026-12-10.
+- Why: developers need to repeat individual workloads after deploying a change and compare the results with earlier runs in Grafana. The VM already owns the fixture credentials, DEV lock, budgets and report history.
+- Scope: the DEV load workflow, the load VM and `tests/load`.
+
 ## 2026-12-10, [Tech] Search bounds work on Office archive directories
 
 - Decision: content extraction skips an Office archive if reading its directory takes over 1 MiB of ZIP reader requests or the archive has more than 4096 entries.

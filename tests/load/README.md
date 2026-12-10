@@ -684,6 +684,35 @@ all the cores) and of the Stack (of one core), and the dropped iterations.
 
 ## Campaigns
 
+### Run selected scenarios on shared DEV from GitHub
+
+1. Deploy the Stack revision through the usual DEV deployment process.
+2. Open **Actions → Run load tests on DEV → Run workflow** on `master`. Leave all
+   four scenarios unchecked for a connectivity check of the VM and its local tools.
+3. For a load run, enter the deployed branch, commit or `#PR`, choose `smoke`
+   or `capacity`, and tick the scenarios you need. The VM checks the selected
+   fixture origins' `/version` against the resolved commit before sending load.
+   The scenarios share the existing DEV lock, budgets and stop conditions.
+4. Open the Actions summary for each scenario's outcome and Grafana run link
+   (or its run ID). The VM keeps producer reports, k6 summaries and campaign logs.
+
+**One-time runner setup.** Deploy this harness revision to the VM's existing
+load checkout, preserving its Compose configuration, private fixtures and
+results directory. The workflow uses `~/load-vm/cozy-stack/tests/load`; the
+repository variable `DEV_LOAD_HARNESS` can override that directory. The runner
+needs the [harness prerequisites](#prerequisites), `curl`, `jq` and `flock`.
+Provide the existing [DEV fixture settings](#shared-dev) in the runner environment
+or in an owner-readable shell file at `~/.config/cozy-load/dev.env`. Mixed load
+also needs its seeded tree fixture. Set the repository variable
+`DEV_LOAD_GRAFANA_URL` to a team dashboard origin suitable for a public job
+summary to enable links. Private dispatch logs are under `~/.local/state/cozy-load/`.
+
+After the workflow lands on `master`, allowlist
+`linagora/cozy-stack/.github/workflows/dev-load.yml@refs/heads/master` in the
+`cozy-stack-dev-load` runner group. The job requests its `dev-load` label.
+
+### Run a campaign from the command line
+
 A campaign runs every runner in a row and keeps everything about the run
 together. `campaigns/capacity.sh` defines the steps once, with two presets:
 `smoke` runs each step on its shortest ladder, in about ten minutes, to check

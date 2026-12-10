@@ -38,12 +38,22 @@ fixture_domain() {
   echo "seed-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n').${SEED_DOMAIN_SUFFIX:-localhost:8080}"
 }
 
+# Both manual and GitHub campaigns use the same DEV ladders and budgets.
+dev_capacity() {
+  local step
+  for step in "$@"; do
+    case "$step" in
+      upload-capacity) upload_capacity "$step" FILE_SIZE=100K "${upload[@]}" ;;
+      shared-drive-ramp) shared_drive_ramp "$step" "${ramp[@]}" ;;
+      org-drive-fanout) org_drive_fanout "$step" "${fanout[@]}" ;;
+      mixed-capacity) mixed_capacity "$step" "${mixed[@]}" ;;
+    esac
+  done
+}
+
 campaign() {
   if [ "${SHARED_DEV:-}" = 1 ]; then
-    upload_capacity upload-capacity FILE_SIZE=100K "${upload[@]}"
-    shared_drive_ramp shared-drive-ramp "${ramp[@]}"
-    org_drive_fanout org-drive-fanout "${fanout[@]}"
-    mixed_capacity mixed-capacity "${mixed[@]}"
+    dev_capacity upload-capacity shared-drive-ramp org-drive-fanout mixed-capacity
     return
   fi
   # Locally, every step uses the bundled Stack and the instance and token this writes to .env.

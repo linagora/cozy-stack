@@ -1,0 +1,99 @@
+name: Run load tests on DEV
+on:
+  workflow_dispatch:
+    inputs:
+      stack_ref:
+        description: 'Stack branch, commit or #PR already deployed on DEV'
+        type: string
+        default: master
+        required: true
+      profile:
+        description: Workload profile
+        type: choice
+        options: [smoke, capacity]
+        default: smoke
+      upload:
+        description: Personal upload capacity
+        type: boolean
+        default: false
+      shared_drive:
+        description: Shared-drive activity
+        type: boolean
+        default: false
+      fanout:
+        description: Organization group fan-out
+        type: boolean
+        default: false
+      mixed:
+        description: Mixed Drive workload
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  dev-load:
+    if: github.repository == 'linagora/cozy-stack' && github.ref == 'refs/heads/master'
+    runs-on:
+      group: cozy-stack-dev-load
+      labels: dev-load
+    timeout-minutes: 180
+    env:
+      DEV_LOAD_HARNESS: ${{ vars.DEV_LOAD_HARNESS }}
+    steps:
+      - name: Check the load VM
+        run: |
+          cd "${DEV_LOAD_HARNESS:-$HOME/load-vm/cozy-stack/tests/load}"
+          docker info --format '{{.ServerVersion}}'
+          docker compose version
+          node --version
+          echo 'Connected to the load VM.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run selected scenarios
+        if: inputs.upload || inputs.shared_drive || inputs.fanout || inputs.mixed
+        env:
+          STACK_REF: ${{ inputs.stack_ref }}
+          API_TOKEN: ${{ github.token }}
+          DEV_LOAD_PROFILE: ${{ inputs.profile }}
+          UPLOAD: ${{ inputs.upload }}
+          SHARED_DRIVE: ${{ inputs.shared_drive }}
+          FANOUT: ${{ inputs.fanout }}
+          MIXED: ${{ inputs.mixed }}
+          DEV_LOAD_GRAFANA_URL: ${{ vars.DEV_LOAD_GRAFANA_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ $STACK_REF =~ ^#([0-9]+)$ ]]; then
+            endpoint="pulls/${BASH_REMATCH[1]}"
+          else
+            endpoint="commits/$(jq -rn --arg ref "$STACK_REF" '$ref | @uri')"
+          fi
+          response=$(curl -fsS --max-time 30 -H @- "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$endpoint" \
+            <<< "Authorization: Bearer $API_TOKEN")
+          EXPECTED_STACK_SHA=$(jq -er '(.head.sha // .sha) | select(test("^[0-9a-f]{40}$"))' <<< "$response")
+          export EXPECTED_STACK_SHA
+          unset API_TOKEN response
+          steps=()
+          if [[ $UPLOAD == true ]]; then steps+=(upload-capacity); fi
+          if [[ $SHARED_DRIVE == true ]]; then steps+=(shared-drive-ramp); fi
+          if [[ $FANOUT == true ]]; then steps+=(org-drive-fanout); fi
+          if [[ $MIXED == true ]]; then steps+=(mixed-capacity); fi
+
+          cd "${DEV_LOAD_HARNESS:-$HOME/load-vm/cozy-stack/tests/load}"
+          test -r campaigns/dev-load.sh || { echo 'Update the VM harness to include campaigns/dev-load.sh'; exit 2; }
+          umask 077
+          logs="$HOME/.local/state/cozy-load"
+          mkdir -p "$logs"
+          log="$logs/actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log"
+          printf 'Requested Stack commit %s with the %s profile.\n' "$EXPECTED_STACK_SHA" "$DEV_LOAD_PROFILE" >> "$GITHUB_STEP_SUMMARY"
+          # Campaign diagnostics can identify private fixtures. Only the classified summary goes to GitHub.
+          (
+            if [[ -f "$HOME/.config/cozy-load/dev.env" ]]; then
+              set -a
+              source "$HOME/.config/cozy-load/dev.env" || exit 2
+              set +a
+            fi
+            exec make campaign CAMPAIGN=dev-load LOAD_TARGET=dev DEV_LOAD_SCENARIOS="${steps[*]}"
+          ) > "$log" 2>&1 || { echo "DEV campaign failed. See actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log on the VM."; exit 1; }
