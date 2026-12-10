@@ -834,8 +834,7 @@ func (s *Sharing) revoke(inst *instance.Instance, opts revokeOptions) error {
 	if err := couchdb.UpdateDoc(inst, s); err != nil {
 		return err
 	}
-	if errm == nil {
-		// It does nothing for a synchronized share
+	if s.Drive && errm == nil {
 		return s.deleteRevokedDriveSharing(inst)
 	}
 	return errm
