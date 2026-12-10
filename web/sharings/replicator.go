@@ -35,10 +35,6 @@ func RevsDiff(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error
 	return c.JSON(http.StatusOK, missings)
 }
 
-// errDriveNotReplicated is sent when someone tries to use the replicator on a
-// drive: its files stay on the owner's instance, and nothing else is shared.
-var errDriveNotReplicated = echo.NewHTTPError(http.StatusForbidden, "a drive is not replicated")
-
 // syncOnly refuses a drive on the replication routes, and gives the sharing to
 // the handler. As it wraps the handler, it runs after the permission
 // middlewares: a caller without a valid token can't tell a drive from a
@@ -52,7 +48,7 @@ func syncOnly(fn func(c echo.Context, inst *instance.Instance, s *sharing.Sharin
 			return wrapErrors(err)
 		}
 		if s.Drive {
-			return errDriveNotReplicated
+			return wrapErrors(sharing.ErrDriveNotReplicated)
 		}
 		return fn(c, inst, s)
 	}
