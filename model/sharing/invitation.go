@@ -2,8 +2,10 @@ package sharing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -511,20 +513,19 @@ func isReusableShortcut(file *vfs.FileDoc) bool {
 		(file.Mime == consts.ShortcutMimeType || file.Class == "shortcut")
 }
 
+// maxShortcutNameAttempts bounds the retries when another shortcut takes the
+// conflict name between the check and the creation.
+const maxShortcutNameAttempts = 5
+
 func createShortcutFile(fs vfs.VFS, fileDoc *vfs.FileDoc, body []byte) error {
 	file, err := fs.CreateFile(fileDoc, nil)
+	for i := 0; i < maxShortcutNameAttempts && errors.Is(err, os.ErrExist); i++ {
+		fileDoc.DocName = conflictName(fs, fileDoc.DirID, fileDoc.DocName, true)
+		fileDoc.ResetFullpath()
+		file, err = fs.CreateFile(fileDoc, nil)
+	}
 	if err != nil {
-		basename := fileDoc.DocName
-		for i := 2; i < 100; i++ {
-			fileDoc.DocName = fmt.Sprintf("%s (%d)", basename, i)
-			file, err = fs.CreateFile(fileDoc, nil)
-			if err == nil {
-				break
-			}
-		}
-		if err != nil {
-			return err
-		}
+		return err
 	}
 	return writeShortcutContent(file, body)
 }
