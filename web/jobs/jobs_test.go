@@ -857,3 +857,29 @@ func TestJobs(t *testing.T) {
 		})
 	})
 }
+
+func TestTriggerStateJSONUsesUTC(t *testing.T) {
+	offset := time.FixedZone("UTC+02", 2*60*60)
+	lastRun := time.Date(2026, time.December, 10, 14, 30, 0, 0, offset)
+	state := &job.TriggerState{
+		LastExecution: &lastRun,
+		LastSuccess:   &lastRun,
+		LastFailure:   &lastRun,
+	}
+	info := &job.TriggerInfos{CurrentState: state}
+
+	triggerJSON, err := (apiTrigger{t: info}).MarshalJSON()
+	require.NoError(t, err)
+	stateJSON, err := (apiTriggerState{t: info, s: state}).MarshalJSON()
+	require.NoError(t, err)
+
+	for _, response := range [][]byte{triggerJSON, stateJSON} {
+		require.Contains(t, string(response), `"last_execution":"2026-12-10T12:30:00Z"`)
+		require.Contains(t, string(response), `"last_success":"2026-12-10T12:30:00Z"`)
+		require.Contains(t, string(response), `"last_failure":"2026-12-10T12:30:00Z"`)
+		require.NotContains(t, string(response), "last_manual_execution")
+	}
+	require.Same(t, state, info.CurrentState)
+	require.Same(t, &lastRun, state.LastExecution)
+	require.Equal(t, offset, state.LastExecution.Location())
+}
