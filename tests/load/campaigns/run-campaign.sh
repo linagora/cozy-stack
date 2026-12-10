@@ -170,7 +170,13 @@ if [ "${SHARED_DEV:-}" = 1 ]; then
   export DEV_LOCK_FILE=${DEV_LOCK_FILE:-/tmp/cozy-load-shared-dev.lock}
   command -v flock > /dev/null || { echo "flock is required to share DEV" >&2; exit 2; }
   exec 9>> "$DEV_LOCK_FILE" || exit 2
-  flock -n 9 || { echo "Shared DEV is busy: another run holds $DEV_LOCK_FILE" >&2; exit 2; }
+  if ! flock -n 9; then
+    echo "Shared DEV is busy: another run holds $DEV_LOCK_FILE" >&2
+    if [ "$CAMPAIGN" = dev-load ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+      echo 'Shared DEV is busy. Retry when the current run finishes.' >> "$GITHUB_STEP_SUMMARY"
+    fi
+    exit 2
+  fi
   export DEV_LOCK_HELD=$DEV_LOCK_FILE
   # The local Stack's topology and limits say nothing about shared DEV; later keys win.
   echo "topology=shared-dev" >> "$RUN_DIR/environment.txt"

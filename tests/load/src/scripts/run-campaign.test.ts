@@ -370,7 +370,12 @@ test('a shared DEV campaign does not start while another run holds the lock', as
   const holder = spawn('bash', [lockScript, lock, 'sh', '-c', 'echo held; sleep 30'])
   t.after(() => holder.kill())
   await new Promise(resolve => holder.stdout.once('data', resolve))
-  const run = await runCampaign(t, producers, {}, undefined, { env: { LOAD_TARGET: 'dev', DEV_LOCK_FILE: lock } })
+  const summary = join(tmpdir(), `busy-${process.pid}-${Date.now()}.md`)
+  t.after(() => rmSync(summary, { force: true }))
+  const run = await runCampaign(t, '', {}, undefined, { campaign: 'dev-load', env: {
+    DEV_LOAD_PROFILE: 'smoke', LOAD_TARGET: 'dev', DEV_LOCK_FILE: lock, GITHUB_STEP_SUMMARY: summary,
+  } })
+  equal(readFileSync(summary, 'utf8').trim(), 'Shared DEV is busy. Retry when the current run finishes.')
   equal(run.code, 2, run.log)
   match(run.log, /Shared DEV is busy/)
   deepEqual(run.targets, [])
