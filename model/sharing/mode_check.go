@@ -4,8 +4,7 @@ import "github.com/cozy/cozy-stack/model/instance"
 
 func (syncMode) check(inst *instance.Instance, s *Sharing, skipFSConsistency bool) ([]map[string]interface{}, error) {
 	accepted := s.hasReadyMember()
-	membersChecks, validMembers := s.checkSharingMembers()
-	checks := membersChecks
+	checks, validMembers := s.checkSharingMembers()
 	checks = append(checks, s.checkSharingTriggers(inst, accepted)...)
 	checks = append(checks, s.checkSharingCredentials()...)
 	if len(checks) > 0 || !s.Owner || !s.Active {
