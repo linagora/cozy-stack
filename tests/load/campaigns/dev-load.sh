@@ -33,6 +33,9 @@ campaign() {
     [[ $domain =~ ^[a-zA-Z0-9.-]+$ ]] || refuse_dev_run 'DEV fixture hostname is missing or invalid.'
     version=$(curl -fsS --connect-timeout 5 --max-time 15 "https://$domain/version" | jq -er '.version | strings') ||
       refuse_dev_run 'Could not read the deployed Stack version. No workload started.'
+    if [[ ! $version =~ (^|-)[0-9a-f]{40}$ ]]; then
+      refuse_dev_run 'DEV did not report a full commit SHA. Check the build version before retrying.'
+    fi
     if [[ $version != "$EXPECTED_STACK_SHA" && $version != *-"$EXPECTED_STACK_SHA" ]]; then
       refuse_dev_run 'DEV reported a different Stack revision. No workload started.'
     fi

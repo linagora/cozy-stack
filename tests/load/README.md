@@ -692,6 +692,11 @@ all the cores) and of the Stack (of one core), and the dropped iterations.
 3. For a load run, enter the deployed branch, commit or `#PR`, choose `smoke`
    or `capacity`, and tick the scenarios you need. The VM checks the selected
    fixture origins' `/version` against the resolved commit before sending load.
+   A PR number selects its head commit. If DEV deploys a merge commit, enter
+   that commit's SHA. Before the first dispatch, check the version on the VM with
+   `curl -fsS "https://$DEV_INSTANCE/version" | jq -r .version`. The build must
+   report the full commit SHA, either alone or after a hyphen. A short
+   `git describe` version or `docker-build` cannot identify it for this check.
    The scenarios share the existing DEV lock, budgets and stop conditions.
 4. Open the Actions summary for each scenario's outcome and Grafana run link
    (or its run ID). The VM keeps producer reports, k6 summaries and campaign logs.
