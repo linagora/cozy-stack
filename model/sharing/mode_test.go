@@ -8,6 +8,7 @@ import (
 
 	"github.com/cozy/cozy-stack/client/auth"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/permission"
 	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -160,4 +161,59 @@ func TestOnlyADriveNotifiesAPendingMemberOfItsRevocation(t *testing.T) {
 	// The recipient of a drive may already have its shortcut
 	require.NoError(t, cleanup(true))
 	require.Equal(t, []string{"DELETE /sharings/pending-member Bearer interact-code"}, calls)
+}
+
+func TestRevokeByNotificationCleansASynchronizedShare(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+
+	s := &Sharing{
+		Active: true,
+		Rules:  []Rule{{Title: "Projects", DocType: consts.Files, Values: []string{"projects-on-the-owner"}}},
+		Members: []Member{
+			{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+			{Status: MemberStatusReady, Instance: inst.PageURL("/", nil)},
+		},
+	}
+	client, err := CreateOAuthClient(inst, &s.Members[0])
+	require.NoError(t, err)
+	s.Credentials = []Credentials{{InboundClientID: client.ClientID}}
+	require.NoError(t, couchdb.CreateDoc(inst, s))
+
+	// The setup of the recipient: the triggers and the sharing directory
+	require.NoError(t, s.SetupReceiver(inst))
+	triggers := append([]string{s.Triggers.ReplicateID, s.Triggers.UploadID}, s.Triggers.TrackIDs...)
+	require.Len(t, triggers, 3)
+	dir, err := s.GetSharingDir(inst)
+	require.NoError(t, err)
+	ref := &SharedRef{
+		SID:       consts.Files + "/" + dir.DocID,
+		Revisions: &RevsTree{Rev: "1-aaa"},
+		Infos:     map[string]SharedInfo{s.SID: {Rule: 0}},
+	}
+	require.NoError(t, couchdb.CreateNamedDoc(inst, ref))
+
+	require.NoError(t, s.RevokeByNotification(inst))
+
+	saved, err := FindSharing(inst, s.SID)
+	require.NoError(t, err)
+	require.False(t, saved.Active)
+	require.Equal(t, Triggers{}, saved.Triggers)
+	require.Empty(t, saved.Credentials)
+	require.Equal(t, MemberStatusRevoked, saved.Members[1].Status)
+	for _, id := range triggers {
+		_, err := job.System().GetTrigger(inst, id)
+		require.Error(t, err, "the trigger %s is removed", id)
+	}
+	_, err = oauth.FindClient(inst, client.ClientID)
+	require.True(t, couchdb.IsNotFoundError(err), "the OAuth client of the owner is deleted")
+	require.True(t, couchdb.IsNotFoundError(couchdb.GetDoc(inst, consts.Shared, ref.SID, &SharedRef{})))
+	// The directory is kept for its owner, but is no longer the one of the sharing
+	dir, err = inst.VFS().DirByID(dir.DocID)
+	require.NoError(t, err)
+	require.Empty(t, dir.ReferencedBy)
 }
