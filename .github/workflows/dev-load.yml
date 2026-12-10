@@ -47,6 +47,7 @@ jobs:
         run: |
           cd "${DEV_LOAD_HARNESS:-$HOME/load-vm/cozy-stack/tests/load}"
           docker info --format '{{.ServerVersion}}'
+          systemd-run --user --wait --collect --quiet /bin/true
           docker compose version
           node --version
           harness_sha=$(git rev-parse --verify HEAD)
@@ -84,18 +85,13 @@ jobs:
           if [[ $MIXED == true ]]; then steps+=(mixed-capacity); fi
 
           cd "${DEV_LOAD_HARNESS:-$HOME/load-vm/cozy-stack/tests/load}"
-          test -r campaigns/dev-load.sh || { echo 'Update the VM harness to include campaigns/dev-load.sh'; exit 2; }
+          test -r campaigns/lib/actions-campaign.sh || { echo 'Update the load harness checkout on the VM'; exit 2; }
           umask 077
           logs="$HOME/.local/state/cozy-load"
           mkdir -p "$logs"
           log="$logs/actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log"
           printf 'Requested Stack commit %s with the %s profile.\n' "$EXPECTED_STACK_SHA" "$DEV_LOAD_PROFILE" >> "$GITHUB_STEP_SUMMARY"
           # Campaign diagnostics can identify private fixtures. Only the classified summary goes to GitHub.
-          (
-            if [[ -f "$HOME/.config/cozy-load/dev.env" ]]; then
-              set -a
-              source "$HOME/.config/cozy-load/dev.env" || exit 2
-              set +a
-            fi
-            exec make campaign CAMPAIGN=dev-load LOAD_TARGET=dev DEV_LOAD_STEPS="${steps[*]}"
-          ) > "$log" 2>&1 || { echo "DEV campaign failed. See actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log on the VM."; exit 1; }
+          export DEV_LOAD_STEPS="${steps[*]}"
+          echo "Private campaign log on the VM: actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log"
+          exec bash campaigns/lib/actions-campaign.sh > "$log" 2>&1

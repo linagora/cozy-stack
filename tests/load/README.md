@@ -705,7 +705,12 @@ all the cores) and of the Stack (of one core), and the dropped iterations.
 load checkout, preserving its Compose configuration, private fixtures and
 results directory. The workflow uses `~/load-vm/cozy-stack/tests/load`; the
 repository variable `DEV_LOAD_HARNESS` can override that directory. The runner
-needs the [harness prerequisites](#prerequisites), `curl`, `jq` and `flock`.
+needs the [harness prerequisites](#prerequisites), `curl`, `jq`, `flock` and a
+working systemd user manager. The empty dispatch checks it with
+`systemd-run --user --wait --collect --quiet /bin/true`.
+The workflow starts a transient service as the runner user. Cancelling the job
+closes its control pipe. The service stops the active producer and holds the
+DEV lock while it finishes cleanup, even after the Actions job ends.
 Provide the existing [DEV fixture settings](#shared-dev) in the runner environment
 or in an owner-readable shell file at `~/.config/cozy-load/dev.env`. Mixed load
 also needs its seeded tree fixture. Set the repository variable
