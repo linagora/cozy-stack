@@ -706,6 +706,10 @@ func (s serveParams) ThemeCSS() template.HTML {
 	return middlewares.ThemeCSS(s.instance)
 }
 
+func (s serveParams) DriveI18nOverrides() template.HTML {
+	return middlewares.DriveI18nOverrides(s.instance)
+}
+
 func (s serveParams) Favicon() template.HTML {
 	return middlewares.Favicon(s.instance)
 }

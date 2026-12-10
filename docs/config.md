@@ -244,6 +244,9 @@ Here are a small list of assets that you may want to customize:
 
 - `/styles/theme.css`: a CSS file where you can override the colors and put
   other CSS rules
+- `/drive/i18n-overrides.js`: a JS file that gives the custom wording of
+  Twake Drive. It runs as a script in the pages of Drive, with the token of
+  the user: take it from a trusted source, and give its `--shasum`
 - `/favicon.ico`: the old-school favicon
 - `/icon.svg`: the favicon in SVG format
 - `/icon-192.png` and `/icon-512.png`: the two variants of the
