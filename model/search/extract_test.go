@@ -8,6 +8,8 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/pdf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -230,6 +233,31 @@ func TestExtractText(t *testing.T) {
 		content, err := os.ReadFile("../../tests/fixtures/text.pdf")
 		require.NoError(t, err)
 		assert.Equal(t, "Quarterly report Café invoices 2026", extract(t, "application/pdf", content))
+	})
+
+	t.Run("interrupted PDF extraction can be retried", func(t *testing.T) {
+		script := filepath.Join(t.TempDir(), "gs")
+		require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nulimit -c 0\nkill -\"$GS_TEST_SIGNAL\" $$\n"), 0o700))
+		t.Setenv("GS_TEST_SIGNAL", "TERM")
+		saved := config.PDF()
+		config.GetConfig().PDF = pdf.NewService(script)
+		t.Cleanup(func() { config.GetConfig().PDF = saved })
+
+		for _, signal := range []string{"TERM", "INT", "KILL", "SEGV"} {
+			t.Run(signal, func(t *testing.T) {
+				t.Setenv("GS_TEST_SIGNAL", signal)
+				file := strings.NewReader("%PDF-1.7\n")
+				text, err := ExtractText(t.Context(), "application/pdf", file, file.Size())
+				assert.Empty(t, text)
+				if signal == "SEGV" {
+					require.NoError(t, err)
+					return
+				}
+				var exit *exec.ExitError
+				require.ErrorAs(t, err, &exit)
+				assert.False(t, exit.Exited())
+			})
+		}
 	})
 
 	t.Run("the other files are not read", func(t *testing.T) {
