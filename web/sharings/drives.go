@@ -1678,7 +1678,7 @@ func proxyWithLinkMutationGuard(fn func(c echo.Context, inst *instance.Instance,
 			if err != nil {
 				return wrapErrors(err)
 			}
-			if !ownerSharing.Drive {
+			if !ownerSharing.Owner || !ownerSharing.Drive {
 				return jsonapi.NotFound(errors.New("not a drive"))
 			}
 			if !ownerSharing.Active {
