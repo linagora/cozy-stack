@@ -239,12 +239,17 @@ func TestSameStackDriveProxyChecksTheOwnerSharing(t *testing.T) {
 	bettySharing.Members[0].Instance = "http://" + env.acme.Domain
 	require.NoError(t, couchdb.UpdateDoc(env.betty, bettySharing))
 
+	changes := func(status int) *httpexpect.Response {
+		return eB.GET("/sharings/drives/"+env.firstSharingID+"/_changes").
+			WithHeader("Authorization", "Bearer "+env.bettyToken).
+			Expect().Status(status)
+	}
+	// The request works for a drive: the 404 below comes from the mode
+	changes(200)
+
 	ownerSharing, err := sharing.FindSharing(env.acme, env.firstSharingID)
 	require.NoError(t, err)
 	ownerSharing.Drive = false
 	require.NoError(t, couchdb.UpdateDoc(env.acme, ownerSharing))
-
-	eB.GET("/sharings/drives/"+env.firstSharingID+"/_changes").
-		WithHeader("Authorization", "Bearer "+env.bettyToken).
-		Expect().Status(404)
+	changes(404).Body().Contains("not a drive")
 }
