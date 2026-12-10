@@ -197,16 +197,29 @@ func TestSharingRoutesCheckTheMode(t *testing.T) {
 			}
 			path = strings.NewReplacer(":sharing-id", other, "/drives/:id", "/drives/"+other).Replace(path)
 			path = routeParam.ReplaceAllString(path, "x")
-			req := e.Request(method, path).WithHeader("Authorization", "Bearer "+token)
+			// A move checks the mode of each side that has a sharing
+			bodies := []echo.Map{nil}
 			if key == "POST /sharings/drives/move" {
-				req = req.WithJSON(echo.Map{
-					"source": echo.Map{"instance": "https://alice.example.net", "sharing_id": other, "file_id": "x"},
-					"dest":   echo.Map{"dir_id": "x"},
-				})
+				alice := "https://alice.example.net"
+				bodies = []echo.Map{
+					{"source": echo.Map{"instance": alice, "sharing_id": other, "file_id": "x"}, "dest": echo.Map{"dir_id": "x"}},
+					{"source": echo.Map{"file_id": "x"}, "dest": echo.Map{"instance": alice, "sharing_id": other, "dir_id": "x"}},
+				}
 			}
-			res := req.Expect().Status(status)
-			if status == 404 && method != "HEAD" {
-				res.Body().Contains("not a drive")
+			for _, body := range bodies {
+				req := e.Request(method, path).WithHeader("Authorization", "Bearer "+token)
+				if body != nil {
+					req = req.WithJSON(body)
+				}
+				res := req.Expect().Status(status)
+				// The message tells the refusal of the mode from one of the permissions
+				switch {
+				case method == "HEAD":
+				case status == 404:
+					res.Body().Contains("not a drive")
+				case status == 403:
+					res.Body().ContainsFold("a drive is not replicated")
+				}
 			}
 		})
 	}

@@ -29,7 +29,7 @@ Check the mode where a request or a job comes in, and keep each mode's code apar
 
 1. **The mode never changes.** `drive` is set when the sharing is created. The only path that can change it today is the conflict branch of `CreateRequest`: a second `PUT /sharings/:sharing-id` replaces a pending recipient document. That branch refuses an update with a different `drive`. A document without `drive` is a synchronized share, so existing documents need no migration.
 2. **Every entry point checks the mode.**
-   - Replication routes: synchronized shares only, except `PUT /sharings/:sharing-id/metadata`, which both modes use. A new middleware checks this.
+   - Replication routes: synchronized shares only, except `PUT /sharings/:sharing-id/metadata`, which both modes use. A wrapper around their handlers checks this.
    - Drive routes (`/sharings/drives/:id/*`): drives only. They already check it in `proxy`, `Ws` and `AcceptSharedDrive`, and keep their answers. `POST /sharings/drives/move` is a drive route too: it takes its sharings in the body and checks them in `checkSharedDrivePermission`.
    - The other `/sharings/:sharing-id` routes (answer, members, groups, revocation, metadata, discovery) accept both modes. A few `/sharings` routes have no sharing to check, such as `POST /` and `GET /news`.
    - The authorize pages of a recipient (`GET` and `POST /auth/authorize/sharing`, `GET /auth/authorize/sharing/:sharing-id/cancel`) accept both modes.
@@ -57,7 +57,7 @@ flowchart TB
   end
   subgraph syncside["Synchronized share"]
     rroutes["Replication routes"]
-    sgate["sync-only middleware<br/>after the permission check"]
+    sgate["sync-only wrapper<br/>after the permission check"]
     jobs["Replicate and upload jobs,<br/>same-stack upload"]
     replicator["Replicator<br/>refuses a drive"]
     smode["syncMode<br/>triggers, io.cozy.shared, sharing folder,<br/>sequence numbers, notes, Bitwarden"]
@@ -88,7 +88,7 @@ The result is a shared core, one part per mode, and a small interface between th
 
   Today this code is spread over `model/sharing` (create a code for a member, find the member of a code, remove a member's codes, expire the docs on revocation), `web/middlewares` (refuse the code of a revoked member) and the token type checks of `web/permissions` and `web/sharings`. It moves to one place in `model/sharing`. `cleanupMember` and `cleanupSharing` call it, and a mode adds no permission code of its own.
 - **Mode checks.**
-  - The sync-only middleware runs after the permission middlewares, so a caller without a valid token can't tell a drive from a missing sharing. It also stores the sharing it loaded, so the handlers don't read it again.
+  - The sync-only wrapper runs after the permission middlewares, so a caller without a valid token can't tell a drive from a missing sharing. It also gives the sharing it loaded to the handler, so the handlers don't read it again.
   - The drive routes keep their checks in `proxy`, `Ws` and `AcceptSharedDrive`, with today's answers.
   - The replicator's entry functions refuse a drive, for the jobs and the same-stack upload that skip the routes.
 - **`sharingMode`.** An unexported interface in `model/sharing`, with one implementation per mode. `s.mode()` picks it from `drive`:
@@ -140,7 +140,7 @@ These rules stay in the shared core, because they are part of the protocol and i
 
 ## First change
 
-Add the sync-only middleware on the replication routes, and the route test. Move the mode checks of the replication handlers into the middleware.
+Add the sync-only wrapper on the replication routes, and the route test. Move the mode checks of the replication handlers into the wrapper.
 
 Make `AskReupload` skip drives. Today it asks the other member to reupload every sharing with files, drives included. A stack that is not upgraded yet still gets a 403 for its drives, which it only logs.
 
