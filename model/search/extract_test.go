@@ -232,10 +232,12 @@ func TestExtractText(t *testing.T) {
 		}
 		content, err := os.ReadFile("../../tests/fixtures/text.pdf")
 		require.NoError(t, err)
-		assert.Equal(t, "Quarterly report Café invoices 2026", extract(t, "application/pdf", content))
+		for _, prefix := range []string{"", "\n", "\ufeff", "\ufeff\r\n\t ", strings.Repeat(" ", 1024-len("%PDF-"))} {
+			assert.Equal(t, "Quarterly report Café invoices 2026", extract(t, "application/pdf", append([]byte(prefix), content...)))
+		}
 	})
 
-	t.Run("interrupted PDF extraction can be retried", func(t *testing.T) {
+	t.Run("only PDF input reaches the interruptible process", func(t *testing.T) {
 		script := filepath.Join(t.TempDir(), "gs")
 		require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nulimit -c 0\nkill -\"$GS_TEST_SIGNAL\" $$\n"), 0o700))
 		t.Setenv("GS_TEST_SIGNAL", "TERM")
@@ -243,6 +245,9 @@ func TestExtractText(t *testing.T) {
 		config.GetConfig().PDF = pdf.NewService(script)
 		t.Cleanup(func() { config.GetConfig().PDF = saved })
 
+		for _, content := range []string{"%PD", "ordinary text", "\nnote %PDF-1.7", strings.Repeat(" ", 1024) + "%PDF-1.7"} {
+			assert.Empty(t, extract(t, "application/pdf", []byte(content)))
+		}
 		for _, signal := range []string{"TERM", "INT", "KILL", "SEGV"} {
 			t.Run(signal, func(t *testing.T) {
 				t.Setenv("GS_TEST_SIGNAL", signal)
