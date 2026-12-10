@@ -283,3 +283,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Khaled FERJANI, on 2026-12-10.
 - Why: an organization's admin can put a member on another plan than the organization's.
 - Scope: `pkg/rabbitmq` (`DomainSubscriptionChangedHandler`), `model/instance/lifecycle`, `PATCH /instances/:domain`.
+
+## 2026-12-10, [Tech] Search bounds work on Office archive directories
+
+- Decision: content extraction skips an Office archive if reading its directory takes over 1 MiB of ZIP reader requests or the archive has more than 4096 entries.
+- Decided by: agent following the [review of #5576](https://github.com/linagora/cozy-stack/pull/5576#discussion_r4849495862), limits to be confirmed by the cozy-stack maintainer.
+- Why: the ZIP reader builds the directory in memory before it returns, and even an empty entry takes work to open.
+- Scope: Office file content extraction in `model/search`.
