@@ -58,3 +58,35 @@ func TestMemberOfCode(t *testing.T) {
 		})
 	}
 }
+
+func TestMemberInteractCode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+	require.NoError(t, couchdb.ResetDB(inst, consts.Permissions))
+
+	s := &Sharing{SID: "interact-codes"}
+	_, err := s.memberInteractCode(inst, &Member{Email: "bob@example.test"})
+	require.Error(t, err, "no share-interact doc")
+
+	require.NoError(t, couchdb.CreateDoc(inst, &permission.Permission{
+		Type:     permission.TypeShareInteract,
+		SourceID: consts.Sharings + "/" + s.SID,
+		Codes: map[string]string{
+			"https://bob.example.test": "by-instance",
+			"bob@example.test":         "by-email",
+		},
+	}))
+	for code, m := range map[string]*Member{
+		"by-instance": {Instance: "https://bob.example.test", Email: "bob@example.test"},
+		"by-email":    {Instance: "https://bob.moved.test", Email: "bob@example.test"},
+		"":            {Instance: "https://charlie.example.test", Email: "charlie@example.test"},
+	} {
+		got, err := s.memberInteractCode(inst, m)
+		require.NoError(t, err)
+		require.Equal(t, code, got)
+	}
+}
