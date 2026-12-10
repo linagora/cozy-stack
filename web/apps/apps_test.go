@@ -369,31 +369,11 @@ func TestApps(t *testing.T) {
 			Contains(`<script src="//cozywithapps.example.net/assets/js/cozy-bar`)
 	})
 
-	t.Run("DriveI18nOverrides", func(t *testing.T) {
-		e := testutils.CreateTestClient(t, ts.URL)
-
-		e.GET("/bar/").
-			WithHost(slug+"."+testInstance.Domain).
-			WithCookie("cozysessid", cozysessID).
-			Expect().Status(200).
-			Body().
-			Contains(`<script defer src="//cozywithapps.example.net/assets/drive/i18n-overrides.`)
-	})
-
-	t.Run("DriveI18nOverridesWithContext", func(t *testing.T) {
+	t.Run("I18nOverrides", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
 		context := "wording"
-		name := "/drive/i18n-overrides.js"
-
-		file := filepath.Join(t.TempDir(), "i18n-overrides.js")
-		require.NoError(t, os.WriteFile(file, []byte("var I18N_OVERRIDES = {}"), 0600))
-		require.NoError(t, dynamic.RegisterCustomExternals([]model.AssetOption{{
-			URL:     "file://" + file,
-			Name:    name,
-			Context: context,
-		}}, 1))
-		t.Cleanup(func() { _ = assets.Remove(name, context) })
+		name := "/" + slug + "/i18n-overrides.js"
 
 		was := testInstance.ContextName
 		require.NoError(t, lifecycle.Patch(testInstance, &lifecycle.Options{
@@ -404,12 +384,27 @@ func TestApps(t *testing.T) {
 			_ = instance.Update(testInstance)
 		})
 
-		e.GET("/bar/").
-			WithHost(slug+"."+testInstance.Domain).
-			WithCookie("cozysessid", cozysessID).
-			Expect().Status(200).
-			Body().
-			Contains(`<script defer src="//cozywithapps.example.net/assets/ext/wording/drive/i18n-overrides.`)
+		getBar := func() *httpexpect.String {
+			return e.GET("/bar/").
+				WithHost(slug+"."+testInstance.Domain).
+				WithCookie("cozysessid", cozysessID).
+				Expect().Status(200).
+				Body()
+		}
+
+		// Nothing for a context without the asset
+		getBar().Contains("cozy-bar").NotContains("i18n-overrides")
+
+		file := filepath.Join(t.TempDir(), "i18n-overrides.js")
+		require.NoError(t, os.WriteFile(file, []byte("var I18N_OVERRIDES = {}"), 0600))
+		require.NoError(t, assets.Add([]model.AssetOption{{
+			URL:     "file://" + file,
+			Name:    name,
+			Context: context,
+		}}))
+		t.Cleanup(func() { _ = assets.Remove(name, context) })
+
+		getBar().Contains(`<script defer src="//cozywithapps.example.net/assets/ext/wording/mini/i18n-overrides.`)
 	})
 
 	t.Run("Warnings", func(t *testing.T) {

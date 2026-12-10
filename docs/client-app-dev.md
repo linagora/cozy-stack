@@ -187,10 +187,10 @@ There are also some helpers to inject asset tags or URLs:
     [contexts](https://docs.cozy.io/en/cozy-stack/assets/#contexts) and [dynamic
     assets](https://docs.cozy.io/en/cozy-stack/cli/cozy-stack_config_insert-asset/)
     for more informations.
--   `{{.DriveI18nOverrides}}` will be replaced by the
-    `drive/i18n-overrides.js` script, that gives the custom wording of Twake
-    Drive. Like `theme.css`, it is empty by default, and can be overridden per
-    context with a dynamic asset.
+-   `{{.I18nOverrides}}` will be replaced by the script that gives the custom
+    wording of the app, `/<slug>/i18n-overrides.js`, when the context has this
+    [dynamic asset](https://docs.cozy.io/en/cozy-stack/cli/cozy-stack_config_insert-asset/),
+    and by nothing otherwise.
 -   `{{.Favicon}}` will be replaced by the favicon served by the stack.
 -   `{{.DefaultWallpaper}}` will be replaced by the URL to the default wallpaper.
 

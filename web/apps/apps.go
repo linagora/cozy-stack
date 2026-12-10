@@ -757,7 +757,7 @@ func (o *apiOpenParams) MarshalJSON() ([]byte, error) {
 	data["CozyFonts"] = o.params.CozyFonts()
 	data["CozyClientJS"], _ = o.params.CozyClientJS()
 	data["ThemeCSS"] = o.params.ThemeCSS()
-	data["DriveI18nOverrides"] = o.params.DriveI18nOverrides()
+	data["I18nOverrides"] = o.params.I18nOverrides()
 	data["Favicon"] = o.params.Favicon()
 	data["DefaultWallpaper"] = o.params.DefaultWallpaper()
 	data["Warnings"], _ = o.params.Warnings()
