@@ -6,7 +6,7 @@ CAMPAIGN=$DEV_LOAD_PROFILE source campaigns/capacity.sh
 campaign() {
   local step domain version
   local -a steps domains
-  read -ra steps <<< "${DEV_LOAD_SCENARIOS:?Select at least one DEV scenario}"
+  read -ra steps <<< "${DEV_LOAD_STEPS:?Select at least one DEV step}"
   [[ ${#steps[@]} -gt 0 && ${EXPECTED_STACK_SHA:-} =~ ^[0-9a-f]{40}$ ]] || exit 2
   [[ -z ${DEV_STACK_URL:-} ]] || { echo 'Dispatch requires the public DEV fixture origins' >&2; exit 2; }
   domains=()
@@ -18,7 +18,7 @@ campaign() {
         domain=$(jq -er '[.instances[] | select(.role == "organization")] | select(length == 1) | .[0].fqdn | strings' \
           "${SEED_CLOUDERY_MANIFEST:?Missing organization manifest}") || exit 2
         ;;
-      *) echo "Unknown DEV scenario: $step" >&2; exit 2 ;;
+      *) echo "Unknown DEV step: $step" >&2; exit 2 ;;
     esac
     domains+=("$domain")
   done
@@ -33,5 +33,5 @@ campaign() {
       exit 2
     fi
   done
-  dev_capacity "${steps[@]}"
+  run_dev_steps "${steps[@]}"
 }

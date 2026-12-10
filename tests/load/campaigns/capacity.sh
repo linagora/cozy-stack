@@ -39,7 +39,7 @@ fixture_domain() {
 }
 
 # Both manual and GitHub campaigns use the same DEV ladders and budgets.
-dev_capacity() {
+run_dev_steps() {
   local step
   for step in "$@"; do
     case "$step" in
@@ -53,7 +53,7 @@ dev_capacity() {
 
 campaign() {
   if [ "${SHARED_DEV:-}" = 1 ]; then
-    dev_capacity upload-capacity shared-drive-ramp org-drive-fanout mixed-capacity
+    run_dev_steps upload-capacity shared-drive-ramp org-drive-fanout mixed-capacity
     return
   fi
   # Locally, every step uses the bundled Stack and the instance and token this writes to .env.

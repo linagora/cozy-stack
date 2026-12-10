@@ -95,5 +95,5 @@ jobs:
               source "$HOME/.config/cozy-load/dev.env" || exit 2
               set +a
             fi
-            exec make campaign CAMPAIGN=dev-load LOAD_TARGET=dev DEV_LOAD_SCENARIOS="${steps[*]}"
+            exec make campaign CAMPAIGN=dev-load LOAD_TARGET=dev DEV_LOAD_STEPS="${steps[*]}"
           ) > "$log" 2>&1 || { echo "DEV campaign failed. See actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log on the VM."; exit 1; }

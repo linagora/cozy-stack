@@ -249,7 +249,7 @@ test('DEV dispatch checks the deployed version before starting the selected step
   const dir = mkdtempSync(join(tmpdir(), 'dev-dispatch-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const env = {
-    LOAD_TARGET: 'dev', DEV_LOCK_FILE: join(dir, 'lock'), DEV_LOAD_SCENARIOS: 'shared-drive-ramp',
+    LOAD_TARGET: 'dev', DEV_LOCK_FILE: join(dir, 'lock'), DEV_LOAD_STEPS: 'shared-drive-ramp',
     DEV_LOAD_PROFILE: 'smoke', EXPECTED_STACK_SHA: 'a'.repeat(40), DEV_INSTANCE: 'fixture.example',
     GITHUB_STEP_SUMMARY: join(dir, 'job-summary.md'),
   }
@@ -262,8 +262,8 @@ test('DEV dispatch checks the deployed version before starting the selected step
   match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /shared-drive-ramp \| completed/)
 
   for (const change of [
-    { EXPECTED_STACK_SHA: 'b'.repeat(40) }, { DEV_LOAD_SCENARIOS: '' }, { DEV_LOAD_SCENARIOS: 'unknown' },
-    { DEV_LOAD_SCENARIOS: 'shared-drive-ramp mixed-capacity', MIXED_DOMAIN: 'other.example' },
+    { EXPECTED_STACK_SHA: 'b'.repeat(40) }, { DEV_LOAD_STEPS: '' }, { DEV_LOAD_STEPS: 'unknown' },
+    { DEV_LOAD_STEPS: 'shared-drive-ramp mixed-capacity', MIXED_DOMAIN: 'other.example' },
   ]) {
     const refused = await runCampaign(t, '', {}, undefined, { campaign: 'dev-load', env: { ...env, ...change } })
     equal(refused.code, 2, refused.log)
