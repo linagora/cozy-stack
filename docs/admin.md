@@ -154,6 +154,7 @@ query string; only the ones provided are updated.
 | `DomainAliases`      | string  | Domain aliases, comma-separated                                             |
 | `Sponsorships`       | string  | Sponsorships, comma-separated                                               |
 | `DiskQuota`          | integer | Disk quota in bytes                                                         |
+| `feature_sets`       | string  | Feature sets, comma-separated                                               |
 | `OnboardingFinished` | bool    | `true` or `false` — whether onboarding is finished                          |
 | `MagicLink`          | bool    | `true` or `false` — enable magic links via email                            |
 | `Blocked`            | bool    | `true` or `false` — block or unblock the instance                           |
@@ -173,6 +174,17 @@ To block an instance with a reason:
 ```http
 PATCH /instances/john.mycozy.cloud?Blocked=true&BlockingReason=PAYMENT_FAILED HTTP/1.1
 ```
+
+To put a member on their own plan, send the flag with the plan in one request:
+
+```http
+PATCH /instances/john.mycozy.cloud?PlanOverridden=true&feature_sets=member-plan&DiskQuota=7000000000&FromCloudery=true HTTP/1.1
+```
+
+Clearing the flag (`PlanOverridden=false`) keeps the member's current plan:
+send the organization's `feature_sets` and `DiskQuota` in the same request.
+A stack older than this flag drops it when it writes the instance, so set it
+only once every stack runs a version that knows it.
 
 #### Response
 

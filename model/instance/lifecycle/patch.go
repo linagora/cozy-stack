@@ -56,7 +56,7 @@ func Patch(i *instance.Instance, opts *Options) error {
 		}
 
 		// Checked on each retry: the flag may be set while the patch conflicts
-		if opts.OrganizationPlan && i.PlanOverridden {
+		if opts.FromOrgPlan && i.PlanOverridden {
 			return ErrPlanOverridden
 		}
 

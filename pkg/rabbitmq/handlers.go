@@ -622,10 +622,10 @@ func (h *DomainSubscriptionChangedHandler) Handle(ctx context.Context, d amqp.De
 	updated := 0
 	for _, inst := range list {
 		err := lifecycle.Patch(inst, &lifecycle.Options{
-			DiskQuota:        msg.Features.Stack.DiskQuota,
-			FeatureSets:      msg.Features.Stack.FeatureSets,
-			OrganizationPlan: true,
-			FromCloudery:     true, // XXX: do not update the instance on the Cloudery as the message comes from the Cloudery
+			DiskQuota:    msg.Features.Stack.DiskQuota,
+			FeatureSets:  msg.Features.Stack.FeatureSets,
+			FromOrgPlan:  true,
+			FromCloudery: true, // XXX: do not update the instance on the Cloudery as the message comes from the Cloudery
 		})
 		if errors.Is(err, lifecycle.ErrPlanOverridden) {
 			log.Infof("domain.subscription.changed: instance %s keeps its own plan", inst.Domain)
