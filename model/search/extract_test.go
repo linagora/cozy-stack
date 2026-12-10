@@ -156,6 +156,16 @@ func TestExtractText(t *testing.T) {
 		assert.Equal(t, `{"a": 1}`, extract(t, "application/json", []byte(`{"a": 1}`)))
 	})
 
+	t.Run("plain text with a Unicode byte order mark", func(t *testing.T) {
+		for _, content := range []string{
+			"\ufeffCafé",
+			"\xff\xfeC\x00a\x00f\x00\xe9\x00",
+			"\xfe\xff\x00C\x00a\x00f\x00\xe9",
+		} {
+			assert.Equal(t, "Café", extract(t, "text/plain", []byte(content)))
+		}
+	})
+
 	t.Run("the text is composed, without invalid bytes and highlight markers", func(t *testing.T) {
 		decomposed := "e" + string(rune(0x301)) + "t" + string(rune(0xE000)) + "e" + string(rune(0xE001)) + "\xff!"
 		assert.Equal(t, "éte!", extract(t, "text/plain", []byte(decomposed)))
