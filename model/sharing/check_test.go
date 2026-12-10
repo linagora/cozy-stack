@@ -664,3 +664,39 @@ func TestCheckSharingsSharedDrive_NestedDriveDoesNotThrowSharingInSharing(t *tes
 	require.NoError(t, err)
 	assert.Empty(t, checks, "nested shared drives must not trigger sharing_in_sharing or missing_matching_docs errors")
 }
+
+func TestCheckSharingsReportsTheFieldsOfTheOtherMode(t *testing.T) {
+	ownerInst, recipientInst := setupTwoTestInstances(t)
+
+	newDrive := func(rules []Rule) *Sharing {
+		s := &Sharing{
+			SID:           uuidv7(),
+			Drive:         true,
+			DriveRootType: DriveRootTypeDirectory,
+			Owner:         true,
+			Active:        true,
+			Rules:         rules,
+			Triggers:      Triggers{ReplicateID: "leftover"},
+			Members: []Member{
+				{Status: MemberStatusOwner, Instance: "https://" + ownerInst.Domain},
+				{Status: MemberStatusReady, Instance: "https://" + recipientInst.Domain},
+			},
+			Credentials: []Credentials{{State: "state-1", XorKey: MakeXorKey()}},
+		}
+		require.NoError(t, couchdb.CreateNamedDoc(ownerInst, s))
+		return s
+	}
+	missingRoot := newDrive([]Rule{{Title: "Projects", DocType: consts.Files, Values: []string{uuidv7()}}})
+	invalidRules := newDrive(nil)
+
+	checks, err := CheckSharings(ownerInst, true)
+	require.NoError(t, err)
+	types := map[string][]string{}
+	for _, check := range checks {
+		id, _ := check["id"].(string)
+		types[id] = append(types[id], check["type"].(string))
+	}
+	// The other checks still run, and invalid rules don't hide the fields
+	require.ElementsMatch(t, []string{"fields_of_other_mode", "missing_matching_root_doc"}, types[missingRoot.SID])
+	require.ElementsMatch(t, []string{"fields_of_other_mode", "invalid_rules"}, types[invalidRules.SID])
+}
