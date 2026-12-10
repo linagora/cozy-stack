@@ -96,22 +96,32 @@ The result is a shared core, one part per mode, and a small interface between th
   ```go
   type sharingMode interface {
       setupRecipient(inst *instance.Instance, s *Sharing) error
-      setupMember(inst *instance.Instance, s *Sharing, m *Member) error
-      cleanupMember(inst *instance.Instance, s *Sharing, m *Member) error
+      setupMember(inst *instance.Instance, s *Sharing, m *Member)
+      cleanupMember(inst *instance.Instance, s *Sharing, m *Member, c *Credentials) error
+      revocationToken(inst *instance.Instance, s *Sharing, m *Member, c *Credentials) (string, error)
       cleanupSharing(inst *instance.Instance, s *Sharing) error
-      cleanupRecipient(inst *instance.Instance, s *Sharing) error
-      check(inst *instance.Instance, s *Sharing, skipFSConsistency bool) []map[string]interface{}
+      cleanupRecipient(inst *instance.Instance, s *Sharing) (shortcutCleared bool, err error)
+      cleanupRecipientFiles(inst *instance.Instance, s *Sharing)
+      check(inst *instance.Instance, s *Sharing, skipFSConsistency bool) ([]map[string]interface{}, error)
   }
   ```
 
   | Method | Takes the mode code out of |
   | --- | --- |
-  | `setupRecipient` | `SetupReceiver`, `AcceptDrive`, `AddShortcut` |
-  | `setupMember` | `Setup`, on the owner |
-  | `cleanupMember` | `revokeMember`, `RevokeGroup`, `NotifyMemberRevocation` |
-  | `cleanupSharing` | `revoke`, `NoMoreRecipient`, `deleteRevokedDriveSharing`, `revokeTrashed` on the owner |
-  | `cleanupRecipient` | `RevokeRecipientBySelf`, `RevokeByNotification`, `revokeTrashed` on a recipient |
+  | `setupRecipient` | `SetupReceiver` |
+  | `setupMember` | `Setup`, on the owner. It runs in a goroutine and logs its errors |
+  | `cleanupMember` | `revokeMember` |
+  | `revocationToken` | `NotifyMemberRevocation` |
+  | `cleanupSharing` | `NoMoreRecipient` |
+  | `cleanupRecipient` | `RevokeByNotification` |
+  | `cleanupRecipientFiles` | `RevokeRecipientBySelf`. A failure is logged here, and stops the revocation in `cleanupRecipient` |
   | `check` | `CheckSharings`, with `checkDriveOwnerRoot` and `checkDriveMemberConsistency` |
+
+  Each branch moved as it was, so the existing tests prove that nothing changed. Some code that reads `drive` did not move, because moving it would change a behaviour:
+
+  - `AcceptDrive` and `AddShortcut`: the shortcut of a drive is created before the recipient's setup.
+  - `RevokeGroup`, `revokeTrashed`, and the call to `deleteRevokedDriveSharing` in `revoke`.
+  - The steps that both modes run today, even when they only matter to a synchronized share.
 
   Rules that differ by mode go in that mode's implementation, such as notifying a drive member who has not accepted yet, or keeping an empty organization drive active.
 
