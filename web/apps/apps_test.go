@@ -397,14 +397,24 @@ func TestApps(t *testing.T) {
 
 		file := filepath.Join(t.TempDir(), "i18n-overrides.js")
 		require.NoError(t, os.WriteFile(file, []byte("var I18N_OVERRIDES = {}"), 0600))
-		require.NoError(t, assets.Add([]model.AssetOption{{
-			URL:     "file://" + file,
-			Name:    name,
-			Context: context,
-		}}))
-		t.Cleanup(func() { _ = assets.Remove(name, context) })
+		add := func(context string) {
+			require.NoError(t, assets.Add([]model.AssetOption{{
+				URL:     "file://" + file,
+				Name:    name,
+				Context: context,
+			}}))
+			t.Cleanup(func() { _ = assets.Remove(name, context) })
+		}
+		tag := `<script defer src="//cozywithapps.example.net/assets/ext/wording/mini/i18n-overrides.`
 
-		getBar().Contains(`<script defer src="//cozywithapps.example.net/assets/ext/wording/mini/i18n-overrides.`)
+		add(context)
+		getBar().Contains(tag)
+
+		// An asset of the default context shows at once in the other contexts
+		require.NoError(t, assets.Remove(name, context))
+		getBar().NotContains("i18n-overrides")
+		add(config.DefaultInstanceContext)
+		getBar().Contains(tag)
 	})
 
 	t.Run("Warnings", func(t *testing.T) {

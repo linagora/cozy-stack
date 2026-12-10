@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/cozy/cozy-stack/pkg/assets/dynamic"
@@ -84,10 +85,8 @@ func Head(name, context string) (*model.Asset, bool) {
 func Add(options []model.AssetOption) error {
 	err := dynamic.RegisterCustomExternals(options, 0)
 	if err == nil {
-		cache := config.GetConfig().CacheStorage
 		for _, opt := range options {
-			key := fmt.Sprintf("dyn-assets:%s/%s", opt.Context, opt.Name)
-			cache.Clear(key)
+			clearHead(opt.Name, opt.Context)
 		}
 	}
 	return err
@@ -98,11 +97,25 @@ func Add(options []model.AssetOption) error {
 func Remove(name, context string) error {
 	err := dynamic.RemoveAsset(context, name)
 	if err == nil {
-		key := fmt.Sprintf("dyn-assets:%s/%s", context, name)
-		cache := config.GetConfig().CacheStorage
-		cache.Clear(key)
+		clearHead(name, context)
 	}
 	return err
+}
+
+// clearHead forgets what Head has cached for an asset. The default context is
+// the fallback of the other ones, so a change there clears the asset for all
+// the contexts.
+func clearHead(name, context string) {
+	cache := config.GetConfig().CacheStorage
+	if context != config.DefaultInstanceContext {
+		cache.Clear(fmt.Sprintf("dyn-assets:%s/%s", context, name))
+		return
+	}
+	for _, key := range cache.Keys("dyn-assets:") {
+		if strings.HasSuffix(key, "/"+name) {
+			cache.Clear(key)
+		}
+	}
 }
 
 // List returns a map containing all the existing assets (statik & dynamic)
