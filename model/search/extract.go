@@ -212,7 +212,7 @@ func cleanText(raw []byte) string {
 		for !utf8.RuneStart(text[cut]) {
 			cut--
 		}
-		text = text[:cut]
+		text = strings.Clone(text[:cut])
 	}
 	return text
 }
