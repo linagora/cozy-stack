@@ -14,7 +14,7 @@
 
 Accepting this ADR does **not** activate the integration.
 
-**What the lab already does:** it uses RabbitMQ to send pointer commands to Stack and to report Drive changes back. It supports nominal personal and shared-drive workflows and can rebuild personal entries from current Docs state. It does not provide the failure recovery or rollback specified below.
+**What the lab already does:** it uses RabbitMQ to send pointer commands to Stack and to report Drive changes back. It supports nominal personal and shared-drive workflows and can rebuild personal entries from current Docs state. It does not provide the recovery for incomplete operations described in Appendix A.
 
 ## Terms
 
@@ -136,15 +136,6 @@ Two options:
 - **Ask the owner each time.** Discloses fewer identities in events.
 
 In both cases, a missing field or a missing reply does not mean the drive is empty or deleted.
-
-### Rolling back a deployment
-
-This differs from correcting one refused operation:
-
-1. Stop new pointer actions and commands.
-2. Pause unsafe message processing, without discarding queued work or disabling unrelated integrations.
-3. Preserve documents and entries, and keep Docs access checks running.
-4. Before resuming, rebuild from the current state instead of replaying old commands.
 
 ## Appendix B: Implementation reference and checks
 
