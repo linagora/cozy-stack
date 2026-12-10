@@ -19,6 +19,8 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -108,9 +110,10 @@ func ExtractText(ctx context.Context, mime string, content Content, size int64) 
 	case mime == "text/html":
 		raw = htmlText(c)
 	case strings.HasPrefix(mime, "text/"), slices.Contains(textMimes, mime):
-		// shortcut: another encoding than UTF-8 loses its non-ASCII letters,
-		// decode it with golang.org/x/net/html/charset if that matters
-		raw, _ = io.ReadAll(io.LimitReader(c, maxRawBytes))
+		input := io.LimitReader(c, maxRawBytes)
+		// shortcut: unmarked legacy text can lose accents, add decoding if those encodings are needed.
+		decoded := transform.NewReader(input, unicode.BOMOverride(transform.Nop))
+		raw, _ = io.ReadAll(io.LimitReader(decoded, maxRawBytes))
 	case mime == "application/pdf":
 		if err := ctx.Err(); err != nil {
 			return "", err
