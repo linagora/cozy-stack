@@ -311,3 +311,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: [PR #5597 review](https://github.com/linagora/cozy-stack/pull/5597#discussion_r4873228031).
 - Why: PDFs with a leading newline or byte order mark can contain readable text, and Ghostscript also interprets other formats.
 - Scope: PDF content extraction in `model/search`.
+
+## 2026-12-10, [Tech] The GeoIP database stays open between logins
+
+- Decision: the login history keeps the GeoIP reader open and opens it again only when its file changes (another inode or modification time). The former reader is not closed: its finalizer unmaps it once no lookup uses it.
+- Decided by: Anton Shepilov, splitting [#5588](https://github.com/linagora/cozy-stack/pull/5588) (Twake Hotspot finding 15 of the scenario `intent-session`).
+- Why: each login mapped the whole database file again, and each intent frame opened from another app is a login.
+- Scope: `model/session` (`lookupIP`).
