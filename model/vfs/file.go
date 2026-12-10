@@ -322,7 +322,7 @@ func ServePDFPage(fs VFS, doc *FileDoc, disposition string, page int, req *http.
 	}
 	defer f.Close()
 
-	extracted, err := config.PDF().ExtractPage(f, page)
+	extracted, err := config.PDF().ExtractPage(req.Context(), f, page)
 	if err != nil {
 		return err
 	}

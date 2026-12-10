@@ -3,6 +3,7 @@ package vfs
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -86,7 +87,7 @@ func TestArchiveServeAllow(t *testing.T) {
 			},
 		}
 		w := httptest.NewRecorder()
-		require.NoError(t, a.Serve(fs, w, allow))
+		require.NoError(t, a.Serve(context.Background(), fs, w, allow))
 		body := w.Body.Bytes()
 		zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 		require.NoError(t, err)
@@ -158,7 +159,7 @@ func TestArchiveServeSingleDirNamedAsArchive(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			require.NoError(t, tc.archive.Serve(fs, w, nil))
+			require.NoError(t, tc.archive.Serve(context.Background(), fs, w, nil))
 			body := w.Body.Bytes()
 			zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 			require.NoError(t, err)

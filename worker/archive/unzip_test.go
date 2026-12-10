@@ -3,6 +3,7 @@ package archive
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -209,7 +210,7 @@ func Test_archive(t *testing.T) {
 			"hello.txt":    two.ID(),
 		}
 
-		err = createZip(fs, files, src.ID(), "archive.zip")
+		err = createZip(context.Background(), fs, files, src.ID(), "archive.zip")
 		assert.NoError(t, err)
 
 		zipDoc, err := fs.FileByPath("/src/archive.zip")

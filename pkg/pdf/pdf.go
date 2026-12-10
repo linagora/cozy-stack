@@ -9,9 +9,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"time"
 
 	"github.com/cozy/cozy-stack/pkg/logger"
+	"golang.org/x/sync/semaphore"
 )
 
 // ErrNotPDF is the error when the file to extract a page from is not a PDF.
@@ -26,35 +28,63 @@ type Service struct {
 	// and its output a size limit.
 	timeout   time.Duration
 	maxOutput int64
+	// runs limits the Ghostscript processes that run at once, for all the
+	// instances of the stack.
+	runs *semaphore.Weighted
 }
 
 // NewService instantiate a new [Service].
 func NewService(ghostscriptCmd string) *Service {
-	return &Service{ghostscriptCmd, 30 * time.Second, 100 << 20}
+	runs := semaphore.NewWeighted(int64(runtime.GOMAXPROCS(0)))
+	return &Service{ghostscriptCmd, 30 * time.Second, 100 << 20, runs}
 }
 
-// limitedBuffer is a buffer that refuses to grow over a limit. The buffer is
-// not embedded: io.Copy would use its ReadFrom and skip the limit.
+// limitedBuffer is a buffer that refuses to grow over a limit, or drops what
+// goes over it. The buffer is not embedded: io.Copy would use its ReadFrom
+// and skip the limit.
 type limitedBuffer struct {
-	buf bytes.Buffer
-	max int64
+	buf     bytes.Buffer
+	max     int64
+	discard bool
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
 	if int64(b.buf.Len()+len(p)) > b.max {
+		if b.discard {
+			return len(p), nil
+		}
 		return 0, errors.New("the output is too large")
 	}
 	return b.buf.Write(p)
 }
 
-// ExtractPage extract a page from a PDF.
-func (s *Service) ExtractPage(stdin io.Reader, page int) (*bytes.Buffer, error) {
+// ExtractPage extract a page from a PDF. The context bounds the wait for a
+// free run and the run itself, which are also bounded by the timeout.
+func (s *Service) ExtractPage(ctx context.Context, stdin io.Reader, page int) (*bytes.Buffer, error) {
 	// Ghostscript also runs PostScript programs: only a PDF is given to it.
 	header := make([]byte, len(pdfHeader))
-	if _, err := io.ReadFull(stdin, header); err != nil || !bytes.Equal(header, pdfHeader) {
+	_, err := io.ReadFull(stdin, header)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, err
+	}
+	if !bytes.Equal(header, pdfHeader) {
 		return nil, ErrNotPDF
 	}
 	stdin = io.MultiReader(bytes.NewReader(header), stdin)
+
+	wait, cancelWait := context.WithTimeout(ctx, s.timeout)
+	err = s.runs.Acquire(wait, 1)
+	cancelWait()
+	if err != nil {
+		return nil, err
+	}
+	defer s.runs.Release(1)
+	// A killed Ghostscript leaves its temporary files, like a copy of its input.
+	tmp, err := os.MkdirTemp("", "gs-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
 
 	args := []string{
 		"-q",
@@ -68,11 +98,12 @@ func (s *Service) ExtractPage(stdin io.Reader, page int) (*bytes.Buffer, error) 
 		"-", // Use stdin for input
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	run, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	stdout := limitedBuffer{max: s.maxOutput}
-	stderr := limitedBuffer{max: 64 * 1024}
-	cmd := exec.CommandContext(ctx, s.ghostscriptCmd, args...)
+	stderr := limitedBuffer{max: 64 * 1024, discard: true}
+	cmd := exec.CommandContext(run, s.ghostscriptCmd, args...)
+	cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
 	cmd.Stdin = stdin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -80,6 +111,10 @@ func (s *Service) ExtractPage(stdin io.Reader, page int) (*bytes.Buffer, error) 
 	cmd.WaitDelay = time.Second
 
 	if err := cmd.Run(); err != nil {
+		// The caller has left: Ghostscript did not fail.
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
 		logger.WithNamespace("pdf").
 			WithField("stderr", stderr.buf.String()).
 			Errorf("ghostscript failed: %s", err)

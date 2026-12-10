@@ -2,6 +2,7 @@ package pdf
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sync/semaphore"
 )
 
 func Test_Extract_Page(t *testing.T) {
@@ -23,7 +25,7 @@ func Test_Extract_Page(t *testing.T) {
 	require.NoError(t, err)
 	defer input.Close()
 
-	extracted, err := service.ExtractPage(input, 1)
+	extracted, err := service.ExtractPage(context.Background(), input, 1)
 	require.NoError(t, err)
 
 	// We cannot compare the output to an expected PDF file, as there many
@@ -135,7 +137,7 @@ func fakeGhostscript(t *testing.T, script string) string {
 func TestExtractPageRefusesOtherFormats(t *testing.T) {
 	// Ghostscript runs PostScript too, and a program can loop forever.
 	service := NewService(fakeGhostscript(t, "exit 0"))
-	_, err := service.ExtractPage(strings.NewReader("%!PS\n{} loop\n"), 1)
+	_, err := service.ExtractPage(context.Background(), strings.NewReader("%!PS\n{} loop\n"), 1)
 	require.ErrorIs(t, err, ErrNotPDF)
 }
 
@@ -143,12 +145,76 @@ func TestExtractPageIsBounded(t *testing.T) {
 	service := NewService(fakeGhostscript(t, "sleep 5"))
 	service.timeout = 100 * time.Millisecond
 	start := time.Now()
-	_, err := service.ExtractPage(strings.NewReader("%PDF-1.7\n"), 1)
+	_, err := service.ExtractPage(context.Background(), strings.NewReader("%PDF-1.7\n"), 1)
 	require.Error(t, err)
+	require.NotErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(start), 3*time.Second)
+
+	// A client that leaves stops the run.
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	start = time.Now()
+	_, err = NewService(fakeGhostscript(t, "sleep 5")).ExtractPage(ctx, strings.NewReader("%PDF-1.7\n"), 1)
+	require.ErrorIs(t, err, context.Canceled)
 	require.Less(t, time.Since(start), 3*time.Second)
 
 	service = NewService(fakeGhostscript(t, "head -c 4096 /dev/zero"))
 	service.maxOutput = 1024
-	_, err = service.ExtractPage(strings.NewReader("%PDF-1.7\n"), 1)
+	_, err = service.ExtractPage(context.Background(), strings.NewReader("%PDF-1.7\n"), 1)
+	require.ErrorContains(t, err, "too large")
+}
+
+func TestExtractPageReturnsTheOutput(t *testing.T) {
+	// A long stderr is cut for the log, it does not fail the run.
+	service := NewService(fakeGhostscript(t, "head -c 100000 /dev/zero >&2; cat"))
+	out, err := service.ExtractPage(context.Background(), strings.NewReader("%PDF-1.7\nbody"), 1)
+	require.NoError(t, err)
+	require.Equal(t, "%PDF-1.7\nbody", out.String())
+}
+
+func TestExtractPageRemovesTheTemporaryFiles(t *testing.T) {
+	// Ghostscript copies its input in a temporary file, left there when it is killed.
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	service := NewService(fakeGhostscript(t, `touch "$TMPDIR/gs_input"; sleep 5`))
+	service.timeout = 500 * time.Millisecond
+	_, err := service.ExtractPage(context.Background(), strings.NewReader("%PDF-1.7\n"), 1)
 	require.Error(t, err)
+	entries, err := os.ReadDir(tmp)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("storage is down") }
+
+func TestExtractPageKeepsAReadError(t *testing.T) {
+	service := NewService(fakeGhostscript(t, "cat"))
+	_, err := service.ExtractPage(context.Background(), failingReader{}, 1)
+	require.ErrorContains(t, err, "storage is down")
+	require.NotErrorIs(t, err, ErrNotPDF)
+	_, err = service.ExtractPage(context.Background(), strings.NewReader("%PD"), 1)
+	require.ErrorIs(t, err, ErrNotPDF)
+}
+
+func TestExtractPageWaitsForAFreeRun(t *testing.T) {
+	service := NewService(fakeGhostscript(t, "cat"))
+	service.runs = semaphore.NewWeighted(1)
+	require.NoError(t, service.runs.Acquire(context.Background(), 1))
+
+	// A caller that gives up, like a client that leaves, stops waiting.
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	_, err := service.ExtractPage(ctx, strings.NewReader("%PDF-1.7\n"), 1)
+	require.ErrorIs(t, err, context.Canceled)
+
+	// The others wait no longer than a run may last.
+	service.timeout = 100 * time.Millisecond
+	_, err = service.ExtractPage(context.Background(), strings.NewReader("%PDF-1.7\n"), 1)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	service.runs.Release(1)
+	_, err = service.ExtractPage(context.Background(), strings.NewReader("%PDF-1.7\n"), 1)
+	require.NoError(t, err)
 }

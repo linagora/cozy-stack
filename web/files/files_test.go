@@ -2321,6 +2321,19 @@ func TestFiles(t *testing.T) {
 		res.Body().Equal("foo")
 	})
 
+	t.Run("DownloadPageOfAFileThatIsNotAPDF", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		// Ghostscript is not run: no gs binary is needed.
+		e.GET("/files/download/"+fileID).
+			WithQuery("Page", 1).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(422).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().
+			Path("$.errors[0].source.parameter").IsEqual("Page")
+	})
+
 	t.Run("DownloadFileByPathSuccess", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 

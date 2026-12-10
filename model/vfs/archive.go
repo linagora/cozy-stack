@@ -2,6 +2,7 @@ package vfs
 
 import (
 	"archive/zip"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -135,7 +136,7 @@ func (a *Archive) GetEntries(fs VFS) ([]ArchiveEntry, error) {
 // When allow is not nil, it is called for every file put in the archive,
 // including the files found inside the directories, and the files for which
 // it returns false are left out of the archive.
-func (a *Archive) Serve(fs VFS, w http.ResponseWriter, allow func(*FileDoc) bool) error {
+func (a *Archive) Serve(ctx context.Context, fs VFS, w http.ResponseWriter, allow func(*FileDoc) bool) error {
 	header := w.Header()
 	header.Set(echo.HeaderContentType, ZipMime)
 	header.Set(echo.HeaderContentDisposition,
@@ -194,7 +195,7 @@ func (a *Archive) Serve(fs VFS, w http.ResponseWriter, allow func(*FileDoc) bool
 				_, err = io.Copy(ze, f)
 				return err
 			}
-			extracted, err := config.PDF().ExtractPage(f, entry.Page)
+			extracted, err := config.PDF().ExtractPage(ctx, f, entry.Page)
 			if err != nil {
 				return err
 			}

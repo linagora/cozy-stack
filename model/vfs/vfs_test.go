@@ -762,7 +762,7 @@ func TestVfs(t *testing.T) {
 					},
 				}
 				w := httptest.NewRecorder()
-				err = a.Serve(fs, w, nil)
+				err = a.Serve(context.Background(), fs, w, nil)
 				assert.NoError(t, err)
 
 				res := w.Result()

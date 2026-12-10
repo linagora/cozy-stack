@@ -3,6 +3,7 @@ package archive
 
 import (
 	"archive/zip"
+	"context"
 	"io"
 	"time"
 
@@ -24,10 +25,10 @@ func WorkerZip(ctx *job.TaskContext) error {
 		return err
 	}
 	fs := ctx.Instance.VFS()
-	return createZip(fs, msg.Files, msg.DirID, msg.Filename)
+	return createZip(ctx, fs, msg.Files, msg.DirID, msg.Filename)
 }
 
-func createZip(fs vfs.VFS, files map[string]interface{}, dirID, filename string) error {
+func createZip(ctx context.Context, fs vfs.VFS, files map[string]interface{}, dirID, filename string) error {
 	now := time.Now()
 	zipDoc, err := vfs.NewFileDoc(filename, dirID, -1, nil, "application/zip", "zip", now, false, false, false, nil)
 	if err != nil {
@@ -51,7 +52,7 @@ func createZip(fs vfs.VFS, files map[string]interface{}, dirID, filename string)
 			page64, _ := target["page"].(float64)
 			page = int(page64)
 		}
-		err = addFileToZip(fs, w, fileID, filePath, page)
+		err = addFileToZip(ctx, fs, w, fileID, filePath, page)
 		if err != nil {
 			break
 		}
@@ -67,7 +68,7 @@ func createZip(fs vfs.VFS, files map[string]interface{}, dirID, filename string)
 	return zerr
 }
 
-func addFileToZip(fs vfs.VFS, w *zip.Writer, fileID, filePath string, page int) error {
+func addFileToZip(ctx context.Context, fs vfs.VFS, w *zip.Writer, fileID, filePath string, page int) error {
 	file, err := fs.FileByID(fileID)
 	if err != nil {
 		return err
@@ -96,7 +97,7 @@ func addFileToZip(fs vfs.VFS, w *zip.Writer, fileID, filePath string, page int) 
 		_, err = io.Copy(f, fr)
 		return err
 	}
-	extracted, err := config.PDF().ExtractPage(fr, page)
+	extracted, err := config.PDF().ExtractPage(ctx, fr, page)
 	if err != nil {
 		return err
 	}

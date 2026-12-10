@@ -1437,7 +1437,7 @@ func ArchiveDownload(c echo.Context, sharedDrive *sharing.Sharing, checkRead fun
 	// if accept header is application/zip, send the archive immediately
 	if c.Request().Header.Get(echo.HeaderAccept) == "application/zip" {
 		publiclinkevents.TrackArchive(c, instance, entries, archive.Pages)
-		return archive.Serve(instance.VFS(), c.Response(), allowArchiveDownload(instance))
+		return archive.Serve(c.Request().Context(), instance.VFS(), c.Response(), allowArchiveDownload(instance))
 	}
 
 	secret, err := vfs.GetStore().AddArchive(instance, archive)
@@ -1578,7 +1578,7 @@ func ArchiveDownloadHandler(c echo.Context) error {
 		}
 	}
 
-	if err := archive.Serve(instance.VFS(), c.Response(), allowArchiveDownload(instance)); err != nil {
+	if err := archive.Serve(c.Request().Context(), instance.VFS(), c.Response(), allowArchiveDownload(instance)); err != nil {
 		return WrapVfsError(err)
 	}
 	return nil
