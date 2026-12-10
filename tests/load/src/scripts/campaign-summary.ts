@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -335,6 +335,19 @@ export function formatCampaignSummary(input: CampaignSummaryInput): string {
   ].join('\n')
 }
 
+// Actions summaries are public. Keep fixture names, failure details and private monitoring URLs on the VM.
+export function formatDevLoadSummary(input: CampaignSummaryInput, publicGrafanaUrl?: string): string {
+  const { outcome, steps } = evaluateCampaign(input)
+  const rows = input.steps.map((step, index) => {
+    const link = publicGrafanaUrl && buildGrafanaLink(publicGrafanaUrl, step, { loadTarget: 'dev', mode: 'capacity' })
+    return `| ${step.kind} | ${outcomeLabels[steps[index]!.code]} | ${link ? `[Grafana](${link})` : step.id} |`
+  })
+  return [
+    '', `DEV campaign \`${input.runId}\` finished as **${outcomeLabels[outcome]}**.`, '',
+    '| Scenario | Outcome | Run |', '| --- | --- | --- |', ...rows, '',
+  ].join('\n')
+}
+
 function resultPath(step: CampaignStep, results: string): string | null {
   if (step.kind === 'upload-capacity') {
     return join(results, `${step.id}-upload-capacity.json`)
@@ -390,6 +403,9 @@ function summarizeCampaign(runDirectory: string): Outcome {
 
   writeFileSync(join(runDirectory, 'summary.md'), summary, 'utf8')
   process.stdout.write(summary)
+  if (input.name === 'dev-load' && process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, formatDevLoadSummary(input, process.env.DEV_LOAD_GRAFANA_URL))
+  }
   return evaluateCampaign(input).outcome
 }
 
