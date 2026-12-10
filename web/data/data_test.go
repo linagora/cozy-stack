@@ -41,6 +41,15 @@ func TestData(t *testing.T) {
 	ts := setup.GetTestServer("/data", Routes)
 	t.Cleanup(ts.Close)
 
+	stackDesignDocRev := func(t *testing.T, name string) string {
+		return testutils.CreateTestClient(t, ts.URL).
+			GET("/data/io.cozy.files/_design/"+name).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200).
+			JSON().Object().
+			Value("_rev").String().NotEmpty().Raw()
+	}
+
 	_ = couchdb.ResetDB(testInstance, Type)
 	_ = couchdb.CreateNamedDoc(testInstance, &couchdb.JSONDoc{
 		Type: Type,
@@ -1226,6 +1235,14 @@ func TestData(t *testing.T) {
 			WithQuery("rev", viewRev).
 			WithHeader("Authorization", "Bearer "+token).
 			Expect().Status(403)
+
+		// The name is decoded once by the stack, then once more by CouchDB.
+		_, readToken := setup.GetTestClient(consts.Files + ":GET")
+		e.DELETE("/data/io.cozy.files/_design/%2564ir-by-path").
+			WithQuery("rev", indexRev).
+			WithHeader("Authorization", "Bearer "+readToken).
+			Expect().Status(403)
+		assert.Equal(t, indexRev, stackDesignDocRev(t, "dir-by-path"))
 	})
 
 	t.Run("BulkDocsRejectsDesignDocs", func(t *testing.T) {
@@ -1317,13 +1334,13 @@ func TestData(t *testing.T) {
 		require.NoError(t, couchdb.CreateNamedDoc(testInstance, &victim))
 
 		// The route only asks for the right to read the doctype.
+		_, readToken := setup.GetTestClient(Type + ":GET")
 		for _, destination := range []string{
 			"copy-new-doc",
 			victim.ID() + "?rev=" + victim.Rev(),
-			"_design/indexcopied?rev=1-abc",
 		} {
 			e.POST("/data/"+Type+"/_design/"+srcDdoc+"/copy").
-				WithHeader("Authorization", "Bearer "+token).
+				WithHeader("Authorization", "Bearer "+readToken).
 				WithHeader("Destination", destination).
 				Expect().Status(400)
 		}
@@ -1334,6 +1351,42 @@ func TestData(t *testing.T) {
 		e.GET("/data/"+Type+"/copy-new-doc").
 			WithHeader("Authorization", "Bearer "+token).
 			Expect().Status(404)
+
+		// cozy-client puts the values of a partial filter in the index name.
+		withSlash := "_design/by_path_filter_($not_path_$regex_^/.cozy_trash)"
+		e.POST("/data/"+Type+"/_design/"+srcDdoc+"/copy").
+			WithHeader("Authorization", "Bearer "+readToken).
+			WithHeader("Destination", withSlash).
+			Expect().Status(201).
+			JSON().Object().
+			ValueEqual("id", withSlash)
+
+		// The views and indexes of the stack, even URL-encoded, which CouchDB decodes.
+		viewRev := stackDesignDocRev(t, "by-parent-type-name")
+		for _, destination := range []string{
+			"_design/by-parent-type-name?rev=" + viewRev,
+			"_design/dir-by-path",
+			"_design/%64ir-by-path",
+		} {
+			e.POST("/data/io.cozy.files/_design/dir-by-path/copy").
+				WithHeader("Authorization", "Bearer "+token).
+				WithHeader("Destination", destination).
+				Expect().Status(400)
+		}
+		assert.Equal(t, viewRev, stackDesignDocRev(t, "by-parent-type-name"))
+	})
+
+	t.Run("CannotRedefineStackIndex", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		indexRev := stackDesignDocRev(t, "dir-by-path")
+		for _, ddoc := range []string{"dir-by-path", "_design/dir-by-path"} {
+			e.POST("/data/io.cozy.files/_index").
+				WithHeader("Authorization", "Bearer "+token).
+				WithJSON(M{"ddoc": ddoc, "index": M{"fields": S{"foo"}}}).
+				Expect().Status(403)
+		}
+		assert.Equal(t, indexRev, stackDesignDocRev(t, "dir-by-path"))
 	})
 
 	t.Run("DeleteDatabase", func(t *testing.T) {
