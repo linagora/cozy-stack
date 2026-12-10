@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -16,9 +17,7 @@ import (
 )
 
 // RevsDiff is part of the replicator
-func RevsDiff(c echo.Context) error {
-	inst := middlewares.GetInstance(c)
-	s := c.Get(sharingKey).(*sharing.Sharing)
+func RevsDiff(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error {
 	var changed sharing.Changed
 	if err := json.NewDecoder(c.Request().Body).Decode(&changed); err != nil {
 		inst.Logger().WithNamespace("replicator").Infof("Changes cannot be bound: %s", err)
@@ -40,13 +39,11 @@ func RevsDiff(c echo.Context) error {
 // drive: its files stay on the owner's instance, and nothing else is shared.
 var errDriveNotReplicated = echo.NewHTTPError(http.StatusForbidden, "a drive is not replicated")
 
-// sharingKey is the echo context key of the sharing loaded by syncOnly.
-const sharingKey = "sharing"
-
 // syncOnly refuses a drive on the replication routes, and gives the sharing to
-// the handler. It must come after the permission middlewares, so a caller
-// without a valid token can't tell a drive from a missing sharing.
-func syncOnly(next echo.HandlerFunc) echo.HandlerFunc {
+// the handler. As it wraps the handler, it runs after the permission
+// middlewares: a caller without a valid token can't tell a drive from a
+// missing sharing.
+func syncOnly(fn func(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		inst := middlewares.GetInstance(c)
 		s, err := sharing.FindSharing(inst, c.Param("sharing-id"))
@@ -57,15 +54,12 @@ func syncOnly(next echo.HandlerFunc) echo.HandlerFunc {
 		if s.Drive {
 			return errDriveNotReplicated
 		}
-		c.Set(sharingKey, s)
-		return next(c)
+		return fn(c, inst, s)
 	}
 }
 
 // BulkDocs is part of the replicator
-func BulkDocs(c echo.Context) error {
-	inst := middlewares.GetInstance(c)
-	s := c.Get(sharingKey).(*sharing.Sharing)
+func BulkDocs(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error {
 	var docs sharing.DocsByDoctype
 	if err := json.NewDecoder(c.Request().Body).Decode(&docs); err != nil {
 		inst.Logger().WithNamespace("replicator").Infof("Docs cannot be bound: %s", err)
@@ -83,9 +77,7 @@ func BulkDocs(c echo.Context) error {
 }
 
 // GetFolder returns informations about a folder
-func GetFolder(c echo.Context) error {
-	inst := middlewares.GetInstance(c)
-	s := c.Get(sharingKey).(*sharing.Sharing)
+func GetFolder(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error {
 	member, err := requestMember(c, s)
 	if err != nil {
 		inst.Logger().WithNamespace("replicator").Infof("Member was not found: %s", err)
@@ -103,9 +95,7 @@ func GetFolder(c echo.Context) error {
 // SyncFile will try to synchronize a file from just its metadata. If it's not
 // possible, it will respond with a key that allow to send the content to
 // finish the synchronization.
-func SyncFile(c echo.Context) error {
-	inst := middlewares.GetInstance(c)
-	s := c.Get(sharingKey).(*sharing.Sharing)
+func SyncFile(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error {
 	var fileDoc sharing.FileDocWithRevisions
 	if err := c.Bind(&fileDoc); err != nil {
 		inst.Logger().WithNamespace("replicator").Infof("File cannot be bound: %s", err)
@@ -127,10 +117,7 @@ func SyncFile(c echo.Context) error {
 }
 
 // FileHandler is used to receive a file upload
-func FileHandler(c echo.Context) error {
-	inst := middlewares.GetInstance(c)
-	s := c.Get(sharingKey).(*sharing.Sharing)
-
+func FileHandler(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error {
 	create := func(fs vfs.VFS, newdoc, olddoc *vfs.FileDoc) error {
 		file, err := fs.CreateFile(newdoc, olddoc)
 		if err != nil {
@@ -151,17 +138,13 @@ func FileHandler(c echo.Context) error {
 }
 
 // ReuploadHandler is used to try sending again files
-func ReuploadHandler(c echo.Context) error {
-	inst := middlewares.GetInstance(c)
-	s := c.Get(sharingKey).(*sharing.Sharing)
+func ReuploadHandler(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error {
 	sharing.PushUploadJob(s, inst)
 	return c.NoContent(http.StatusNoContent)
 }
 
 // EndInitial is used for ending the initial sync phase of a sharing
-func EndInitial(c echo.Context) error {
-	inst := middlewares.GetInstance(c)
-	s := c.Get(sharingKey).(*sharing.Sharing)
+func EndInitial(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error {
 	if err := s.EndInitial(inst); err != nil {
 		return wrapErrors(err)
 	}
@@ -204,15 +187,15 @@ func UpdateSharingMetadata(c echo.Context) error {
 // replicatorRoutes sets the routing for the replicator
 func replicatorRoutes(router *echo.Group) {
 	group := router.Group("", checkSharingPermissions)
-	group.POST("/:sharing-id/_revs_diff", RevsDiff, checkSharingWritePermissions, syncOnly)
-	group.POST("/:sharing-id/_bulk_docs", BulkDocs, checkSharingWritePermissions, syncOnly)
-	group.GET("/:sharing-id/io.cozy.files/:id", GetFolder, checkSharingReadPermissions, syncOnly)
-	group.PUT("/:sharing-id/io.cozy.files/:id/metadata", SyncFile, checkSharingWritePermissions, syncOnly)
-	group.PUT("/:sharing-id/io.cozy.files/:id", FileHandler, checkSharingWritePermissions, syncOnly)
+	group.POST("/:sharing-id/_revs_diff", syncOnly(RevsDiff), checkSharingWritePermissions)
+	group.POST("/:sharing-id/_bulk_docs", syncOnly(BulkDocs), checkSharingWritePermissions)
+	group.GET("/:sharing-id/io.cozy.files/:id", syncOnly(GetFolder), checkSharingReadPermissions)
+	group.PUT("/:sharing-id/io.cozy.files/:id/metadata", syncOnly(SyncFile), checkSharingWritePermissions)
+	group.PUT("/:sharing-id/io.cozy.files/:id", syncOnly(FileHandler), checkSharingWritePermissions)
 	// The metadata of a sharing are sent in both modes
 	group.PUT("/:sharing-id/metadata", UpdateSharingMetadata, checkSharingWritePermissions)
-	group.POST("/:sharing-id/reupload", ReuploadHandler, checkSharingReadPermissions, syncOnly)
-	group.DELETE("/:sharing-id/initial", EndInitial, checkSharingWritePermissions, syncOnly)
+	group.POST("/:sharing-id/reupload", syncOnly(ReuploadHandler), checkSharingReadPermissions)
+	group.DELETE("/:sharing-id/initial", syncOnly(EndInitial), checkSharingWritePermissions)
 }
 
 func checkSharingReadPermissions(next echo.HandlerFunc) echo.HandlerFunc {
