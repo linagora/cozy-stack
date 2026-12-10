@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   test:
-    name: test (${{ matrix.versions.go-version }}, ${{ matrix.versions.couchdb-version }}, shard ${{ matrix.shard }})
+    name: test (${{ matrix.versions.go-version }}, ${{ matrix.versions.couchdb-version }})
     runs-on: ubuntu-22.04
     services:
       redis:
@@ -46,17 +46,20 @@ jobs:
           # Minimum supported version
           - go-version: '1.26.x'
             couchdb-version: '3.2.3'
-        shard: [1, 2, 3, 4]
     steps:
-      # Same image and settings as docker-compose.test.yml, which explains them
-      - name: Start CouchDB
+      # One CouchDB per shard, as some tests change global databases. Same image
+      # and settings as docker-compose.test.yml, which explains them
+      - name: Start a CouchDB per shard
         run: |
-          docker run -d --name couchdb -p 127.0.0.1:5984:5984 \
-            --ulimit nofile=65536:65536 --tmpfs /opt/couchdb/data \
-            -e COUCHDB_USER=admin -e COUCHDB_PASSWORD=password \
-            couchdb:${{ matrix.versions.couchdb-version }}
-          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://localhost:5984/_up
-          echo "COZY_COUCHDB_URL=http://admin:password@localhost:5984/" >> $GITHUB_ENV
+          for shard in 1 2 3 4; do
+            docker run -d --name "couchdb-$shard" -p "127.0.0.1:$((5983 + shard)):5984" \
+              --ulimit nofile=65536:65536 --tmpfs /opt/couchdb/data \
+              -e COUCHDB_USER=admin -e COUCHDB_PASSWORD=password \
+              couchdb:${{ matrix.versions.couchdb-version }}
+          done
+          for shard in 1 2 3 4; do
+            curl -fsS --retry 30 --retry-delay 1 --retry-all-errors "http://localhost:$((5983 + shard))/_up"
+          done
 
       - name: Install ghostscript
         run: sudo apt install ghostscript
@@ -81,12 +84,34 @@ jobs:
           COZY_TEST_OPENSEARCH_URL: http://localhost:9200
         shell: bash
         run: |
-          set -o pipefail
-          scripts/go-test-shard.sh ${{ matrix.shard }} -json -count=1 | tee go-tests-${{ matrix.shard }}.json
+          pids=()
+          for shard in 1 2 3 4; do
+            # The shards share the CPUs: web/sharings took up to 16 minutes.
+            COZY_COUCHDB_URL="http://admin:password@localhost:$((5983 + shard))/" \
+              scripts/go-test-shard.sh "$shard" -json -count=1 -timeout 20m > "go-tests-$shard.json" &
+            pids[shard]=$!
+          done
+          status=0
+          for shard in 1 2 3 4; do
+            rc=0
+            wait "${pids[shard]}" || rc=$?
+            [[ "$rc" == 0 ]] && continue
+            status=1
+            echo "::group::shard $shard exited with $rc"
+            # The output of the failed tests and packages, and the build errors
+            jq -jRn '
+              [inputs | fromjson?] as $events
+              | [$events[] | select(.Action == "fail") | [.Package, .Test]] as $failed
+              | $events[]
+              | select(.Action == "build-output" or (.Action == "output" and ([.Package, .Test] | IN($failed[]))))
+              | .Output' "go-tests-$shard.json"
+            echo "::endgroup::"
+          done
+          exit "$status"
 
-      - name: Upload test timings
+      - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: go-tests-${{ matrix.versions.go-version }}-shard-${{ matrix.shard }}
-          path: go-tests-${{ matrix.shard }}.json
+          name: go-tests-${{ matrix.versions.go-version }}
+          path: go-tests-*.json
