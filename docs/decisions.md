@@ -297,3 +297,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent following the [review of #5576](https://github.com/linagora/cozy-stack/pull/5576#discussion_r4849495856), token limit to be confirmed by the cozy-stack maintainer.
 - Why: the decoder must build an entire token before the extractor can copy its text.
 - Scope: Office file content extraction in `model/search`.
+
+## 2026-12-10, [Tech] Search retries interrupted PDF extraction
+
+- Decision: SIGTERM, SIGINT and SIGKILL leave PDF extraction retryable. A Ghostscript crash or an ordinary error exit yields no text.
+- Decided by: [PR #5597 review](https://github.com/linagora/cozy-stack/pull/5597#discussion_r4873227990).
+- Why: a shutdown can interrupt a readable file. SIGKILL also covers memory pressure, so the indexing job must bound retries.
+- Scope: PDF content extraction in `model/search` and the future content indexing job.

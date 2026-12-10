@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"unicode/utf8"
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -113,7 +114,7 @@ func ExtractText(ctx context.Context, mime string, content Content, size int64) 
 	case mime == "application/pdf":
 		raw, err = config.PDF().ExtractText(ctx, c, maxRawBytes)
 		var exit *exec.ExitError
-		if errors.As(err, &exit) {
+		if errors.As(err, &exit) && !pdfInterrupted(exit) {
 			err = nil // Ghostscript cannot read this PDF
 		}
 	case officeParts[mime] != nil:
@@ -129,6 +130,19 @@ func ExtractText(ctx context.Context, mime string, content Content, size int64) 
 		return "", err
 	}
 	return cleanText(raw), nil
+}
+
+func pdfInterrupted(exit *exec.ExitError) bool {
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	if !ok {
+		return false
+	}
+	switch status.Signal() {
+	case syscall.SIGTERM, syscall.SIGINT, syscall.SIGKILL:
+		return true
+	default:
+		return false
+	}
 }
 
 // tracked keeps the first read error of a content, to tell a file that cannot
