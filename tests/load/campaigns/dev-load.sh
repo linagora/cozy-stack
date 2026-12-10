@@ -37,5 +37,6 @@ campaign() {
       refuse_dev_run 'DEV reported a different Stack revision. No workload started.'
     fi
   done
+  printf 'requested_steps=%s\n' "${steps[*]}" >> "$RUN_DIR/environment.txt"
   run_dev_steps "${steps[@]}"
 }

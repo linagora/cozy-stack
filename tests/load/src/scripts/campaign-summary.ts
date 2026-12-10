@@ -342,6 +342,9 @@ export function formatDevLoadSummary(input: CampaignSummaryInput, publicGrafanaU
     const link = publicGrafanaUrl && buildGrafanaLink(publicGrafanaUrl, step, { loadTarget: 'dev', mode: 'capacity' })
     return `| ${step.kind} | ${outcomeLabels[steps[index]!.code]} | ${link ? `[Grafana](${link})` : step.id} |`
   })
+  for (const kind of (input.environment.requested_steps ?? '').split(' ').filter(Boolean)) {
+    if (!input.steps.some(step => step.kind === kind)) rows.push(`| ${kind} | Not run | |`)
+  }
   return [
     '', `DEV campaign \`${input.runId}\` finished as **${outcomeLabels[outcome]}**.`, '',
     '| Scenario | Outcome | Run |', '| --- | --- | --- |', ...rows, '',

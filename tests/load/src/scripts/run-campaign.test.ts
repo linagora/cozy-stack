@@ -261,6 +261,12 @@ test('DEV dispatch checks the deployed version before starting the selected step
   match(run.commands[0]!, /MAX_VUS=96/)
   match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /shared-drive-ramp \| completed/)
 
+  const stopped = await runCampaign(t, '', { 'upload-capacity': { exit: 2 } }, undefined, {
+    campaign: 'dev-load', env: { ...env, DEV_LOAD_STEPS: 'upload-capacity mixed-capacity', MIXED_DOMAIN: env.DEV_INSTANCE },
+  })
+  deepEqual(stopped.targets, ['upload-capacity'])
+  match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /upload-capacity \| inconclusive[^\n]*\n\| mixed-capacity \| Not run \| \|/)
+
   for (const change of [
     { EXPECTED_STACK_SHA: 'b'.repeat(40) }, { DEV_LOAD_STEPS: '' }, { DEV_LOAD_STEPS: 'unknown' },
     { DEV_LOAD_STEPS: 'shared-drive-ramp mixed-capacity', MIXED_DOMAIN: 'other.example' },
