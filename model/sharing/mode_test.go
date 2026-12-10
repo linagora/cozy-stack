@@ -110,3 +110,10 @@ func TestCheckModeFields(t *testing.T) {
 	require.Len(t, checks, 1)
 	require.Equal(t, []string{"drive_root_type", "org_drive", "drive_token"}, checks[0]["fields"])
 }
+
+func TestADriveHasNoRecipientSetup(t *testing.T) {
+	// A nil instance: the setup of a synchronized share would panic on it
+	drive := &Sharing{Drive: true, Rules: []Rule{{Title: "dir", DocType: consts.Files, Values: []string{"dir"}}}}
+	require.NoError(t, drive.SetupReceiver(nil))
+	require.Equal(t, Triggers{}, drive.Triggers)
+}
