@@ -634,3 +634,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent ([#5583](https://github.com/linagora/cozy-stack/issues/5583)), to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: the first write stored an identical document under a new revision on every exchange, under the locks of the session and the client; it was also the only write whose failure turned a reuse into a 503.
 - Scope: `web/auth` (`bindTokenExchangeOIDCSession`), `POST /auth/token_exchange`.
+
+## 2026-12-11, [Product] A sharing shortcut in a name conflict renumbers a trailing number in brackets
+
+- Decision: when the name of a sharing shortcut is already taken, the stack picks the free name with `conflictName`, which keeps the `.url` extension and reads a trailing number in brackets as a counter: a second drive called `Budget (2024)` gets the shortcut `Budget (2025).url`, not `Budget (2024) (2).url`.
+- Decided by: Erwan Guyader, answering a [review comment](https://github.com/linagora/cozy-stack/pull/5614#discussion_r4888940674) by Anton Shepilov on 2026-12-11.
+- Why: file copies and sync conflicts already follow this rule (`vfs.ConflictName`, `conflictName`), where the renumbering is wanted; the case needs a conflict on a title that ends with a number in brackets, and a name generator of its own for shortcuts is not worth it.
+- Scope: `createShortcutFile` in `model/sharing`, the shortcuts of shared drives and of Cozy-to-Cozy sharings, and the folder names that clients such as Desktop derive from them.
