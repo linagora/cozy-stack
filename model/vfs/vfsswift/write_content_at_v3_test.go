@@ -40,6 +40,8 @@ type writeContentAtDisk struct{}
 
 func (writeContentAtDisk) DiskQuota() int64 { return 0 }
 
+func (writeContentAtDisk) QuotaExceeded() bool { return false }
+
 // TestWriteContentAtPutsBytesWithoutIndex verifies that WriteContentAt is a
 // pure object-storage primitive: it puts bytes at the object key derived
 // from (docID, internalID) and does not touch CouchDB (no document is

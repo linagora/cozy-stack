@@ -91,6 +91,7 @@ type s3TestIndexer struct{ vfs.Indexer }
 
 func (i *s3TestIndexer) InitIndex() error                            { return nil }
 func (i *s3TestIndexer) DiskQuota() int64                            { return 0 }
+func (i *s3TestIndexer) QuotaExceeded() bool                         { return false }
 func (i *s3TestIndexer) FilePath(doc *vfs.FileDoc) (string, error)   { return "/" + doc.DocName, nil }
 func (i *s3TestIndexer) DirChildExists(string, string) (bool, error) { return false, nil }
 func (i *s3TestIndexer) CheckParentNotInTrash(string) error          { return nil }

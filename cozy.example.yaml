@@ -580,6 +580,9 @@ contexts:
     # consumes the queue only when a context sets it at startup.
     quota_states:
       enabled: false
+      # Refuse the writes with a 413 while the pool or the member is
+      # exceeded (off by default). Needs enabled.
+      refuse_writes: false
     # Redirect to a specific route of Cozy-Home after the onboarding
     # Format: appslug/#/path/to/route
     onboarded_redirection: home/#/discovery/?intro

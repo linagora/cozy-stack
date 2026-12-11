@@ -36,6 +36,9 @@ type QuotaState struct {
 type QuotaStatesSettings struct {
 	// Enabled stores the states on the instances.
 	Enabled bool `mapstructure:"enabled"`
+	// RefuseWrites refuses the writes while the pool or the member is
+	// exceeded. It needs Enabled.
+	RefuseWrites bool `mapstructure:"refuse_writes"`
 }
 
 // QuotaStatesSettings returns the quota_states block of the instance's
@@ -63,6 +66,28 @@ func QuotaStatesEnabledInAnyContext() bool {
 		}
 	}
 	return false
+}
+
+// FollowedQuotaStates returns the states the instance follows, with a Pool:
+// in a context that turns them on, once the pool has a limit. It is nil
+// otherwise, and the disk quota of the instance applies as before.
+func (i *Instance) FollowedQuotaStates() *QuotaStates {
+	if i.QuotaStates.Pool == nil || i.QuotaStates.Pool.Limit <= 0 || !i.QuotaStatesSettings().Enabled {
+		return nil
+	}
+	return &i.QuotaStates
+}
+
+// Exceeded reports whether the pool or the member is exceeded.
+func (s *QuotaStates) Exceeded() bool {
+	return s.Pool.Level == QuotaLevelExceeded || s.Member != nil && s.Member.Level == QuotaLevelExceeded
+}
+
+// QuotaExceeded implements vfs.DiskThresholder: while the pool or the member
+// is exceeded, in a context that refuses the writes, no write is allowed.
+func (i *Instance) QuotaExceeded() bool {
+	states := i.FollowedQuotaStates()
+	return states != nil && states.Exceeded() && i.QuotaStatesSettings().RefuseWrites
 }
 
 // SetQuotaState stores the state of the pool, or of the member, in place of
