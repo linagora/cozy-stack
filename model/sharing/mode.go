@@ -7,6 +7,14 @@ import "github.com/cozy/cozy-stack/model/instance"
 // is the same for both, and stays in the methods of Sharing, which call the
 // mode for their local part. See docs/adr/013-adr-sharing-mode-boundary.md.
 type sharingMode interface {
+	// setupRecipient prepares the instance of a recipient that accepts the
+	// sharing, or that gets back its write access. It takes the lock of the
+	// sharing itself.
+	setupRecipient(inst *instance.Instance, s *Sharing) error
+	// setupMember is called on the owner when a member has accepted. It is
+	// run in a goroutine, and logs its errors. Setup holds the lock of the
+	// sharing when it calls it.
+	setupMember(inst *instance.Instance, s *Sharing, m *Member)
 	// check looks for the inconsistencies of a sharing, for CheckSharings.
 	check(inst *instance.Instance, s *Sharing, skipFSConsistency bool) ([]map[string]interface{}, error)
 }
