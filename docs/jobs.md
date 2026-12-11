@@ -752,14 +752,14 @@ Accept: application/vnd.api+json
       },
       "current_state": {
         "status": "done",
-        "last_success": "2017-11-20T13:31:09.01641731",
+        "last_success": "2017-11-20T13:31:09.01641731Z",
         "last_successful_job_id": "abcde",
-        "last_execution": "2017-11-20T13:31:09.01641731",
+        "last_execution": "2017-11-20T13:31:09.01641731Z",
         "last_executed_job_id": "abcde",
-        "last_failure": "2017-11-20T13:31:09.01641731",
+        "last_failure": "2017-11-20T13:31:09.01641731Z",
         "last_failed_job_id": "abcde",
         "last_error": "error value",
-        "last_manual_execution": "2017-11-20T13:31:09.01641731",
+        "last_manual_execution": "2017-11-20T13:31:09.01641731Z",
         "last_manual_job_id": "abcde"
       }
     },
@@ -787,6 +787,9 @@ trigger.
 - last executed job from a manual execution (not executed by the trigger
   directly)
 
+Trigger state timestamps use UTC. Individual job resources keep their stored
+UTC offset, so both representations can describe the same instant.
+
 #### Request
 
 ```
@@ -803,14 +806,14 @@ Accept: application/vnd.api+json
     "id": "123123",
     "attributes": {
       "status": "done",
-      "last_success": "2017-11-20T13:31:09.01641731",
+      "last_success": "2017-11-20T13:31:09.01641731Z",
       "last_successful_job_id": "abcde",
-      "last_execution": "2017-11-20T13:31:09.01641731",
+      "last_execution": "2017-11-20T13:31:09.01641731Z",
       "last_executed_job_id": "abcde",
-      "last_failure": "2017-11-20T13:31:09.01641731",
+      "last_failure": "2017-11-20T13:31:09.01641731Z",
       "last_failed_job_id": "abcde",
       "last_error": "error value",
-      "last_manual_execution": "2017-11-20T13:31:09.01641731",
+      "last_manual_execution": "2017-11-20T13:31:09.01641731Z",
       "last_manual_job_id": "abcde"
     }
   }

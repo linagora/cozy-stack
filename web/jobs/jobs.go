@@ -144,7 +144,7 @@ func (t apiTrigger) Links() *jsonapi.LinksList {
 }
 
 func (t apiTrigger) MarshalJSON() ([]byte, error) {
-	if t.t == nil || t.t.CurrentState == nil {
+	if t.t == nil {
 		return json.Marshal(t.t)
 	}
 	infos := *t.t
@@ -185,8 +185,7 @@ func utcTimestamp(timestamp *time.Time) *time.Time {
 	if timestamp == nil {
 		return nil
 	}
-	utc := timestamp.UTC()
-	return &utc
+	return new(timestamp.UTC())
 }
 
 const bearerAuthScheme = "Bearer "
