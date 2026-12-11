@@ -6,7 +6,7 @@ How to build [ADR 017](017-adr-organization-config.md).
 
 - On the organization instance, in a new doctype `io.cozy.organization.config`, one document with the ID `config`.
 - The doctype is added to the data API blocklist as `none` (`model/permission/doctype.go`), so no app can read or write it through `/data`.
-- Rule: what `cozy.yaml` has under `<section>.<context>` goes under `<section>` in the document.
+- Rule: what `cozy.yaml` has under `<section>.<context>` or `<section>.contexts.<context>` goes under `<section>` in the document. The sections are listed in the ADR.
 
 The same settings in the file, for a context, and in the document, for an organization:
 

@@ -37,12 +37,53 @@ Scenarios to support:
 ## Decision
 
 - Add an **organization level** between the context and the instance. Configuration then resolves as: code defaults → config file → context → **organization** → instance flags.
-- The organization's configuration is **one CouchDB document on the organization instance**. It has the same structure as `cozy.yaml`, with the organization taking the place of the context name: what the file has under `office.<ctx>` goes under `office`, `contexts.<ctx>` under `contexts`, and so on.
+- The organization's configuration is **one CouchDB document on the organization instance**. Its keys are the sections of `cozy.yaml`, and each value is what the file has for one context: `office.<ctx>` goes under `office`, `mail.contexts.<ctx>` under `mail`, `contexts.<ctx>` under `contexts`. The document has no context name: it applies to every member of the organization, whatever their context.
 - The stack **merges** that document over the member's context when it reads a setting:
   - A block that holds credentials (`office`, later `authentication`) **replaces** the context's block as a whole. An organization's server is never paired with the context's secret.
   - Plain settings (`contexts`) merge key by key; nested maps merge too.
 - The config file stays the base and is not reloaded. Process settings (RabbitMQ, CouchDB, Redis, storage, keyrings) have no organization level.
 - The stack reads the document through a cache that every write clears, so a change applies to all stack nodes right away.
+
+### Sections
+
+Only the sections the file sets per context can have an organization value. The others hold one value for the whole stack process.
+
+Can be set for an organization:
+
+| In the document | In `cozy.yaml` | Holds | When |
+|---|---|---|---|
+| `office` | `office.<ctx>` | OnlyOffice server and its secrets | v1 |
+| `contexts` | `contexts.<ctx>` | Feature flags (`features`), support address, sharing, antivirus, logos… | `features` in v1, other keys when needed |
+| `authentication` | `authentication.<ctx>` | OIDC, FranceConnect, token exchange | v2 |
+| `registries` | `registries.<ctx>` | App registries | When needed |
+| `rag` | `rag.<ctx>` | AI server | When needed |
+| `app_accounts` | `app_accounts.<ctx>` | LDAP-REST of the applicative accounts | When needed |
+| `common_settings` | `common_settings.<ctx>` | Common settings service | When needed |
+| `contacts_search` | `contacts_search.<ctx>` | Calendar autocomplete service | When needed |
+| `mail` | `mail.contexts.<ctx>` | SMTP server | When needed |
+| `campaign_mail` | `campaign_mail.contexts.<ctx>` | SMTP server for campaign mails | When needed |
+| `notifications` | `notifications.contexts.<ctx>` | SMS provider | When needed |
+| `fs` | `fs.contexts.<ctx>` | File versioning | When needed |
+
+Set per context, but not for an organization:
+
+| In `cozy.yaml` | Why |
+|---|---|
+| `clouderies.<ctx>` | The Cloudery of the platform, not of a customer |
+| `flagship.contexts.<ctx>` | Certification of the mobile app, the same app for every organization |
+| `csp_allowlist.contexts.<ctx>` | It widens what scripts can run. The stack adds the organization's own servers to the CSP itself |
+
+For the whole process, never for an organization:
+
+| In `cozy.yaml` | Holds |
+|---|---|
+| `host`, `port`, `subdomains`, `admin` | Listening addresses and URL layout |
+| `couchdb`, `redis`, `rabbitmq`, `search` | Databases, cache, message broker, OpenSearch |
+| `fs` (except `fs.contexts`) | Storage: local, S3 or Swift |
+| `vault` | Keys of the stack |
+| `jobs`, `konnectors` | Workers and how konnectors run |
+| `mail`, `campaign_mail`, `notifications`, `flagship`, `csp_allowlist` (except their `contexts`) | Defaults for every context, mobile app keys, CSP of every page |
+| `log`, `geodb`, `remote_assets`, `assets_polling_*`, `move`, `deprecated_apps`, `authorized_hosts_for_confirm_auth`, `password_reset_interval`, `remote_allow_custom_port`, `disable_csp` | Other settings of the process |
 
 ### What v1 supports
 
