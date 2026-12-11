@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/driveusage"
 	"github.com/cozy/cozy-stack/model/search"
 	"github.com/cozy/cozy-stack/model/stack"
 	build "github.com/cozy/cozy-stack/pkg/config"
@@ -124,7 +125,7 @@ example), you can use the --appdir flag like this:
 			return err
 		}
 
-		group := utils.NewGroupShutdown(servers, processes)
+		group := utils.NewGroupShutdown(servers, processes, driveusage.Start())
 
 		sigs := make(chan os.Signal, 1)
 		signal.Notify(sigs, os.Interrupt)

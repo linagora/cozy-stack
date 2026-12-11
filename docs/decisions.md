@@ -283,3 +283,31 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Khaled FERJANI, on 2026-12-10.
 - Why: an organization's admin can put a member on another plan than the organization's.
 - Scope: `pkg/rabbitmq` (`DomainSubscriptionChangedHandler`), `model/instance/lifecycle`, `PATCH /instances/:domain`.
+
+## 2026-12-11, [Infra] The drive usage reports need Redis
+
+- Decision: the windows and the daily schedule of the drive usage reports are held in Redis, shared by the stack processes, as for the drive activity digest; a stack without Redis reports no drive usage, even with `drive_usage.enabled`.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: the stack processes must agree on one report per window and one daily sweep, and Redis is what they already share for that.
+- Scope: `model/driveusage`, contexts with `drive_usage.enabled`.
+
+## 2026-12-11, [Architecture] The first stack process that sees the daily drive usage reports due sends them
+
+- Decision: every stack process checks each minute whether the daily reports are due; the first one to claim the Redis key `drive-usage:sweep` (for 24 hours) pushes a report job for every instance of an organization in a context with `drive_usage.enabled`.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: the stack processes have no leader, and one claim in Redis keeps a single sweep a day across them; a sweep that stops midway leaves the rest of the instances to the next day.
+- Scope: `model/driveusage`.
+
+## 2026-12-11, [Architecture] The trash and versions figure of a drive usage report is capped at its used figure
+
+- Decision: `trashAndVersionsBytes` is at most `usedBytes` in `storage.usage.reported`.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: the trash is read apart from the files, so a file destroyed between the reads could make the part outgrow the whole, and Twake Quota dead letters such a report.
+- Scope: `model/driveusage`, the `storage.usage.reported` contract with Twake Quota.
+
+## 2026-12-11, [Architecture] The time of a drive usage report is taken before its reads
+
+- Decision: `measuredAt` of `storage.usage.reported` is the time before the usage is read, not after.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: a report then holds every change made before its time, so the latest one by `measuredAt`, which Twake Quota keeps, is never behind an older one.
+- Scope: `model/driveusage`, the `storage.usage.reported` contract with Twake Quota.

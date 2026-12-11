@@ -1,0 +1,134 @@
+package driveusage
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/realtime"
+	"github.com/cozy/cozy-stack/tests/testutils"
+	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+)
+
+func TestScheduleReport(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance and a redis are required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	cli := useRedis(t)
+	ctx := context.Background()
+	useSettings(t, map[string]interface{}{"enabled": true, "window": "1m"})
+
+	t.Run("SchedulesOneReportPerWindow", func(t *testing.T) {
+		member := newInstance(t, newOrgID(), "")
+		require.NoError(t, scheduleReport(ctx, cli, fileEvent(member)))
+		require.NoError(t, scheduleReport(ctx, cli, fileEvent(member)))
+
+		triggers := reportTriggers(t, member)
+		require.Len(t, triggers, 1)
+		assert.Equal(t, "@in", triggers[0].Infos().Type)
+		assert.Equal(t, "1m0s", triggers[0].Infos().Arguments)
+		ttl := cli.TTL(ctx, "drive-usage:"+member.DBPrefix()).Val()
+		assert.InDelta(t, time.Minute, ttl, float64(5*time.Second))
+	})
+
+	t.Run("KeepsOutAnInstanceWithoutOrganization", func(t *testing.T) {
+		alone := newInstance(t, "", "")
+		require.NoError(t, scheduleReport(ctx, cli, fileEvent(alone)))
+
+		assert.Empty(t, reportTriggers(t, alone))
+		ttl := cli.TTL(ctx, "drive-usage:"+alone.DBPrefix()).Val()
+		assert.InDelta(t, defaultWindow, ttl, float64(5*time.Second))
+	})
+
+	t.Run("ClosesTheWindowOnAnError", func(t *testing.T) {
+		missing := &realtime.Event{
+			Domain: "missing-" + newOrgID() + ".cozy.local",
+			Verb:   realtime.EventCreate,
+			Doc:    &vfs.FileDoc{},
+		}
+		require.Error(t, scheduleReport(ctx, cli, missing))
+
+		assert.Zero(t, cli.Exists(ctx, "drive-usage:"+missing.DBPrefix()).Val())
+	})
+}
+
+func TestSweep(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance and a redis are required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	cli := useRedis(t)
+	ctx := context.Background()
+	useSettings(t, map[string]interface{}{"enabled": true})
+	require.NoError(t, cli.Del(ctx, sweepKey).Err())
+	t.Cleanup(func() { cli.Del(ctx, sweepKey) })
+	// The sweep covers every instance of the test CouchDB: a mock broker
+	// keeps their jobs out of the workers.
+	broker := job.NewBrokerMock(t)
+	broker.On("PushJob", mock.Anything, mock.Anything).Return(&job.Job{}, nil)
+
+	member := newInstance(t, newOrgID(), "")
+	alone := newInstance(t, "", "")
+	require.NoError(t, sweep(ctx, cli, broker))
+	require.NoError(t, sweep(ctx, cli, broker))
+
+	assert.Equal(t, 1, reportsPushed(broker, member))
+	assert.Zero(t, reportsPushed(broker, alone))
+	ttl := cli.TTL(ctx, sweepKey).Val()
+	assert.InDelta(t, sweepEvery, ttl, float64(time.Minute))
+}
+
+func useRedis(t *testing.T) redis.UniversalClient {
+	t.Helper()
+	opt, err := redis.ParseURL("redis://localhost:6379/15")
+	require.NoError(t, err)
+	cli := redis.NewClient(opt)
+	require.NoError(t, cli.Ping(context.Background()).Err())
+	t.Cleanup(func() { cli.Close() })
+	return cli
+}
+
+func fileEvent(inst *instance.Instance) *realtime.Event {
+	return &realtime.Event{
+		Cluster: inst.DBCluster(),
+		Domain:  inst.Domain,
+		Prefix:  inst.DBPrefix(),
+		Verb:    realtime.EventCreate,
+		Doc:     &vfs.FileDoc{},
+	}
+}
+
+func reportTriggers(t *testing.T, inst *instance.Instance) []job.Trigger {
+	t.Helper()
+	triggers, err := job.System().GetAllTriggers(inst)
+	require.NoError(t, err)
+	var reports []job.Trigger
+	for _, trigger := range triggers {
+		if trigger.Infos().WorkerType == WorkerReport {
+			reports = append(reports, trigger)
+		}
+	}
+	return reports
+}
+
+func reportsPushed(broker *job.BrokerMock, inst *instance.Instance) int {
+	n := 0
+	for _, call := range broker.Calls {
+		db := call.Arguments.Get(0).(*instance.Instance)
+		req := call.Arguments.Get(1).(*job.JobRequest)
+		if db.Domain == inst.Domain && req.WorkerType == WorkerReport {
+			n++
+		}
+	}
+	return n
+}
