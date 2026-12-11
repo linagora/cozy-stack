@@ -251,8 +251,10 @@ rabbitmq:
 ### Publishers
 
 The Stack also publishes messages to RabbitMQ. Publishers do not declare any
-queue or exchange on the Stack side: the exchange must already exist on the
-broker, and a queue must be bound by the consuming service. Publishes use the
+queue or exchange when they publish: the exchange must already exist on the
+broker, or be listed in `exchanges` with `declare_exchange: true` so that the
+Stack declares it on startup, and a queue must be bound by the consuming
+service. Publishes use the
 AMQP `mandatory` flag, so a publish to an exchange with no matching binding
 fails with `PublishReturnedError` and the caller is expected to surface the
 failure to the user.
@@ -688,9 +690,9 @@ JSON mode with the type as routing key. The Stack reads them from
 - The Stack declares and consumes `stack.quota.states` only when a context
   sets `quota_states.enabled` at startup. A queue declared before keeps
   getting the states with no consumer once no context sets it: delete it then.
-- The Stack binds `stack.quota.states` when it connects to RabbitMQ, and only
-  if Twake Quota has declared the `quota` exchange: otherwise the queue gets
-  nothing until the Stack reconnects. Add the queue once Twake Quota runs.
+- The `quota` exchange is declared by each of its producers (ADR 076), so
+  the Stack declares it on startup, with `declare_exchange: true`, before it
+  binds `stack.quota.states`.
 
 ### Lifecycle
 

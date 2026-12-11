@@ -918,13 +918,14 @@ rabbitmq:
           delivery_limit: 5
           bindings:
             - drive.org_drive.ensure
-    # The pool and member states of Twake Quota, which declares the exchange.
+    # The pool and member states of Twake Quota. The Stack declares the
+    # exchange too, as it publishes the drive usage reports on it (ADR 076).
     # The queue is declared and consumed only when a context sets
     # quota_states.enabled, and only those contexts store the states.
     - name: quota
       kind: topic
       durable: true
-      declare_exchange: false
+      declare_exchange: true
       queues:
         - name: stack.quota.states
           declare: true

@@ -304,3 +304,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
 - Why: a stack where no context follows the states would otherwise read every pool and member state of Twake Quota only to drop it.
 - Scope: `pkg/rabbitmq` (`BuildExchangeSpecs`), `model/instance`, `cozy.example.yaml`.
+
+## 2026-12-11, [Infra] The stack declares the quota exchange
+
+- Decision: the `quota` exchange of `cozy.example.yaml` has `declare_exchange: true`, so the stack declares it (topic, durable) on startup, as a producer of `storage.usage.reported`, instead of waiting for Twake Quota to declare it before binding `stack.quota.states`.
+- Decided by: Khaled FERJANI, in an agent session on 2026-12-11.
+- Why: ADR 076 has `quota` declared by each of its producers, as ADR 002 asks of every producer.
+- Scope: `cozy.example.yaml`, `docs/rabbitmq.md`, the `quota` exchange shared with Twake Quota.
