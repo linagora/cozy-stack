@@ -360,3 +360,16 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov, accepting the [review follow-up](https://github.com/linagora/cozy-stack/pull/5608#discussion_r4878146286) in the agent session of 2026-12-11.
 - Why: a database created by another request is ready to use, as for named document creation.
 - Scope: `pkg/couchdb` (`Upsert`).
+## 2026-12-11, [Architecture] Organizations get a configuration level of their own
+
+- Decision: one document per organization, in the global `secrets` database with the organization ID as its ID, holds the sections of `cozy.yaml` for that organization and overrides the member's context. v1 holds `office` and `contexts.features`, written by the cluster admin API only; org admins write `office` from v2.
+- Decided by: Anton Shepilov (author), in an agent session on 2026-12-11, [ADR 017](adr/017-adr-organization-config.md) and [review comment](https://github.com/linagora/cozy-stack/pull/5611#discussion_r4886830491).
+- Why: organizations need their own OnlyOffice server and flags without a deploy. The global database needs no lookup of the organization instance, works for organizations without one, and keeps the secrets out of its export.
+- Scope: `model/orgconfig`, `model/office`, `model/feature`, `/instances/organizations/:org_id/config`.
+
+## 2026-12-11, [Product] Organization flags beat the plan, except for members on their own plan
+
+- Decision: flags resolve as instance, organization, manager, context, defaults; for a member with `plan_overridden`, the manager comes before the organization.
+- Decided by: Anton Shepilov (author), in an agent session on 2026-12-11, [review comment](https://github.com/linagora/cozy-stack/pull/5611#discussion_r4886830437).
+- Why: the organization's plan is written on every member, so with the manager first a cluster admin could not change a flag of the plan for one organization.
+- Scope: `model/feature` (`GetFlags`, `resolveEnabled`).
