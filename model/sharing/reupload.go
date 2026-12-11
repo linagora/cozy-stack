@@ -33,7 +33,8 @@ func AskReupload(inst *instance.Instance) error {
 	}
 	var errm error
 	for _, s := range sharings {
-		if !s.Active || s.FirstFilesRule() == nil {
+		// The files of a drive are not uploaded to its members
+		if !s.Active || s.Drive || s.FirstFilesRule() == nil {
 			continue
 		}
 		if s.Owner {
