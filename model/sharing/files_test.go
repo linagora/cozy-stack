@@ -256,6 +256,68 @@ func TestFiles(t *testing.T) {
 		assert.True(t, saved.Active)
 	})
 
+	t.Run("CreateDriveShortcutKeepsExtensionOnNameConflict", func(t *testing.T) {
+		for _, expected := range []string{
+			"Same name drive.url",
+			"Same name drive (2).url",
+			"Same name drive (3).url",
+		} {
+			s := Sharing{
+				SID:   uuidv7(),
+				Drive: true,
+				Rules: []Rule{
+					{
+						Title:   "Same name drive",
+						DocType: consts.Files,
+						Values:  []string{uuidv7()},
+					},
+				},
+				Members: []Member{
+					{Instance: "https://owner.example.net/"},
+				},
+			}
+			require.NoError(t, s.CreateDriveShortcut(inst, true))
+
+			shortcut, err := inst.VFS().FileByID(s.ShortcutID)
+			require.NoError(t, err)
+			assert.Equal(t, expected, shortcut.DocName)
+			assert.Equal(t, consts.RootDirID, shortcut.DirID)
+			assert.Equal(t, consts.ShortcutMimeType, shortcut.Mime)
+		}
+	})
+
+	t.Run("CreateShortcutKeepsExtensionOnNameConflict", func(t *testing.T) {
+		sharedWithMe, err := EnsureSharedWithMeDir(inst)
+		require.NoError(t, err)
+
+		for _, expected := range []string{
+			"Same name sharing.url",
+			"Same name sharing (2).url",
+		} {
+			s := Sharing{
+				SID:         uuidv7(),
+				Description: "Same name sharing",
+				Rules: []Rule{
+					{
+						Title:   "Same name sharing",
+						DocType: consts.Files,
+						Values:  []string{uuidv7()},
+					},
+				},
+				Members: []Member{
+					{Instance: "https://owner.example.net/"},
+				},
+			}
+			require.NoError(t, s.CreateShortcut(inst, "https://owner.example.net/preview", true))
+
+			shortcut, err := inst.VFS().FileByID(s.ShortcutID)
+			require.NoError(t, err)
+			assert.Equal(t, expected, shortcut.DocName)
+			assert.Equal(t, sharedWithMe.DocID, shortcut.DirID)
+			assert.Equal(t, consts.ShortcutMimeType, shortcut.Mime)
+		}
+	})
+
 	t.Run("SharingDir", func(t *testing.T) {
 		s := Sharing{
 			SID: uuidv7(),
