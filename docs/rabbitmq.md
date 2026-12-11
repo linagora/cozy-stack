@@ -323,9 +323,11 @@ payload is the `StorageUsageReportedMessage` struct in
   included, and their old versions. `trashAndVersionsBytes` is the part of it
   in the trash and in old versions.
 - `measuredAt` is when the usage was read.
-- After a change of a file or an old version, the instance is reported once,
-  at the end of a window: the changes made during the window go in the same
-  report. Every instance of an organization is reported again every day.
+- After a change that can move these figures (a file created, deleted,
+  resized, put in or taken out of the trash, an old version created or
+  deleted), the instance is reported once, at the end of a window: the
+  changes made during the window go in the same report. A rename, a move or
+  a metadata change opens no window. Every instance of an organization is reported again every day.
 - It is off by default, turned on per context by `drive_usage.enabled`, and
   the window is `drive_usage.window`, 5 minutes by default. The windows and
   the schedule are held in Redis, so a Stack without Redis reports nothing.

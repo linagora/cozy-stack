@@ -10,6 +10,7 @@ import (
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/realtime"
 	"github.com/cozy/cozy-stack/tests/testutils"
@@ -99,10 +100,11 @@ func TestListen(t *testing.T) {
 
 	hub := realtime.GetHub()
 	hub.Publish(other, realtime.EventCreate, &couchdb.JSONDoc{Type: "io.cozy.contacts", M: map[string]interface{}{"_id": "contact"}}, nil)
+	hub.Publish(other, realtime.EventUpdate, &vfs.FileDoc{DocName: "b", ByteSize: 3}, &vfs.FileDoc{DocName: "a", ByteSize: 3})
 	hub.Publish(member, realtime.EventCreate, &vfs.Version{DocID: "file/version"}, nil)
 
 	// The events are read in order: once the version opened its window, the
-	// other event was read too.
+	// other events were read too.
 	assert.Eventually(t, func() bool {
 		return cli.Exists(ctx, windowKey(member)).Val() == 1
 	}, 5*time.Second, 20*time.Millisecond)
@@ -113,6 +115,37 @@ func TestListen(t *testing.T) {
 	assert.Len(t, reportTriggers(t, member), 1)
 	assert.Zero(t, cli.Exists(ctx, windowKey(other)).Val())
 	assert.Empty(t, reportTriggers(t, other))
+}
+
+func TestChangesUsage(t *testing.T) {
+	file := func(size int64, trashed bool) *vfs.FileDoc {
+		return &vfs.FileDoc{DocName: "a", ByteSize: size, Trashed: trashed}
+	}
+	tests := []struct {
+		name        string
+		verb        string
+		doc, oldDoc realtime.Doc
+		want        bool
+	}{
+		{"FileCreate", realtime.EventCreate, file(3, false), nil, true},
+		{"FileRename", realtime.EventUpdate, &vfs.FileDoc{DocName: "b", ByteSize: 3}, file(3, false), false},
+		{"FileSizeChange", realtime.EventUpdate, file(4, false), file(3, false), true},
+		{"FileTrashed", realtime.EventUpdate, file(3, true), file(3, false), true},
+		{"FileUpdateWithoutOldDoc", realtime.EventUpdate, file(3, false), nil, true},
+		{"FileDelete", realtime.EventDelete, file(3, false), nil, true},
+		{"FileNotify", realtime.EventNotify, file(3, false), nil, false},
+		{"DirUpdate", realtime.EventUpdate, &vfs.DirDoc{DocName: "b"}, &vfs.DirDoc{DocName: "a"}, false},
+		{"VersionCreate", realtime.EventCreate, &vfs.Version{ByteSize: 3}, nil, true},
+		{"VersionUpdateSameSize", realtime.EventUpdate, &vfs.Version{ByteSize: 3, Tags: []string{"a"}}, &vfs.Version{ByteSize: 3}, false},
+		{"JSONFile", realtime.EventUpdate, &couchdb.JSONDoc{Type: consts.Files}, nil, true},
+		{"OtherDoctype", realtime.EventCreate, &couchdb.JSONDoc{Type: "io.cozy.contacts"}, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := &realtime.Event{Verb: tt.verb, Doc: tt.doc, OldDoc: tt.oldDoc}
+			assert.Equal(t, tt.want, changesUsage(e))
+		})
+	}
 }
 
 func TestSweep(t *testing.T) {

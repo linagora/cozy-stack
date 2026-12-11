@@ -9,6 +9,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/logger"
@@ -102,10 +103,7 @@ func listen(ctx context.Context, cli redis.UniversalClient, sub *realtime.Subscr
 		case <-ctx.Done():
 			return
 		case e := <-sub.Channel:
-			if e.Verb == realtime.EventNotify {
-				continue
-			}
-			if doctype := e.Doc.DocType(); doctype != consts.Files && doctype != consts.FilesVersions {
+			if !changesUsage(e) {
 				continue
 			}
 			if err := scheduleReport(ctx, cli, e); err != nil {
@@ -114,6 +112,28 @@ func listen(ctx context.Context, cli redis.UniversalClient, sub *realtime.Subscr
 			}
 		}
 	}
+}
+
+// changesUsage tells whether an event can change a figure of the report: the
+// bytes of a file or of an old version, or a file going in or out of the
+// trash. A document of an unknown shape counts as a change.
+func changesUsage(e *realtime.Event) bool {
+	if e.Verb == realtime.EventNotify {
+		return false
+	}
+	update := e.Verb == realtime.EventUpdate
+	switch doc := e.Doc.(type) {
+	case *vfs.DirDoc:
+		return false
+	case *vfs.FileDoc:
+		old, ok := e.OldDoc.(*vfs.FileDoc)
+		return !update || !ok || old.ByteSize != doc.ByteSize || old.Trashed != doc.Trashed
+	case *vfs.Version:
+		old, ok := e.OldDoc.(*vfs.Version)
+		return !update || !ok || old.ByteSize != doc.ByteSize
+	}
+	doctype := e.Doc.DocType()
+	return doctype == consts.Files || doctype == consts.FilesVersions
 }
 
 // scheduleReport opens a window on the instance of the event, unless one is
