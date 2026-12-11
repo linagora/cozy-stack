@@ -129,9 +129,10 @@ func (im *importer) importZip(zr *zip.Reader) error {
 		case consts.Doctypes:
 			// The remote doctypes are a cache filled by the stack
 			continue
-		case consts.FilesRecents:
-			// Recents are personal activity, not user data: they are not
-			// exported, and a crafted archive must not create rows
+		case consts.FilesRecents, consts.FilesUploads:
+			// Recents are personal activity and uploads point to the storage of
+			// the source instance: they are not exported, and a crafted archive
+			// must not create rows
 			continue
 		case consts.BitwardenCiphers, consts.BitwardenFolders, consts.BitwardenProfiles,
 			consts.BitwardenOrganizations, consts.BitwardenContacts:
