@@ -1,5 +1,7 @@
 package rabbitmq
 
+import "time"
+
 const (
 	ExchangeAuth      = "auth"
 	ExchangeBilling   = "billing"
@@ -13,6 +15,8 @@ const (
 	ExchangeDrive = "drive"
 	// ExchangeActivity carries the CloudEvents published by the stack.
 	ExchangeActivity = "activity"
+	// ExchangeQuota carries the usage reports read by Twake Quota.
+	ExchangeQuota = "quota"
 )
 
 const (
@@ -47,6 +51,7 @@ const (
 	RoutingKeyOrgDriveReady               = "com.twake.drive.org_drive.ready.v1"
 	RoutingKeyOrgDriveRemoved             = "com.twake.drive.org_drive.removed.v1"
 	RoutingKeyDriveFolderChanged          = "com.twake.drive.folder.changed.v1"
+	RoutingKeyStorageUsageReported        = "storage.usage.reported"
 )
 
 // UserDeletionRequestedMessage is published when a user asks Twake to delete the account linked to the current cozy instance.
@@ -81,6 +86,27 @@ type NextcloudMigrationCanceledMessage struct {
 	MigrationID   string `json:"migrationId"`
 	WorkplaceFqdn string `json:"workplaceFqdn"`
 	Timestamp     int64  `json:"timestamp"`
+}
+
+// StorageUsageReportedMessage is published on quota with the usage of one
+// account, read by Twake Quota.
+type StorageUsageReportedMessage struct {
+	App     string       `json:"app"`
+	Account QuotaAccount `json:"account"`
+	// UsedBytes is the usage of GET /settings/disk-usage: the files, trash
+	// included, and their old versions.
+	UsedBytes int64 `json:"usedBytes"`
+	// TrashAndVersionsBytes is the part of UsedBytes in the trash or in old
+	// versions.
+	TrashAndVersionsBytes int64     `json:"trashAndVersionsBytes"`
+	MeasuredAt            time.Time `json:"measuredAt"`
+}
+
+// QuotaAccount names the account of a usage report by exactly one of its
+// fields.
+type QuotaAccount struct {
+	WorkplaceFqdn  string `json:"workplaceFqdn,omitempty"`
+	OrganizationID string `json:"organizationId,omitempty"`
 }
 
 // CollectedContactsMessage is published on twake:contacts:collected.
