@@ -83,8 +83,8 @@ type BatchItem struct {
 	DirID  string `json:"dirId,omitempty"`
 	// MemberHost is the host of the member's Cozy instance (e.g. alice.example.net).
 	// With DirID, an ensure targets the shared drive only if the member can write to it.
-	MemberHost string    `json:"member,omitempty"`
-	Fallback   *Fallback `json:"fallback,omitempty"`
+	MemberHost          string               `json:"member,omitempty"`
+	FallbackDestination *FallbackDestination `json:"fallback,omitempty"`
 	// OnlyIfExists makes an ensure update the matching pointer file in Drive
 	// without creating one if no match is found.
 	OnlyIfExists bool `json:"onlyIfExists,omitempty"`
@@ -113,8 +113,9 @@ type Wanted struct {
 	Trashed       *bool  `json:"trashed,omitempty"`
 }
 
-// Fallback is where a pointer goes when its drive refuses the member.
-type Fallback struct {
+// FallbackDestination names the personal instance and folder used when the
+// shared drive refuses the member.
+type FallbackDestination struct {
 	Instance string `json:"instance"`
 	Folder   string `json:"folder"`
 }
@@ -164,12 +165,12 @@ func (it *BatchItem) check(b *Batch) error {
 	case it.AsOf.After(time.Now().Add(MaxAsOfSkew)):
 		return fmt.Errorf("asOf %s ahead of the clock", it.AsOf)
 	}
-	if it.Fallback != nil {
+	if it.FallbackDestination != nil {
 		// A fallback instance is required only if the fallback is used.
-		it.Fallback.Instance = strings.TrimSpace(it.Fallback.Instance)
-		it.Fallback.Folder = trimFolder(it.Fallback.Folder)
-		if !validFolder(it.Fallback.Folder) {
-			return fmt.Errorf("invalid fallback folder %q", it.Fallback.Folder)
+		it.FallbackDestination.Instance = strings.TrimSpace(it.FallbackDestination.Instance)
+		it.FallbackDestination.Folder = trimFolder(it.FallbackDestination.Folder)
+		if !validFolder(it.FallbackDestination.Folder) {
+			return fmt.Errorf("invalid fallback folder %q", it.FallbackDestination.Folder)
 		}
 	}
 	// Checked as it is used: the batch is shared by the instances applied in
