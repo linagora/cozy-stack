@@ -381,3 +381,38 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov (author), in an agent session on 2026-12-11, [review comment](https://github.com/linagora/cozy-stack/pull/5611#discussion_r4886830437).
 - Why: the organization's plan is written on every member, so with the manager first a cluster admin could not change a flag of the plan for one organization.
 - Scope: `model/feature` (`GetFlags`, `resolveEnabled`).
+
+## 2026-12-11, [Infra] The drive usage reports need Redis
+
+- Decision: the windows and the daily schedule of the drive usage reports are held in Redis, shared by the stack processes, as for the drive activity digest; a stack without Redis reports no drive usage, even with `drive_usage.enabled`.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: the stack processes must agree on one report per window and one daily sweep, and Redis is what they already share for that.
+- Scope: `model/driveusage`, contexts with `drive_usage.enabled`.
+
+## 2026-12-11, [Architecture] The first stack process that sees the daily drive usage reports due sends them
+
+- Decision: every stack process checks each minute whether the daily reports are due; the first one to claim the Redis key `drive-usage:sweep` (for an hour, then for 24 hours once it has pushed them all) pushes a report job for every instance of an organization in a context with `drive_usage.enabled`.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: the stack processes have no leader, and one claim in Redis keeps a single sweep a day across them; a sweep that stops midway is done again an hour later, which the absolute reports make harmless.
+- Scope: `model/driveusage`.
+
+## 2026-12-11, [Architecture] The trash and versions figure of a drive usage report is capped at its used figure
+
+- Decision: `trashAndVersionsBytes` is at most `usedBytes` in `storage.usage.reported`.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: the trash is read apart from the files, so a file destroyed between the reads could make the part outgrow the whole, and Twake Quota dead letters such a report.
+- Scope: `model/driveusage`, the `storage.usage.reported` contract with Twake Quota.
+
+## 2026-12-11, [Architecture] The time of a drive usage report is taken before its reads
+
+- Decision: `measuredAt` of `storage.usage.reported` is the time before the usage is read, not after.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: a report then holds every change made before its time, so the latest one by `measuredAt`, which Twake Quota keeps, is never behind an older one.
+- Scope: `model/driveusage`, the `storage.usage.reported` contract with Twake Quota.
+
+## 2026-12-11, [Product] The drive usage reports go out past the terms of service deadline
+
+- Decision: the `drive-usage` jobs of an instance past its terms of service deadline run, like `sendmail` and `migrations`, while its other jobs are dropped.
+- Decided by: Montassar Ghanmy, review of [#5609](https://github.com/linagora/cozy-stack/pull/5609#discussion_r4888525227), 2026-12-11.
+- Why: its files still count in the storage of its organization, and an instance blocked before the reports are turned on would never reach Twake Quota.
+- Scope: `model/job` (worker dispatch), `model/driveusage`.
