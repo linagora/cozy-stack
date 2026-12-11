@@ -99,6 +99,91 @@ func TestCreateDBRaceIsFileExists(t *testing.T) {
 	}
 }
 
+func TestNamedWritesHandleConcurrentDatabaseCreation(t *testing.T) {
+	for _, save := range []struct {
+		name        string
+		write       func(prefixer.Prefixer, Doc) error
+		firstMethod string
+	}{
+		{name: "CreateNamedDocWithDB", write: CreateNamedDocWithDB, firstMethod: http.MethodPut},
+		{name: "Upsert", write: Upsert, firstMethod: http.MethodGet},
+	} {
+		for _, tc := range []struct {
+			name   string
+			status int
+			body   string
+		}{
+			{
+				name:   "database created meanwhile",
+				status: http.StatusPreconditionFailed,
+				body:   `{"error":"file_exists","reason":"The database could not be created, the file already exists."}`,
+			},
+			{
+				name:   "database creation fails",
+				status: http.StatusForbidden,
+				body:   `{"error":"forbidden","reason":"Cannot create database."}`,
+			},
+		} {
+			t.Run(save.name+"/"+tc.name, func(t *testing.T) {
+				config.UseTestFile(t)
+				t.Cleanup(func() { config.UseTestFile(t) })
+
+				var mu sync.Mutex
+				requests := []string{}
+				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					mu.Lock()
+					defer mu.Unlock()
+					w.Header().Set("Content-Type", "application/json")
+					if strings.HasSuffix(r.URL.Path, "/doc") {
+						requests = append(requests, r.Method+" document")
+						if len(requests) > 1 {
+							w.WriteHeader(http.StatusCreated)
+							_, _ = w.Write([]byte(`{"ok":true,"id":"doc","rev":"1-created"}`))
+							return
+						}
+					} else {
+						requests = append(requests, r.Method+" database")
+						if r.Method == http.MethodPut {
+							w.WriteHeader(tc.status)
+							_, _ = w.Write([]byte(tc.body))
+							return
+						}
+					}
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"error":"not_found","reason":"Database does not exist."}`))
+				}))
+				t.Cleanup(ts.Close)
+				u, err := url.Parse(ts.URL + "/")
+				require.NoError(t, err)
+				cfg := config.GetConfig()
+				cfg.CouchDB.Client = ts.Client()
+				cfg.CouchDB.Global = config.CouchDBCluster{URL: u}
+				cfg.CouchDB.Clusters = nil
+
+				doc := &testDoc{TestID: "doc"}
+				err = save.write(TestPrefix, doc)
+				mu.Lock()
+				defer mu.Unlock()
+				wantRequests := []string{save.firstMethod + " document", "PUT database"}
+				if tc.status == http.StatusForbidden {
+					var couchErr *Error
+					require.ErrorAs(t, err, &couchErr)
+					assert.Equal(t, http.StatusForbidden, couchErr.StatusCode)
+					assert.Equal(t, "forbidden", couchErr.Name)
+					assert.Equal(t, "Cannot create database.", couchErr.Reason)
+					assert.Empty(t, doc.Rev())
+					wantRequests = append(wantRequests, "GET database")
+				} else {
+					require.NoError(t, err)
+					assert.Equal(t, "1-created", doc.Rev())
+					wantRequests = append(wantRequests, "PUT document")
+				}
+				assert.Equal(t, wantRequests, requests)
+			})
+		}
+	}
+}
+
 func TestCouchdb(t *testing.T) {
 	if testing.Short() {
 		t.Skip("a couchdb is required for this test: test skipped due to the use of --short flag")

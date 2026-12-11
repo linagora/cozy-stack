@@ -70,10 +70,14 @@ func (in *Intent) SetID(id string) { in.IID = id }
 // SetRev is used to implement the couchdb.Doc interface
 func (in *Intent) SetRev(rev string) { in.IRev = rev }
 
-// Save will persist the intent in CouchDB
+// Save will persist the intent in CouchDB. An intent without a revision is
+// created, with its id when it has one.
 func (in *Intent) Save(instance *instance.Instance) error {
-	if in.ID() != "" {
+	if in.Rev() != "" {
 		return couchdb.UpdateDoc(instance, in)
+	}
+	if in.ID() != "" {
+		return couchdb.CreateNamedDocWithDB(instance, in)
 	}
 	return couchdb.CreateDoc(instance, in)
 }
