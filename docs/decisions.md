@@ -283,3 +283,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Khaled FERJANI, on 2026-12-10.
 - Why: an organization's admin can put a member on another plan than the organization's.
 - Scope: `pkg/rabbitmq` (`DomainSubscriptionChangedHandler`), `model/instance/lifecycle`, `PATCH /instances/:domain`.
+
+## 2026-12-11, [Infra] The stack reads the Twake Quota states only when a context follows them
+
+- Decision: the stack neither declares nor consumes `stack.quota.states` when no context sets `quota_states.enabled` at startup, even with the queue in its RabbitMQ config.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: a stack where no context follows the states would otherwise read every pool and member state of Twake Quota only to drop it.
+- Scope: `pkg/rabbitmq` (`BuildExchangeSpecs`), `model/instance`, `cozy.example.yaml`.

@@ -28,6 +28,7 @@ const (
 	QueueBannerCommands            = "stack.banner.commands"
 	QueueCommonContacts            = "stack.contacts.common"
 	QueueDriveCommands             = "stack.drive.commands"
+	QueueQuotaStates               = "stack.quota.states"
 )
 
 const (
@@ -47,6 +48,8 @@ const (
 	RoutingKeyOrgDriveReady               = "com.twake.drive.org_drive.ready.v1"
 	RoutingKeyOrgDriveRemoved             = "com.twake.drive.org_drive.removed.v1"
 	RoutingKeyDriveFolderChanged          = "com.twake.drive.folder.changed.v1"
+	RoutingKeyQuotaPoolChanged            = "com.twake.quota.pool.changed.v1"
+	RoutingKeyQuotaMemberChanged          = "com.twake.quota.member.changed.v1"
 )
 
 // UserDeletionRequestedMessage is published when a user asks Twake to delete the account linked to the current cozy instance.
