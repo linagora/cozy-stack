@@ -1,0 +1,38 @@
+package sharing
+
+import "github.com/cozy/cozy-stack/model/instance"
+
+// sharingMode is what a shared drive and a synchronized share do differently.
+// The protocol (members, invitations, credentials, calls between the stacks)
+// is the same for both, and stays in the methods of Sharing, which call the
+// mode for their local part. See docs/adr/013-adr-sharing-mode-boundary.md.
+type sharingMode interface {
+	// check looks for the inconsistencies of a sharing, for CheckSharings.
+	check(inst *instance.Instance, s *Sharing, skipFSConsistency bool) ([]map[string]interface{}, error)
+}
+
+// mode picks the mode of a sharing from its drive field, which never changes.
+func (s *Sharing) mode() sharingMode {
+	if s.Drive {
+		return driveMode{}
+	}
+	return syncMode{}
+}
+
+// syncMode is a synchronized share: the documents are copied to each member,
+// and kept in sync with triggers, sequence numbers and io.cozy.shared.
+type syncMode struct{}
+
+// driveMode is a shared drive: the files stay on the owner's instance, and a
+// recipient has a shortcut and a drive token to reach them.
+type driveMode struct{}
+
+// hasReadyMember tells if a member has accepted the sharing.
+func (s *Sharing) hasReadyMember() bool {
+	for _, m := range s.Members {
+		if m.Status == MemberStatusReady {
+			return true
+		}
+	}
+	return false
+}
