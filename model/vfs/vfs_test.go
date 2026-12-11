@@ -683,6 +683,8 @@ func TestVfs(t *testing.T) {
 				assert.Equal(t, `inline; filename="h"; filename*=UTF-8''h%C3%A9%C3%A7%C3%A0`, accents)
 				tab := vfs.ContentDisposition("inline", "tab\t")
 				assert.Equal(t, `inline; filename="tab"; filename*=UTF-8''tab%09`, tab)
+				percent := vfs.ContentDisposition("attachment", "100%20complete.zip")
+				assert.Equal(t, `attachment; filename="100%20complete.zip"; filename*=UTF-8''100%2520complete.zip`, percent)
 				emoji := vfs.ContentDisposition("inline", "🐧")
 				assert.Equal(t, `inline; filename="download"; filename*=UTF-8''%F0%9F%90%A7`, emoji)
 			})
