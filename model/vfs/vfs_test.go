@@ -114,7 +114,7 @@ func TestQuotaExceededRefusesWrites(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		make func(*testing.T) vfs.VFS
-	}{{"afero", makeAferoFS}, {"swift", makeSwiftFS}} {
+	}{{"afero", makeAferoFS}, {"swift", makeSwiftFS}, {"s3", makeS3FS}} {
 		t.Run(tt.name, func(t *testing.T) {
 			fs := tt.make(t)
 			writesRefused = true
@@ -135,6 +135,9 @@ func TestQuotaExceededRefusesWrites(t *testing.T) {
 			assert.ErrorIs(t, upload.Close(), vfs.ErrFileTooBig)
 			_, err = fs.FileByPath("/unknown.txt")
 			assert.Error(t, err)
+
+			err = fs.ImportFileVersion(&vfs.Version{DocID: "fileid/1", ByteSize: 5}, io.NopCloser(strings.NewReader("hello")))
+			assert.ErrorIs(t, err, vfs.ErrFileTooBig)
 		})
 	}
 }

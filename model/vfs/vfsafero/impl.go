@@ -543,6 +543,9 @@ func (afs *aferoVFS) ImportFileVersion(version *vfs.Version, content io.ReadClos
 	}
 	defer afs.mu.Unlock()
 
+	if afs.WritesRefused() {
+		return vfs.ErrFileTooBig
+	}
 	diskQuota := afs.DiskQuota()
 	if diskQuota > 0 {
 		diskUsage, err := afs.DiskUsage()

@@ -584,6 +584,9 @@ func (sfs *s3VFS) ImportFileVersion(version *vfs.Version, content io.ReadCloser)
 	}
 	defer sfs.mu.Unlock()
 
+	if sfs.WritesRefused() {
+		return vfs.ErrFileTooBig
+	}
 	diskQuota := sfs.DiskQuota()
 	if diskQuota > 0 {
 		diskUsage, err := sfs.DiskUsage()
