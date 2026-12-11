@@ -57,7 +57,7 @@ type migrationDisk struct{}
 
 func (migrationDisk) DiskQuota() int64 { return 0 }
 
-func (migrationDisk) QuotaExceeded() bool { return false }
+func (migrationDisk) WritesRefused() bool { return false }
 
 // migrationFixture bundles the source (afero) and target (s3) VFS + Avatarer
 // pairs, plus the shared prefixer/db handle used to run CopyContent and to

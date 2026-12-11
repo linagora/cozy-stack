@@ -14,17 +14,17 @@ var now = time.Date(2026, 7, 22, 12, 0, 0, 0, time.UTC)
 
 const gigabyte = 1000 * 1000 * 1000
 
-func TestEvaluateQuotaStates(t *testing.T) {
+func TestEvaluateQuotaLevels(t *testing.T) {
 	states := func(pool, member string) *instance.QuotaStates {
 		return &instance.QuotaStates{
 			Pool:   &instance.QuotaState{Level: pool, Limit: 10 * gigabyte},
 			Member: &instance.QuotaState{Level: member, Limit: gigabyte},
 		}
 	}
-	assert.Nil(t, EvaluateQuotaStates(states("warning", "ok"), QuotaState{}, now), "no banner for a pool warning")
-	assert.Equal(t, BannerIDQuotaAlmostFull, EvaluateQuotaStates(states("critical", "ok"), QuotaState{}, now).BannerID)
-	assert.Equal(t, BannerIDQuotaExceeded, EvaluateQuotaStates(states("exceeded", "ok"), QuotaState{}, now).BannerID)
-	assert.Equal(t, BannerIDQuotaExceeded, EvaluateQuotaStates(states("ok", "exceeded"), QuotaState{}, now).BannerID)
+	assert.Nil(t, EvaluateQuotaLevels(states("warning", "ok"), QuotaState{}, now), "no banner for a pool warning")
+	assert.Equal(t, BannerIDQuotaAlmostFull, EvaluateQuotaLevels(states("critical", "ok"), QuotaState{}, now).BannerID)
+	assert.Equal(t, BannerIDQuotaExceeded, EvaluateQuotaLevels(states("exceeded", "ok"), QuotaState{}, now).BannerID)
+	assert.Equal(t, BannerIDQuotaExceeded, EvaluateQuotaLevels(states("ok", "exceeded"), QuotaState{}, now).BannerID)
 }
 
 func TestEvaluateQuota(t *testing.T) {

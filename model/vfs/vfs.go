@@ -281,10 +281,10 @@ type DiskThresholder interface {
 	// DiskQuota returns the total number of bytes allowed to be stored in the
 	// VFS. If minus or equal to zero, it is considered without limit.
 	DiskQuota() int64
-	// QuotaExceeded reports whether a quota kept outside of the VFS, like the
-	// Twake Quota pool of an organization, is exceeded: no write is allowed
-	// then, whatever the disk quota.
-	QuotaExceeded() bool
+	// WritesRefused reports whether a quota kept outside of the VFS, like the
+	// Twake Quota pool of an organization, refuses the writes: no write is
+	// allowed then, whatever the disk quota.
+	WritesRefused() bool
 }
 
 // Avatarer defines an interface to define an avatar filesystem.
@@ -1001,7 +1001,7 @@ func CheckAvailableDiskSpace(fs VFS, doc *FileDoc) (newsize, maxsize, capsize in
 	}
 
 	// No room left: a size not known yet is capped at zero.
-	if fs.QuotaExceeded() {
+	if fs.WritesRefused() {
 		if newsize > 0 {
 			return 0, 0, 0, ErrFileTooBig
 		}

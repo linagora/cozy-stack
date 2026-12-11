@@ -68,14 +68,14 @@ func EvaluateQuota(state QuotaState, now time.Time) *Banner {
 	}
 }
 
-// EvaluateQuotaStates returns the banner of an instance that follows the
-// Twake Quota states: full while its pool or member is exceeded, nearly full
+// EvaluateQuotaLevels returns the banner of an instance that follows the
+// Twake Quota levels: full while its pool or member is exceeded, nearly full
 // while its pool is critical, none otherwise. Used and Quota are not read.
-func EvaluateQuotaStates(states *instance.QuotaStates, state QuotaState, now time.Time) *Banner {
+func EvaluateQuotaLevels(levels *instance.QuotaStates, state QuotaState, now time.Time) *Banner {
 	switch {
-	case states.Exceeded():
+	case levels.Exceeded():
 		return buildQuotaBanner(BannerIDQuotaExceeded, SeverityError, 100, textQuotaExceeded, state, now)
-	case states.Pool.Level == instance.QuotaLevelCritical:
+	case levels.Pool.Level == instance.QuotaLevelCritical:
 		return buildQuotaBanner(BannerIDQuotaAlmostFull, SeverityWarning, 50, textQuotaAlmostFull, state, now)
 	default:
 		return nil

@@ -24,10 +24,10 @@ func NewQuotaStatesHandler() *QuotaStatesHandler {
 	return &QuotaStatesHandler{}
 }
 
-// QuotaStateEvent is a com.twake.quota.pool.changed.v1 or
+// QuotaStateMessage is a com.twake.quota.pool.changed.v1 or
 // com.twake.quota.member.changed.v1 CloudEvent, in structured JSON mode, with
 // the fields the stack reads.
-type QuotaStateEvent struct {
+type QuotaStateMessage struct {
 	Data struct {
 		Pool struct {
 			OrganizationID string `json:"organizationId"`
@@ -47,7 +47,7 @@ type QuotaStateEvent struct {
 // member state on the member's instance. A state for no instance here is
 // acked.
 func (h *QuotaStatesHandler) Handle(ctx context.Context, d amqp.Delivery) error {
-	var event QuotaStateEvent
+	var event QuotaStateMessage
 	if err := json.Unmarshal(d.Body, &event); err != nil {
 		return fmt.Errorf("quota states: %w: %w", ErrMalformed, err)
 	}
@@ -105,7 +105,7 @@ func storeQuotaState(inst *instance.Instance, member bool, state instance.QuotaS
 		if !inst.QuotaStatesSettings().Enabled {
 			return nil
 		}
-		wasExceeded := inst.QuotaExceeded()
+		wasRefused := inst.WritesRefused()
 		previous, ok := inst.SetQuotaState(member, state)
 		if !ok {
 			return nil
@@ -125,7 +125,7 @@ func storeQuotaState(inst *instance.Instance, member bool, state instance.QuotaS
 		if bannersChange && lifecycle.RefreshBanners != nil {
 			lifecycle.RefreshBanners(inst.Domain)
 		}
-		if wasExceeded && !inst.QuotaExceeded() && lifecycle.AskReupload != nil {
+		if wasRefused && !inst.WritesRefused() && lifecycle.AskReupload != nil {
 			go func(inst *instance.Instance) {
 				if err := lifecycle.AskReupload(inst); err != nil {
 					inst.Logger().WithNamespace("rabbitmq").Warnf("sharing.AskReupload failed with %s", err)

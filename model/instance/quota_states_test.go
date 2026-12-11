@@ -68,7 +68,7 @@ func TestQuotaStates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			inst := &instance.Instance{ContextName: tc.context, QuotaStates: instance.QuotaStates{Pool: tc.pool, Member: tc.member}}
 			assert.Equal(t, tc.follows, inst.FollowedQuotaStates() != nil)
-			assert.Equal(t, tc.refused, inst.QuotaExceeded())
+			assert.Equal(t, tc.refused, inst.WritesRefused())
 		})
 	}
 

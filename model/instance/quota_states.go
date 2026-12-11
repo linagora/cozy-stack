@@ -85,9 +85,9 @@ func (s *QuotaStates) Exceeded() bool {
 	return s.Pool.Level == QuotaLevelExceeded || s.Member != nil && s.Member.Level == QuotaLevelExceeded
 }
 
-// QuotaExceeded implements vfs.DiskThresholder: while the pool or the member
+// WritesRefused implements vfs.DiskThresholder: while the pool or the member
 // is exceeded, in a context that refuses the writes, no write is allowed.
-func (i *Instance) QuotaExceeded() bool {
+func (i *Instance) WritesRefused() bool {
 	states := i.FollowedQuotaStates()
 	return states != nil && states.Exceeded() && i.QuotaStatesSettings().RefuseWrites
 }

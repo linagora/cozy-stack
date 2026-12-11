@@ -33,7 +33,7 @@ import (
 
 var mutex lock.ErrorRWLocker
 var diskQuota int64
-var quotaExceeded bool
+var writesRefused bool
 
 type diskImpl struct{}
 
@@ -117,8 +117,8 @@ func TestQuotaExceededRefusesWrites(t *testing.T) {
 	}{{"afero", makeAferoFS}, {"swift", makeSwiftFS}} {
 		t.Run(tt.name, func(t *testing.T) {
 			fs := tt.make(t)
-			quotaExceeded = true
-			t.Cleanup(func() { quotaExceeded = false })
+			writesRefused = true
+			t.Cleanup(func() { writesRefused = false })
 
 			known, err := vfs.NewFileDoc("known.txt", "", 5, nil, "text/plain", "text", time.Now(), false, false, false, nil)
 			require.NoError(t, err)
@@ -1135,8 +1135,8 @@ func (d *diskImpl) DiskQuota() int64 {
 	return diskQuota
 }
 
-func (d *diskImpl) QuotaExceeded() bool {
-	return quotaExceeded
+func (d *diskImpl) WritesRefused() bool {
+	return writesRefused
 }
 
 func (h H) String() string {
