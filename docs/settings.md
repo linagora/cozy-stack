@@ -19,7 +19,8 @@ limit in Twake Quota, the response also has `personal_quota` and
 `personal_used`: the member's personal limit and usage across the apps, from
 their [Twake Quota state](rabbitmq.md#twake-quota-states). They are omitted
 otherwise, and on an instance with no member state yet, like the organization
-instance. `quota` and `used` stay the disk quota and usage of the instance.
+instance. `personal_quota` is omitted too when the member has no personal
+limit. `quota` and `used` stay the disk quota and usage of the instance.
 
 #### Request
 

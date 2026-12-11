@@ -522,6 +522,17 @@ func TestSettings(t *testing.T) {
 		attrs.NotContainsKey("quota")
 		attrs.HasValue("personal_quota", "100")
 		attrs.HasValue("personal_used", "42")
+
+		// Without a personal limit, the personal usage comes alone.
+		testInstance.QuotaStates.Member = &instance.QuotaState{Level: "ok", Used: 42}
+		attrs = e.GET("/settings/disk-usage").
+			WithCookie(sessCookie, "connected").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Value("data").Object().Value("attributes").Object()
+		attrs.NotContainsKey("personal_quota")
+		attrs.HasValue("personal_used", "42")
 	})
 
 	t.Run("RegisterPassphraseWrongToken", func(t *testing.T) {

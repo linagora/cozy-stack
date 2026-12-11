@@ -20,7 +20,8 @@ type apiDiskUsage struct {
 	Trash    *int64 `json:"trash,string,omitempty"`
 	Versions int64  `json:"versions,string"`
 	// The member's personal limit and usage across the apps, from their Twake
-	// Quota state, once the pool has a limit.
+	// Quota state, once the pool has a limit. PersonalQuota is left out
+	// without a personal limit.
 	PersonalQuota *int64 `json:"personal_quota,string,omitempty"`
 	PersonalUsed  *int64 `json:"personal_used,string,omitempty"`
 }
@@ -88,8 +89,11 @@ func (h *HTTPHandler) diskUsage(c echo.Context) error {
 	result.Quota = quota
 	result.Files = files
 	result.Versions = versions
-	if states := instance.FollowedQuotaStates(); states != nil && states.Member != nil && states.Member.Limit > 0 {
-		result.PersonalQuota, result.PersonalUsed = &states.Member.Limit, &states.Member.Used
+	if states := instance.FollowedQuotaStates(); states != nil && states.Member != nil {
+		result.PersonalUsed = &states.Member.Used
+		if states.Member.Limit > 0 {
+			result.PersonalQuota = &states.Member.Limit
+		}
 	}
 	return jsonapi.Data(c, http.StatusOK, &result, nil)
 }
