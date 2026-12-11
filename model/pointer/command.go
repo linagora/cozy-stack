@@ -72,9 +72,9 @@ type Batch struct {
 
 // BatchItem is one command on the pointer of a document on an instance.
 type BatchItem struct {
-	Op         string `json:"op"`
-	Instance   string `json:"instance"`
-	ExternalID string `json:"externalId"`
+	Op            string `json:"op"`
+	Instance      string `json:"instance"`
+	DocExternalID string `json:"externalId"`
 	// FileID names a pointer file, when the instance may hold another one for
 	// the document (a file just moved there).
 	FileID string `json:"fileId,omitempty"`
@@ -106,11 +106,11 @@ type BatchItem struct {
 
 // Wanted is a pointer a sync keeps or creates.
 type Wanted struct {
-	ExternalID   string `json:"externalId"`
-	Name         string `json:"name"`
-	Role         string `json:"role,omitempty"`
-	OnlyIfExists bool   `json:"onlyIfExists,omitempty"`
-	Trashed      *bool  `json:"trashed,omitempty"`
+	DocExternalID string `json:"externalId"`
+	Name          string `json:"name"`
+	Role          string `json:"role,omitempty"`
+	OnlyIfExists  bool   `json:"onlyIfExists,omitempty"`
+	Trashed       *bool  `json:"trashed,omitempty"`
 }
 
 // Fallback is where a pointer goes when its drive refuses the member.
@@ -148,13 +148,13 @@ func ParseBatch(body []byte) (*Batch, error) {
 // check tells why an item cannot be applied, or nil.
 func (it *BatchItem) check(b *Batch) error {
 	it.Instance = strings.TrimSpace(it.Instance)
-	it.ExternalID = strings.TrimSpace(it.ExternalID)
+	it.DocExternalID = strings.TrimSpace(it.DocExternalID)
 	it.FileID = strings.TrimSpace(it.FileID)
 	it.Name = strings.TrimSpace(it.Name)
 	switch {
 	case it.Instance == "":
 		return fmt.Errorf("missing instance")
-	case it.ExternalID == "" && it.Op != OpSync:
+	case it.DocExternalID == "" && it.Op != OpSync:
 		return fmt.Errorf("missing externalId")
 	case it.AsOf.IsZero():
 		return fmt.Errorf("missing asOf")
@@ -194,16 +194,16 @@ func (it *BatchItem) check(b *Batch) error {
 		kept := it.Wanted[:0]
 		duplicates := 0
 		for _, w := range it.Wanted {
-			w.ExternalID = strings.TrimSpace(w.ExternalID)
+			w.DocExternalID = strings.TrimSpace(w.DocExternalID)
 			w.Name = strings.TrimSpace(w.Name)
-			if w.ExternalID == "" || vfs.CheckFileName(w.Name) != nil {
-				return fmt.Errorf("invalid wanted %q %q", w.ExternalID, w.Name)
+			if w.DocExternalID == "" || vfs.CheckFileName(w.Name) != nil {
+				return fmt.Errorf("invalid wanted %q %q", w.DocExternalID, w.Name)
 			}
-			if seen[w.ExternalID] {
+			if seen[w.DocExternalID] {
 				duplicates++
 				continue
 			}
-			seen[w.ExternalID] = true
+			seen[w.DocExternalID] = true
 			kept = append(kept, w)
 		}
 		it.Wanted = kept
