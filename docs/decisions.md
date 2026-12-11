@@ -284,6 +284,96 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: an organization's admin can put a member on another plan than the organization's.
 - Scope: `pkg/rabbitmq` (`DomainSubscriptionChangedHandler`), `model/instance/lifecycle`, `PATCH /instances/:domain`.
 
+## 2026-12-10, [Tech] Search bounds work on Office archive directories
+
+- Decision: content extraction skips an Office archive if reading its directory takes over 1 MiB of ZIP reader requests or the archive has more than 4096 entries.
+- Decided by: agent following the [review of #5576](https://github.com/linagora/cozy-stack/pull/5576#discussion_r4849495862), limits to be confirmed by the cozy-stack maintainer.
+- Why: the ZIP reader builds the directory in memory before it returns, and even an empty entry takes work to open.
+- Scope: Office file content extraction in `model/search`.
+
+## 2026-12-10, [Tech] Office text extraction limits each XML token
+
+- Decision: the extractor gives the XML decoder 1 MiB per token and keeps up to 4 MiB of raw text across the archive.
+- Decided by: agent following the [review of #5576](https://github.com/linagora/cozy-stack/pull/5576#discussion_r4849495856), token limit to be confirmed by the cozy-stack maintainer.
+- Why: the decoder must build an entire token before the extractor can copy its text.
+- Scope: Office file content extraction in `model/search`.
+
+## 2026-12-10, [Tech] Search retries interrupted PDF extraction
+
+- Decision: SIGTERM, SIGINT and SIGKILL leave PDF extraction retryable. A Ghostscript crash or an ordinary error exit yields no text.
+- Decided by: [PR #5597 review](https://github.com/linagora/cozy-stack/pull/5597#discussion_r4873227990).
+- Why: a shutdown can interrupt a readable file. SIGKILL also covers memory pressure, so the indexing job must bound retries.
+- Scope: PDF content extraction in `model/search` and the future content indexing job.
+
+## 2026-12-10, [Tech] Search accepts a short preamble on PDF uploads
+
+- Decision: the PDF signature must fit in the first 1024 bytes. Search skips ASCII whitespace and an optional UTF-8 byte order mark before passing the signature and the remaining bytes to Ghostscript.
+- Decided by: [PR #5597 review](https://github.com/linagora/cozy-stack/pull/5597#discussion_r4873228031).
+- Why: PDFs with a leading newline or byte order mark can contain readable text, and Ghostscript also interprets other formats.
+- Scope: PDF content extraction in `model/search`.
+
+## 2026-12-10, [Tech] The GeoIP database stays open between logins
+
+- Decision: the login history keeps the GeoIP reader open and opens it again only when its file changes (another inode or modification time). The former reader is not closed: its finalizer unmaps it once no lookup uses it.
+- Decided by: Anton Shepilov, splitting [#5588](https://github.com/linagora/cozy-stack/pull/5588) (Twake Hotspot finding 15 of the scenario `intent-session`).
+- Why: each login mapped the whole database file again, and each intent frame opened from another app is a login.
+- Scope: `model/session` (`lookupIP`).
+
+## 2026-12-08, [Tech] The first retries of a Redis lock are close
+
+- Decision: a caller that waits for a Redis lock tries again after 1/16 of `WaitRetry` (6 ms), then doubles the wait up to `WaitRetry` (100 ms), instead of waiting 100 ms before each retry.
+- Decided by: agent, in a session of Anton Shepilov on 2026-12-08, to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: most locks are held for a few milliseconds, and a fixed wait made every lock that was not free at the first try cost at least 100 ms.
+- Scope: `pkg/lock` (Redis locks); a caller that waits sends up to 4 more requests to Redis.
+
+## 2026-12-08, [Architecture] The stacks of a cluster share the read locks
+
+- Decision: a Redis lock held for reading is a sorted set at the key of the lock, with one member per reader of any stack, scored with the end of its lease on the clock of Redis. Held for writing, it stays a string with the token of the writer, at the same key: stacks of the previous version and of this one exclude each other during a deployment. Only the exclusion holds then: a stack of the previous version does not tell the readers that its writer waits, so its writes can time out on a busy instance, and its `RLock` fails while the readers of the new stacks hold the key. The deployment must not stay half done.
+- Decided by: Anton Shepilov, in an agent session on 2026-12-08.
+- Why: the readers were counted in the memory of the stack that held the key, so the readers of two stacks excluded each other like writers, which delayed the reads of the VFS of an instance used from several stacks, like the owner of a shared drive.
+- Scope: `pkg/lock` (Redis locks). The Redis user of the instance locks also needs `TYPE`, `TIME`, `ZADD`, `ZREM`, `ZREMRANGEBYSCORE`, `ZCARD`, `ZSCORE`, `ZRANGE` and `PEXPIREAT` when its ACL lists commands; a lock only taken for writing needs `TYPE`. Redis must be 5 or later.
+
+## 2026-12-08, [Tech] A writer that waits for a Redis lock stops the new readers
+
+- Decision: a writer that finds readers on a Redis lock adds a `!writer` member to the sorted set, valid for 3 retries (300 ms) and renewed at each retry. No stack accepts a new reader while it is there.
+- Decided by: agent, in a session of Anton Shepilov on 2026-12-08, to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: with the readers of every stack on one lock, readers that overlap never leave it free. In a local run of 25 s with 64 readers and 4 writers on 4 stacks, the writers got the lock 4 times and timed out 4 times without it, against 405 times and no timeout with it. The in-memory lock (`sync.RWMutex`) already does it.
+- Scope: `pkg/lock` (Redis locks). A goroutine must not take again a read lock that it holds, as with `sync.RWMutex`: no caller does.
+
+## 2026-12-10, [Tech] The stack picks the id of a new intent
+
+- Decision: `POST /intents` gives the intent a UUIDv7 in hex (32 characters, like a CouchDB id) before it fills the services, and writes it once: `Intent.Save` creates an intent without a revision, with its id when it has one.
+- Decided by: Anton Shepilov, splitting [#5588](https://github.com/linagora/cozy-stack/pull/5588) ([#5584](https://github.com/linagora/cozy-stack/issues/5584)).
+- Why: the hrefs of the services hold the id, which was the only reason to create the intent empty and update it in the same request.
+- Scope: `web/intents` (`createIntent`), `model/intent` (`Save`).
+
+## 2026-12-11, [Tech] Intent ids use the standard UUID format
+
+- Decision: Replaces the id format in the decision of 2026-12-10, "The stack picks the id of a new intent": `POST /intents` uses the dashed UUIDv7 string.
+- Decided by: Anton Shepilov, accepting the [review suggestion](https://github.com/linagora/cozy-stack/pull/5608#discussion_r4878146301) in the agent session of 2026-12-11.
+- Why: intent ids are passed as strings, and the standard UUID format already appears in the API examples and elsewhere in the stack.
+- Scope: `web/intents` (`createIntent`), intent ids in API responses and service URLs.
+
+## 2026-12-11, [Tech] Upserts tolerate concurrent database creation
+
+- Decision: `Upsert` continues writing when another request creates its missing database, and returns other database creation errors without attempting the document write.
+- Decided by: Anton Shepilov, accepting the [review follow-up](https://github.com/linagora/cozy-stack/pull/5608#discussion_r4878146286) in the agent session of 2026-12-11.
+- Why: a database created by another request is ready to use, as for named document creation.
+- Scope: `pkg/couchdb` (`Upsert`).
+## 2026-12-11, [Architecture] Organizations get a configuration level of their own
+
+- Decision: one document per organization, in the global `secrets` database with the organization ID as its ID, holds the sections of `cozy.yaml` for that organization and overrides the member's context. v1 holds `office` and `contexts.features`, written by the cluster admin API only; org admins write `office` from v2.
+- Decided by: Anton Shepilov (author), in an agent session on 2026-12-11, [ADR 017](adr/017-adr-organization-config.md) and [review comment](https://github.com/linagora/cozy-stack/pull/5611#discussion_r4886830491).
+- Why: organizations need their own OnlyOffice server and flags without a deploy. The global database needs no lookup of the organization instance, works for organizations without one, and keeps the secrets out of its export.
+- Scope: `model/orgconfig`, `model/office`, `model/feature`, `/instances/organizations/:org_id/config`.
+
+## 2026-12-11, [Product] Organization flags beat the plan, except for members on their own plan
+
+- Decision: flags resolve as instance, organization, manager, context, defaults; for a member with `plan_overridden`, the manager comes before the organization.
+- Decided by: Anton Shepilov (author), in an agent session on 2026-12-11, [review comment](https://github.com/linagora/cozy-stack/pull/5611#discussion_r4886830437).
+- Why: the organization's plan is written on every member, so with the manager first a cluster admin could not change a flag of the plan for one organization.
+- Scope: `model/feature` (`GetFlags`, `resolveEnabled`).
+
 ## 2026-12-11, [Infra] The drive usage reports need Redis
 
 - Decision: the windows and the daily schedule of the drive usage reports are held in Redis, shared by the stack processes, as for the drive activity digest; a stack without Redis reports no drive usage, even with `drive_usage.enabled`.

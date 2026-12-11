@@ -506,9 +506,9 @@ worker will not reuse or overwrite. There is no migration recovery.
 
 With Redis jobs, scanners coordinate with a `locks:` lease on the jobs Redis
 backend, even if instance locks are stored elsewhere. The jobs Redis ACL must
-allow the standard lock operations (`SET`, `GET`, `PEXPIRE`, `DEL` and `EVAL`)
-on that lease key, and queue length reads on both report queues. To suppress
-repeated scans, also allow `EXISTS` and `SET` with expiration on
+allow the standard lock operations (`SET`, `GET`, `PEXPIRE`, `DEL`, `TYPE` and
+`EVAL`) on that lease key, and queue length reads on both report queues. To
+suppress repeated scans, also allow `EXISTS` and `SET` with expiration on
 `j/expired-link-report-mail/scanned/*`. If access to the marker fails, scanning
 and queuing can still proceed. A jobs backend configured with multiple
 `redis.addrs` and no `redis.master` can use Redis

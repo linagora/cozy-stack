@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"testing"
@@ -47,6 +48,7 @@ import (
 	"github.com/cozy/cozy-stack/web/sharings"
 	"github.com/cozy/cozy-stack/web/statik"
 	"github.com/gavv/httpexpect/v2"
+	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -5741,6 +5743,35 @@ func TestSharedDriveRealtime(t *testing.T) {
 		payload.HasValue("id", newFileID)
 	})
 
+	t.Run("AnswerCloseInProxyMode", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+		ws := eB.GET("/sharings/drives/" + env.firstSharingID + "/realtime").
+			WithWebsocketUpgrade().
+			Expect().Status(http.StatusSwitchingProtocols).
+			Websocket()
+		defer ws.Disconnect()
+
+		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.bettyToken))
+		// lets the proxy reach the owner, to check that it leaves it
+		time.Sleep(200 * time.Millisecond)
+		expectCloseAnswered(ws)
+		requireNoOwnerHandler(t)
+	})
+
+	t.Run("AnswerCloseInOwnerMode", func(t *testing.T) {
+		eA, _, _ := env.createClients(t)
+		s, err := sharing.FindSharing(env.betty, env.firstSharingID)
+		require.NoError(t, err)
+		ws := eA.GET("/sharings/drives/" + env.firstSharingID + "/realtime").
+			WithWebsocketUpgrade().
+			Expect().Status(http.StatusSwitchingProtocols).
+			Websocket()
+		defer ws.Disconnect()
+
+		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, s.Credentials[0].DriveToken))
+		expectCloseAnswered(ws)
+	})
+
 	t.Run("IgnoreUnrelatedEventForFileRootSharedDrive", func(t *testing.T) {
 		eA, eB, _ := env.createClients(t)
 
@@ -5833,6 +5864,30 @@ func TestSharedDriveRealtime(t *testing.T) {
 	})
 }
 
+// expectCloseAnswered sends a close frame and expects the stack to answer
+// it: a browser keeps a socket half-open until then.
+func expectCloseAnswered(ws *httpexpect.Websocket) {
+	ws.Close().WithReadTimeout(5 * time.Second)
+	for { // an event of an earlier subtest may come first
+		msg := ws.Expect()
+		if typ, _, _ := msg.Raw(); typ != websocket.TextMessage {
+			msg.CloseMessage()
+			return
+		}
+	}
+}
+
+// requireNoOwnerHandler waits for the realtime handlers of the owner to
+// return: none must outlive its client.
+func requireNoOwnerHandler(t *testing.T) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var buf bytes.Buffer
+		_ = pprof.Lookup("goroutine").WriteTo(&buf, 1)
+		return !strings.Contains(buf.String(), "sharings.wsOwner")
+	}, 5*time.Second, 50*time.Millisecond)
+}
+
 // TestSharedDriveRealtimeHijack checks the same-stack shortcut of
 // GET /sharings/drives/:id/realtime: it must be authorized by the owner's copy
 // of the sharing, never by the recipient's one, which anybody can forge.
@@ -5871,6 +5926,19 @@ func TestSharedDriveRealtimeHijack(t *testing.T) {
 		obj := ws.Expect().TextMessage().JSON().Object()
 		obj.HasValue("event", "CREATED")
 		obj.Value("payload").Object().HasValue("id", newFileID)
+	})
+
+	t.Run("AnswerCloseInHijackMode", func(t *testing.T) {
+		setBettyDoc(t, "")
+		_, eB, _ := env.createClients(t)
+		ws := eB.GET("/sharings/drives/" + env.firstSharingID + "/realtime").
+			WithWebsocketUpgrade().
+			Expect().Status(http.StatusSwitchingProtocols).
+			Websocket()
+		defer ws.Disconnect()
+
+		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.bettyToken))
+		expectCloseAnswered(ws)
 	})
 
 	t.Run("RejectDriveTokenUnknownToOwner", func(t *testing.T) {

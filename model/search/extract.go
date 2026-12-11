@@ -2,6 +2,7 @@ package search
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/xml"
@@ -11,12 +12,15 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"unicode/utf8"
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -30,6 +34,9 @@ const (
 	maxFileSize = 100 << 20
 	// maxRawBytes is what is taken from a file before its spaces are collapsed.
 	maxRawBytes = 4 << 20
+	// Bound the directory work done by zip.NewReader before it returns the entries.
+	maxZipDirectoryBytes = 1 << 20
+	maxZipEntries        = 4096
 
 	mimeDocx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 	mimeXlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -47,6 +54,9 @@ var maxInflatedBytes int64 = 64 << 20
 // maxXMLDepth is the nesting of the elements over which an XML entry is no
 // longer read: the decoder keeps every open element in memory.
 const maxXMLDepth = 256
+
+// maxXMLTokenBytes bounds the decoder's allocations for a single text node or tag.
+const maxXMLTokenBytes = 1 << 20
 
 // textMimes are the types read as text, with text/*.
 var textMimes = []string{
@@ -100,17 +110,30 @@ func ExtractText(ctx context.Context, mime string, content Content, size int64) 
 	case mime == "text/html":
 		raw = htmlText(c)
 	case strings.HasPrefix(mime, "text/"), slices.Contains(textMimes, mime):
-		// shortcut: another encoding than UTF-8 loses its non-ASCII letters,
-		// decode it with golang.org/x/net/html/charset if that matters
-		raw, _ = io.ReadAll(io.LimitReader(c, maxRawBytes))
+		input := io.LimitReader(c, maxRawBytes)
+		// shortcut: unmarked legacy text can lose accents, add decoding if those encodings are needed.
+		decoded := transform.NewReader(input, unicode.BOMOverride(transform.Nop))
+		raw, _ = io.ReadAll(io.LimitReader(decoded, maxRawBytes))
 	case mime == "application/pdf":
-		raw, err = config.PDF().ExtractText(ctx, c, maxRawBytes)
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		input := bufio.NewReader(c)
+		ok, readErr := skipPDFPreamble(input)
+		if readErr != nil {
+			return "", readErr
+		}
+		if !ok {
+			break
+		}
+		raw, err = config.PDF().ExtractText(ctx, input, maxRawBytes)
 		var exit *exec.ExitError
-		if errors.As(err, &exit) {
+		if errors.As(err, &exit) && !pdfInterrupted(exit) {
 			err = nil // Ghostscript cannot read this PDF
 		}
 	case officeParts[mime] != nil:
-		raw = zipText(c, size, officeParts[mime])
+		raw = zipText(ctx, c, size, officeParts[mime])
+		err = ctx.Err()
 	default:
 		return "", nil
 	}
@@ -121,6 +144,36 @@ func ExtractText(ctx context.Context, mime string, content Content, size int64) 
 		return "", err
 	}
 	return cleanText(raw), nil
+}
+
+// skipPDFPreamble leaves Ghostscript positioned at the PDF signature.
+func skipPDFPreamble(r *bufio.Reader) (bool, error) {
+	header, err := r.Peek(1024)
+	if err != nil && err != io.EOF {
+		return false, err
+	}
+	const whitespace = " \t\r\n\f"
+	start := bytes.TrimLeft(header, whitespace)
+	start = bytes.TrimPrefix(start, []byte("\ufeff"))
+	start = bytes.TrimLeft(start, whitespace)
+	if !bytes.HasPrefix(start, []byte("%PDF-")) {
+		return false, nil
+	}
+	_, err = r.Discard(len(header) - len(start))
+	return true, err
+}
+
+func pdfInterrupted(exit *exec.ExitError) bool {
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	if !ok {
+		return false
+	}
+	switch status.Signal() {
+	case syscall.SIGTERM, syscall.SIGINT, syscall.SIGKILL:
+		return true
+	default:
+		return false
+	}
 }
 
 // tracked keeps the first read error of a content, to tell a file that cannot
@@ -159,7 +212,7 @@ func cleanText(raw []byte) string {
 		for !utf8.RuneStart(text[cut]) {
 			cut--
 		}
-		text = text[:cut]
+		text = strings.Clone(text[:cut])
 	}
 	return text
 }
@@ -198,15 +251,17 @@ func htmlText(r io.Reader) []byte {
 
 // zipText returns the text nodes of the XML entries of a zip whose name has
 // one of the prefixes.
-func zipText(r io.ReaderAt, size int64, prefixes []string) []byte {
-	zr, err := zip.NewReader(r, size)
-	if err != nil {
+func zipText(ctx context.Context, r io.ReaderAt, size int64, prefixes []string) []byte {
+	input := &zipInput{ctx: ctx, src: io.NewSectionReader(r, 0, size), directoryBytesLeft: maxZipDirectoryBytes}
+	zr, err := zip.NewReader(input, size)
+	if err != nil || len(zr.File) > maxZipEntries {
 		return nil
 	}
+	input.directoryBytesLeft = -1
 	var buf bytes.Buffer
 	budget := maxInflatedBytes
 	for _, f := range zr.File {
-		if budget <= 0 || buf.Len() >= maxRawBytes {
+		if ctx.Err() != nil || budget <= 0 || buf.Len() >= maxRawBytes {
 			break
 		}
 		if !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(f.Name, p) }) {
@@ -217,26 +272,77 @@ func zipText(r io.ReaderAt, size int64, prefixes []string) []byte {
 			continue
 		}
 		inflated := &io.LimitedReader{R: rc, N: budget}
-		dec := xml.NewDecoder(inflated)
-		for depth := 0; depth < maxXMLDepth && buf.Len() < maxRawBytes; {
-			tok, err := dec.Token()
-			if err != nil {
-				break
-			}
-			switch t := tok.(type) {
-			case xml.StartElement:
-				depth++
-			case xml.CharData:
-				buf.Write(t)
-			case xml.EndElement:
-				depth--
-				if slices.Contains(xmlBreaks, t.Name.Local) {
-					buf.WriteByte(' ')
-				}
-			}
-		}
+		appendXMLText(ctx, &buf, inflated, maxXMLTokenBytes, maxRawBytes)
 		rc.Close()
 		budget = inflated.N
 	}
 	return buf.Bytes()
+}
+
+func appendXMLText(ctx context.Context, buf *bytes.Buffer, r io.Reader, tokenLimit int64, rawLimit int) {
+	tokenInput := &io.LimitedReader{R: r}
+	buffered := bufio.NewReader(tokenInput)
+	dec := xml.NewDecoder(buffered)
+	for depth := 0; depth < maxXMLDepth && buf.Len() < rawLimit && ctx.Err() == nil; {
+		// Bytes read ahead during the previous token count toward the next one.
+		tokenInput.N = tokenLimit - int64(buffered.Buffered())
+		tok, err := dec.Token()
+		if err != nil {
+			return
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			depth++
+		case xml.CharData:
+			buf.Write(t[:min(len(t), rawLimit-buf.Len())])
+		case xml.EndElement:
+			depth--
+			if slices.Contains(xmlBreaks, t.Name.Local) {
+				buf.WriteByte(' ')
+			}
+		}
+	}
+}
+
+// zipInput serves the extractor's sequential ReadAt calls from a read-ahead
+// window. Each miss is a range request on S3.
+type zipInput struct {
+	ctx                context.Context
+	src                *io.SectionReader
+	directoryBytesLeft int // -1 after the directory has been read
+	window             [64 << 10]byte
+	start              int64
+	length             int
+}
+
+func (r *zipInput) ReadAt(p []byte, off int64) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if off < 0 || off >= r.src.Size() {
+		return 0, io.EOF
+	}
+	if r.directoryBytesLeft >= 0 {
+		if len(p) > r.directoryBytesLeft {
+			return 0, errors.New("zip directory read limit exceeded")
+		}
+		r.directoryBytesLeft -= len(p)
+	}
+	index := off - r.start
+	if index >= 0 && index <= int64(r.length-len(p)) {
+		return copy(p, r.window[index:r.length]), nil
+	}
+	if len(p) > len(r.window) {
+		return r.src.ReadAt(p, off)
+	}
+	n, err := r.src.ReadAt(r.window[:], off)
+	r.start, r.length = off, n
+	if err != nil && err != io.EOF {
+		return 0, err
+	}
+	n = copy(p, r.window[:n])
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
 }

@@ -3,7 +3,10 @@ package session
 import (
 	"net"
 	"net/http"
+	"os"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
@@ -56,17 +59,47 @@ func (l *LoginEntry) Clone() couchdb.Doc {
 	return &clone
 }
 
+// geoDB is the GeoIP database, kept open between logins, as opening it maps
+// the whole file. It is opened again when the file changes (geoipupdate
+// replaces it).
+var geoDB struct {
+	sync.Mutex
+	file   os.FileInfo
+	reader *maxminddb.Reader
+}
+
+var openMaxMindDB = maxminddb.Open
+
+// openGeoDB returns a reader shared between logins. Callers must leave it open.
+func openGeoDB(path string) (*maxminddb.Reader, error) {
+	file, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	geoDB.Lock()
+	defer geoDB.Unlock()
+	if geoDB.reader != nil && os.SameFile(geoDB.file, file) && geoDB.file.ModTime().Equal(file.ModTime()) {
+		return geoDB.reader, nil
+	}
+	reader, err := openMaxMindDB(path)
+	if err != nil {
+		return nil, err
+	}
+	// A lookup may still use the former reader: its finalizer unmaps it.
+	geoDB.file, geoDB.reader = file, reader
+	return reader, nil
+}
+
 func lookupIP(ip, locale string) (city, subdivision, country, timezone string) {
 	geodb := config.GetConfig().GeoDB
 	if geodb == "" {
 		return
 	}
-	db, err := maxminddb.Open(geodb)
+	db, err := openGeoDB(geodb)
 	if err != nil {
 		logger.WithNamespace("sessions").Errorf("cannot open the geodb: %s", err)
 		return
 	}
-	defer db.Close()
 
 	var record struct {
 		City struct {
@@ -84,6 +117,7 @@ func lookupIP(ip, locale string) (city, subdivision, country, timezone string) {
 	}
 
 	err = db.Lookup(net.ParseIP(ip), &record)
+	runtime.KeepAlive(db)
 	if err != nil {
 		logger.WithNamespace("sessions").Infof("cannot lookup %s: %s", ip, err)
 		return

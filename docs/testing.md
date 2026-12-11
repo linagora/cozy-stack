@@ -27,9 +27,14 @@ scalability scripts only when their coverage has an identified replacement.
 
 ## Go test shards
 
-The Go workflow runs four isolated jobs for each supported Go/CouchDB pair.
-Each job has its own CouchDB, Redis, and OpenSearch. Packages run serially
-with `-p 1` because some tests change global databases.
+The Go workflow runs one job for each supported Go/CouchDB pair. The job runs
+four shards at the same time, each with its own CouchDB; they share Redis and
+OpenSearch. Inside a shard, packages run serially with `-p 1` because some
+tests change global databases.
+
+Tests in different shards must not share Redis keys or channels (pub/sub
+channels ignore the database number), and must use a unique OpenSearch index
+prefix.
 
 | Shard | Packages |
 | --- | --- |
@@ -46,9 +51,11 @@ scripts/go-test-shard-test.sh
 ```
 
 The selection comes from `go list ./...`; new packages enter the corresponding
-group automatically. CI uploads `go test -json` output for every shard, including
-failed runs, to retain per-test timings. `make unit-tests` remains the local
-short-test command.
+group automatically. The job log shows each package starting and finishing,
+with its shard number. A failed shard has a log group with stderr, build errors,
+package-level failures and output from failed or unfinished tests. The artifact for
+each Go version contains the full `go test -json` stream and stderr for each
+shard. `make unit-tests` remains the local short-test command.
 
 ## Drive web E2E on demand
 

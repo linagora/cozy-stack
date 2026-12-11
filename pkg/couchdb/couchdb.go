@@ -713,8 +713,8 @@ func CreateNamedDoc(db prefixer.Prefixer, doc Doc) error {
 func CreateNamedDocWithDB(db prefixer.Prefixer, doc Doc) error {
 	err := CreateNamedDoc(db, doc)
 	if IsNoDatabaseError(err) {
-		err = CreateDB(db, doc.DocType())
-		if err != nil {
+		// Another request may have created the database meanwhile
+		if err = CreateDB(db, doc.DocType()); err != nil && !IsFileExists(err) {
 			return err
 		}
 		return CreateNamedDoc(db, doc)
@@ -732,8 +732,7 @@ func Upsert(db prefixer.Prefixer, doc Doc) error {
 	var old JSONDoc
 	err = GetDoc(db, doc.DocType(), id, &old)
 	if IsNoDatabaseError(err) {
-		err = CreateDB(db, doc.DocType())
-		if err != nil {
+		if err = CreateDB(db, doc.DocType()); err != nil && !IsFileExists(err) {
 			return err
 		}
 		return CreateNamedDoc(db, doc)
