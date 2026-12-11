@@ -75,7 +75,7 @@ In v1, `SettingsContext()` does not change: only `features` is read from `contex
   - `model/office/callback.go`: checks the callback signature with the outbox secret.
   - `model/office/force_save.go`.
   - `model/sharing/open_office.go`: the instance that holds the file, as today.
-- `model/office/callback.go`: when the server comes from an organization, the saved file is downloaded with the `safehttp` client instead of `docserverClient`. Ops can still allow private networks with `SetTrustedPrivateNetworks`.
+- v2, with the org admin API: `model/office/callback.go` downloads the saved file with the `safehttp` client instead of `docserverClient` when the server comes from an organization. Ops can still allow private networks with `SetTrustedPrivateNetworks`.
 - CSP: `web/routing.go` keeps adding the servers of the file's contexts at startup. `web/middlewares/secure.go` adds the organization's server to `script-src` and `frame-src` for each request, next to the existing `org_id` / `org_domain` entries.
 - Flags, `model/feature/flag.go`:
   - `addOrganization` runs after `addManager` in `GetFlags`, and at the same place in `resolveEnabled`.
@@ -130,13 +130,13 @@ Answers:
 - `404 Not Found` when the organization has no organization instance.
 - `409 Conflict` when the document changed during the write. The client retries.
 
-Each write logs, in the `org-config` namespace, the organization ID, who wrote it (cluster admin or org admin), and the names of the keys changed. Values are not logged.
+Each write logs, in the `org-config` namespace, the organization ID, who wrote it, and the names of the keys changed. Values are not logged.
 
 Flags for one instance keep using `PATCH /instances/:domain/feature/flags`.
 
-## Org admin API
+## Org admin API (v2)
 
-On the organization instance, for the Twake admin panel.
+On the organization instance, for the Twake admin panel. Not in v1.
 
 - `io.cozy.organization.config` is added to `tokenExchangeAllowedScopes` (`web/auth/token_exchange.go`).
 - `GET /organization/config` and `PATCH /organization/config` behave as the admin routes, with three differences:
@@ -150,14 +150,15 @@ On the organization instance, for the Twake admin panel.
 - Flags order: instance, manager and organization values for the same flag; `{orgId}` in an organization value.
 - Office: a member gets the organization's server and secret; a member of another organization and a member with no organization get the context's.
 - Cache: a write clears the key; a missing document is cached.
-- APIs: unsupported section, `http` URL, missing secret, org admin token on a member instance, org admin writing `contexts`, secrets never returned.
+- API: unsupported section, `http` URL, missing secret, secrets never returned.
+- v2, org admin API: a token on a member instance, an org admin writing `contexts`.
 - CSP: the organization's server is in `script-src` and `frame-src` for its members only.
 
 ## Pull requests
 
 1. Optional, independent: cache the context and default flag documents. Today `GetFlags` reads both from CouchDB on every call, up to three times when serving an app page.
 2. `model/orgconfig`, the doctype, the cluster admin API, the organization flag source, and the office readers and CSP.
-3. The org admin API and the token exchange scope.
+3. v2: the org admin API, the token exchange scope and `safehttp` for organization servers.
 4. v2: `"use": "<name>"`, resolved against the keys of the file's `office` (or `authentication`) section, and an organization-level identity provider. An `office` key that is no context still gets its server in the startup CSP, which is harmless. An `authentication` key that is no context must not be matched by `GetOIDCContextByDomain`: to check in the v2 design.
 
-The dashboard and the admin panel start writing documents only once every stack node runs PR 2 (or PR 3 for the admin panel). An older stack answers `404` on these routes, so a client can hide the feature until then.
+The dashboard starts writing documents only once every stack node runs PR 2, and the admin panel once they run PR 3. An older stack answers `404` on these routes, so a client can hide the feature until then.

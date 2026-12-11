@@ -30,7 +30,7 @@ How the stack is configured today:
 Scenarios to support:
 
 1. In the Twake dashboard, a cluster admin sets an OnlyOffice server for one organization.
-2. In the Twake admin panel, an org admin sets a custom OnlyOffice server for their organization.
+2. In the Twake admin panel, an org admin sets a custom OnlyOffice server for their organization (v2).
 3. In the Twake dashboard, a cluster admin picks one of the OnlyOffice servers or identity providers already configured for an organization or a context (v2).
 4. In the Twake dashboard, a cluster admin sets feature flags for a whole organization or for one instance.
 
@@ -87,25 +87,27 @@ For the whole process, never for an organization:
 
 ### What v1 supports
 
-- `office`: the organization's OnlyOffice server (scenarios 1 and 2).
+- `office`: the organization's OnlyOffice server (scenario 1).
 - `contexts.features`: the organization's feature flags (scenario 4). They are a new flag source, after the instance and the manager and before the context: **instance → manager → organization → context (file) → context (CouchDB, with ratios) → defaults**. The manager stays first because a member with `PlanOverridden` has a plan of their own, which the organization must not overwrite.
 - Any other section or key is refused when written. A key is added only once its readers resolve settings for an instance instead of a context name.
 
 ### Who can change it
 
-- **Cluster admin**: the admin API, `PATCH /instances/organizations/:org_id/config`, can write every supported section. Flags for one instance keep using `PATCH /instances/:domain/feature/flags`.
-- **Org admin**: `PATCH /organization/config` on the organization instance, with a token exchange token that has the new `io.cozy.organization.config` scope. It can write only `office`.
-- Both admins write the same organization block. It overrides the context's server for this organization only: nothing here changes the context's default. There is no lock, so the last write wins.
-- Apps cannot read or write the document: its doctype is blocked in the data API. Secrets are stored encrypted and never returned by the APIs.
+- In v1, only the **cluster admin**, from the Twake dashboard: the admin API, `PATCH /instances/organizations/:org_id/config`, can write every supported section. Flags for one instance keep using `PATCH /instances/:domain/feature/flags`.
+- The organization block overrides the context's value for this organization only: nothing here changes the context's default.
+- Apps cannot read or write the document: its doctype is blocked in the data API. Secrets are stored encrypted and never returned by the API.
+
+### Org admins (v2)
+
+- The Twake admin panel gets `PATCH /organization/config` on the organization instance, with a token exchange token that has a new `io.cozy.organization.config` scope. It can write only `office`.
+- The cluster admin and the org admin write the same organization block. There is no lock, so the last write wins.
+- An OnlyOffice server receives every document a member opens with it, and it signs the callbacks the stack uses to save them. Letting an org admin choose the server gives them that access to their members' office documents. We accept this for B2B, where the organization owns its members' data.
+- Because the URL is then no longer chosen by ops only, the stack calls organization servers through `safehttp`, so they cannot reach private addresses unless ops trust that network.
 
 ### Picking an existing server (v2)
 
 - An organization can point to a server or provider of the file instead of giving its own: `"office": {"use": "<name>"}`, and the same for `authentication`.
 - The name is a key of that section in `cozy.yaml`: a context name, or a name added to the file only to be picked. The document then holds no secret.
-
-### Trust
-
-An OnlyOffice server receives every document a member opens with it, and it signs the callbacks the stack uses to save them. Letting an org admin choose the server gives them that access to their members' office documents. We accept this for B2B, where the organization owns its members' data. Because the URL is no longer chosen by ops only, the stack calls organization servers through `safehttp`, so they cannot reach private addresses unless ops trust that network.
 
 ### Rollout
 
@@ -116,7 +118,7 @@ An OnlyOffice server receives every document a member opens with it, and it sign
 
 - Organizations get their own OnlyOffice server and flags without a deploy, a restart or a new context.
 - Reading the OnlyOffice config, and building the CSP of an HTML page, costs one cached lookup for members of an organization.
-- Org admins can choose where their members' office documents are edited.
+- From v2, org admins can choose where their members' office documents are edited.
 - Only organizations with an organization instance can have a configuration.
 - Each new per-organization setting needs two changes: allow it on write, and make its readers resolve it for an instance.
 - The config file, the existing flag sources and their admin routes don't change.
@@ -130,6 +132,6 @@ An OnlyOffice server receives every document a member opens with it, and it sign
 
 ## Open questions
 
-- Security review of the org admin's access to their members' office documents.
+- Before v2: security review of the org admin's access to their members' office documents.
 
 Implementation details: [017-organization-config-implementation.md](017-organization-config-implementation.md).
