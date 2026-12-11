@@ -112,6 +112,13 @@ func TestParseSettings(t *testing.T) {
 	}))
 }
 
+func TestSettingsOfAContextThatIsNotAMap(t *testing.T) {
+	contexts := config.GetConfig().Contexts
+	t.Cleanup(func() { config.GetConfig().Contexts = contexts })
+	config.GetConfig().Contexts = map[string]interface{}{"bad": "oops"}
+	assert.Equal(t, settings{window: defaultWindow}, settingsOf(&instance.Instance{ContextName: "bad"}))
+}
+
 // payload returns the JSON of the report, with a fixed measuredAt once it is
 // checked to be the time of the report.
 func payload(t *testing.T, req rabbitmq.PublishRequest) string {

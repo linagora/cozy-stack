@@ -45,7 +45,8 @@ type settings struct {
 }
 
 func settingsOf(inst *instance.Instance) settings {
-	contextSettings, _ := inst.SettingsContext()
+	// Not SettingsContext: it panics on a context that is not a map.
+	contextSettings, _ := inst.GetFromContexts(config.GetConfig().Contexts)
 	return parseSettings(contextSettings)
 }
 
