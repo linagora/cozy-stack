@@ -301,9 +301,10 @@ CloudEvents read by other apps, with the event type as routing key and
 #### `quota` exchange
 
 Routing key: `storage.usage.reported`, read by Twake Quota
-([ADR 076](https://github.com/linagora/twake-adr/pull/8)). Each instance of an
-organization (with an `org_id`) reports its drive usage, as plain JSON. The
-payload is the `StorageUsageReportedMessage` struct in
+([ADR 076](https://github.com/linagora/twake-adr/pull/8)). Each instance with
+an `org_id` (the members' instances and the organization's own) reports its
+drive usage, as plain JSON. An instance without one has no pool in Twake
+Quota, which would drop its report. The payload is the `StorageUsageReportedMessage` struct in
 `pkg/rabbitmq/contracts.go`:
 
 ```json
