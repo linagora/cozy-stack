@@ -409,3 +409,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: the PR author after [review of #5528](https://github.com/linagora/cozy-stack/pull/5528#discussion_r4885935820).
 - Why: The fallback identifies both an instance and a folder, not a folder alone. This clarifies the Go types without changing producer payloads or deciding how a future writer chooses the destination.
 - Scope: `model/pointer` command types; no writer behavior change.
+
+## 2026-12-11, [Tech] Give pointer operations a Go type
+
+- Decision: Use a string-backed `Operation` type for `BatchItem.Op` and the existing operation constants.
+- Decided by: the PR author after [review of #5528](https://github.com/linagora/cozy-stack/pull/5528#discussion_r4885898385).
+- Why: This makes the operation vocabulary explicit in Go without changing the JSON strings or rejecting unknown operations at the batch level.
+- Scope: `model/pointer` command types and validation tests.
