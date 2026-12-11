@@ -27,12 +27,14 @@ for shard in "${!pids[@]}"; do
   status=1
   echo "::group::shard $shard exited with $rc"
   cat "go-tests-$shard.stderr"
-  # On timeout, Go can report the failure only against the package.
+  # On timeout, the active test can end with "run" as its last status.
   jq -jRn '
     [inputs | fromjson?] as $events
-    | [$events[] | select(.Action == "fail") | .Package] as $failed
+    | (reduce ($events[] | select(.Action | IN("run", "pass", "fail", "skip"))) as $event
+        ({}; .[$event.Package][$event.Test // ""] = $event.Action)) as $status
     | $events[]
-    | select(.Action == "build-output" or (.Action == "output" and (.Package | IN($failed[]))))
+    | select(.Action == "build-output" or
+        (.Action == "output" and ($status[.Package][.Test // ""] | IN("fail", "run"))))
     | .Output' "go-tests-$shard.json"
   echo "::endgroup::"
 done

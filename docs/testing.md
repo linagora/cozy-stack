@@ -52,8 +52,8 @@ scripts/go-test-shard-test.sh
 
 The selection comes from `go list ./...`; new packages enter the corresponding
 group automatically. The job log shows each package starting and finishing,
-with its shard number. A failed shard has a log group with stderr, build errors
-and output from failed packages, including timeout traces. The artifact for
+with its shard number. A failed shard has a log group with stderr, build errors,
+package-level failures and output from failed or unfinished tests. The artifact for
 each Go version contains the full `go test -json` stream and stderr for each
 shard. `make unit-tests` remains the local short-test command.
 
