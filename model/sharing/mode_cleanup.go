@@ -1,0 +1,104 @@
+package sharing
+
+import (
+	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/permission"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
+)
+
+// cleanupMember tells a member that has accepted the sharing that it is
+// revoked, and deletes its OAuth client. There is no need to contact a
+// member that is not ready.
+func (syncMode) cleanupMember(inst *instance.Instance, s *Sharing, m *Member, c *Credentials) error {
+	if m.Status != MemberStatusReady {
+		return nil
+	}
+	if err := s.NotifyMemberRevocation(inst, m, c); err != nil {
+		inst.Logger().WithNamespace("sharing").
+			Warnf("Error on revocation notification: %s", err)
+	}
+	return DeleteOAuthClient(inst, m, c)
+}
+
+// cleanupMember tells a member that it is revoked, even if it has not
+// accepted the drive yet, and deletes the OAuth client of a ready member.
+func (driveMode) cleanupMember(inst *instance.Instance, s *Sharing, m *Member, c *Credentials) error {
+	if err := s.NotifyMemberRevocation(inst, m, c); err != nil {
+		inst.Logger().WithNamespace("sharing").
+			Warnf("Error on revocation notification: %s", err)
+	}
+	if m.Status != MemberStatusReady {
+		return nil
+	}
+	return DeleteOAuthClient(inst, m, c)
+}
+
+// revocationToken is the access token of the replicator.
+func (syncMode) revocationToken(inst *instance.Instance, s *Sharing, m *Member, c *Credentials) (string, error) {
+	if c.Client == nil || c.AccessToken == nil {
+		return "", ErrNoOAuthClient
+	}
+	return c.AccessToken.AccessToken, nil
+}
+
+// revocationToken is the drive token for the owner, and the interact code of
+// the member for a recipient.
+func (driveMode) revocationToken(inst *instance.Instance, s *Sharing, m *Member, c *Credentials) (string, error) {
+	if m.Status == MemberStatusOwner {
+		if c == nil || c.DriveToken == "" {
+			return "", ErrNoOAuthClient
+		}
+		return c.DriveToken, nil
+	}
+	interact, err := permission.GetForShareInteract(inst, s.ID())
+	if err != nil {
+		return "", err
+	}
+	if code, ok := interact.Codes[m.Instance]; ok {
+		return code, nil
+	}
+	return interact.Codes[m.Email], nil
+}
+
+// cleanupSharing closes a synchronized share when no member is ready.
+func (syncMode) cleanupSharing(inst *instance.Instance, s *Sharing) error {
+	if s.hasReadyMember() {
+		return couchdb.UpdateDoc(inst, s)
+	}
+	if err := s.RemoveTriggers(inst); err != nil {
+		return err
+	}
+	if err := s.RemoveReferenceForSharing(inst, s.FirstFilesRule()); err != nil {
+		return err
+	}
+	s.Active = false
+	if err := couchdb.UpdateDoc(inst, s); err != nil {
+		return err
+	}
+	return RemoveSharedRefs(inst, s.SID)
+}
+
+// cleanupSharing closes and deletes a drive when it has no recipient left,
+// even one that has not accepted yet. An organization drive stays active.
+func (driveMode) cleanupSharing(inst *instance.Instance, s *Sharing) error {
+	if s.hasRemainingRecipients() || s.OrgDrive {
+		return couchdb.UpdateDoc(inst, s)
+	}
+	if err := s.RemoveTriggers(inst); err != nil {
+		return err
+	}
+	if err := RemoveSharedRefs(inst, s.SID); err != nil {
+		return err
+	}
+	if err := s.RemoveReferenceForSharing(inst, s.FirstFilesRule()); err != nil {
+		return err
+	}
+	if err := s.RevokeInteractPermissions(inst); err != nil {
+		return err
+	}
+	s.Active = false
+	if err := couchdb.UpdateDoc(inst, s); err != nil {
+		return err
+	}
+	return s.deleteRevokedDriveSharing(inst)
+}

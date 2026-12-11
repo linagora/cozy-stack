@@ -1480,18 +1480,8 @@ func (s *Sharing) revokeMember(inst *instance.Instance, index int) error {
 
 	c := &s.Credentials[index-1]
 
-	// No need to contact the revoked member if the sharing is not ready
-	if m.Status == MemberStatusReady || s.Drive {
-		if err := s.NotifyMemberRevocation(inst, m, c); err != nil {
-			inst.Logger().WithNamespace("sharing").
-				Warnf("Error on revocation notification: %s", err)
-		}
-	}
-
-	if m.Status == MemberStatusReady {
-		if err := DeleteOAuthClient(inst, m, c); err != nil {
-			return err
-		}
+	if err := s.mode().cleanupMember(inst, s, m, c); err != nil {
+		return err
 	}
 
 	if err := s.RemoveInteractPermissionsForAMember(inst, m, index); err != nil {
@@ -1553,31 +1543,9 @@ func (s *Sharing) NotifyMemberRevocation(inst *instance.Instance, m *Member, c *
 	if m.Instance == "" || err != nil {
 		return ErrInvalidSharing
 	}
-	var token string
-	if s.Drive {
-		if m.Status == MemberStatusOwner {
-			// Recipient notifying owner - use DriveToken from credentials
-			if c == nil || c.DriveToken == "" {
-				return ErrNoOAuthClient
-			}
-			token = c.DriveToken
-		} else {
-			// Owner notifying recipient - use interact codes
-			interact, err := permission.GetForShareInteract(inst, s.ID())
-			if err != nil {
-				return err
-			}
-			if code, ok := interact.Codes[m.Instance]; ok {
-				token = code
-			} else if code, ok := interact.Codes[m.Email]; ok {
-				token = code
-			}
-		}
-	} else {
-		if c.Client == nil || c.AccessToken == nil {
-			return ErrNoOAuthClient
-		}
-		token = c.AccessToken.AccessToken
+	token, err := s.mode().revocationToken(inst, s, m, c)
+	if err != nil {
+		return err
 	}
 
 	var path string
