@@ -658,8 +658,8 @@ JSON mode with the type as routing key. The Stack reads them from
   ```
 
 - A state whose `version` is not above the stored one is dropped. One that
-  changes nothing but the version is not written, so that a state published
-  again does not rewrite every instance of the organization.
+  changes nothing but the version is still written, so that a delayed older
+  state is dropped too.
 - A state that is not JSON, with an unknown `level`, without a `version`, or
   a pool state without `organizationId`, goes to the dead letter queue at
   once.

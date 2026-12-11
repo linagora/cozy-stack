@@ -121,7 +121,8 @@ func storeQuotaState(inst *instance.Instance, member bool, state instance.QuotaS
 			return err
 		}
 		// The banners follow the levels and the pool limit, not the usage.
-		if (!member || previous == nil || previous.Level != state.Level) && lifecycle.RefreshBanners != nil {
+		bannersChange := previous == nil || previous.Level != state.Level || !member && previous.Limit != state.Limit
+		if bannersChange && lifecycle.RefreshBanners != nil {
 			lifecycle.RefreshBanners(inst.Domain)
 		}
 		if wasExceeded && !inst.QuotaExceeded() && lifecycle.AskReupload != nil {

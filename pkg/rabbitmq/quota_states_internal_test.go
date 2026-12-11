@@ -80,15 +80,15 @@ func TestQuotaStatesOnInstances(t *testing.T) {
 	assert.Equal(t, &instance.QuotaState{Level: "critical", Limit: 100, Version: 1}, get(on).QuotaStates.Pool)
 	assert.Nil(t, get(off).QuotaStates.Pool, "switch off")
 
-	rev := get(on).Rev()
-	require.NoError(t, pool("critical", 2))
-	assert.Equal(t, rev, get(on).Rev(), "a state that changes nothing is not written")
+	require.NoError(t, pool("critical", 3))
+	require.NoError(t, pool("exceeded", 2))
+	assert.Equal(t, &instance.QuotaState{Level: "critical", Limit: 100, Version: 3}, get(on).QuotaStates.Pool, "a delayed state older than the stored one is dropped")
 
 	// A stale copy of the instance conflicts, and is read again.
 	stale := get(on)
 	require.NoError(t, instance.Update(get(on)))
-	require.NoError(t, storeQuotaState(stale, false, instance.QuotaState{Level: "exceeded", Limit: 100, Version: 3}))
-	assert.Equal(t, &instance.QuotaState{Level: "exceeded", Limit: 100, Version: 3}, get(on).QuotaStates.Pool)
+	require.NoError(t, storeQuotaState(stale, false, instance.QuotaState{Level: "exceeded", Limit: 100, Version: 4}))
+	assert.Equal(t, &instance.QuotaState{Level: "exceeded", Limit: 100, Version: 4}, get(on).QuotaStates.Pool)
 
 	member := fmt.Sprintf(`{"data":{"member":{"workplaceFqdn":"nobody.%s.example"},"level":"ok","version":1}}`, orgID)
 	assert.NoError(t, handleQuotaState(RoutingKeyQuotaMemberChanged, member), "a member without instance here is acked")
