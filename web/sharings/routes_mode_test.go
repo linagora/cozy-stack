@@ -224,3 +224,32 @@ func TestSharingRoutesCheckTheMode(t *testing.T) {
 		})
 	}
 }
+
+func TestSameStackDriveProxyChecksTheOwnerSharing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	env := setupSharedDrivesEnv(t)
+	_, eB, _ := env.createClients(t)
+
+	// Betty's copy points to the owner's domain, so that the request takes the
+	// same stack shortcut instead of the HTTP proxy.
+	bettySharing, err := sharing.FindSharing(env.betty, env.firstSharingID)
+	require.NoError(t, err)
+	bettySharing.Members[0].Instance = "http://" + env.acme.Domain
+	require.NoError(t, couchdb.UpdateDoc(env.betty, bettySharing))
+
+	changes := func(status int) *httpexpect.Response {
+		return eB.GET("/sharings/drives/"+env.firstSharingID+"/_changes").
+			WithHeader("Authorization", "Bearer "+env.bettyToken).
+			Expect().Status(status)
+	}
+	// The request works for a drive: the 404 below comes from the mode
+	changes(200)
+
+	ownerSharing, err := sharing.FindSharing(env.acme, env.firstSharingID)
+	require.NoError(t, err)
+	ownerSharing.Drive = false
+	require.NoError(t, couchdb.UpdateDoc(env.acme, ownerSharing))
+	changes(404).Body().Contains("not a drive")
+}

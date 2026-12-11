@@ -1280,6 +1280,10 @@ func (s *Sharing) DowngradeToReadOnly(inst *instance.Instance, creds *APICredent
 	if err := couchdb.UpdateDoc(inst, s); err != nil {
 		return err
 	}
+	// A drive has no last changes to send
+	if s.Drive {
+		return nil
+	}
 
 	s.pushJob(inst, "share-replicate")
 	if s.FirstFilesRule() != nil {
