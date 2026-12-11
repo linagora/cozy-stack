@@ -34,13 +34,15 @@ const MaxItems = 200
 
 const maxBatchBytes = 16 * 1024 * 1024
 
-// The operations of an item.
+// Operation is the action a batch item requests for its pointers.
+type Operation string
+
 const (
-	OpEnsure  = "ensure"
-	OpRemove  = "remove"
-	OpTrash   = "trash"
-	OpRestore = "restore"
-	OpSync    = "sync"
+	OpEnsure  Operation = "ensure"
+	OpRemove  Operation = "remove"
+	OpTrash   Operation = "trash"
+	OpRestore Operation = "restore"
+	OpSync    Operation = "sync"
 )
 
 // ScopePersonal is the scope of a sync: the pointers of the app on the
@@ -72,9 +74,9 @@ type Batch struct {
 
 // BatchItem is one command on the pointer of a document on an instance.
 type BatchItem struct {
-	Op            string `json:"op"`
-	Instance      string `json:"instance"`
-	DocExternalID string `json:"externalId"`
+	Op            Operation `json:"op"`
+	Instance      string    `json:"instance"`
+	DocExternalID string    `json:"externalId"`
 	// FileID names a pointer file, when the instance may hold another one for
 	// the document (a file just moved there).
 	FileID string `json:"fileId,omitempty"`
