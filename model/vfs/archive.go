@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -148,10 +149,10 @@ func (a *Archive) Serve(fs VFS, w http.ResponseWriter, allow func(*FileDoc) bool
 		return err
 	}
 
-	prefix := a.Name + "/"
-	if len(entries) == 1 && entries[0].Dir != nil && entries[0].Dir.DocName == a.Name {
-		// The directory is already the root of the archive
-		prefix = ""
+	prefix := ""
+	singleRoot := len(entries) == 1 && entries[0].Dir != nil && entries[0].Dir.DocName == a.Name
+	if a.Name != "" && !singleRoot {
+		prefix = zipNameComponent(a.Name) + "/"
 	}
 
 	for _, entry := range entries {
@@ -164,20 +165,29 @@ func (a *Archive) Serve(fs VFS, w http.ResponseWriter, allow func(*FileDoc) bool
 			if err != nil {
 				return fmt.Errorf("Invalid filepath <%s>: %s", name, err)
 			}
+			if file != nil && entry.Page > 0 {
+				name = addPageToName(name, entry.Page)
+			}
+			// Rel returns "." for the VFS root, which has no name of its own.
+			if name != "." {
+				parts := strings.Split(filepath.ToSlash(name), "/")
+				for i, part := range parts {
+					parts[i] = zipNameComponent(part)
+				}
+				name = strings.Join(parts, "/")
+			}
+			name = prefix + name
 			if dir != nil {
-				_, err = zw.Create(prefix + name + "/")
+				_, err = zw.Create(name + "/")
 				return err
 			}
 			if allow != nil && !allow(file) {
 				return nil
 			}
 			header := &zip.FileHeader{
-				Name:     prefix + name,
+				Name:     name,
 				Method:   zip.Deflate,
 				Modified: file.UpdatedAt,
-			}
-			if entry.Page > 0 {
-				header.Name = addPageToName(header.Name, entry.Page)
 			}
 			ze, err := zw.CreateHeader(header)
 			if err != nil {
@@ -206,6 +216,25 @@ func (a *Archive) Serve(fs VFS, w http.ResponseWriter, allow func(*FileDoc) bool
 	}
 
 	return nil
+}
+
+var windowsDeviceName = regexp.MustCompile(`(?i)^(CON(IN\$|OUT\$)?|PRN|AUX|NUL|(COM|LPT)[1-9¹²³]) *([.]|$)`)
+
+// zipNameComponent escapes bytes that cannot be used in a Windows file name.
+// Escaping '%' too keeps literal names distinct from their encoded siblings.
+func zipNameComponent(name string) string {
+	end := len(strings.TrimRight(name, " ."))
+	device := windowsDeviceName.MatchString(name)
+	var escaped strings.Builder
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c < ' ' || strings.IndexByte(`%<>:"/\|?*`, c) >= 0 || i >= end || (device && i == 0) {
+			fmt.Fprintf(&escaped, "%%%02X", c)
+		} else {
+			escaped.WriteByte(c)
+		}
+	}
+	return escaped.String()
 }
 
 // ID makes Archive a jsonapi.Object

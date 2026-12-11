@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"io"
+	"mime"
 	"net/http/httptest"
 	"os"
 	"testing"
@@ -14,6 +15,20 @@ import (
 func TestAddPageToName(t *testing.T) {
 	name := addPageToName("driving licence.pdf", 2)
 	require.Equal(t, "driving licence (2).pdf", name)
+}
+
+func TestZipNameComponent(t *testing.T) {
+	for original, expected := range map[string]string{
+		"LPT10 – 東京.txt": "LPT10 – 東京.txt",
+		"Nul .txt":       "%4Eul .txt",
+		"com¹":           "%63om¹",
+		"CONOUT$":        "%43ONOUT$",
+		"end. ":          "end%2E%20",
+		"..":             "%2E%2E",
+		"a\t<>:\"/\\|?*": "a%09%3C%3E%3A%22%2F%5C%7C%3F%2A",
+	} {
+		require.Equal(t, expected, zipNameComponent(original), "original: %q", original)
+	}
 }
 
 // archiveTestFS is an in-memory VFS with just what Archive.Serve needs.
@@ -131,13 +146,20 @@ func (fs *archiveTestFS) DirOrFileByPath(name string) (*DirDoc, *FileDoc, error)
 	return &DirDoc{DocID: "dir", DocName: "photos", Fullpath: "/photos"}, nil, nil
 }
 
-func TestArchiveServeSingleDirNamedAsArchive(t *testing.T) {
+func TestArchiveServeEntryNames(t *testing.T) {
+	t.Setenv("GODEBUG", "zipinsecurepath=0")
 	dir := &DirDoc{DocID: "dir", DocName: "photos", Fullpath: "/photos"}
 	top := &FileDoc{DocID: "top", DocName: "top.txt"}
 	photos := &FileDoc{DocID: "photos", DocName: "photos"}
-	fs := &archiveTestFS{
-		children: map[string][]interface{}{"dir": {&FileDoc{DocID: "a", DocName: "a.txt"}}},
-	}
+	summer := &DirDoc{DocID: "summer", DocName: "Été : 2026", Fullpath: "/Été : 2026"}
+	fs := &archiveTestFS{children: map[string][]interface{}{
+		"dir": {&FileDoc{DocID: "a", DocName: "a.txt"}},
+		"summer": {
+			&FileDoc{DocName: `Q\4.pdf`},
+			&FileDoc{DocName: "Q%5C4.pdf"},
+			&FileDoc{DocName: "Q-4.pdf"},
+		},
+	}}
 	dirEntry := ArchiveEntry{root: "/photos", Dir: dir}
 
 	for _, tc := range []struct {
@@ -155,10 +177,17 @@ func TestArchiveServeSingleDirNamedAsArchive(t *testing.T) {
 			[]string{"photos/photos/", "photos/photos/a.txt", "photos/top.txt"}},
 		{"SingleFile", &Archive{Name: "photos", entries: []ArchiveEntry{{root: "/photos", File: photos}}},
 			[]string{"photos/photos"}},
+		{"PunctuationInMatchingFolder", &Archive{Name: summer.DocName, entries: []ArchiveEntry{{root: summer.Fullpath, Dir: summer}}},
+			[]string{"Été %3A 2026/", "Été %3A 2026/Q%5C4.pdf", "Été %3A 2026/Q%255C4.pdf", "Été %3A 2026/Q-4.pdf"}},
+		{"PunctuationInTitle", &Archive{Name: `Reports\Q4`, entries: []ArchiveEntry{dirEntry, {root: "/top.txt", File: top}}},
+			[]string{"Reports%5CQ4/photos/", "Reports%5CQ4/photos/a.txt", "Reports%5CQ4/top.txt"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			require.NoError(t, tc.archive.Serve(fs, w, nil))
+			_, params, err := mime.ParseMediaType(w.Header().Get("Content-Disposition"))
+			require.NoError(t, err)
+			require.Equal(t, tc.archive.Name+".zip", params["filename"])
 			body := w.Body.Bytes()
 			zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 			require.NoError(t, err)

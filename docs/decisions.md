@@ -283,3 +283,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Khaled FERJANI, on 2026-12-10.
 - Why: an organization's admin can put a member on another plan than the organization's.
 - Scope: `pkg/rabbitmq` (`DomainSubscriptionChangedHandler`), `model/instance/lifecycle`, `PATCH /instances/:domain`.
+
+## 2026-12-11, [Product] ZIP downloads keep their title and escape individual entry names
+
+- Decision: Stack uses the requested title for the download and the single-folder comparison, then percent-escapes Windows-incompatible characters, reserved device names and literal percent signs in ZIP path components.
+- Decided by: agent following the [cozy-client archive review](https://github.com/linagora/cozy-client/pull/1878#discussion_r4885372546), to be confirmed by the Stack maintainer reviewing the PR.
+- Why: strict ZIP readers can reject an entire download because of one entry name, and a reversible escape keeps files such as `Q:4.pdf` and `Q%3A4.pdf` distinct.
+- Scope: ZIP downloads from personal and shared drives, including folders and individual PDF pages.
