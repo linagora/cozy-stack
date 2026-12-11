@@ -9,6 +9,7 @@ import (
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
+	"github.com/cozy/cozy-stack/model/banner"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -127,8 +128,8 @@ func storeQuotaState(inst *instance.Instance, member bool, state instance.QuotaS
 		}
 		// The banners follow the levels and the pool limit, not the usage.
 		bannersChange := previous == nil || previous.Level != state.Level || !member && previous.Limit != state.Limit
-		if bannersChange && lifecycle.RefreshBanners != nil {
-			lifecycle.RefreshBanners(inst.Domain)
+		if bannersChange {
+			banner.RefreshQuota(inst.Domain)
 		}
 		if wasRefused && !inst.WritesRefused() && lifecycle.AskReupload != nil {
 			go func(inst *instance.Instance) {

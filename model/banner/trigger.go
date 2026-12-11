@@ -48,6 +48,10 @@ func refreshQuota(domain string, used int64) {
 	}
 }
 
+// RefreshQuota re-evaluates the quota banner of an instance alone, for a
+// change that cannot touch the commanded banners.
+func RefreshQuota(domain string) { refreshQuota(domain, -1) }
+
 func refreshQuotaAt(domain string, used int64) error {
 	inst, err := lifecycle.GetInstance(domain)
 	if err != nil {
