@@ -577,9 +577,10 @@ contexts:
       window: 30s
     # Follow the pool and member states of Twake Quota, read from the
     # stack.quota.states queue (off by default). Once the pool of an
-    # organization has a limit, the quota banners come from the states. The
-    # stack declares and consumes the queue only when a context sets it at
-    # startup.
+    # organization has a limit, the quota banners come from the states, and
+    # GET /settings/disk-usage also returns the member's personal limit and
+    # usage. The stack declares and consumes the queue only when a context
+    # sets it at startup.
     quota_states:
       enabled: false
       # Refuse the writes with a 413 while the pool or the member is

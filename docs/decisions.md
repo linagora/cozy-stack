@@ -284,6 +284,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: an organization's admin can put a member on another plan than the organization's.
 - Scope: `pkg/rabbitmq` (`DomainSubscriptionChangedHandler`), `model/instance/lifecycle`, `PATCH /instances/:domain`.
 
+## 2026-12-11, [Architecture] The disk usage keeps used and quota, and adds the member's personal limit and usage
+
+- Decision: in a context with `quota_states.enabled`, once the pool has a limit, `GET /settings/disk-usage` also returns the member's personal limit and usage across the apps, from their Twake Quota state, as `personal_quota` and `personal_used`; `used` and `quota` stay the usage and the disk quota of the instance.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: ADR 076 adds the personal figures to this response, and `used` is the number the drive usage reports send to Twake Quota, so the existing attributes keep their meaning for every client.
+- Scope: `web/settings` (`diskUsage`), the clients of `GET /settings/disk-usage`.
+
 ## 2026-12-11, [Architecture] An instance that leaves exceeded asks for the shared files it refused
 
 - Decision: when the Twake Quota states stop refusing the writes of an instance, because its pool or its member leaves `exceeded`, it asks the instances it shares with to send again the files they could not send, as a raised disk quota does; for a pool, each instance of the organization that leaves `exceeded` asks, and no other state asks.
