@@ -17,7 +17,8 @@ func TestParseBatch(t *testing.T) {
 		"items": []any{map[string]any{"op": "remove", "instance": "a", "externalId": "d", "asOf": "2026-11-27T10:00:00Z"}}}
 	b, err := ParseBatch(mustJSON(t, valid))
 	require.NoError(t, err)
-	assert.Len(t, b.Items, 1)
+	require.Len(t, b.Items, 1)
+	assert.Equal(t, OpRemove, b.Items[0].Op)
 
 	tooMany := make([]any, MaxItems+1)
 	for i := range tooMany {
@@ -93,9 +94,19 @@ func TestParseBatchByteLimit(t *testing.T) {
 	}
 }
 
+func TestUnknownOperationIsStillAnItemError(t *testing.T) {
+	b, err := ParseBatch([]byte(`{"app":"docs-side-service","mime":"application/vnd.twake.docs",
+		"items":[{"op":"unexpected","instance":"fixture.example.net","externalId":"doc","asOf":"2026-11-27T10:00:00Z"}]}`))
+	require.NoError(t, err)
+	require.Len(t, b.Items, 1)
+	err = b.Items[0].check(b)
+	require.ErrorContains(t, err, `unknown op "unexpected"`)
+	require.NotErrorIs(t, err, rabbitmq.ErrMalformed)
+}
+
 func TestInvalidBatchFolderIsStillAnItemError(t *testing.T) {
-	for _, op := range []string{OpRemove, OpTrash, OpRestore} {
-		t.Run(op, func(t *testing.T) {
+	for _, op := range []Operation{OpRemove, OpTrash, OpRestore} {
+		t.Run(string(op), func(t *testing.T) {
 			batch, err := ParseBatch(mustJSON(t, Batch{App: "docs-side-service", Mime: "application/vnd.twake.docs", Folder: "Notes/Subfolder",
 				Items: []BatchItem{{Op: op, Instance: "fixture.example.net", DocExternalID: "doc", AsOf: time.Now().UTC()}},
 			}))
