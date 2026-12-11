@@ -217,6 +217,22 @@ func TestJobs(t *testing.T) {
 			Expect().Status(403)
 	})
 
+	t.Run("LaunchATriggerOfAReservedWorker", func(t *testing.T) {
+		perms := &permission.Permission{Type: permission.TypeWebapp, SourceID: consts.Apps + "/trigger-launch", Permissions: permission.Set{{Type: "*", Verbs: permission.ALL}}}
+		require.NoError(t, couchdb.CreateDoc(testInstance, perms))
+		appToken, err := testInstance.MakeJWT(consts.AppAudience, "trigger-launch", "", "", time.Now())
+		require.NoError(t, err)
+		trigger, err := job.NewTrigger(testInstance, job.TriggerInfos{Type: "@in", WorkerType: "trash-files", Arguments: "1h"}, nil)
+		require.NoError(t, err)
+		require.NoError(t, job.System().AddTrigger(trigger))
+		t.Cleanup(func() { _ = job.System().DeleteTrigger(testInstance, trigger.ID()) })
+
+		e := testutils.CreateTestClient(t, ts.URL)
+		e.POST("/jobs/triggers/"+trigger.ID()+"/launch").
+			WithHeader("Authorization", "Bearer "+appToken).
+			Expect().Status(403)
+	})
+
 	t.Run("CreateJobForMoveWorkers", func(t *testing.T) {
 		perms := &permission.Permission{Type: permission.TypeWebapp, SourceID: consts.Apps + "/move-test", Permissions: permission.Set{{Type: "*", Verbs: permission.ALL}}}
 		require.NoError(t, couchdb.CreateDoc(testInstance, perms))

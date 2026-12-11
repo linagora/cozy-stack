@@ -949,7 +949,8 @@ Accept: application/vnd.api+json
 #### Permissions
 
 To use this endpoint, an application needs a permission on the type
-`io.cozy.triggers` for the verb `POST`.
+`io.cozy.triggers` for the verb `POST`. A trigger of a worker reserved to the
+stack can only be launched from the command line.
 
 ### DELETE /jobs/triggers/:trigger-id
 
