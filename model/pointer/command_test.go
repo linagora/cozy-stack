@@ -48,11 +48,28 @@ func TestParseBatch(t *testing.T) {
 	assert.ErrorIs(t, err, rabbitmq.ErrMalformed)
 }
 
+func TestParseBatchDocumentExternalIDs(t *testing.T) {
+	b, err := ParseBatch([]byte(`{
+		"app": "docs-side-service", "mime": "application/vnd.twake.docs", "folder": "Docs",
+		"items": [
+			{"op": "remove", "instance": "a", "externalId": "source-doc", "fileId": "cozy-pointer", "asOf":"2026-11-27T10:00:00Z"},
+			{"op": "sync", "instance": "a", "scope": "personal", "asOf":"2026-11-27T10:00:00Z",
+			 "wanted": [{"externalId": "wanted-doc", "name": "Note.docs-note"}]}
+		]
+	}`))
+	require.NoError(t, err)
+	require.Len(t, b.Items, 2)
+	assert.Equal(t, "source-doc", b.Items[0].DocExternalID)
+	assert.Equal(t, "cozy-pointer", b.Items[0].FileID)
+	require.Len(t, b.Items[1].Wanted, 1)
+	assert.Equal(t, "wanted-doc", b.Items[1].Wanted[0].DocExternalID)
+}
+
 func TestParseBatchByteLimit(t *testing.T) {
 	const previewLimit = 16_777_216
 	wanted := make([]Wanted, MaxWanted)
 	for i := range wanted {
-		wanted[i] = Wanted{ExternalID: "doc-" + strconv.Itoa(i), Name: "Café & plans.docs-note", Role: "editor"}
+		wanted[i] = Wanted{DocExternalID: "doc-" + strconv.Itoa(i), Name: "Café & plans.docs-note", Role: "editor"}
 	}
 	valid := mustJSON(t, Batch{App: "docs-side-service", Mime: "application/vnd.twake.docs", Folder: "Docs",
 		Items: []BatchItem{{Op: OpSync, Instance: "fixture.example.net", Scope: ScopePersonal, Wanted: wanted}},
@@ -80,7 +97,7 @@ func TestInvalidBatchFolderIsStillAnItemError(t *testing.T) {
 	for _, op := range []string{OpRemove, OpTrash, OpRestore} {
 		t.Run(op, func(t *testing.T) {
 			batch, err := ParseBatch(mustJSON(t, Batch{App: "docs-side-service", Mime: "application/vnd.twake.docs", Folder: "Notes/Subfolder",
-				Items: []BatchItem{{Op: op, Instance: "fixture.example.net", ExternalID: "doc", AsOf: time.Now().UTC()}},
+				Items: []BatchItem{{Op: op, Instance: "fixture.example.net", DocExternalID: "doc", AsOf: time.Now().UTC()}},
 			}))
 			require.NoError(t, err)
 			err = batch.Items[0].check(batch)

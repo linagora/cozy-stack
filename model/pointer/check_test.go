@@ -18,7 +18,7 @@ import (
 
 func checkedEnsure(folder string, asOf time.Time, fallback *Fallback) error {
 	b := &Batch{App: "docs-side-service", Mime: "application/vnd.twake.docs", Folder: folder}
-	it := &BatchItem{Op: OpEnsure, Instance: "bob.example.net", ExternalID: "0b85f827", Name: "Plan.docs-note", AsOf: asOf, Fallback: fallback}
+	it := &BatchItem{Op: OpEnsure, Instance: "bob.example.net", DocExternalID: "0b85f827", Name: "Plan.docs-note", AsOf: asOf, Fallback: fallback}
 	if fallback != nil {
 		it.DirID, it.MemberHost = "b6108553", "alice.example.net"
 	}
@@ -108,9 +108,9 @@ func TestEnsureAndSyncWantedUseVFSNameSyntax(t *testing.T) {
 		{label: "ordinary", name: "  Café plan.docs-note  ", valid: true},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
-			ensure := BatchItem{Op: OpEnsure, Instance: "fixture.example.net", ExternalID: "doc", Name: tc.name, AsOf: time.Now().UTC()}
+			ensure := BatchItem{Op: OpEnsure, Instance: "fixture.example.net", DocExternalID: "doc", Name: tc.name, AsOf: time.Now().UTC()}
 			sync := BatchItem{Op: OpSync, Instance: ensure.Instance, Scope: ScopePersonal, AsOf: ensure.AsOf,
-				Wanted: []Wanted{{ExternalID: "doc", Name: tc.name}}}
+				Wanted: []Wanted{{DocExternalID: "doc", Name: tc.name}}}
 			ensureErr, syncErr := ensure.check(b), sync.check(b)
 			if tc.valid {
 				require.NoError(t, ensureErr)
@@ -152,10 +152,10 @@ func TestSyncLogsOneSummaryForDuplicateWantedEntries(t *testing.T) {
 	t.Cleanup(func() { logrus.StandardLogger().ReplaceHooks(oldHooks) })
 	logs := logtest.NewGlobal()
 	const domain = "duplicate-logging.example.net"
-	first := Wanted{ExternalID: "fixture-one", Name: "First.docs-note"}
-	second := Wanted{ExternalID: "fixture-two", Name: "Second.docs-note"}
-	dupFirst := Wanted{ExternalID: " fixture-one ", Name: "Ignored.docs-note"}
-	dupSecond := Wanted{ExternalID: "fixture-two", Name: "Also ignored.docs-note"}
+	first := Wanted{DocExternalID: "fixture-one", Name: "First.docs-note"}
+	second := Wanted{DocExternalID: "fixture-two", Name: "Second.docs-note"}
+	dupFirst := Wanted{DocExternalID: " fixture-one ", Name: "Ignored.docs-note"}
+	dupSecond := Wanted{DocExternalID: "fixture-two", Name: "Also ignored.docs-note"}
 	for _, tc := range []struct {
 		name     string
 		wanted   []Wanted
@@ -164,7 +164,7 @@ func TestSyncLogsOneSummaryForDuplicateWantedEntries(t *testing.T) {
 	}{
 		{"duplicates", []Wanted{first, dupFirst, second, dupSecond}, false, true},
 		{"no duplicates", []Wanted{first, second}, false, false},
-		{"rejected after duplicate", []Wanted{first, dupFirst, {ExternalID: "invalid-name", Name: ""}}, true, false},
+		{"rejected after duplicate", []Wanted{first, dupFirst, {DocExternalID: "invalid-name", Name: ""}}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs.Reset()
@@ -188,15 +188,15 @@ func TestSyncLogsOneSummaryForDuplicateWantedEntries(t *testing.T) {
 			}
 			require.Len(t, warnings, 1)
 			require.Contains(t, warnings[0], "2 duplicate wanted entries")
-			require.NotContains(t, warnings[0], first.ExternalID)
-			require.NotContains(t, warnings[0], second.ExternalID)
+			require.NotContains(t, warnings[0], first.DocExternalID)
+			require.NotContains(t, warnings[0], second.DocExternalID)
 		})
 	}
 }
 
 func TestSyncValidatesWantedNamesBeforeDeduplicating(t *testing.T) {
 	it := BatchItem{Op: OpSync, Instance: "fixture.example.net", Scope: ScopePersonal, AsOf: time.Now().UTC(), Wanted: []Wanted{
-		{ExternalID: "doc", Name: "Note.docs-note"}, {ExternalID: "doc", Name: "a\nb"},
+		{DocExternalID: "doc", Name: "Note.docs-note"}, {DocExternalID: "doc", Name: "a\nb"},
 	}}
 	require.ErrorContains(t, it.check(&Batch{Folder: "Docs"}), "invalid wanted")
 }
@@ -204,7 +204,7 @@ func TestSyncValidatesWantedNamesBeforeDeduplicating(t *testing.T) {
 func TestSyncAcceptsExactlyMaxWanted(t *testing.T) {
 	wanted := make([]Wanted, MaxWanted)
 	for i := range wanted {
-		wanted[i] = Wanted{ExternalID: strconv.Itoa(i), Name: "Note.docs-note"}
+		wanted[i] = Wanted{DocExternalID: strconv.Itoa(i), Name: "Note.docs-note"}
 	}
 	it := BatchItem{Op: OpSync, Instance: "fixture.example.net", Scope: ScopePersonal, AsOf: time.Now().UTC(), Wanted: wanted}
 	require.NoError(t, it.check(&Batch{Folder: "Docs"}))
@@ -217,7 +217,7 @@ func TestItemCheckRejectsInvalidCommands(t *testing.T) {
 		change         func(*Batch, *BatchItem)
 	}{
 		{"missing instance", "missing instance", func(_ *Batch, it *BatchItem) { it.Instance = " \t" }},
-		{"missing ID", "missing externalId", func(_ *Batch, it *BatchItem) { it.ExternalID = " " }},
+		{"missing ID", "missing externalId", func(_ *Batch, it *BatchItem) { it.DocExternalID = " " }},
 		{"missing time", "missing asOf", func(_ *Batch, it *BatchItem) { it.AsOf = time.Time{} }},
 		{"unknown op", "unknown op", func(_ *Batch, it *BatchItem) { it.Op = "unexpected" }},
 		{"unknown scope", "unknown scope", func(_ *Batch, it *BatchItem) { it.Scope = "unexpected" }},
@@ -228,13 +228,13 @@ func TestItemCheckRejectsInvalidCommands(t *testing.T) {
 			it.Op, it.Scope, it.Wanted = OpSync, ScopePersonal, make([]Wanted, MaxWanted+1)
 		}},
 		{"wanted without ID", "invalid wanted", func(_ *Batch, it *BatchItem) {
-			it.Op, it.Scope, it.Wanted = OpSync, ScopePersonal, []Wanted{{ExternalID: " ", Name: "Note.docs-note"}}
+			it.Op, it.Scope, it.Wanted = OpSync, ScopePersonal, []Wanted{{DocExternalID: " ", Name: "Note.docs-note"}}
 		}},
 		{"ensure without destination", "missing dirId or folder", func(b *Batch, _ *BatchItem) { b.Folder = "" }},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			b := Batch{Folder: "Docs"}
-			it := BatchItem{Op: OpEnsure, Instance: "fixture.example.net", ExternalID: "doc", Name: "Note.docs-note", AsOf: time.Now().UTC()}
+			it := BatchItem{Op: OpEnsure, Instance: "fixture.example.net", DocExternalID: "doc", Name: "Note.docs-note", AsOf: time.Now().UTC()}
 			tc.change(&b, &it)
 			require.ErrorContains(t, it.check(&b), tc.message)
 		})
@@ -242,7 +242,7 @@ func TestItemCheckRejectsInvalidCommands(t *testing.T) {
 }
 
 func TestEnsureWithDirIDDoesNotRequireBatchFolder(t *testing.T) {
-	it := BatchItem{Op: OpEnsure, Instance: "fixture.example.net", ExternalID: "doc", Name: "Note.docs-note", DirID: "folder-id", AsOf: time.Now().UTC()}
+	it := BatchItem{Op: OpEnsure, Instance: "fixture.example.net", DocExternalID: "doc", Name: "Note.docs-note", DirID: "folder-id", AsOf: time.Now().UTC()}
 	require.NoError(t, it.check(&Batch{}))
 }
 
@@ -250,7 +250,7 @@ func TestEnsureWithDirIDDoesNotRequireBatchFolder(t *testing.T) {
 func TestCheckLeavesTheBatchAlone(t *testing.T) {
 	for _, folder := range []string{"Docs", "/Docs/"} {
 		b := &Batch{App: "docs-side-service", Mime: "application/vnd.twake.docs", Folder: folder}
-		it := &BatchItem{Op: OpEnsure, Instance: "bob.example.net", ExternalID: "0b85f827", Name: "Plan.docs-note", AsOf: time.Now().UTC()}
+		it := &BatchItem{Op: OpEnsure, Instance: "bob.example.net", DocExternalID: "0b85f827", Name: "Plan.docs-note", AsOf: time.Now().UTC()}
 		_ = it.check(b)
 		assert.Equal(t, folder, b.Folder)
 	}

@@ -395,3 +395,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent, to be confirmed by the cozy-stack maintainers.
 - Why: Item counts do not bound decode cost, and duplicate IDs should not multiply or populate log entries. Verify producer payloads before enabling the preview in production.
 - Scope: `model/pointer` batch validation.
+
+## 2026-12-11, [Tech] Name the source document ID in pointer commands
+
+- Decision: Name the Go field `DocExternalID` in `BatchItem` and `Wanted`; keep the JSON key `externalId`.
+- Decided by: the PR author after [review of #5528](https://github.com/linagora/cozy-stack/pull/5528#discussion_r4885994207).
+- Why: This is the source service's document ID, not the Cozy pointer's `fileId`. The Go name can distinguish them without changing producer payloads.
+- Scope: `model/pointer` command types.
