@@ -183,6 +183,12 @@ func TestExtractText(t *testing.T) {
 		assert.Equal(t, "Report Title Hello & goodbye", extract(t, "text/html", []byte(page)))
 	})
 
+	t.Run("html excludes noscript while preserving visible literal examples", func(t *testing.T) {
+		page := `<p>Visible before</p><noscript><iframe src="https://example.invalid/fallback"></iframe></noscript>` +
+			`<p>Visible after</p><xmp><b>literal example</b></xmp>`
+		assert.Equal(t, "Visible before Visible after <b>literal example</b>", extract(t, "text/html", []byte(page)))
+	})
+
 	t.Run("office files", func(t *testing.T) {
 		odf := `<office:document-content xmlns:office="o" xmlns:text="t" xmlns:table="tb"><office:body>
 			<text:h>Title</text:h><text:p>Hello <text:span>wor</text:span>ld</text:p>
