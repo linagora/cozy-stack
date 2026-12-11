@@ -401,3 +401,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
 - Why: a report then holds every change made before its time, so the latest one by `measuredAt`, which Twake Quota keeps, is never behind an older one.
 - Scope: `model/driveusage`, the `storage.usage.reported` contract with Twake Quota.
+
+## 2026-12-11, [Product] The drive usage reports go out past the terms of service deadline
+
+- Decision: the `drive-usage` jobs of an instance past its terms of service deadline run, like `sendmail` and `migrations`, while its other jobs are dropped.
+- Decided by: Montassar Ghanmy, review of [#5609](https://github.com/linagora/cozy-stack/pull/5609#discussion_r4888525227), 2026-12-11.
+- Why: its files still count in the storage of its organization, and an instance blocked before the reports are turned on would never reach Twake Quota.
+- Scope: `model/job` (worker dispatch), `model/driveusage`.
