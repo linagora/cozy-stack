@@ -34,7 +34,8 @@ type QuotaState struct {
 
 // QuotaStatesSettings is the quota_states block of a context's settings.
 type QuotaStatesSettings struct {
-	// Enabled stores the states on the instances.
+	// Enabled stores the states on the instances, and once the pool has a
+	// limit, takes the quota banners from them.
 	Enabled bool `mapstructure:"enabled"`
 	// RefuseWrites refuses the writes while the pool or the member is
 	// exceeded. It needs Enabled.

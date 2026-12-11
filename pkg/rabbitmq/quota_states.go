@@ -97,16 +97,16 @@ func (h *QuotaStatesHandler) Handle(ctx context.Context, d amqp.Delivery) error 
 }
 
 // storeQuotaState stores a state on an instance whose context turns the
-// states on. When the instance stops refusing the writes, it asks the
-// instances it shares with to send again the files it refused, as a raised
-// disk quota does.
+// states on, and refreshes its banners when they can change. When the
+// instance stops refusing the writes, it asks the instances it shares with to
+// send again the files it refused, as a raised disk quota does.
 func storeQuotaState(inst *instance.Instance, member bool, state instance.QuotaState) error {
 	for {
 		if !inst.QuotaStatesSettings().Enabled {
 			return nil
 		}
 		wasExceeded := inst.QuotaExceeded()
-		_, ok := inst.SetQuotaState(member, state)
+		previous, ok := inst.SetQuotaState(member, state)
 		if !ok {
 			return nil
 		}
@@ -119,6 +119,10 @@ func storeQuotaState(inst *instance.Instance, member bool, state instance.QuotaS
 		}
 		if err != nil {
 			return err
+		}
+		// The banners follow the levels and the pool limit, not the usage.
+		if (!member || previous == nil || previous.Level != state.Level) && lifecycle.RefreshBanners != nil {
+			lifecycle.RefreshBanners(inst.Domain)
 		}
 		if wasExceeded && !inst.QuotaExceeded() && lifecycle.AskReupload != nil {
 			go func(inst *instance.Instance) {

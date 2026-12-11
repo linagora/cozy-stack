@@ -664,7 +664,11 @@ JSON mode with the type as routing key. The Stack reads them from
   a pool state without `organizationId`, goes to the dead letter queue at
   once.
 - It is off by default, turned on per context by `quota_states.enabled`: the
-  instances of the other contexts store nothing.
+  instances of the other contexts store nothing. Once the pool has a limit,
+  the quota banner follows the states instead of the disk quota of the
+  instance, `quota.almost-full` while the pool is `critical` and
+  `quota.exceeded` while the pool or the member is `exceeded` (see
+  [Banners](banners.md)).
 - With `quota_states.refuse_writes` too, also off by default, the writes get
   the 413 of a full disk quota while the pool or the member is `exceeded`.
   The disk quota of the instance still applies.
@@ -675,7 +679,8 @@ JSON mode with the type as routing key. The Stack reads them from
 - A context turned on gets its states from the next ones Twake Quota
   publishes, or at once with `POST /organizations/:organizationId/states/republish`
   on Twake Quota. Turning it off brings back the disk quota at once for the
-  writes. The states stay on the instances: turned on again, a context
+  writes, and brings back the banner of the disk quota at its next
+  evaluation. The states stay on the instances: turned on again, a context
   follows them until the next ones, so ask for them again then too.
 - The Stack declares and consumes `stack.quota.states` only when a context
   sets `quota_states.enabled` at startup. A queue declared before keeps

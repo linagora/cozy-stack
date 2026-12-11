@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/pkg/metadata"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -12,6 +13,19 @@ import (
 var now = time.Date(2026, 7, 22, 12, 0, 0, 0, time.UTC)
 
 const gigabyte = 1000 * 1000 * 1000
+
+func TestEvaluateQuotaStates(t *testing.T) {
+	states := func(pool, member string) *instance.QuotaStates {
+		return &instance.QuotaStates{
+			Pool:   &instance.QuotaState{Level: pool, Limit: 10 * gigabyte},
+			Member: &instance.QuotaState{Level: member, Limit: gigabyte},
+		}
+	}
+	assert.Nil(t, EvaluateQuotaStates(states("warning", "ok"), QuotaState{}, now), "no banner for a pool warning")
+	assert.Equal(t, BannerIDQuotaAlmostFull, EvaluateQuotaStates(states("critical", "ok"), QuotaState{}, now).BannerID)
+	assert.Equal(t, BannerIDQuotaExceeded, EvaluateQuotaStates(states("exceeded", "ok"), QuotaState{}, now).BannerID)
+	assert.Equal(t, BannerIDQuotaExceeded, EvaluateQuotaStates(states("ok", "exceeded"), QuotaState{}, now).BannerID)
+}
 
 func TestEvaluateQuota(t *testing.T) {
 	t.Run("no banner below the warning threshold", func(t *testing.T) {
