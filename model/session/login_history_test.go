@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	maxminddb "github.com/oschwald/maxminddb-golang"
 	"github.com/stretchr/testify/assert"
@@ -12,8 +13,12 @@ import (
 
 func TestOpenGeoDBReusesTheReader(t *testing.T) {
 	opened := 0
+	var openErr error
 	openMaxMindDB = func(string) (*maxminddb.Reader, error) {
 		opened++
+		if openErr != nil {
+			return nil, openErr
+		}
 		return &maxminddb.Reader{}, nil
 	}
 	t.Cleanup(func() {
@@ -37,4 +42,24 @@ func TestOpenGeoDBReusesTheReader(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotSame(t, first, replaced)
 	assert.Equal(t, 2, opened)
+
+	// Change only the timestamp, then retry a failed reopen of the same file.
+	stamp := time.Unix(1, 0)
+	require.NoError(t, os.Chtimes(path, stamp, stamp))
+	openErr = os.ErrPermission
+	failed, err := openGeoDB(path)
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.Nil(t, failed)
+	openErr = nil
+	updated, err := openGeoDB(path)
+	require.NoError(t, err)
+	require.NotNil(t, updated)
+	assert.NotSame(t, replaced, updated)
+	assert.Equal(t, 4, opened)
+
+	require.NoError(t, os.Remove(path))
+	missing, err := openGeoDB(path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.Nil(t, missing)
+	assert.Equal(t, 4, opened)
 }
