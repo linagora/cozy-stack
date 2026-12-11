@@ -94,6 +94,59 @@ func TestQuotaStatesOnInstances(t *testing.T) {
 	assert.NoError(t, handleQuotaState(RoutingKeyQuotaMemberChanged, member), "a member without instance here is acked")
 }
 
+func TestQuotaStatesAskReupload(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	config.UseTestFile(t)
+	_, err := couchdb.CheckStatus(context.Background())
+	require.NoError(t, err, "requires CouchDB")
+	conf := config.GetConfig()
+	previous, previousAsk := conf.Contexts, lifecycle.AskReupload
+	t.Cleanup(func() { conf.Contexts, lifecycle.AskReupload = previous, previousAsk })
+	conf.Contexts = map[string]interface{}{
+		"quota-refuse": map[string]interface{}{"quota_states": map[string]interface{}{"enabled": true, "refuse_writes": true}},
+	}
+	asked := make(chan string, 10)
+	lifecycle.AskReupload = func(inst *instance.Instance) error {
+		asked <- inst.Domain
+		return nil
+	}
+	next := func() string {
+		select {
+		case domain := <-asked:
+			return domain
+		case <-time.After(5 * time.Second):
+			return "no call"
+		}
+	}
+
+	orgID := fmt.Sprintf("reupload%d", time.Now().UnixNano())
+	create := func(name string) string {
+		inst, err := lifecycle.Create(&lifecycle.Options{Domain: name + "." + orgID + ".example", OrgID: orgID, ContextName: "quota-refuse"})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = lifecycle.Destroy(inst.Domain) })
+		return inst.Domain
+	}
+	alice, bob := create("alice"), create("bob")
+	pool := func(level string, version int) {
+		require.NoError(t, handleQuotaState(RoutingKeyQuotaPoolChanged, fmt.Sprintf(`{"data":{"pool":{"organizationId":%q},"limitBytes":100,"level":%q,"version":%d}}`, orgID, level, version)))
+	}
+	member := func(domain, level string, version int) {
+		require.NoError(t, handleQuotaState(RoutingKeyQuotaMemberChanged, fmt.Sprintf(`{"data":{"member":{"workplaceFqdn":%q},"limitBytes":10,"level":%q,"version":%d}}`, domain, level, version)))
+	}
+
+	pool("critical", 1)
+	pool("exceeded", 2)
+	pool("exceeded", 3)
+	member(alice, "exceeded", 1)
+	pool("critical", 4)
+	assert.Equal(t, bob, next(), "bob leaves exceeded, alice stays exceeded as a member")
+	member(alice, "ok", 2)
+	assert.Equal(t, alice, next(), "alice leaves exceeded")
+	assert.Empty(t, asked, "no call on the other states")
+}
+
 func TestQuotaStatesQueueNeedsAContext(t *testing.T) {
 	config.UseTestFile(t)
 	conf := config.GetConfig()

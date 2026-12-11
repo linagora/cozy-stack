@@ -284,6 +284,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: an organization's admin can put a member on another plan than the organization's.
 - Scope: `pkg/rabbitmq` (`DomainSubscriptionChangedHandler`), `model/instance/lifecycle`, `PATCH /instances/:domain`.
 
+## 2026-12-11, [Architecture] An instance that leaves exceeded asks for the shared files it refused
+
+- Decision: when the Twake Quota states stop refusing the writes of an instance, because its pool or its member leaves `exceeded`, it asks the instances it shares with to send again the files they could not send, as a raised disk quota does; for a pool, each instance of the organization that leaves `exceeded` asks, and no other state asks.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: the sending instances stop retrying a refused file after a few tries, and asking only on this rare level change keeps the states published each window from calling the sharing peers.
+- Scope: `pkg/rabbitmq` (`QuotaStatesHandler`), `model/sharing` (`AskReupload`).
+
 ## 2026-12-11, [Infra] The stack reads the Twake Quota states only when a context follows them
 
 - Decision: the stack neither declares nor consumes `stack.quota.states` when no context sets `quota_states.enabled` at startup, even with the queue in its RabbitMQ config.

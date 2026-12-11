@@ -668,6 +668,10 @@ JSON mode with the type as routing key. The Stack reads them from
 - With `quota_states.refuse_writes` too, also off by default, the writes get
   the 413 of a full disk quota while the pool or the member is `exceeded`.
   The disk quota of the instance still applies.
+- The shared files sent to the instance are refused then too. When the
+  instance leaves `exceeded`, it asks the instances it shares with to send
+  them again, as when its disk quota is raised. For a pool, each instance of
+  the organization that leaves `exceeded` asks.
 - A context turned on gets its states from the next ones Twake Quota
   publishes, or at once with `POST /organizations/:organizationId/states/republish`
   on Twake Quota. Turning it off brings back the disk quota at once for the

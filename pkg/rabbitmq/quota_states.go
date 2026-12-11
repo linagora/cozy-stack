@@ -97,12 +97,15 @@ func (h *QuotaStatesHandler) Handle(ctx context.Context, d amqp.Delivery) error 
 }
 
 // storeQuotaState stores a state on an instance whose context turns the
-// states on.
+// states on. When the instance stops refusing the writes, it asks the
+// instances it shares with to send again the files it refused, as a raised
+// disk quota does.
 func storeQuotaState(inst *instance.Instance, member bool, state instance.QuotaState) error {
 	for {
 		if !inst.QuotaStatesSettings().Enabled {
 			return nil
 		}
+		wasExceeded := inst.QuotaExceeded()
 		_, ok := inst.SetQuotaState(member, state)
 		if !ok {
 			return nil
@@ -114,6 +117,16 @@ func storeQuotaState(inst *instance.Instance, member bool, state instance.QuotaS
 			}
 			continue
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if wasExceeded && !inst.QuotaExceeded() && lifecycle.AskReupload != nil {
+			go func(inst *instance.Instance) {
+				if err := lifecycle.AskReupload(inst); err != nil {
+					inst.Logger().WithNamespace("rabbitmq").Warnf("sharing.AskReupload failed with %s", err)
+				}
+			}(inst.Clone().(*instance.Instance))
+		}
+		return nil
 	}
 }
