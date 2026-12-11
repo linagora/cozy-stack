@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -115,6 +116,7 @@ func lookupIP(ip, locale string) (city, subdivision, country, timezone string) {
 	}
 
 	err = db.Lookup(net.ParseIP(ip), &record)
+	runtime.KeepAlive(db)
 	if err != nil {
 		logger.WithNamespace("sessions").Infof("cannot lookup %s: %s", ip, err)
 		return
