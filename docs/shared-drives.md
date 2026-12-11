@@ -394,6 +394,9 @@ member:
 - `PATCH` (metadata update, rename) requires effective write on the source
   item; a move (the `parent` relationship) additionally requires effective
   write on the destination folder;
+- `POST /sharings/drives/:id/:file-id/copy` requires effective read on the
+  source file, which must be in the drive, and effective write on the
+  destination folder;
 - open routes (`GET /sharings/drives/:id/notes/:file-id/open`, `GET
   /sharings/drives/:id/office/:file-id/open`, `GET
   /sharings/drives/:id/editor/:file-id/open`) require effective read on the
@@ -733,6 +736,16 @@ Content-Type: application/vnd.api+json
   }
 }
 ```
+
+### POST /sharings/drives/:id/:file-id/copy
+
+Duplicates a file.
+
+Identical call to [`POST /files/:file-id/copy`](files.md#post-filesfile-idcopy) but over a shared drive.
+See there for request and response examples, the only difference is the URL.
+
+This route is supported only for directory-root shared drives. File-root shared
+drives return `422 Unprocessable Entity`.
 
 ### POST /sharings/drives/move
 

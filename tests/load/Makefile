@@ -200,7 +200,7 @@ typecheck: $(NODE_MODULES_MARKER)
 node-checks:
 	@image=$$($(COMPOSE) config --images | grep -m1 '^node:') && echo "Node image: $$image" && \
 	docker run --rm -v "$$PWD":/src:ro "$$image" sh -euc '\
-		apk add --no-cache make bash > /dev/null; mkdir /app; \
+		apk add --no-cache make bash jq > /dev/null; mkdir /app; \
 		tar -C /src --exclude=./node_modules --exclude=./data --exclude=./.env -cf - . | tar -C /app -xf -; \
 		cd /app; node --version; npm ci --no-audit --no-fund; npm test; npm run typecheck'
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,17 +84,37 @@ func Test_Extract_Text(t *testing.T) {
 // killed: a fake one shows that its directory is removed.
 func Test_Extract_Text_Cleans_Temporary_Files(t *testing.T) {
 	dir := t.TempDir()
-	record := filepath.Join(dir, "tmpdir")
 	script := filepath.Join(dir, "gs")
-	body := "#!/bin/sh\necho \"$TMPDIR\" > " + record + "\ntouch \"$TMPDIR/spool\"\nprintf 'more text than the limit'\nexec sleep 60\n"
+	body := "#!/bin/sh\ntouch \"$TMPDIR/spool\"\necho \"$TMPDIR\" > \"$GS_TMP_RECORD\"\nprintf 'more text than the limit'\nexec sleep 60\n"
 	require.NoError(t, os.WriteFile(script, []byte(body), 0o700))
 
-	text, err := NewService(script).ExtractText(context.Background(), strings.NewReader(""), 9)
-	require.NoError(t, err)
-	assert.Equal(t, "more text", string(text))
+	for _, tt := range []struct {
+		name    string
+		max     int64
+		timeout time.Duration
+		want    string
+		err     error
+	}{
+		{"output limit", 9, 0, "more text", nil},
+		{"deadline", 100, time.Second, "", context.DeadlineExceeded},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			record := filepath.Join(t.TempDir(), "tmpdir")
+			t.Setenv("GS_TMP_RECORD", record)
+			ctx := t.Context()
+			if tt.timeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tt.timeout)
+				defer cancel()
+			}
+			text, err := NewService(script).ExtractText(ctx, strings.NewReader(""), tt.max)
+			require.ErrorIs(t, err, tt.err)
+			assert.Equal(t, tt.want, string(text))
 
-	tmp, err := os.ReadFile(record)
-	require.NoError(t, err)
-	require.NotEmpty(t, strings.TrimSpace(string(tmp)))
-	assert.NoDirExists(t, strings.TrimSpace(string(tmp)))
+			tmp, err := os.ReadFile(record)
+			require.NoError(t, err)
+			require.NotEmpty(t, strings.TrimSpace(string(tmp)))
+			assert.NoDirExists(t, strings.TrimSpace(string(tmp)))
+		})
+	}
 }

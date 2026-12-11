@@ -5,15 +5,20 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/pdf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,6 +28,53 @@ type failingContent struct{ err error }
 
 func (f failingContent) Read([]byte) (int, error)          { return 0, f.err }
 func (f failingContent) ReadAt([]byte, int64) (int, error) { return 0, f.err }
+
+type countingContent struct {
+	*bytes.Reader
+	reads int
+}
+
+func (c *countingContent) ReadAt(p []byte, off int64) (int, error) {
+	c.reads++
+	return c.Reader.ReadAt(p, off)
+}
+
+func TestZipInput(t *testing.T) {
+	doc := zipOf(t, map[string]string{"content.xml": "<p>report</p>"})
+	content := &countingContent{Reader: bytes.NewReader(doc)}
+	// The trailer fits in the budget. The directory itself is already cached,
+	// but parsing it must still count toward the limit.
+	input := &zipInput{ctx: t.Context(), src: io.NewSectionReader(content, 0, int64(len(doc))), directoryBytesLeft: len(doc)}
+	_, err := zip.NewReader(input, int64(len(doc)))
+	require.Error(t, err)
+	assert.Equal(t, 1, content.reads)
+
+	_, err = input.ReadAt(make([]byte, 1), -1)
+	require.ErrorIs(t, err, io.EOF)
+	assert.Equal(t, 1, content.reads)
+
+	content.reads = 0
+	text, err := ExtractText(t.Context(), mimeOdt, content, int64(len(doc)))
+	require.NoError(t, err)
+	assert.Equal(t, "report", text)
+	assert.Equal(t, 1, content.reads)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = ExtractText(ctx, mimeOdt, content, int64(len(doc)))
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, content.reads)
+}
+
+func TestZipReadAhead(t *testing.T) {
+	data := bytes.Repeat([]byte("Quarterly report\n"), 8000)
+	content := &countingContent{Reader: bytes.NewReader(data)}
+	input := &zipInput{ctx: t.Context(), src: io.NewSectionReader(content, 0, int64(len(data))), directoryBytesLeft: -1}
+	got, err := io.ReadAll(io.NewSectionReader(input, 0, int64(len(data))))
+	require.NoError(t, err)
+	require.Equal(t, data, got)
+	assert.LessOrEqual(t, content.reads, 4)
+}
 
 func zipOf(t *testing.T, files map[string]string) []byte {
 	t.Helper()
@@ -36,6 +88,56 @@ func zipOf(t *testing.T, files map[string]string) []byte {
 	}
 	require.NoError(t, zw.Close())
 	return buf.Bytes()
+}
+
+func TestAppendXMLTextLimits(t *testing.T) {
+	const doc = "<p>text</p><p>more</p>"
+	var buf bytes.Buffer
+	appendXMLText(t.Context(), &buf, strings.NewReader(doc), 12, 7)
+	assert.Equal(t, "text mo", buf.String())
+
+	buf.Reset()
+	appendXMLText(t.Context(), &buf, strings.NewReader("<doc><p>ok</p><paragraph>later</paragraph></doc>"), 6, 100)
+	assert.Equal(t, "ok ", buf.String())
+}
+
+func TestOfficeArchiveLimits(t *testing.T) {
+	const summary = "<p>report</p>"
+	// Each row is a small XML token. Only the stored entry exceeds the directory budget.
+	const row = "<p>Invoice paid</p>"
+	ledger := "<doc>" + strings.Repeat(row, maxZipDirectoryBytes/len(row)+1) + "<p>closing balance</p></doc>"
+	for _, tt := range []struct {
+		name     string
+		entries  int
+		comment  string
+		content  string
+		wantLast string
+	}{
+		{"at entry limit", maxZipEntries, "", summary, "report"},
+		{"above entry limit", maxZipEntries + 1, "", summary, ""},
+		{"above directory byte limit", maxZipEntries, strings.Repeat("x", maxZipDirectoryBytes/maxZipEntries), summary, ""},
+		{"entry data has its own budget", 1, "", ledger, "closing balance"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var archive bytes.Buffer
+			zw := zip.NewWriter(&archive)
+			content, err := zw.CreateHeader(&zip.FileHeader{Name: "content.xml", Method: zip.Store})
+			require.NoError(t, err)
+			_, err = io.WriteString(content, tt.content)
+			require.NoError(t, err)
+			for i := 1; i < tt.entries; i++ {
+				_, err := zw.CreateHeader(&zip.FileHeader{Name: "Pictures/" + strconv.Itoa(i), Comment: tt.comment})
+				require.NoError(t, err)
+			}
+			require.NoError(t, zw.Close())
+			text := extract(t, mimeOdt, archive.Bytes())
+			if tt.wantLast == "" {
+				assert.Empty(t, text)
+			} else {
+				assert.True(t, strings.HasSuffix(text, tt.wantLast), "missing final text %q", tt.wantLast)
+			}
+		})
+	}
 }
 
 func extract(t *testing.T, mime string, content []byte) string {
@@ -52,6 +154,16 @@ func TestExtractText(t *testing.T) {
 		assert.Equal(t, "Héllo wörld again", extract(t, "text/plain", []byte("  Héllo\n\n wörld \t again ")))
 		assert.Equal(t, "a,b c,d", extract(t, "text/csv", []byte("a,b\nc,d\n")))
 		assert.Equal(t, `{"a": 1}`, extract(t, "application/json", []byte(`{"a": 1}`)))
+	})
+
+	t.Run("plain text with a Unicode byte order mark", func(t *testing.T) {
+		for _, content := range []string{
+			"\ufeffCafé",
+			"\xff\xfeC\x00a\x00f\x00\xe9\x00",
+			"\xfe\xff\x00C\x00a\x00f\x00\xe9",
+		} {
+			assert.Equal(t, "Café", extract(t, "text/plain", []byte(content)))
+		}
 	})
 
 	t.Run("the text is composed, without invalid bytes and highlight markers", func(t *testing.T) {
@@ -130,7 +242,37 @@ func TestExtractText(t *testing.T) {
 		}
 		content, err := os.ReadFile("../../tests/fixtures/text.pdf")
 		require.NoError(t, err)
-		assert.Equal(t, "Quarterly report Café invoices 2026", extract(t, "application/pdf", content))
+		for _, prefix := range []string{"", "\n", "\ufeff", "\ufeff\r\n\t ", strings.Repeat(" ", 1024-len("%PDF-"))} {
+			assert.Equal(t, "Quarterly report Café invoices 2026", extract(t, "application/pdf", append([]byte(prefix), content...)))
+		}
+	})
+
+	t.Run("only PDF input reaches the interruptible process", func(t *testing.T) {
+		script := filepath.Join(t.TempDir(), "gs")
+		require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nulimit -c 0\nkill -\"$GS_TEST_SIGNAL\" $$\n"), 0o700))
+		t.Setenv("GS_TEST_SIGNAL", "TERM")
+		saved := config.PDF()
+		config.GetConfig().PDF = pdf.NewService(script)
+		t.Cleanup(func() { config.GetConfig().PDF = saved })
+
+		for _, content := range []string{"%PD", "ordinary text", "\nnote %PDF-1.7", strings.Repeat(" ", 1024) + "%PDF-1.7"} {
+			assert.Empty(t, extract(t, "application/pdf", []byte(content)))
+		}
+		for _, signal := range []string{"TERM", "INT", "KILL", "SEGV"} {
+			t.Run(signal, func(t *testing.T) {
+				t.Setenv("GS_TEST_SIGNAL", signal)
+				file := strings.NewReader("%PDF-1.7\n")
+				text, err := ExtractText(t.Context(), "application/pdf", file, file.Size())
+				assert.Empty(t, text)
+				if signal == "SEGV" {
+					require.NoError(t, err)
+					return
+				}
+				var exit *exec.ExitError
+				require.ErrorAs(t, err, &exit)
+				assert.False(t, exit.Exited())
+			})
+		}
 	})
 
 	t.Run("the other files are not read", func(t *testing.T) {

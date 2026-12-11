@@ -39,8 +39,14 @@ play=$FAKE_STEPS/\${step:-$target}
 if [ -e "$play.graceful" ]; then
   trap 'echo TERM >> "$play.terms"' TERM
   sleep 30 & wait $!
-  # Like k6 cleaning up after its first signal; a second one would be logged.
-  sleep 2 & wait $!
+  # make can exit as soon as it receives TERM while its producer still cleans up.
+  (
+    sleep 2
+    if [[ $load_target == dev ]]; then
+      if flock -n "$DEV_LOCK_FILE" true; then echo "DEV unlocked during cleanup"; else echo "DEV locked during cleanup"; fi
+      if compgen -G 'data/results/campaigns/*/summary.md' >/dev/null; then echo "summarized before cleanup"; fi
+    fi
+  ) &
   exit 143
 fi
 [ ! -e "$play.json" ] || cp "$play.json" "data/results/$id-$suffix.json"
@@ -54,9 +60,9 @@ type Run = {
   code: number | null, commands: string[], log: string, signals: (step: string) => number, steps: string[][], summary: string,
   targets: string[],
 }
-type Interrupt = { after: string, delayMs: number }
+type Interrupt = { after: string, delayMs: number, signal?: NodeJS.Signals }
 // campaign runs a real definition instead; during runs once the named step has started.
-type Options = { campaign?: string, env?: Record<string, string>, during?: { after: string, run: () => void } }
+type Options = { dispatch?: boolean, campaign?: string, env?: Record<string, string>, during?: { after: string, run: () => void } }
 
 async function runCampaign(
   t: TestContext, definition: string, plays: Record<string, Play>, interrupt?: Interrupt, options: Options = {},
@@ -68,14 +74,25 @@ async function runCampaign(
   mkdirSync(join(dir, 'data', 'results'), { recursive: true })
   mkdirSync(bin)
   mkdirSync(steps)
-  for (const file of ['run-campaign.sh', 'lib/record-exit.sh', 'lib/shared-dev-lock.sh', 'capacity.sh', 'smoke.sh']) {
+  for (const file of ['run-campaign.sh', 'lib/record-exit.sh', 'lib/shared-dev-lock.sh', 'lib/actions-campaign.sh', 'capacity.sh', 'smoke.sh', 'dev-load.sh']) {
     copyFileSync(join(harness, 'campaigns', file), join(dir, 'campaigns', file))
   }
   // A copy, not a link: the summary only runs when invoked by its real path.
   cpSync(join(harness, 'src'), join(dir, 'src'), { recursive: true })
   symlinkSync(join(harness, 'node_modules'), join(dir, 'node_modules'))
   writeFileSync(join(dir, 'campaigns', 'scenario.sh'), `campaign() {\n${definition}\n}\n`)
-  for (const [name, body] of [['make', fakeMake], ['docker', '#!/bin/sh\nexit 0\n']]) {
+  const versionProbe = `#!/bin/bash
+case "$*" in
+  *' https://fixture.example/version') printf '{"version":"%s"}\\n' "\${FAKE_STACK_VERSION:-pkg-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" ;;
+  *) exit 22 ;;
+esac
+`
+  // Stand in for the user manager: the service starts with a fresh environment and the same stdio.
+  const userService = `#!/bin/bash
+while [[ $1 == --* ]]; do shift; done
+exec env -i HOME="$HOME" PATH=/usr/bin:/bin FAKE_STEPS="$FAKE_STEPS" "$@"
+`
+  for (const [name, body] of [['systemd-run', userService], ['make', fakeMake], ['docker', '#!/bin/sh\nexit 0\n'], ['curl', versionProbe]]) {
     writeFileSync(join(bin, name!), body!)
     chmodSync(join(bin, name!), 0o700)
   }
@@ -87,8 +104,13 @@ async function runCampaign(
     if (play.graceful) writeFileSync(join(steps, `${step}.graceful`), '')
   }
 
-  const child = spawn('bash', ['campaigns/run-campaign.sh', options.campaign ?? 'scenario'], {
-    cwd: dir, env: { ...process.env, FAKE_STEPS: steps, PATH: `${bin}:${process.env.PATH}`, ...options.env },
+  const args = options.dispatch ? ['campaigns/lib/actions-campaign.sh'] : ['campaigns/run-campaign.sh', options.campaign ?? 'scenario']
+  if (options.dispatch) {
+    mkdirSync(join(root, '.config/cozy-load'), { recursive: true })
+    writeFileSync(join(root, '.config/cozy-load/dev.env'), 'DEV_LOAD_STEPS=mixed-capacity\n')
+  }
+  const child = spawn('bash', args, {
+    cwd: dir, env: { ...process.env, HOME: root, FAKE_STEPS: steps, PATH: `${bin}:${process.env.PATH}`, ...options.env },
   })
   let log = ''
   let interrupting = false
@@ -101,7 +123,7 @@ async function runCampaign(
     }
     if (interrupt === undefined || interrupting || !log.includes(`START ${interrupt.after}`)) return
     interrupting = true
-    setTimeout(() => child.kill('SIGTERM'), interrupt.delayMs)
+    setTimeout(() => child.kill(interrupt.signal ?? 'SIGTERM'), interrupt.delayMs)
   })
   child.stderr.on('data', (chunk: Buffer) => { log += chunk })
   const code = await new Promise<number | null>(done => child.on('close', done))
@@ -238,6 +260,88 @@ test('an interruption stops the running step once, skips the rest and still summ
 const lockScript = join(harness, 'campaigns', 'lib', 'shared-dev-lock.sh')
 const hasFlock = () => spawnSync('sh', ['-c', 'command -v flock']).status === 0
 
+test('losing the Actions shell stops the active producer under the DEV lock', { timeout: 60_000 }, async t => {
+  if (!hasFlock() || process.platform !== 'linux') return t.skip('requires Linux flock and bash')
+  const dir = mkdtempSync(join(tmpdir(), 'actions-stop-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  for (const signal of ['SIGINT', 'SIGKILL'] as const) {
+    const lock = join(dir, signal)
+    const result = await runCampaign(t, '', { 'upload-capacity': { graceful: true } },
+      { after: 'upload-capacity', delayMs: 200, signal }, { dispatch: true, env: {
+        DEV_LOAD_PROFILE: 'smoke', DEV_LOAD_STEPS: 'upload-capacity shared-drive-ramp', DEV_LOCK_FILE: lock,
+        EXPECTED_STACK_SHA: 'a'.repeat(40), DEV_INSTANCE: 'fixture.example',
+      } })
+    equal(result.signals('upload-capacity'), 1, result.log)
+    deepEqual(result.targets, ['install', 'upload-capacity'])
+    match(result.log, /DEV locked during cleanup/)
+    ok(!result.log.includes('summarized before cleanup'), result.log)
+    match(result.summary, /Interrupted by SIGTERM/)
+    equal(spawnSync('flock', ['-n', lock, 'true']).status, 0)
+  }
+})
+
+test('DEV dispatch checks the deployed version before starting the selected steps', async t => {
+  if (!hasFlock()) return t.skip('flock is not installed')
+  const dir = mkdtempSync(join(tmpdir(), 'dev-dispatch-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const env = {
+    LOAD_TARGET: 'dev', DEV_LOCK_FILE: join(dir, 'lock'), DEV_LOAD_STEPS: 'shared-drive-ramp',
+    DEV_LOAD_PROFILE: 'smoke', EXPECTED_STACK_SHA: 'a'.repeat(40), DEV_INSTANCE: 'fixture.example',
+    GITHUB_STEP_SUMMARY: join(dir, 'job-summary.md'),
+  }
+  const run = await runCampaign(t, '', { 'shared-drive-ramp': { report: ramp('lower_bound') } },
+    undefined, { campaign: 'dev-load', env })
+  equal(run.code, 0, run.log)
+  deepEqual(run.targets, ['shared-drive-ramp'])
+  match(run.commands[0]!, /CAPACITY_MAX=2/)
+  match(run.commands[0]!, /MAX_VUS=96/)
+  match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /shared-drive-ramp \| completed/)
+
+  const unidentified = await runCampaign(t, '', {}, undefined, {
+    campaign: 'dev-load', env: { ...env, FAKE_STACK_VERSION: 'docker-build' },
+  })
+  deepEqual(unidentified.targets, [])
+  match(unidentified.log, /DEV did not report a full commit SHA/)
+
+  const stopped = await runCampaign(t, '', { 'upload-capacity': { exit: 2 } }, undefined, {
+    campaign: 'dev-load', env: { ...env, DEV_LOAD_STEPS: 'upload-capacity mixed-capacity', MIXED_DOMAIN: env.DEV_INSTANCE },
+  })
+  deepEqual(stopped.targets, ['upload-capacity'])
+  match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /upload-capacity \| inconclusive[^\n]*\n\| mixed-capacity \| Not run \| \|/)
+
+  const refusals: [Record<string, string>, RegExp][] = [
+    [{ EXPECTED_STACK_SHA: 'b'.repeat(40) }, /DEV reported a different Stack revision/],
+    [{ DEV_LOAD_STEPS: '' }, /Select at least one DEV step/],
+    [{ DEV_LOAD_STEPS: 'unknown' }, /Unknown DEV step: unknown/],
+    [{ DEV_INSTANCE: '' }, /DEV fixture hostname is missing or invalid/],
+    [{ DEV_LOAD_STEPS: 'shared-drive-ramp mixed-capacity', MIXED_DOMAIN: 'other.example' }, /Could not read the deployed Stack version/],
+  ]
+  for (const [change, reason] of refusals) {
+    const refused = await runCampaign(t, '', {}, undefined, { campaign: 'dev-load', env: { ...env, ...change } })
+    equal(refused.code, 2, refused.log)
+    deepEqual(refused.targets, [])
+    match(refused.log, reason)
+  }
+  match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /Could not read the deployed Stack version/)
+
+  const manifest = join(dir, 'orgs.json')
+  const org = { role: 'organization', fqdn: env.DEV_INSTANCE }
+  for (const organizations of [[], [org], [org, org]]) {
+    writeFileSync(manifest, JSON.stringify({ instances: [{ role: 'member' }, ...organizations] }))
+    const result = await runCampaign(t, '', { 'org-drive-fanout': { report: fanout } }, undefined, {
+      campaign: 'dev-load', env: { ...env, DEV_LOAD_STEPS: 'org-drive-fanout', SEED_CLOUDERY_MANIFEST: manifest },
+    })
+    if (organizations.length === 1) {
+      equal(result.code, 0, result.log)
+      deepEqual(result.targets, ['org-drive-fanout'])
+    } else {
+      equal(result.code, 2, result.log)
+      deepEqual(result.targets, [])
+      match(result.log, /fixture manifest with exactly one organization/)
+    }
+  }
+})
+
 test('a shared DEV campaign stops after a failed or inconclusive step', async t => {
   if (!hasFlock()) return t.skip('flock is not installed')
   for (const step of ['upload-capacity', 'shared-drive-ramp']) {
@@ -336,7 +440,12 @@ test('a shared DEV campaign does not start while another run holds the lock', as
   const holder = spawn('bash', [lockScript, lock, 'sh', '-c', 'echo held; sleep 30'])
   t.after(() => holder.kill())
   await new Promise(resolve => holder.stdout.once('data', resolve))
-  const run = await runCampaign(t, producers, {}, undefined, { env: { LOAD_TARGET: 'dev', DEV_LOCK_FILE: lock } })
+  const summary = join(tmpdir(), `busy-${process.pid}-${Date.now()}.md`)
+  t.after(() => rmSync(summary, { force: true }))
+  const run = await runCampaign(t, '', {}, undefined, { campaign: 'dev-load', env: {
+    DEV_LOAD_PROFILE: 'smoke', LOAD_TARGET: 'dev', DEV_LOCK_FILE: lock, GITHUB_STEP_SUMMARY: summary,
+  } })
+  equal(readFileSync(summary, 'utf8').trim(), 'Shared DEV is busy. Retry when the current run finishes.')
   equal(run.code, 2, run.log)
   match(run.log, /Shared DEV is busy/)
   deepEqual(run.targets, [])

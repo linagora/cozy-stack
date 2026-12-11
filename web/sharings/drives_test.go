@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"testing"
@@ -47,6 +48,7 @@ import (
 	"github.com/cozy/cozy-stack/web/sharings"
 	"github.com/cozy/cozy-stack/web/statik"
 	"github.com/gavv/httpexpect/v2"
+	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -4977,6 +4979,10 @@ func TestFileRootSharedDriveMutationRoutes(t *testing.T) {
 			WithHeader("Authorization", "Bearer "+env.bettyToken).
 			Expect().Status(422)
 
+		eB.POST("/sharings/drives/"+sharingID+"/"+rootFileID+"/copy").
+			WithHeader("Authorization", "Bearer "+env.bettyToken).
+			Expect().Status(422)
+
 		eB.POST("/sharings/drives/"+sharingID+"/notes").
 			WithHeader("Authorization", "Bearer "+env.bettyToken).
 			WithHeader("Content-Type", "application/json").
@@ -5200,6 +5206,133 @@ func TestSharedDriveArchiveDownload(t *testing.T) {
 		}
 		require.Contains(t, names, "archive/Meetings/")
 		require.Contains(t, names, "archive/Meetings/Checklist.txt")
+	})
+}
+
+func TestSharedDriveFileCopy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	env := setupSharedDrivesEnv(t)
+
+	t.Run("CanCopySharedFile", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+
+		// Copy without name
+		attrs := eB.POST("/sharings/drives/"+env.firstSharingID+"/"+env.checklistID+"/copy").
+			WithHeader("Authorization", "Bearer "+env.bettyToken).
+			WithBytes([]byte("")).
+			Expect().Status(201).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().
+			Path("$.data.attributes").Object()
+
+		attrs.Value("name").String().IsEqual("Checklist (copy).txt")
+		attrs.Value("driveId").String().IsEqual(env.firstSharingID)
+	})
+
+	t.Run("CopyWithSameName", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+
+		eB.POST("/sharings/drives/"+env.firstSharingID+"/"+env.checklistID+"/copy").
+			WithQuery("Name", "Checklist.txt").
+			WithHeader("Authorization", "Bearer "+env.bettyToken).
+			WithBytes([]byte("")).
+			Expect().Status(201).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().
+			Path("$.data.attributes.name").String().Contains("(")
+	})
+
+	t.Run("CopyWithCustomName", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+
+		eB.POST("/sharings/drives/"+env.firstSharingID+"/"+env.checklistID+"/copy").
+			WithQuery("Name", "MyCustomCopy.txt").
+			WithHeader("Authorization", "Bearer "+env.bettyToken).
+			WithBytes([]byte("")).
+			Expect().Status(201).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().
+			Path("$.data.attributes.name").String().IsEqual("MyCustomCopy.txt")
+	})
+
+	t.Run("CannotCopyWithIllegalName", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+
+		for _, name := range []string{"../escaped.txt", "sub/escaped.txt", ".."} {
+			eB.POST("/sharings/drives/"+env.firstSharingID+"/"+env.checklistID+"/copy").
+				WithQuery("Name", name).
+				WithHeader("Authorization", "Bearer "+env.bettyToken).
+				WithBytes([]byte("")).
+				Expect().Status(422)
+		}
+	})
+
+	t.Run("CannotCopyUnsharedFile", func(t *testing.T) {
+		eA, eB, _ := env.createClients(t)
+
+		// Create a file outside the shared drive
+		nonSharedID := createFile(t, eA, env.outsideOfShareID, "NotShared.txt", env.acmeToken)
+
+		eB.POST("/sharings/drives/"+env.firstSharingID+"/"+nonSharedID+"/copy").
+			WithHeader("Content-Type", "text/plain").
+			WithHeader("Authorization", "Bearer "+env.bettyToken).
+			WithBytes([]byte("")).
+			Expect().Status(404)
+	})
+
+	t.Run("CannotCopyFileOfAnotherSharing", func(t *testing.T) {
+		eA, eB, _ := env.createClients(t)
+		drive, err := sharing.FindSharing(env.acme, env.firstSharingID)
+		require.NoError(t, err)
+		betty := drive.Members[1]
+		require.Equal(t, "betty@example.net", betty.Email)
+
+		// The member is found in the other sharing by email, or by the address
+		// that moved sets, but the token of the drive gives no access to it.
+		for name, match := range map[string]sharing.Member{
+			"Email":    {Email: betty.Email},
+			"Instance": {Instance: betty.Instance},
+		} {
+			rootID := createRootDirectory(t, eA, "Other sharing by "+name, env.acmeToken)
+			other := createTestSharing(t, env.acme, rootID, true)
+			other.Members[1].Email, other.Members[1].Instance = match.Email, match.Instance
+			require.NoError(t, couchdb.UpdateDoc(env.acme, other))
+			fileID := createFile(t, eA, rootID, "OtherSharing"+name+".txt", env.acmeToken)
+
+			eB.POST("/sharings/drives/"+env.firstSharingID+"/"+fileID+"/copy").
+				WithQuery("DirID", env.productDirID).
+				WithHeader("Authorization", "Bearer "+env.bettyToken).
+				WithBytes([]byte("")).
+				Expect().Status(403)
+		}
+		eA.GET("/files/"+env.productDirID).
+			WithHeader("Authorization", "Bearer "+env.acmeToken).
+			Expect().Status(200).
+			Body().NotContains("OtherSharing")
+	})
+
+	t.Run("ShareByLinkCannotCopyFileOutsideOfIt", func(t *testing.T) {
+		eA, _, _ := env.createClients(t)
+
+		// A link that can write in Product, but not read Meetings.
+		payload := makeSharedDrivePermissionPayloadWithVerbs(t, consts.Files,
+			[]string{env.productDirID}, []string{"GET", "POST"}, nil)
+		_, attrs := createSharedDrivePermission(t, eA, env.firstSharingID, env.acmeToken, "link", "", payload)
+		code := attrs.Value("codes").Object().Value("link").String().NotEmpty().Raw()
+
+		eA.POST("/sharings/drives/"+env.firstSharingID+"/"+env.checklistID+"/copy").
+			WithQuery("DirID", env.productDirID).
+			WithQuery("Name", "CopiedByLink.txt").
+			WithHeader("Authorization", "Bearer "+code).
+			WithBytes([]byte("")).
+			Expect().Status(403)
+		eA.GET("/files/"+env.productDirID).
+			WithHeader("Authorization", "Bearer "+env.acmeToken).
+			Expect().Status(200).
+			Body().NotContains("CopiedByLink")
 	})
 }
 
@@ -5741,6 +5874,35 @@ func TestSharedDriveRealtime(t *testing.T) {
 		payload.HasValue("id", newFileID)
 	})
 
+	t.Run("AnswerCloseInProxyMode", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+		ws := eB.GET("/sharings/drives/" + env.firstSharingID + "/realtime").
+			WithWebsocketUpgrade().
+			Expect().Status(http.StatusSwitchingProtocols).
+			Websocket()
+		defer ws.Disconnect()
+
+		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.bettyToken))
+		// lets the proxy reach the owner, to check that it leaves it
+		time.Sleep(200 * time.Millisecond)
+		expectCloseAnswered(ws)
+		requireNoOwnerHandler(t)
+	})
+
+	t.Run("AnswerCloseInOwnerMode", func(t *testing.T) {
+		eA, _, _ := env.createClients(t)
+		s, err := sharing.FindSharing(env.betty, env.firstSharingID)
+		require.NoError(t, err)
+		ws := eA.GET("/sharings/drives/" + env.firstSharingID + "/realtime").
+			WithWebsocketUpgrade().
+			Expect().Status(http.StatusSwitchingProtocols).
+			Websocket()
+		defer ws.Disconnect()
+
+		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, s.Credentials[0].DriveToken))
+		expectCloseAnswered(ws)
+	})
+
 	t.Run("IgnoreUnrelatedEventForFileRootSharedDrive", func(t *testing.T) {
 		eA, eB, _ := env.createClients(t)
 
@@ -5833,6 +5995,30 @@ func TestSharedDriveRealtime(t *testing.T) {
 	})
 }
 
+// expectCloseAnswered sends a close frame and expects the stack to answer
+// it: a browser keeps a socket half-open until then.
+func expectCloseAnswered(ws *httpexpect.Websocket) {
+	ws.Close().WithReadTimeout(5 * time.Second)
+	for { // an event of an earlier subtest may come first
+		msg := ws.Expect()
+		if typ, _, _ := msg.Raw(); typ != websocket.TextMessage {
+			msg.CloseMessage()
+			return
+		}
+	}
+}
+
+// requireNoOwnerHandler waits for the realtime handlers of the owner to
+// return: none must outlive its client.
+func requireNoOwnerHandler(t *testing.T) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var buf bytes.Buffer
+		_ = pprof.Lookup("goroutine").WriteTo(&buf, 1)
+		return !strings.Contains(buf.String(), "sharings.wsOwner")
+	}, 5*time.Second, 50*time.Millisecond)
+}
+
 // TestSharedDriveRealtimeHijack checks the same-stack shortcut of
 // GET /sharings/drives/:id/realtime: it must be authorized by the owner's copy
 // of the sharing, never by the recipient's one, which anybody can forge.
@@ -5871,6 +6057,19 @@ func TestSharedDriveRealtimeHijack(t *testing.T) {
 		obj := ws.Expect().TextMessage().JSON().Object()
 		obj.HasValue("event", "CREATED")
 		obj.Value("payload").Object().HasValue("id", newFileID)
+	})
+
+	t.Run("AnswerCloseInHijackMode", func(t *testing.T) {
+		setBettyDoc(t, "")
+		_, eB, _ := env.createClients(t)
+		ws := eB.GET("/sharings/drives/" + env.firstSharingID + "/realtime").
+			WithWebsocketUpgrade().
+			Expect().Status(http.StatusSwitchingProtocols).
+			Websocket()
+		defer ws.Disconnect()
+
+		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.bettyToken))
+		expectCloseAnswered(ws)
 	})
 
 	t.Run("RejectDriveTokenUnknownToOwner", func(t *testing.T) {
@@ -7014,6 +7213,22 @@ func TestSharedDriveEffectiveAccessOnTargetedRoutes(t *testing.T) {
 			WithHeader("Content-Type", "application/json").
 			WithBytes([]byte(renamePayload(nestedFileID, "renamed-nested.txt"))).
 			Expect().Status(200)
+	})
+
+	t.Run("CopyToWritableDestination", func(t *testing.T) {
+		eD.POST("/sharings/drives/"+d1ID+"/"+outsideFileID+"/copy").
+			WithQuery("DirID", writableDirID).
+			WithHeader("Authorization", "Bearer "+env.daveToken).
+			WithBytes([]byte("")).
+			Expect().Status(201)
+	})
+
+	t.Run("CopyToReadOnlyDestinationDenied", func(t *testing.T) {
+		eD.POST("/sharings/drives/"+d1ID+"/"+nestedFileID+"/copy").
+			WithQuery("DirID", d1RootID).
+			WithHeader("Authorization", "Bearer "+env.daveToken).
+			WithBytes([]byte("")).
+			Expect().Status(403)
 	})
 }
 

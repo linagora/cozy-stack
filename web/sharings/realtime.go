@@ -30,8 +30,10 @@ const (
 	// Time allowed to read the next pong message from the peer
 	pongWait = 60 * time.Second
 
-	// Send pings to peer with this period (must be less than pongWait)
-	pingPeriod = (pongWait * 9) / 10
+	// Send pings to peer with this period. The pong has the rest of pongWait
+	// to come back: more than writeWait, as a stack proxying a shared drive
+	// answers late while it writes to a slow browser.
+	pingPeriod = pongWait / 2
 
 	// Maximum message size allowed from peer
 	maxMessageSize = 1024
@@ -148,7 +150,10 @@ func wsWrite(ws *websocket.Conn, ch chan *wsResponse, errc chan *wsError) error 
 			if err := ws.WriteJSON(e); err != nil {
 				return nil
 			}
-		case res := <-ch:
+		case res, ok := <-ch:
+			if !ok {
+				return nil
+			}
 			if err := ws.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
 				return nil
 			}
@@ -162,6 +167,18 @@ func wsWrite(ws *websocket.Conn, ch chan *wsResponse, errc chan *wsError) error 
 			if err := ws.WriteMessage(websocket.PingMessage, []byte{}); err != nil {
 				return nil
 			}
+		}
+	}
+}
+
+// readUntilClosed reads and drops the frames of the client, then cancels the
+// handler once the connection is gone: gorilla answers a close frame and
+// handles the pongs only while the connection is read.
+func readUntilClosed(ws *websocket.Conn, cancel context.CancelFunc) {
+	defer cancel()
+	for {
+		if _, _, err := ws.NextReader(); err != nil {
+			return
 		}
 	}
 }
@@ -351,6 +368,7 @@ func wsOwner(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error 
 				}
 			}
 		}
+		go readUntilClosed(ws, cancel)
 		ds.Subscribe(consts.Files)
 		s.LimitDrivePaths(pdoc)
 		filterMapEvents(ctx, ds, ch, inst, s)
@@ -471,6 +489,7 @@ func wsHijack(c echo.Context, inst, owner *instance.Instance, s *sharing.Sharing
 			sendErr(ctx, errc, unauthorized(pdoc))
 			return
 		}
+		go readUntilClosed(ws, cancel)
 		ds.Subscribe(consts.Files)
 		filterMapEvents(ctx, ds, ch, owner, s)
 	}()
@@ -505,6 +524,7 @@ func wsProxy(c echo.Context, inst *instance.Instance, s *sharing.Sharing, token 
 			sendErr(ctx, errc, unauthorized(pdoc))
 			return
 		}
+		go readUntilClosed(ws, cancel)
 
 		u, err := url.Parse(s.Members[0].Instance)
 		if err != nil {
@@ -522,12 +542,19 @@ func wsProxy(c echo.Context, inst *instance.Instance, s *sharing.Sharing, token 
 			Path:   fmt.Sprintf("/sharings/drives/%s/realtime", s.SID),
 		}
 
-		ownerWS, _, err := websocket.DefaultDialer.Dial(wsURL.String(), nil)
+		ownerWS, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL.String(), nil)
 		if err != nil {
-			log.Errorf("wsProxy: failed to dial owner %s: %s", wsURL.String(), err)
+			if ctx.Err() == nil { // not a client that left during the dial
+				log.Errorf("wsProxy: failed to dial owner %s: %s", wsURL.String(), err)
+			}
 			return
 		}
 		defer ownerWS.Close()
+		// Unblocks the read below when the client goes away
+		go func() {
+			<-ctx.Done()
+			ownerWS.Close()
+		}()
 
 		authMsg := map[string]string{
 			"method":  "AUTH",

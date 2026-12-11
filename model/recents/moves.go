@@ -44,7 +44,7 @@ func upsertMovedRow(inst *instance.Instance, old *FileDirActivity, newID, ownerD
 		} else {
 			err = couchdb.CreateNamedDocWithDB(inst, &dst)
 		}
-		if (couchdb.IsConflictError(err) || couchdb.IsFileExists(err)) && attempt < maxWriteAttempts {
+		if couchdb.IsConflictError(err) && attempt < maxWriteAttempts {
 			continue
 		}
 		return err
