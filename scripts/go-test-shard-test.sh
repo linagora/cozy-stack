@@ -84,4 +84,37 @@ echo "$module" > "$tmp/packages"
 expect_failure 1 1
 test ! -e "$tmp/args"
 
+cd "$tmp"
+mkdir scripts
+cat > scripts/go-test-shard.sh <<'EOF'
+#!/usr/bin/env bash
+case "${FAIL_SHARDS:-}:$1" in
+  yes:1)
+    echo '{"Action":"output","Package":"slow","Test":"TestSlow","Output":"panic: test timed out\n"}'
+    echo '{"Action":"fail","Package":"slow"}'
+    exit 1 ;;
+  yes:4)
+    echo "package listing failed" >&2
+    exit 17 ;;
+esac
+echo '{"Action":"start","Package":"healthy"}'
+echo '{"Action":"pass","Package":"healthy"}'
+EOF
+chmod +x scripts/go-test-shard.sh
+"$script_dir/go-test-shards-ci.sh" > log
+for shard in 1 2 3 4; do
+  grep -Fxq "[shard $shard] start healthy" log
+  grep -Fxq "[shard $shard] pass healthy" log
+done
+
+rc=0
+FAIL_SHARDS=yes "$script_dir/go-test-shards-ci.sh" > log || rc=$?
+test "$rc" = 1
+grep -Fxq 'panic: test timed out' log
+grep -Fxq '::group::shard 4 exited with 17' log
+grep -Fxq 'package listing failed' log
+grep -Fxq 'package listing failed' go-tests-4.stderr
+test ! -s go-tests-4.json
+jq -se 'any(.[]; .Test == "TestSlow")' go-tests-1.json > /dev/null
+
 echo 'Go test shard checks passed'

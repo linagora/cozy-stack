@@ -3,11 +3,11 @@ package testutils
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"testing"
 	"time"
 
-	"github.com/docker/go-connections/nat"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/stretchr/testify/require"
@@ -32,7 +32,6 @@ func StartMinio(t *testing.T) *MinioFixture {
 
 	accessKey := "minioadmin"
 	secretKey := "minioadmin"
-	hostPort := getFreePort(t)
 
 	req := tc.ContainerRequest{
 		Image:        "pgsty/minio:RELEASE.2026-08-04T00-00-00Z",
@@ -44,9 +43,6 @@ func StartMinio(t *testing.T) *MinioFixture {
 		Cmd: []string{"server", "/data"},
 		HostConfigModifier: func(hc *c.HostConfig) {
 			hc.Tmpfs = map[string]string{"/data": "rw,size=512m"}
-			hc.PortBindings = nat.PortMap{
-				"9000/tcp": []nat.PortBinding{{HostIP: "0.0.0.0", HostPort: hostPort}},
-			}
 		},
 		WaitingFor: wait.ForHTTP("/minio/health/live").
 			WithPort("9000/tcp").
@@ -59,15 +55,16 @@ func StartMinio(t *testing.T) *MinioFixture {
 	})
 	require.NoError(t, err, "failed to start MinIO")
 
-	host, err := container.Host(context.Background())
-	require.NoError(t, err)
-
-	endpoint := fmt.Sprintf("%s:%s", host, hostPort)
-	t.Logf("MinIO endpoint: %s", endpoint)
-
 	t.Cleanup(func() {
 		_ = container.Terminate(context.Background())
 	})
+	host, err := container.Host(context.Background())
+	require.NoError(t, err)
+	port, err := container.MappedPort(context.Background(), "9000/tcp")
+	require.NoError(t, err)
+
+	endpoint := net.JoinHostPort(host, port.Port())
+	t.Logf("MinIO endpoint: %s", endpoint)
 
 	return &MinioFixture{
 		Container: container,
