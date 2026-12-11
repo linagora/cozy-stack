@@ -381,3 +381,38 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov (author), in an agent session on 2026-12-11, [review comment](https://github.com/linagora/cozy-stack/pull/5611#discussion_r4886830437).
 - Why: the organization's plan is written on every member, so with the manager first a cluster admin could not change a flag of the plan for one organization.
 - Scope: `model/feature` (`GetFlags`, `resolveEnabled`).
+
+## 2026-12-08, [Tech] Pointer items use the VFS filename syntax
+
+- Decision: Check `ensure` and `sync.wanted` names against the VFS rule after trimming. Every wanted entry is still checked before deduplication. Keep the extra folder checks and the item-level rejection contract. Trim the fallback instance without requiring it before use. Check the existing UTC year range before checking clock skew, so an unrepresentable `asOf` is reported as such.
+- Decided by: agent, to be confirmed by the cozy-stack maintainers during review of [#5528](https://github.com/linagora/cozy-stack/pull/5528).
+- Why: The parser should reject names the writer cannot use and distinguish an invalid UTC year from a valid timestamp too far ahead. Neither requires rejecting a whole batch or requiring an unused fallback instance.
+- Scope: `model/pointer` item validation; the VFS syntax rule itself is unchanged.
+
+## 2026-12-08, [Architecture] Bound the encoded pointer command batch
+
+- Decision: Reject a `drive.pointer.batch` JSON body larger than 16 MiB before decoding. The 200-item and 10,000-wanted-per-sync limits still apply. Keep the first occurrence of each wanted ID and emit one count-only duplicate warning per valid sync item.
+- Decided by: agent, to be confirmed by the cozy-stack maintainers.
+- Why: Item counts do not bound decode cost, and duplicate IDs should not multiply or populate log entries. Verify producer payloads before enabling the preview in production.
+- Scope: `model/pointer` batch validation.
+
+## 2026-12-11, [Tech] Name the source document ID in pointer commands
+
+- Decision: Name the Go field `DocExternalID` in `BatchItem` and `Wanted`; keep the JSON key `externalId`.
+- Decided by: the PR author after [review of #5528](https://github.com/linagora/cozy-stack/pull/5528#discussion_r4885994207).
+- Why: This is the source service's document ID, not the Cozy pointer's `fileId`. The Go name can distinguish them without changing producer payloads.
+- Scope: `model/pointer` command types.
+
+## 2026-12-11, [Tech] Name the pointer fallback destination explicitly
+
+- Decision: Name the Go field and type `FallbackDestination`; keep the JSON key `fallback`.
+- Decided by: the PR author after [review of #5528](https://github.com/linagora/cozy-stack/pull/5528#discussion_r4885935820).
+- Why: The fallback identifies both an instance and a folder, not a folder alone. This clarifies the Go types without changing producer payloads or deciding how a future writer chooses the destination.
+- Scope: `model/pointer` command types; no writer behavior change.
+
+## 2026-12-11, [Tech] Give pointer operations a Go type
+
+- Decision: Use a string-backed `Operation` type for `BatchItem.Op` and the existing operation constants.
+- Decided by: the PR author after [review of #5528](https://github.com/linagora/cozy-stack/pull/5528#discussion_r4885898385).
+- Why: This makes the operation vocabulary explicit in Go without changing the JSON strings or rejecting unknown operations at the batch level.
+- Scope: `model/pointer` command types and validation tests.
