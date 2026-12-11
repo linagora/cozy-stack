@@ -73,7 +73,7 @@ func TestQuotaStatesOnInstances(t *testing.T) {
 		return inst
 	}
 	pool := func(level string, version int) error {
-		return handleQuotaState(RoutingKeyQuotaPoolChanged, fmt.Sprintf(`{"data":{"pool":{"organizationId":%q},"limitBytes":100,"level":%q,"version":%d}}`, orgID, level, version))
+		return handleQuotaState(RoutingKeyQuotaPoolChanged, fmt.Sprintf(`{"data":{"pool":{"organizationId":%q},"limitBytes":100,"usedBytes":50,"level":%q,"version":%d}}`, orgID, level, version))
 	}
 
 	require.NoError(t, pool("critical", 1))
@@ -136,7 +136,7 @@ func TestQuotaStatesAskReupload(t *testing.T) {
 	}
 	alice, bob := create("alice"), create("bob")
 	pool := func(level string, version int) {
-		require.NoError(t, handleQuotaState(RoutingKeyQuotaPoolChanged, fmt.Sprintf(`{"data":{"pool":{"organizationId":%q},"limitBytes":100,"level":%q,"version":%d}}`, orgID, level, version)))
+		require.NoError(t, handleQuotaState(RoutingKeyQuotaPoolChanged, fmt.Sprintf(`{"data":{"pool":{"organizationId":%q},"limitBytes":100,"usedBytes":50,"level":%q,"version":%d}}`, orgID, level, version)))
 	}
 	member := func(domain, level string, version int) {
 		require.NoError(t, handleQuotaState(RoutingKeyQuotaMemberChanged, fmt.Sprintf(`{"data":{"member":{"organizationId":%q,"workplaceFqdn":%q},"limitBytes":10,"level":%q,"version":%d}}`, orgID, domain, level, version)))
