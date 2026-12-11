@@ -65,8 +65,9 @@ $ git checkout -b my-branch -t origin/master
 
 Well, I think you know how to do that. Just be sure to follow the coding
 guidelines from the Go community (gofmt,
-[Effective Go](https://golang.org/doc/effective_go.html), comment the code,
-etc.).
+[Effective Go](https://golang.org/doc/effective_go.html), etc.). Write doc
+comments on exported identifiers; other comments only explain a constraint that
+stays unclear after good naming.
 
 We are using [goimports](https://godoc.org/golang.org/x/tools/cmd/goimports) to
 format code, and [golangci-lint](https://github.com/golangci/golangci-lint) to
@@ -90,8 +91,10 @@ See the [testing architecture](testing.md) for test layers, load-test boundaries
 and the shared DEV rollout. `make unit-tests` uses `-short`; CI also runs Go
 integration tests with their dependencies.
 
-Don't forget to add tests and be sure they are green. You need CouchDB
-installed, with an account, and configuring the stack to use this account:
+Add tests for the important behavior your change sets (data, permissions,
+retries, concurrency, API compatibility) and be sure they are green. You need
+CouchDB installed, with an account, and configuring the stack to use this
+account:
 
 ```
 $ export COZY_COUCHDB_URL=http://admin:password@localhost:5984
@@ -132,7 +135,9 @@ $ make run
 
 Writing
 [good commit messages](http://tbaggery.com/2008/04/19/a-note-about-git-commit-messages.html)
-is important. A commit message should describe what changed and why.
+is important. Use Conventional Commits: the subject says what changed; add a
+body only to explain why (or how the fix was found) when the diff does not show
+it.
 
 #### Step 6: Rebase
 
@@ -153,7 +158,8 @@ Go to https://github.com/username/cozy-stack and select your branch. Click the
 'Pull Request' button and fill out the form.
 
 Pull requests are usually reviewed within a few days. If there are comments to
-address, apply your changes in a separate commit and push that to your branch.
+address, fold your changes into the commits they belong to and force-push with
+`--force-with-lease`.
 
 ### AI-assisted review
 
