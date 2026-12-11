@@ -20,7 +20,7 @@ if [[ ${2:-} == --watch-dispatch ]]; then
     source "$HOME/.config/cozy-load/dev.env" < /dev/null || exit 2
     set +a
   fi
-  # The user service gets only the settings written by actions-campaign.sh.
+  # Dispatch settings take precedence over the VM fixture defaults.
   # A closed pipe before the blank record means GitHub already cancelled.
   while :; do
     IFS= read -r -d '' setting || exit 2
