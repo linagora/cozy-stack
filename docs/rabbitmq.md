@@ -298,6 +298,40 @@ CloudEvents read by other apps, with the event type as routing key and
 - `com.twake.drive.folder.changed.v1`: the activity digest of an organization
   drive, see below.
 
+#### `quota` exchange
+
+Routing key: `storage.usage.reported`, read by Twake Quota
+([ADR 076](https://github.com/linagora/twake-adr/pull/8)). Each instance of an
+organization (with an `org_id`) reports its drive usage, as plain JSON. The
+payload is the `StorageUsageReportedMessage` struct in
+`pkg/rabbitmq/contracts.go`:
+
+```json
+{
+  "app": "drive",
+  "account": { "workplaceFqdn": "alice.acme.twake.app" },
+  "usedBytes": 473956352,
+  "trashAndVersionsBytes": 52428800,
+  "measuredAt": "2026-11-17T10:00:00Z"
+}
+```
+
+- `account` is `{ "workplaceFqdn": <domain> }` for a member's instance, and
+  `{ "organizationId": <org_id> }` for the organization's instance (the one
+  whose slug is its `org_id`).
+- `usedBytes` is `used` in `GET /settings/disk-usage`: the files, trash
+  included, and their old versions. `trashAndVersionsBytes` is the part of it
+  in the trash and in old versions.
+- `measuredAt` is when the usage was read.
+- After a change of a file or an old version, the instance is reported once,
+  at the end of a window: the changes made during the window go in the same
+  report. Every instance of an organization is reported again every day.
+- It is off by default, turned on per context by `drive_usage.enabled`, and
+  the window is `drive_usage.window`, 5 minutes by default. The windows and
+  the schedule are held in Redis, so a Stack without Redis reports nothing.
+  The reports fail until Twake Quota has bound its queue to the routing key:
+  turn the setting on once Twake Quota runs.
+
 ### Handlers
 
 Handlers implement a simple interface:
