@@ -402,3 +402,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: the PR author after [review of #5528](https://github.com/linagora/cozy-stack/pull/5528#discussion_r4885994207).
 - Why: This is the source service's document ID, not the Cozy pointer's `fileId`. The Go name can distinguish them without changing producer payloads.
 - Scope: `model/pointer` command types.
+
+## 2026-12-11, [Tech] Name the pointer fallback destination explicitly
+
+- Decision: Name the Go field and type `FallbackDestination`; keep the JSON key `fallback`.
+- Decided by: the PR author after [review of #5528](https://github.com/linagora/cozy-stack/pull/5528#discussion_r4885935820).
+- Why: The fallback identifies both an instance and a folder, not a folder alone. This clarifies the Go types without changing producer payloads or deciding how a future writer chooses the destination.
+- Scope: `model/pointer` command types; no writer behavior change.

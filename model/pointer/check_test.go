@@ -16,9 +16,9 @@ import (
 
 // Malformed items that reach the check of an item
 
-func checkedEnsure(folder string, asOf time.Time, fallback *Fallback) error {
+func checkedEnsure(folder string, asOf time.Time, fallback *FallbackDestination) error {
 	b := &Batch{App: "docs-side-service", Mime: "application/vnd.twake.docs", Folder: folder}
-	it := &BatchItem{Op: OpEnsure, Instance: "bob.example.net", DocExternalID: "0b85f827", Name: "Plan.docs-note", AsOf: asOf, Fallback: fallback}
+	it := &BatchItem{Op: OpEnsure, Instance: "bob.example.net", DocExternalID: "0b85f827", Name: "Plan.docs-note", AsOf: asOf, FallbackDestination: fallback}
 	if fallback != nil {
 		it.DirID, it.MemberHost = "b6108553", "alice.example.net"
 	}
@@ -32,10 +32,10 @@ func TestTheFolderOfABatchIsOneNameUnderTheRoot(t *testing.T) {
 		assert.Error(t, checkedEnsure(folder, asOf, nil), "folder %q", folder)
 	}
 	for _, fb := range []string{"", ".", "Docs/..", "/.cozy_trash"} {
-		assert.Error(t, checkedEnsure("Docs", asOf, &Fallback{Instance: "alice.example.net", Folder: fb}), "fallback folder %q", fb)
+		assert.Error(t, checkedEnsure("Docs", asOf, &FallbackDestination{Instance: "alice.example.net", Folder: fb}), "fallback folder %q", fb)
 	}
 	assert.NoError(t, checkedEnsure("Docs", asOf, nil))
-	assert.NoError(t, checkedEnsure("Docs", asOf, &Fallback{Instance: "alice.example.net", Folder: "Docs"}))
+	assert.NoError(t, checkedEnsure("Docs", asOf, &FallbackDestination{Instance: "alice.example.net", Folder: "Docs"}))
 	for _, padded := range []string{" Docs", "Docs ", "Docs\n", "/Docs/"} {
 		assert.Error(t, checkedEnsure(padded, asOf, nil), "folder %q, used as it is", padded)
 	}
@@ -45,9 +45,9 @@ func TestFolderKeepsStricterCharacterRulesThanFileNames(t *testing.T) {
 	asOf := time.Now().UTC()
 	for _, name := range []string{"Notes\xff", "Notes\tFolder", "Notes\u200bFolder"} {
 		assert.ErrorContains(t, checkedEnsure(name, asOf, nil), "invalid folder", "%+q", name)
-		assert.ErrorContains(t, checkedEnsure("Docs", asOf, &Fallback{Instance: "fixture.example.net", Folder: name}), "invalid fallback folder", "%+q", name)
+		assert.ErrorContains(t, checkedEnsure("Docs", asOf, &FallbackDestination{Instance: "fixture.example.net", Folder: name}), "invalid fallback folder", "%+q", name)
 	}
-	assert.NoError(t, checkedEnsure("Café", asOf, &Fallback{Instance: "fixture.example.net", Folder: "文書"}))
+	assert.NoError(t, checkedEnsure("Café", asOf, &FallbackDestination{Instance: "fixture.example.net", Folder: "文書"}))
 }
 
 // The folder checked is the one the pointers go to, and so is the fallback's
@@ -58,7 +58,7 @@ func TestTheFolderCheckedIsTheOneUsed(t *testing.T) {
 			"app": "docs-side-service", "mime": "application/vnd.twake.docs", "folder": folder,
 			"items": []any{map[string]any{
 				"op": OpEnsure, "instance": "bob.example.net", "externalId": "0b85f827", "name": "Plan.docs-note", "asOf": asOf,
-				"dirId": "b6108553", "member": "alice.example.net", "fallback": map[string]any{"instance": "alice.example.net", "folder": folder},
+				"dirId": "b6108553", "member": "alice.example.net", "fallback": map[string]any{"instance": "personal.example.net", "folder": folder},
 			}},
 		})
 		require.NoError(t, err)
@@ -66,7 +66,9 @@ func TestTheFolderCheckedIsTheOneUsed(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, b.Items[0].check(b), "folder %q", folder)
 		assert.Equal(t, "Docs", b.Folder, "folder %q", folder)
-		assert.Equal(t, "Docs", b.Items[0].Fallback.Folder, "fallback folder %q", folder)
+		require.NotNil(t, b.Items[0].FallbackDestination, "folder %q", folder)
+		assert.Equal(t, "personal.example.net", b.Items[0].FallbackDestination.Instance)
+		assert.Equal(t, "Docs", b.Items[0].FallbackDestination.Folder, "fallback folder %q", folder)
 		assert.Equal(t, "alice.example.net", b.Items[0].MemberHost)
 	}
 }
@@ -127,7 +129,7 @@ func TestEnsureAndSyncWantedUseVFSNameSyntax(t *testing.T) {
 
 func TestFallbackInstanceIsTrimmedButNotRequiredBeforeUse(t *testing.T) {
 	for input, want := range map[string]string{"  alice.example.net\t": "alice.example.net", " \t ": "", "": ""} {
-		fallback := &Fallback{Instance: input, Folder: "Notes"}
+		fallback := &FallbackDestination{Instance: input, Folder: "Notes"}
 		require.NoError(t, checkedEnsure("Docs", time.Now().UTC(), fallback))
 		require.Equal(t, want, fallback.Instance)
 	}
