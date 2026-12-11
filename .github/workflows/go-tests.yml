@@ -47,8 +47,8 @@ jobs:
           - go-version: '1.26.x'
             couchdb-version: '3.2.3'
     steps:
-      # One CouchDB per shard, as some tests change global databases. Same image
-      # and settings as docker-compose.test.yml, which explains them
+      # Some tests change global databases, so each shard gets its own CouchDB.
+      # The matrix selects the image tag. docker-compose.test.yml explains the nofile limit and tmpfs.
       - name: Start a CouchDB per shard
         run: |
           for shard in 1 2 3 4; do
@@ -58,11 +58,13 @@ jobs:
               couchdb:${{ matrix.versions.couchdb-version }}
           done
           for shard in 1 2 3 4; do
-            curl -fsS --retry 30 --retry-delay 1 --retry-all-errors "http://localhost:$((5983 + shard))/_up"
+            curl -fsS --max-time 5 --retry 30 --retry-delay 1 --retry-all-errors "http://localhost:$((5983 + shard))/_up"
           done
 
       - name: Install ghostscript
-        run: sudo apt install ghostscript
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ghostscript
 
       - name: Change ImageMagick security policy
         run: sudo rm /etc/ImageMagick-6/policy.xml
@@ -84,6 +86,17 @@ jobs:
           COZY_TEST_OPENSEARCH_URL: http://localhost:9200
         run: scripts/go-test-shards-ci.sh
 
+      - name: Show CouchDB logs on failure
+        if: failure()
+        run: |
+          containers=$(docker ps -a --filter 'name=^/couchdb-[0-9]+$' --format '{{.Names}}')
+          for container in $containers; do
+            docker logs "$container" > "$container.log" 2>&1
+            echo "::group::$container (last 100 lines)"
+            tail -n 100 "$container.log"
+            echo "::endgroup::"
+          done
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -92,3 +105,4 @@ jobs:
           path: |
             go-tests-*.json
             go-tests-*.stderr
+            couchdb-*.log
