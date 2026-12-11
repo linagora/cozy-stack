@@ -339,3 +339,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent, in a session of Anton Shepilov on 2026-12-08, to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: with the readers of every stack on one lock, readers that overlap never leave it free. In a local run of 25 s with 64 readers and 4 writers on 4 stacks, the writers got the lock 4 times and timed out 4 times without it, against 405 times and no timeout with it. The in-memory lock (`sync.RWMutex`) already does it.
 - Scope: `pkg/lock` (Redis locks). A goroutine must not take again a read lock that it holds, as with `sync.RWMutex`: no caller does.
+
+## 2026-12-11, [Architecture] Organizations get a configuration level of their own
+
+- Decision: one document per organization, in the global `secrets` database with the organization ID as its ID, holds the sections of `cozy.yaml` for that organization and overrides the member's context. v1 holds `office` and `contexts.features`, written by the cluster admin API only; org admins write `office` from v2.
+- Decided by: Anton Shepilov (author), in an agent session on 2026-12-11, [ADR 017](adr/017-adr-organization-config.md) and [review comment](https://github.com/linagora/cozy-stack/pull/5611#discussion_r4886830491).
+- Why: organizations need their own OnlyOffice server and flags without a deploy. The global database needs no lookup of the organization instance, works for organizations without one, and keeps the secrets out of its export.
+- Scope: `model/orgconfig`, `model/office`, `model/feature`, `/instances/organizations/:org_id/config`.
+
+## 2026-12-11, [Product] Organization flags beat the plan, except for members on their own plan
+
+- Decision: flags resolve as instance, organization, manager, context, defaults; for a member with `plan_overridden`, the manager comes before the organization.
+- Decided by: Anton Shepilov (author), in an agent session on 2026-12-11, [review comment](https://github.com/linagora/cozy-stack/pull/5611#discussion_r4886830437).
+- Why: the organization's plan is written on every member, so with the manager first a cluster admin could not change a flag of the plan for one organization.
+- Scope: `model/feature` (`GetFlags`, `resolveEnabled`).
