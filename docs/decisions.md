@@ -293,9 +293,9 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-12-11, [Architecture] The first stack process that sees the daily drive usage reports due sends them
 
-- Decision: every stack process checks each minute whether the daily reports are due; the first one to claim the Redis key `drive-usage:sweep` (for 24 hours) pushes a report job for every instance of an organization in a context with `drive_usage.enabled`.
+- Decision: every stack process checks each minute whether the daily reports are due; the first one to claim the Redis key `drive-usage:sweep` (for an hour, then for 24 hours once it has pushed them all) pushes a report job for every instance of an organization in a context with `drive_usage.enabled`.
 - Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
-- Why: the stack processes have no leader, and one claim in Redis keeps a single sweep a day across them; a sweep that stops midway leaves the rest of the instances to the next day.
+- Why: the stack processes have no leader, and one claim in Redis keeps a single sweep a day across them; a sweep that stops midway is done again an hour later, which the absolute reports make harmless.
 - Scope: `model/driveusage`.
 
 ## 2026-12-11, [Architecture] The trash and versions figure of a drive usage report is capped at its used figure

@@ -9,6 +9,7 @@ import (
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/realtime"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/redis/go-redis/v9"
@@ -36,8 +37,19 @@ func TestScheduleReport(t *testing.T) {
 		require.Len(t, triggers, 1)
 		assert.Equal(t, "@in", triggers[0].Infos().Type)
 		assert.Equal(t, "1m0s", triggers[0].Infos().Arguments)
-		ttl := cli.TTL(ctx, "drive-usage:"+member.DBPrefix()).Val()
+		ttl := cli.TTL(ctx, windowKey(member)).Val()
 		assert.InDelta(t, time.Minute, ttl, float64(5*time.Second))
+	})
+
+	t.Run("ReportClosesTheWindow", func(t *testing.T) {
+		storage := config.GetConfig().SessionStorage
+		t.Cleanup(func() { config.GetConfig().SessionStorage = storage })
+		config.GetConfig().SessionStorage = cli
+		member := newInstance(t, newOrgID(), "")
+		require.NoError(t, scheduleReport(ctx, cli, fileEvent(member)))
+
+		require.NoError(t, report(ctx, &fakePublisher{}, member))
+		assert.Zero(t, cli.Exists(ctx, windowKey(member)).Val())
 	})
 
 	t.Run("KeepsOutAnInstanceWithoutOrganization", func(t *testing.T) {
@@ -45,7 +57,17 @@ func TestScheduleReport(t *testing.T) {
 		require.NoError(t, scheduleReport(ctx, cli, fileEvent(alone)))
 
 		assert.Empty(t, reportTriggers(t, alone))
-		ttl := cli.TTL(ctx, "drive-usage:"+alone.DBPrefix()).Val()
+		ttl := cli.TTL(ctx, windowKey(alone)).Val()
+		assert.InDelta(t, defaultWindow, ttl, float64(5*time.Second))
+	})
+
+	t.Run("KeepsOutAContextThatDoesNotReport", func(t *testing.T) {
+		member := newInstance(t, newOrgID(), "")
+		useSettings(t, map[string]interface{}{})
+		require.NoError(t, scheduleReport(ctx, cli, fileEvent(member)))
+
+		assert.Empty(t, reportTriggers(t, member))
+		ttl := cli.TTL(ctx, windowKey(member)).Val()
 		assert.InDelta(t, defaultWindow, ttl, float64(5*time.Second))
 	})
 
@@ -57,8 +79,50 @@ func TestScheduleReport(t *testing.T) {
 		}
 		require.Error(t, scheduleReport(ctx, cli, missing))
 
-		assert.Zero(t, cli.Exists(ctx, "drive-usage:"+missing.DBPrefix()).Val())
+		assert.Zero(t, cli.Exists(ctx, windowKey(missing)).Val())
 	})
+}
+
+func TestListen(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance and a redis are required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	cli := useRedis(t)
+	useSettings(t, map[string]interface{}{"enabled": true, "window": "1m"})
+	// Created before listening: their own file events would open windows.
+	member := newInstance(t, newOrgID(), "")
+	other := newInstance(t, newOrgID(), "")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	sub := realtime.GetHub().SubscribeFirehose()
+	go func() {
+		defer close(done)
+		listen(ctx, cli, sub)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	hub := realtime.GetHub()
+	hub.Publish(other, realtime.EventCreate, &couchdb.JSONDoc{Type: "io.cozy.contacts", M: map[string]interface{}{"_id": "contact"}}, nil)
+	hub.Publish(member, realtime.EventCreate, &vfs.Version{DocID: "file/version"}, nil)
+
+	// The events are read in order: once the version opened its window, the
+	// other event was read too.
+	assert.Eventually(t, func() bool {
+		return cli.Exists(ctx, windowKey(member)).Val() == 1
+	}, 5*time.Second, 20*time.Millisecond)
+	assert.Eventually(t, func() bool {
+		triggers, err := job.System().GetAllTriggers(member)
+		return err == nil && len(triggers) > 0
+	}, 5*time.Second, 20*time.Millisecond)
+	assert.Len(t, reportTriggers(t, member), 1)
+	assert.Zero(t, cli.Exists(ctx, windowKey(other)).Val())
+	assert.Empty(t, reportTriggers(t, other))
 }
 
 func TestSweep(t *testing.T) {

@@ -23,11 +23,12 @@ import (
 
 type fakePublisher struct {
 	requests []rabbitmq.PublishRequest
+	err      error
 }
 
 func (p *fakePublisher) Publish(_ context.Context, req rabbitmq.PublishRequest) error {
 	p.requests = append(p.requests, req)
-	return nil
+	return p.err
 }
 
 func TestReport(t *testing.T) {
@@ -78,6 +79,12 @@ func TestReport(t *testing.T) {
 			"trashAndVersionsBytes": 0,
 			"measuredAt": "2026-11-17T10:00:00Z"
 		}`, payload(t, pub.requests[0]))
+	})
+
+	t.Run("ReturnsAPublishError", func(t *testing.T) {
+		pub := &fakePublisher{err: rabbitmq.ErrPublishNacked}
+		err := report(ctx, pub, newInstance(t, newOrgID(), ""))
+		require.ErrorIs(t, err, rabbitmq.ErrPublishNacked)
 	})
 
 	t.Run("SkipsAnInstanceWithoutOrganization", func(t *testing.T) {

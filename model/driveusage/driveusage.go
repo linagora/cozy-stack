@@ -12,6 +12,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/logger"
+	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/cozy/cozy-stack/pkg/realtime"
 	"github.com/cozy/cozy-stack/pkg/utils"
 	"github.com/redis/go-redis/v9"
@@ -22,8 +23,16 @@ const (
 	// sweepEvery is how often every instance of an organization is reported
 	// again.
 	sweepEvery = 24 * time.Hour
+	// sweepLease keeps the other stack processes out of a sweep under way:
+	// one that stops midway is done again once it ends.
+	sweepLease = time.Hour
 	sweepKey   = "drive-usage:sweep"
 )
+
+// windowKey is the Redis key of the window open on an instance.
+func windowKey(db prefixer.Prefixer) string {
+	return "drive-usage:" + db.DBPrefix() + ":window"
+}
 
 // settings are the drive_usage settings of a context.
 type settings struct {
@@ -60,8 +69,8 @@ func Start() utils.Shutdowner {
 		return utils.NopShutdown
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	go listen(ctx, cli)
-	go schedule(ctx, cli)
+	go listen(ctx, cli, realtime.GetHub().SubscribeFirehose())
+	go runSweeps(ctx, cli)
 	return stopper(cancel)
 }
 
@@ -83,8 +92,7 @@ func anyEnabled() bool {
 
 // listen reads the changes of the files and their old versions made by this
 // stack process.
-func listen(ctx context.Context, cli redis.UniversalClient) {
-	sub := realtime.GetHub().SubscribeFirehose()
+func listen(ctx context.Context, cli redis.UniversalClient, sub *realtime.Subscriber) {
 	defer sub.Close()
 	for {
 		select {
@@ -110,7 +118,7 @@ func listen(ctx context.Context, cli redis.UniversalClient) {
 // does not report is kept out for the default window, so that it is looked
 // up once per window too.
 func scheduleReport(ctx context.Context, cli redis.UniversalClient, e *realtime.Event) (err error) {
-	key := "drive-usage:" + e.DBPrefix()
+	key := windowKey(e)
 	opened, err := cli.SetNX(ctx, key, 1, defaultWindow).Result()
 	if err != nil || !opened {
 		return err
@@ -144,7 +152,8 @@ func scheduleReport(ctx context.Context, cli redis.UniversalClient, e *realtime.
 	return job.System().AddTrigger(t)
 }
 
-func schedule(ctx context.Context, cli redis.UniversalClient) {
+// runSweeps checks every minute whether the daily sweep is due.
+func runSweeps(ctx context.Context, cli redis.UniversalClient) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
@@ -162,16 +171,14 @@ func schedule(ctx context.Context, cli redis.UniversalClient) {
 
 // sweep pushes a report for every instance of an organization in a context
 // that turns the reports on, once a day, for the first stack process that
-// looks.
-//
-// shortcut: a sweep that fails midway leaves the remaining instances to the
-// next one, a day later. Keep a cursor if that shows up.
+// looks. The claim lasts a day only once every instance is pushed: the reports
+// are absolute, so a sweep done again after a failure is harmless.
 func sweep(ctx context.Context, cli redis.UniversalClient, broker job.Broker) error {
-	due, err := cli.SetNX(ctx, sweepKey, 1, sweepEvery).Result()
+	due, err := cli.SetNX(ctx, sweepKey, 1, sweepLease).Result()
 	if err != nil || !due {
 		return err
 	}
-	return instance.ForeachInstances(func(inst *instance.Instance) error {
+	err = instance.ForeachInstances(func(inst *instance.Instance) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -183,4 +190,8 @@ func sweep(ctx context.Context, cli redis.UniversalClient, broker job.Broker) er
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return cli.Set(ctx, sweepKey, 1, sweepEvery).Err()
 }
