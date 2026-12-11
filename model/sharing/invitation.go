@@ -513,21 +513,24 @@ func isReusableShortcut(file *vfs.FileDoc) bool {
 		(file.Mime == consts.ShortcutMimeType || file.Class == "shortcut")
 }
 
-// maxShortcutNameAttempts bounds the retries when another shortcut takes the
-// conflict name between the check and the creation.
-const maxShortcutNameAttempts = 5
+// maxShortcutNameRetries bounds the retries when another file takes the name
+// of the shortcut before it is created. The VFS checks the name again when
+// the file is closed, so the retry covers the creation, the write and the
+// close.
+const maxShortcutNameRetries = 5
 
 func createShortcutFile(fs vfs.VFS, fileDoc *vfs.FileDoc, body []byte) error {
-	file, err := fs.CreateFile(fileDoc, nil)
-	for i := 0; i < maxShortcutNameAttempts && errors.Is(err, os.ErrExist); i++ {
+	for i := 0; ; i++ {
+		file, err := fs.CreateFile(fileDoc, nil)
+		if err == nil {
+			err = writeShortcutContent(file, body)
+		}
+		if i >= maxShortcutNameRetries || !errors.Is(err, os.ErrExist) {
+			return err
+		}
 		fileDoc.DocName = conflictName(fs, fileDoc.DirID, fileDoc.DocName, true)
 		fileDoc.ResetFullpath()
-		file, err = fs.CreateFile(fileDoc, nil)
 	}
-	if err != nil {
-		return err
-	}
-	return writeShortcutContent(file, body)
 }
 
 func writeShortcutFile(fs vfs.VFS, newdoc, olddoc *vfs.FileDoc, body []byte) error {
