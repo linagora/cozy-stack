@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/i18n"
 )
@@ -61,6 +62,20 @@ func EvaluateQuota(state QuotaState, now time.Time) *Banner {
 	case ratio >= 1:
 		return buildQuotaBanner(BannerIDQuotaExceeded, SeverityError, 100, textQuotaExceeded, state, now)
 	case ratio >= quotaWarningRatio:
+		return buildQuotaBanner(BannerIDQuotaAlmostFull, SeverityWarning, 50, textQuotaAlmostFull, state, now)
+	default:
+		return nil
+	}
+}
+
+// EvaluateQuotaStates returns the banner of an instance that follows the
+// Twake Quota states: full while its pool or member is exceeded, nearly full
+// while its pool is critical, none otherwise. Used and Quota are not read.
+func EvaluateQuotaStates(states *instance.QuotaStates, state QuotaState, now time.Time) *Banner {
+	switch {
+	case states.Exceeded():
+		return buildQuotaBanner(BannerIDQuotaExceeded, SeverityError, 100, textQuotaExceeded, state, now)
+	case states.Pool.Level == instance.QuotaLevelCritical:
 		return buildQuotaBanner(BannerIDQuotaAlmostFull, SeverityWarning, 50, textQuotaAlmostFull, state, now)
 	default:
 		return nil

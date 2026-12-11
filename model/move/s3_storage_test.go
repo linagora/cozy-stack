@@ -199,6 +199,7 @@ type s3StorageIndexer struct{ vfs.Indexer }
 
 func (i *s3StorageIndexer) InitIndex() error                            { return nil }
 func (i *s3StorageIndexer) DiskQuota() int64                            { return 0 }
+func (i *s3StorageIndexer) QuotaExceeded() bool                         { return false }
 func (i *s3StorageIndexer) FilePath(doc *vfs.FileDoc) (string, error)   { return "/" + doc.DocName, nil }
 func (i *s3StorageIndexer) DirChildExists(string, string) (bool, error) { return false, nil }
 func (i *s3StorageIndexer) CheckParentNotInTrash(string) error          { return nil }

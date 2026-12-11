@@ -437,6 +437,9 @@ func UploadImage(c echo.Context) error {
 	}
 
 	// Check the VFS quota
+	if inst.QuotaExceeded() {
+		return jsonapi.Errorf(http.StatusRequestEntityTooLarge, "%s", vfs.ErrFileTooBig)
+	}
 	quota := inst.DiskQuota()
 	if quota > 0 {
 		size := c.Request().ContentLength

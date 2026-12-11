@@ -283,3 +283,24 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Khaled FERJANI, on 2026-12-10.
 - Why: an organization's admin can put a member on another plan than the organization's.
 - Scope: `pkg/rabbitmq` (`DomainSubscriptionChangedHandler`), `model/instance/lifecycle`, `PATCH /instances/:domain`.
+
+## 2026-12-11, [Architecture] The disk usage keeps used and quota, and adds the member's personal limit and usage
+
+- Decision: in a context with `quota_states.enabled`, once the pool has a limit, `GET /settings/disk-usage` also returns the member's personal limit and usage across the apps, from their Twake Quota state, as `personal_quota` and `personal_used`; `used` and `quota` stay the usage and the disk quota of the instance.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: ADR 076 adds the personal figures to this response, and `used` is the number the drive usage reports send to Twake Quota, so the existing attributes keep their meaning for every client.
+- Scope: `web/settings` (`diskUsage`), the clients of `GET /settings/disk-usage`.
+
+## 2026-12-11, [Architecture] An instance that leaves exceeded asks for the shared files it refused
+
+- Decision: when the Twake Quota states stop refusing the writes of an instance, because its pool or its member leaves `exceeded`, it asks the instances it shares with to send again the files they could not send, as a raised disk quota does; for a pool, each instance of the organization that leaves `exceeded` asks, and no other state asks.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: the sending instances stop retrying a refused file after a few tries, and asking only on this rare level change keeps the states published each window from calling the sharing peers.
+- Scope: `pkg/rabbitmq` (`QuotaStatesHandler`), `model/sharing` (`AskReupload`).
+
+## 2026-12-11, [Infra] The stack reads the Twake Quota states only when a context follows them
+
+- Decision: the stack neither declares nor consumes `stack.quota.states` when no context sets `quota_states.enabled` at startup, even with the queue in its RabbitMQ config.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: a stack where no context follows the states would otherwise read every pool and member state of Twake Quota only to drop it.
+- Scope: `pkg/rabbitmq` (`BuildExchangeSpecs`), `model/instance`, `cozy.example.yaml`.

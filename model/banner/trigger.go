@@ -69,16 +69,7 @@ func refreshQuotaAt(domain string, used int64) error {
 	}
 	defer mu.Unlock()
 
-	fs := inst.VFS()
-	if used < 0 {
-		if used, err = fs.DiskUsage(); err != nil {
-			return err
-		}
-	}
-
 	state := QuotaState{
-		Used:        used,
-		Quota:       fs.DiskQuota(),
 		Locale:      inst.Locale,
 		ContextName: inst.ContextName,
 	}
@@ -89,6 +80,20 @@ func refreshQuotaAt(domain string, used int64) error {
 	}
 
 	now := time.Now()
+	// Once the pool has a limit, the banner follows the Twake Quota states
+	// rather than the disk quota of the instance.
+	if states := inst.FollowedQuotaStates(); states != nil {
+		return Materialize(inst, CategoryQuota, EvaluateQuotaStates(states, state, now), now)
+	}
+
+	fs := inst.VFS()
+	if used < 0 {
+		if used, err = fs.DiskUsage(); err != nil {
+			return err
+		}
+	}
+	state.Used = used
+	state.Quota = fs.DiskQuota()
 	return Materialize(inst, CategoryQuota, EvaluateQuota(state, now), now)
 }
 
