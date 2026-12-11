@@ -523,6 +523,23 @@ func TestSettings(t *testing.T) {
 		attrs.HasValue("personal_quota", "100")
 		attrs.HasValue("personal_used", "42")
 
+		// The visitor of a folder shared by link with write access only gets
+		// the figures of the instance.
+		link, err := testInstance.CreateShareCode("disk-usage", "")
+		require.NoError(t, err)
+		rules := permission.Set{{Type: consts.Files, Verbs: permission.Verbs(permission.POST), Values: []string{"some-dir"}}}
+		_, err = permission.CreateShareSet(testInstance, nil, "", map[string]string{"disk-usage": link}, nil,
+			permission.Permission{Permissions: rules}, nil, true)
+		require.NoError(t, err)
+		attrs = e.GET("/settings/disk-usage").
+			WithHeader("Authorization", "Bearer "+link).
+			Expect().Status(200).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Value("data").Object().Value("attributes").Object()
+		attrs.HasValue("used", "0")
+		attrs.NotContainsKey("personal_quota")
+		attrs.NotContainsKey("personal_used")
+
 		// Without a personal limit, the personal usage comes alone.
 		testInstance.QuotaStates.Member = &instance.QuotaState{Level: "ok", Used: 42}
 		attrs = e.GET("/settings/disk-usage").

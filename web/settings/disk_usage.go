@@ -57,6 +57,20 @@ func checkAccessToDiskUsage(c echo.Context, result *apiDiskUsage) error {
 	return middlewares.CanWriteToAnyDirectory(c)
 }
 
+// isShareVisitor tells whether the request comes from the visitor of a share,
+// who gets the usage of the instance but not the member's personal figures.
+func isShareVisitor(c echo.Context) bool {
+	pdoc, err := middlewares.GetPermission(c)
+	if err != nil {
+		return true
+	}
+	switch pdoc.Type {
+	case permission.TypeShareByLink, permission.TypeSharePreview, permission.TypeShareInteract:
+		return true
+	}
+	return false
+}
+
 func (h *HTTPHandler) diskUsage(c echo.Context) error {
 	instance := middlewares.GetInstance(c)
 	var result apiDiskUsage
@@ -89,7 +103,7 @@ func (h *HTTPHandler) diskUsage(c echo.Context) error {
 	result.Quota = quota
 	result.Files = files
 	result.Versions = versions
-	if states := instance.FollowedQuotaStates(); states != nil && states.Member != nil {
+	if states := instance.FollowedQuotaStates(); states != nil && states.Member != nil && !isShareVisitor(c) {
 		result.PersonalUsed = &states.Member.Used
 		if states.Member.Limit > 0 {
 			result.PersonalQuota = &states.Member.Limit

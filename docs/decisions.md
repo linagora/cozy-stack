@@ -409,3 +409,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Khaled FERJANI, in an agent session on 2026-12-11.
 - Why: ADR 076 has `quota` declared by each of its producers, as ADR 002 asks of every producer.
 - Scope: `cozy.example.yaml`, `docs/rabbitmq.md`, the `quota` exchange shared with Twake Quota.
+
+## 2026-12-11, [Product] The visitors of a share do not get the member's personal figures
+
+- Decision: `GET /settings/disk-usage` returns `personal_quota` and `personal_used` to every caller but the visitor of a share (by link, preview or interact), OAuth clients like the desktop and mobile apps included.
+- Decided by: Montassar Ghanmy, [review of #5612](https://github.com/linagora/cozy-stack/pull/5612#discussion_r4888108293), 2026-12-11.
+- Why: a visitor of a folder shared by link with write access sees the disk usage of the instance, but the member's usage across the apps, mail included, is not theirs to see.
+- Scope: `web/settings` (`diskUsage`), the clients of `GET /settings/disk-usage`.

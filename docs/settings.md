@@ -18,9 +18,10 @@ In a context with `quota_states.enabled`, once the organization's pool has a
 limit in Twake Quota, the response also has `personal_quota` and
 `personal_used`: the member's personal limit and usage across the apps, from
 their [Twake Quota state](rabbitmq.md#twake-quota-states). They are omitted
-otherwise, and on an instance with no member state yet, like the organization
-instance. `personal_quota` is omitted too when the member has no personal
-limit. `quota` and `used` stay the disk quota and usage of the instance.
+otherwise, on an instance with no member state yet (like the organization
+instance), and for the visitor of a share. `personal_quota` is omitted too when
+the member has no personal limit. `quota` and `used` stay the disk quota and
+usage of the instance.
 
 #### Request
 
