@@ -92,6 +92,12 @@ func TestQuotaStatesOnInstances(t *testing.T) {
 
 	member := fmt.Sprintf(`{"data":{"member":{"workplaceFqdn":"nobody.%s.example"},"level":"ok","version":1}}`, orgID)
 	assert.NoError(t, handleQuotaState(RoutingKeyQuotaMemberChanged, member), "a member without instance here is acked")
+
+	ofOrg := `{"data":{"member":{"organizationId":%q,"workplaceFqdn":%q},"limitBytes":10,"usedBytes":4,"level":"ok","version":1}}`
+	require.NoError(t, handleQuotaState(RoutingKeyQuotaMemberChanged, fmt.Sprintf(ofOrg, "other-org", on)))
+	assert.Nil(t, get(on).QuotaStates.Member, "a member state of another organization is dropped")
+	require.NoError(t, handleQuotaState(RoutingKeyQuotaMemberChanged, fmt.Sprintf(ofOrg, orgID, on)))
+	assert.Equal(t, &instance.QuotaState{Level: "ok", Limit: 10, Used: 4, Version: 1}, get(on).QuotaStates.Member)
 }
 
 func TestQuotaStatesAskReupload(t *testing.T) {
@@ -133,7 +139,7 @@ func TestQuotaStatesAskReupload(t *testing.T) {
 		require.NoError(t, handleQuotaState(RoutingKeyQuotaPoolChanged, fmt.Sprintf(`{"data":{"pool":{"organizationId":%q},"limitBytes":100,"level":%q,"version":%d}}`, orgID, level, version)))
 	}
 	member := func(domain, level string, version int) {
-		require.NoError(t, handleQuotaState(RoutingKeyQuotaMemberChanged, fmt.Sprintf(`{"data":{"member":{"workplaceFqdn":%q},"limitBytes":10,"level":%q,"version":%d}}`, domain, level, version)))
+		require.NoError(t, handleQuotaState(RoutingKeyQuotaMemberChanged, fmt.Sprintf(`{"data":{"member":{"organizationId":%q,"workplaceFqdn":%q},"limitBytes":10,"level":%q,"version":%d}}`, orgID, domain, level, version)))
 	}
 
 	pool("critical", 1)

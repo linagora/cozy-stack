@@ -33,7 +33,8 @@ type QuotaStateMessage struct {
 			OrganizationID string `json:"organizationId"`
 		} `json:"pool"`
 		Member struct {
-			WorkplaceFqdn string `json:"workplaceFqdn"`
+			OrganizationID string `json:"organizationId"`
+			WorkplaceFqdn  string `json:"workplaceFqdn"`
 		} `json:"member"`
 		// LimitBytes is null without a limit, read as zero.
 		LimitBytes int64  `json:"limitBytes"`
@@ -85,6 +86,10 @@ func (h *QuotaStatesHandler) Handle(ctx context.Context, d amqp.Delivery) error 
 		}
 		if err != nil {
 			return fmt.Errorf("quota states: get instance %s: %w", data.Member.WorkplaceFqdn, err)
+		}
+		if data.Member.OrganizationID != inst.OrgID {
+			log.Warnf("quota states: member state of %s for organization %q, not %q: ignored", inst.Domain, data.Member.OrganizationID, inst.OrgID)
+			return nil
 		}
 		state.Used = data.UsedBytes
 		if err := storeQuotaState(inst, true, state); err != nil {

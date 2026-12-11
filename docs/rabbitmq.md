@@ -648,7 +648,8 @@ JSON mode with the type as routing key. The Stack reads them from
 - A pool state goes on every instance whose `org_id` is
   `data.pool.organizationId`, the organization instance included. A member
   state goes on the instance of `data.member.workplaceFqdn`; a member without
-  an instance here is ignored.
+  an instance here is ignored, and so is one whose `data.member.organizationId`
+  is not the `org_id` of that instance, with a warning.
 - The instance document keeps the latest states in `quota_states`. `limit` is
   left out without a limit, and the usage of the pool is not kept:
 
