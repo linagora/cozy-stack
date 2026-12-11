@@ -70,7 +70,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check shard selection
+      - name: Check test sharding
         run: scripts/go-test-shard-test.sh
 
       - name: Setup Go
@@ -82,36 +82,13 @@ jobs:
       - name: Run tests
         env:
           COZY_TEST_OPENSEARCH_URL: http://localhost:9200
-        shell: bash
-        run: |
-          pids=()
-          for shard in 1 2 3 4; do
-            # The shards share the CPUs: web/sharings took up to 16 minutes.
-            COZY_COUCHDB_URL="http://admin:password@localhost:$((5983 + shard))/" \
-              scripts/go-test-shard.sh "$shard" -json -count=1 -timeout 20m > "go-tests-$shard.json" &
-            pids[shard]=$!
-          done
-          status=0
-          for shard in 1 2 3 4; do
-            rc=0
-            wait "${pids[shard]}" || rc=$?
-            [[ "$rc" == 0 ]] && continue
-            status=1
-            echo "::group::shard $shard exited with $rc"
-            # The output of the failed tests and packages, and the build errors
-            jq -jRn '
-              [inputs | fromjson?] as $events
-              | [$events[] | select(.Action == "fail") | [.Package, .Test]] as $failed
-              | $events[]
-              | select(.Action == "build-output" or (.Action == "output" and ([.Package, .Test] | IN($failed[]))))
-              | .Output' "go-tests-$shard.json"
-            echo "::endgroup::"
-          done
-          exit "$status"
+        run: scripts/go-test-shards-ci.sh
 
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: go-tests-${{ matrix.versions.go-version }}
-          path: go-tests-*.json
+          path: |
+            go-tests-*.json
+            go-tests-*.stderr
