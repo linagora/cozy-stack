@@ -10,7 +10,6 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
-	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 )
@@ -48,10 +47,6 @@ func init() {
 func report(ctx context.Context, pub messaging.Publisher, inst *instance.Instance) error {
 	if inst.OrgID == "" || !settingsOf(inst).enabled {
 		return nil
-	}
-	// Closed before the reads, so a change made during them opens a new window.
-	if cli := config.GetConfig().SessionStorage; cli != nil {
-		cli.Del(ctx, windowKey(inst))
 	}
 	account := rabbitmq.QuotaAccount{WorkplaceFqdn: inst.Domain}
 	if inst.IsOrganizationInstance() {

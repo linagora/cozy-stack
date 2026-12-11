@@ -2,6 +2,7 @@ package driveusage
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -36,20 +37,9 @@ func TestScheduleReport(t *testing.T) {
 		triggers := reportTriggers(t, member)
 		require.Len(t, triggers, 1)
 		assert.Equal(t, "@in", triggers[0].Infos().Type)
-		assert.Equal(t, "1m0s", triggers[0].Infos().Arguments)
+		assert.Equal(t, "1m2s", triggers[0].Infos().Arguments)
 		ttl := cli.TTL(ctx, windowKey(member)).Val()
 		assert.InDelta(t, time.Minute, ttl, float64(5*time.Second))
-	})
-
-	t.Run("ReportClosesTheWindow", func(t *testing.T) {
-		storage := config.GetConfig().SessionStorage
-		t.Cleanup(func() { config.GetConfig().SessionStorage = storage })
-		config.GetConfig().SessionStorage = cli
-		member := newInstance(t, newOrgID(), "")
-		require.NoError(t, scheduleReport(ctx, cli, fileEvent(member)))
-
-		require.NoError(t, report(ctx, &fakePublisher{}, member))
-		assert.Zero(t, cli.Exists(ctx, windowKey(member)).Val())
 	})
 
 	t.Run("KeepsOutAnInstanceWithoutOrganization", func(t *testing.T) {
@@ -150,6 +140,32 @@ func TestSweep(t *testing.T) {
 	assert.Zero(t, reportsPushed(broker, alone))
 	ttl := cli.TTL(ctx, sweepKey).Val()
 	assert.InDelta(t, sweepEvery, ttl, float64(time.Minute))
+}
+
+func TestSweepKeepsItsLeaseOnAFailedPush(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance and a redis are required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	cli := useRedis(t)
+	ctx := context.Background()
+	useSettings(t, map[string]interface{}{"enabled": true})
+	require.NoError(t, cli.Del(ctx, sweepKey).Err())
+	t.Cleanup(func() { cli.Del(ctx, sweepKey) })
+	pushErr := errors.New("no broker")
+	broker := job.NewBrokerMock(t)
+	broker.On("PushJob", mock.Anything, mock.Anything).Return(nil, pushErr)
+
+	member := newInstance(t, newOrgID(), "")
+	other := newInstance(t, newOrgID(), "")
+	require.ErrorIs(t, sweep(ctx, cli, broker), pushErr)
+
+	// A failed push does not stop the walk.
+	assert.Equal(t, 1, reportsPushed(broker, member))
+	assert.Equal(t, 1, reportsPushed(broker, other))
+	ttl := cli.TTL(ctx, sweepKey).Val()
+	assert.InDelta(t, sweepLease, ttl, float64(time.Minute))
 }
 
 func useRedis(t *testing.T) redis.UniversalClient {

@@ -20,6 +20,9 @@ import (
 
 const (
 	defaultWindow = 5 * time.Minute
+	// windowMargin: the Redis scheduler stores whole seconds and may fire up to
+	// a second early, and the report must run once the window key has expired.
+	windowMargin = 2 * time.Second
 	// sweepEvery is how often every instance of an organization is reported
 	// again.
 	sweepEvery = 24 * time.Hour
@@ -114,9 +117,9 @@ func listen(ctx context.Context, cli redis.UniversalClient, sub *realtime.Subscr
 }
 
 // scheduleReport opens a window on the instance of the event, unless one is
-// open, and schedules its report at the end of the window. An instance that
-// does not report is kept out for the default window, so that it is looked
-// up once per window too.
+// open, and schedules its report just after the end of the window. An
+// instance that does not report is kept out for the default window, so that
+// it is looked up once per window too.
 func scheduleReport(ctx context.Context, cli redis.UniversalClient, e *realtime.Event) (err error) {
 	key := windowKey(e)
 	opened, err := cli.SetNX(ctx, key, 1, defaultWindow).Result()
@@ -144,7 +147,7 @@ func scheduleReport(ctx context.Context, cli redis.UniversalClient, e *realtime.
 	t, err := job.NewTrigger(inst, job.TriggerInfos{
 		Type:       "@in",
 		WorkerType: WorkerReport,
-		Arguments:  s.window.String(),
+		Arguments:  (s.window + windowMargin).String(),
 	}, nil)
 	if err != nil {
 		return err
@@ -178,6 +181,7 @@ func sweep(ctx context.Context, cli redis.UniversalClient, broker job.Broker) er
 	if err != nil || !due {
 		return err
 	}
+	var pushErr error
 	err = instance.ForeachInstances(func(inst *instance.Instance) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -187,11 +191,18 @@ func sweep(ctx context.Context, cli redis.UniversalClient, broker job.Broker) er
 		}
 		if _, err := broker.PushJob(inst, &job.JobRequest{WorkerType: WorkerReport}); err != nil {
 			inst.Logger().WithNamespace("drive-usage").Warnf("Cannot push a report: %s", err)
+			if pushErr == nil {
+				pushErr = err
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		return err
+	}
+	// Left on its lease, so the sweep is done again within the hour.
+	if pushErr != nil {
+		return pushErr
 	}
 	return cli.Set(ctx, sweepKey, 1, sweepEvery).Err()
 }
