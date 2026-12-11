@@ -147,10 +147,13 @@ func TestQuotaStatesAskReupload(t *testing.T) {
 	pool("exceeded", 3)
 	member(alice, "exceeded", 1)
 	pool("critical", 4)
-	assert.Equal(t, bob, next(), "bob leaves exceeded, alice stays exceeded as a member")
+	assert.Equal(t, bob, next(), "bob leaves exceeded")
+	// The calls run in goroutines: wait for a stray one rather than look once.
+	called := func() bool { return len(asked) > 0 }
+	assert.Never(t, called, 200*time.Millisecond, 20*time.Millisecond, "alice stays exceeded as a member")
 	member(alice, "ok", 2)
 	assert.Equal(t, alice, next(), "alice leaves exceeded")
-	assert.Empty(t, asked, "no call on the other states")
+	assert.Never(t, called, 200*time.Millisecond, 20*time.Millisecond, "no call on the other states")
 }
 
 func TestQuotaStatesQueueNeedsAContext(t *testing.T) {
