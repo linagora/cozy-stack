@@ -106,6 +106,7 @@ func TestNamedWritesHandleConcurrentDatabaseCreation(t *testing.T) {
 		firstMethod string
 	}{
 		{name: "CreateNamedDocWithDB", write: CreateNamedDocWithDB, firstMethod: http.MethodPut},
+		{name: "Upsert", write: Upsert, firstMethod: http.MethodGet},
 	} {
 		for _, tc := range []struct {
 			name   string

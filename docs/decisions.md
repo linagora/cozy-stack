@@ -353,3 +353,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov, accepting the [review suggestion](https://github.com/linagora/cozy-stack/pull/5608#discussion_r4878146301) in the agent session of 2026-12-11.
 - Why: intent ids are passed as strings, and the standard UUID format already appears in the API examples and elsewhere in the stack.
 - Scope: `web/intents` (`createIntent`), intent ids in API responses and service URLs.
+
+## 2026-12-11, [Tech] Upserts tolerate concurrent database creation
+
+- Decision: `Upsert` continues writing when another request creates its missing database, and returns other database creation errors without attempting the document write.
+- Decided by: Anton Shepilov, accepting the [review follow-up](https://github.com/linagora/cozy-stack/pull/5608#discussion_r4878146286) in the agent session of 2026-12-11.
+- Why: a database created by another request is ready to use, as for named document creation.
+- Scope: `pkg/couchdb` (`Upsert`).
