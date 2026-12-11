@@ -70,6 +70,7 @@ var geoDB struct {
 
 var openMaxMindDB = maxminddb.Open
 
+// openGeoDB returns a reader shared between logins. Callers must leave it open.
 func openGeoDB(path string) (*maxminddb.Reader, error) {
 	file, err := os.Stat(path)
 	if err != nil {
