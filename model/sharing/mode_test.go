@@ -88,3 +88,25 @@ func TestCreateRequestKeepsTheMode(t *testing.T) {
 		require.Equal(t, drive, s.Drive)
 	}
 }
+
+func TestCheckModeFields(t *testing.T) {
+	require.Empty(t, (&Sharing{Triggers: Triggers{TrackIDs: []string{"t"}, ReplicateID: "r"}}).checkModeFields())
+	require.Empty(t, (&Sharing{
+		Drive: true, DriveRootType: DriveRootTypeDirectory, OrgDrive: true,
+		Credentials: []Credentials{{DriveToken: "token"}},
+	}).checkModeFields())
+
+	checks := (&Sharing{SID: "drive", Drive: true, Triggers: Triggers{UploadID: "u"}}).checkModeFields()
+	require.Len(t, checks, 1)
+	require.Equal(t, "fields_of_other_mode", checks[0]["type"])
+	require.Equal(t, []string{"triggers"}, checks[0]["fields"])
+	// The field of the documents from before the multiple track triggers
+	require.Len(t, (&Sharing{Drive: true, Triggers: Triggers{TrackID: "t"}}).checkModeFields(), 1)
+
+	checks = (&Sharing{
+		DriveRootType: DriveRootTypeFile, OrgDrive: true,
+		Credentials: []Credentials{{}, {DriveToken: "token"}},
+	}).checkModeFields()
+	require.Len(t, checks, 1)
+	require.Equal(t, []string{"drive_root_type", "org_drive", "drive_token"}, checks[0]["fields"])
+}
