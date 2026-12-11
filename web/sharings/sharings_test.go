@@ -771,12 +771,21 @@ func TestSharings(t *testing.T) {
 
 		// Adding a new member to the sharing
 		newMemberMail := "foo@bar.com"
-		sharingDoc, err := sharing.FindSharing(aliceInstance, sharingID)
-		require.NoError(t, err)
-
 		m := sharing.Member{Email: newMemberMail, ReadOnly: true}
-		_, err = sharingDoc.AddDelegatedContact(aliceInstance, m)
-		require.NoError(t, err)
+		var sharingDoc *sharing.Sharing
+		// The share-group jobs of AddRecipient may still be updating the
+		// sharing, so retry on conflict.
+		require.Eventually(t, func() bool {
+			doc, err := sharing.FindSharing(aliceInstance, sharingID)
+			if err != nil {
+				return false
+			}
+			if _, err = doc.AddDelegatedContact(aliceInstance, m); err != nil {
+				return false
+			}
+			sharingDoc = doc
+			return couchdb.UpdateDoc(aliceInstance, doc) == nil
+		}, 5*time.Second, 50*time.Millisecond)
 		perms, err := permission.GetForSharePreview(aliceInstance, sharingID)
 		require.NoError(t, err)
 		fooShareCode, err := aliceInstance.CreateShareCode(newMemberMail, perms.ID())
@@ -786,8 +795,7 @@ func TestSharings(t *testing.T) {
 		codes := perms.Codes
 		codes[newMemberMail] = fooShareCode
 		perms.PatchCodes(codes)
-		assert.NoError(t, couchdb.UpdateDoc(aliceInstance, perms))
-		assert.NoError(t, couchdb.UpdateDoc(aliceInstance, sharingDoc))
+		require.NoError(t, couchdb.UpdateDoc(aliceInstance, perms))
 
 		// Assert he has access to the sharing preview
 		eA.GET("/permissions/self").
@@ -799,7 +807,7 @@ func TestSharings(t *testing.T) {
 		sharingDoc, err = sharing.FindSharing(aliceInstance, sharingID)
 		assert.NoError(t, err)
 		member, err := sharingDoc.FindMemberBySharecode(aliceInstance, fooShareCode)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, "seen", member.Status)
 
 		// Now, revoking the fresh user from the sharing
