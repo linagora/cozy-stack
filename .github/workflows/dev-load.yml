@@ -47,7 +47,8 @@ jobs:
         run: |
           cd "${DEV_LOAD_HARNESS:-$HOME/load-vm/cozy-stack/tests/load}"
           docker info --format '{{.ServerVersion}}'
-          systemd-run --user --wait --collect --quiet /bin/true
+          test -r campaigns/lib/actions-campaign.py || { echo 'Update the load harness checkout on the VM'; exit 2; }
+          python3 campaigns/lib/actions-campaign.py --check
           docker compose version
           node --version
           harness_sha=$(git rev-parse --verify HEAD)
@@ -85,7 +86,6 @@ jobs:
           if [[ $MIXED == true ]]; then steps+=(mixed-capacity); fi
 
           cd "${DEV_LOAD_HARNESS:-$HOME/load-vm/cozy-stack/tests/load}"
-          test -r campaigns/lib/actions-campaign.sh || { echo 'Update the load harness checkout on the VM'; exit 2; }
           umask 077
           logs="$HOME/.local/state/cozy-load"
           mkdir -p "$logs"
@@ -94,4 +94,4 @@ jobs:
           # Campaign diagnostics can identify private fixtures. Only the classified summary goes to GitHub.
           export DEV_LOAD_STEPS="${steps[*]}"
           echo "Private campaign log on the VM: actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log"
-          exec bash campaigns/lib/actions-campaign.sh > "$log" 2>&1
+          exec python3 campaigns/lib/actions-campaign.py > "$log" 2>&1

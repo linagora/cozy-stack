@@ -1,0 +1,78 @@
+"""Run a DEV campaign on the load runner's existing tmux server."""
+
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+
+SETTINGS = {"PATH", "EXPECTED_STACK_SHA", "GITHUB_STEP_SUMMARY", "GRAFANA_URL", "HTTPS_PROXY", "NO_PROXY"}
+PREFIXES = ("DEV_", "SEED_", "MIXED_", "FANOUT_", "CAPACITY_", "COZY_", "COMPOSE_", "DOCKER_", "SSL_CERT_")
+
+
+def dispatch(check):
+    if not check:
+        subprocess.run(["make", "install"], check=True)
+    with tempfile.TemporaryDirectory(prefix="cozy-load-") as directory, socket.socket(socket.AF_UNIX) as listener:
+        path = os.path.join(directory, "control")
+        listener.bind(path)
+        listener.listen(1)
+        listener.settimeout(15)
+        subprocess.run([
+            "tmux", "-N", "new-session", "-d", "-E", "-s", os.path.basename(directory),
+            "-c", os.getcwd(), "-e", f"HOME={os.environ['HOME']}",
+            sys.executable, os.path.abspath(__file__), "--worker", path,
+            "check" if check else "campaign",
+        ], check=True, timeout=15)
+        control, _ = listener.accept()
+    with control:
+        # The campaign writes to the same private log even after GitHub closes its end.
+        socket.send_fds(control, [b"L"], [sys.stdout.fileno()])
+        if not check:
+            for name, value in os.environ.items():
+                if name in SETTINGS or name.startswith(PREFIXES):
+                    control.sendall(os.fsencode(f"{name}={value}") + b"\0")
+            control.sendall(b"\0")
+        status = control.recv(1)
+        if status not in (b"0", b"1", b"2"):
+            raise OSError("tmux worker exited without a campaign status")
+        return int(status)
+
+
+def worker(path, check):
+    os.umask(0o077)
+    with socket.socket(socket.AF_UNIX) as control:
+        control.connect(path)
+        _, fds, _, _ = socket.recv_fds(control, 1, 1)
+        if not fds:  # The dispatch ended before startup.
+            return 2
+        command = ["/bin/true"] if check else ["/bin/bash", "campaigns/run-campaign.sh", "dev-load", "--watch-dispatch"]
+        env = {key: os.environ[key] for key in ("HOME", "USER", "LOGNAME") if key in os.environ}
+        with os.fdopen(fds[0], "wb") as log:
+            # The campaign forwards TERM to its active step, which stops k6 under the DEV lock.
+            result = subprocess.run(
+                ["timeout", "--foreground", "--kill-after=15m", "180m", *command],
+                stdin=control, stdout=log, stderr=log,
+                env={**env, "PATH": os.defpath},
+            )
+            status = result.returncode
+            if status not in (0, 1, 2):
+                log.write(f"Campaign process exited with status {status}\n".encode())
+                status = 2
+        try:
+            control.sendall(str(status).encode())
+        except BrokenPipeError:  # Cleanup finished after the dispatch was cancelled.
+            pass
+        return status
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) == 4 and sys.argv[1] == "--worker" and sys.argv[3] in ("check", "campaign"):
+            sys.exit(worker(sys.argv[2], sys.argv[3] == "check"))
+        if sys.argv[1:] not in ([], ["--check"]):
+            sys.exit("usage: actions-campaign.py [--check]")
+        sys.exit(dispatch(sys.argv[1:] == ["--check"]))
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"DEV load launcher: {error}", file=sys.stderr)
+        sys.exit(2)
