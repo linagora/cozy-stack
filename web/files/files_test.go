@@ -3413,6 +3413,34 @@ func TestFiles(t *testing.T) {
 			Object().Path("$.data.attributes.path").IsEqual("/")
 	})
 
+	t.Run("RootAndTrashDirPermanentDelete", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		for _, id := range []string{consts.RootDirID, consts.TrashDirID} {
+			e.PATCH("/files/"+id).
+				WithHeader("Content-Type", "application/json").
+				WithHeader("Authorization", "Bearer "+token).
+				WithBytes([]byte(`{
+        "data": {
+          "type": "directory",
+          "id": "` + id + `",
+          "attributes": { "permanent_delete": true }
+        }
+      }`)).
+				Expect().Status(403).
+				JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+				Object().Path("$.errors[0].detail").IsEqual(vfs.ErrForbiddenDirDestroy.Error())
+
+			e.DELETE("/files/trash/"+id).
+				WithHeader("Authorization", "Bearer "+token).
+				Expect().Status(403)
+		}
+
+		e.GET("/files/"+consts.RootDirID).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200)
+	})
+
 	t.Run("FileTrash", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
