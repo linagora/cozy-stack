@@ -144,7 +144,12 @@ func (t apiTrigger) Links() *jsonapi.LinksList {
 }
 
 func (t apiTrigger) MarshalJSON() ([]byte, error) {
-	return json.Marshal(t.t)
+	if t.t == nil {
+		return json.Marshal(t.t)
+	}
+	infos := *t.t
+	infos.CurrentState = triggerStateInUTC(infos.CurrentState)
+	return json.Marshal(&infos)
 }
 
 func (t apiTriggerState) ID() string                             { return t.t.TID }
@@ -160,7 +165,27 @@ func (t apiTriggerState) Links() *jsonapi.LinksList {
 }
 
 func (t apiTriggerState) MarshalJSON() ([]byte, error) {
-	return json.Marshal(t.s)
+	return json.Marshal(triggerStateInUTC(t.s))
+}
+
+func triggerStateInUTC(state *job.TriggerState) *job.TriggerState {
+	if state == nil {
+		return nil
+	}
+
+	normalized := *state
+	normalized.LastExecution = utcTimestamp(state.LastExecution)
+	normalized.LastSuccess = utcTimestamp(state.LastSuccess)
+	normalized.LastFailure = utcTimestamp(state.LastFailure)
+	normalized.LastManualExecution = utcTimestamp(state.LastManualExecution)
+	return &normalized
+}
+
+func utcTimestamp(timestamp *time.Time) *time.Time {
+	if timestamp == nil {
+		return nil
+	}
+	return new(timestamp.UTC())
 }
 
 const bearerAuthScheme = "Bearer "

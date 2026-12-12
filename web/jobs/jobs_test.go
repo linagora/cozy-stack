@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -856,4 +857,56 @@ func TestJobs(t *testing.T) {
 			})
 		})
 	})
+}
+
+func TestTriggerStateJSONUsesUTC(t *testing.T) {
+	offset := time.FixedZone("UTC+02", 2*60*60)
+	lastExecution := time.Date(2026, time.December, 10, 14, 30, 0, 123, offset)
+	lastSuccess := lastExecution.Add(time.Minute)
+	lastFailure := lastExecution.Add(2 * time.Minute)
+	lastManual := lastExecution.Add(3 * time.Minute)
+	state := &job.TriggerState{
+		LastExecution:       &lastExecution,
+		LastSuccess:         &lastSuccess,
+		LastFailure:         &lastFailure,
+		LastManualExecution: &lastManual,
+	}
+	info := &job.TriggerInfos{CurrentState: state}
+
+	triggerJSON, err := (apiTrigger{t: info}).MarshalJSON()
+	require.NoError(t, err)
+	stateJSON, err := (apiTriggerState{t: &job.TriggerInfos{}, s: state}).MarshalJSON()
+	require.NoError(t, err)
+	for _, response := range [][]byte{triggerJSON, stateJSON} {
+		require.Contains(t, string(response), `"last_execution":"2026-12-10T12:30:00.000000123Z"`)
+		require.Contains(t, string(response), `"last_success":"2026-12-10T12:31:00.000000123Z"`)
+		require.Contains(t, string(response), `"last_failure":"2026-12-10T12:32:00.000000123Z"`)
+		require.Contains(t, string(response), `"last_manual_execution":"2026-12-10T12:33:00.000000123Z"`)
+	}
+	require.Same(t, state, info.CurrentState)
+	require.Same(t, &lastExecution, state.LastExecution)
+	require.Same(t, &lastSuccess, state.LastSuccess)
+	require.Same(t, &lastFailure, state.LastFailure)
+	require.Same(t, &lastManual, state.LastManualExecution)
+	require.Equal(t, offset, state.LastExecution.Location())
+}
+
+func TestTriggerStateJSONOnUTCServer(t *testing.T) {
+	lastExecution := time.Date(2026, time.December, 10, 12, 30, 0, 123, time.UTC)
+	state := &job.TriggerState{LastExecution: &lastExecution}
+	info := &job.TriggerInfos{CurrentState: state}
+
+	wantStateJSON, err := json.Marshal(state)
+	require.NoError(t, err)
+	stateJSON, err := (apiTriggerState{t: &job.TriggerInfos{}, s: state}).MarshalJSON()
+	require.NoError(t, err)
+	require.Equal(t, wantStateJSON, stateJSON)
+	require.NotContains(t, string(stateJSON), "last_manual_execution")
+
+	wantTriggerJSON, err := json.Marshal(info)
+	require.NoError(t, err)
+	triggerJSON, err := (apiTrigger{t: info}).MarshalJSON()
+	require.NoError(t, err)
+	require.Equal(t, wantTriggerJSON, triggerJSON)
+	require.NotContains(t, string(triggerJSON), "last_manual_execution")
 }

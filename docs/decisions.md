@@ -381,3 +381,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov (author), in an agent session on 2026-12-11, [review comment](https://github.com/linagora/cozy-stack/pull/5611#discussion_r4886830437).
 - Why: the organization's plan is written on every member, so with the manager first a cluster admin could not change a flag of the plan for one organization.
 - Scope: `model/feature` (`GetFlags`, `resolveEnabled`).
+
+## 2026-12-11, [Tech] Trigger state timestamps use UTC
+
+- Decision: serialize trigger-state timestamps in UTC at the API boundary, including the state embedded in a trigger response. Keep the stored offsets in individual job responses.
+- Decided by: agent ([#5606](https://github.com/linagora/cozy-stack/pull/5606)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: both trigger serializers need to normalize existing state, including state returned by PATCH without recomputing it. Existing job consumers keep the original representation.
+- Scope: `web/jobs` trigger endpoints and the jobs API documentation.
