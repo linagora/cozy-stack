@@ -70,6 +70,15 @@ func CheckProvisionedRoot(c echo.Context, dir *vfs.DirDoc) error {
 	return err
 }
 
+// CheckDestroyable refuses with a 403 to permanently delete the root or the
+// trash directory, as it would erase every file of the instance.
+func CheckDestroyable(dir *vfs.DirDoc) error {
+	if dir != nil && (dir.ID() == consts.RootDirID || dir.ID() == consts.TrashDirID) {
+		return vfs.ErrForbiddenDirDestroy
+	}
+	return nil
+}
+
 // TagSeparator is the character separating tags
 const TagSeparator = ","
 
@@ -836,6 +845,9 @@ func applyPatch(c echo.Context, fs vfs.VFS, patch *docPatch) (err error) {
 
 	if patch.Delete {
 		if dir != nil {
+			if err = CheckDestroyable(dir); err != nil {
+				return err
+			}
 			inst := middlewares.GetInstance(c)
 			err = fs.DestroyDirAndContent(dir, pushTrashJob(inst))
 		} else {
@@ -906,8 +918,10 @@ func applyPatches(c echo.Context, fs vfs.VFS, patches []*docPatch) (errors []*js
 		var errp error
 		if patch.Delete {
 			if dir != nil {
-				inst := middlewares.GetInstance(c)
-				errp = fs.DestroyDirAndContent(dir, pushTrashJob(inst))
+				if errp = CheckDestroyable(dir); errp == nil {
+					inst := middlewares.GetInstance(c)
+					errp = fs.DestroyDirAndContent(dir, pushTrashJob(inst))
+				}
 			} else if file != nil {
 				errp = fs.DestroyFile(file)
 			}
@@ -1854,6 +1868,9 @@ func Destroy(c echo.Context, sharedDrive *sharing.Sharing) error {
 	if err := CheckProvisionedRoot(c, dir); err != nil {
 		return err
 	}
+	if err := CheckDestroyable(dir); err != nil {
+		return WrapVfsError(err)
+	}
 
 	// Check antivirus status for files
 	if file != nil {
@@ -2564,6 +2581,8 @@ func wrapVfsError(err error) *jsonapi.Error {
 		return jsonapi.NotFound(err)
 	case vfs.ErrForbiddenDocMove:
 		return jsonapi.PreconditionFailed("dir-id", err)
+	case vfs.ErrForbiddenDirDestroy:
+		return jsonapi.Forbidden(err)
 	case vfs.ErrIllegalFilename:
 		return jsonapi.InvalidParameter("name", err)
 	case vfs.ErrIllegalPath:

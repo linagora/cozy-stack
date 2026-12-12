@@ -1665,7 +1665,8 @@ Content-Type: application/vnd.api+json
 - 400 Bad Request, when a the directory is asked to move to one of its
   sub-directories
 - 403 Forbidden, when the permission does not allow PATCH on the target, or
-  POST on the destination directory of a move
+  POST on the destination directory of a move, or when `permanent_delete` is
+  set on the root or the trash directory
 - 404 Not Found, when the file/directory wasn't existing, or when the
   destination parent doesn't exist or is in the trash
 - 412 Precondition Failed, when the `If-Match` header is set and doesn't match
@@ -2473,7 +2474,8 @@ The file's `trashed` attributes will be set to false.
 ### DELETE /files/trash/:file-id
 
 Destroy the file and make it unrecoverable (it will still be available in
-backups).
+backups). The root and the trash directories cannot be destroyed this way: the
+stack answers with a 403 Forbidden.
 
 ### DELETE /files/trash
 

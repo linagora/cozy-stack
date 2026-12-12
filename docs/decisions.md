@@ -381,3 +381,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov (author), in an agent session on 2026-12-11, [review comment](https://github.com/linagora/cozy-stack/pull/5611#discussion_r4886830437).
 - Why: the organization's plan is written on every member, so with the manager first a cluster admin could not change a flag of the plan for one organization.
 - Scope: `model/feature` (`GetFlags`, `resolveEnabled`).
+
+## 2026-12-12, [Tech] Permanent delete refuses the root and the trash directories
+
+- Decision: `PATCH /files/:id` and `PATCH /files/` with `permanent_delete`, and `DELETE /files/trash/:id`, answer 403 for `io.cozy.files.root-dir` and `io.cozy.files.trash-dir`; the check is in the handlers (`CheckDestroyable`), not in `DestroyDirAndContent`, which the stack also calls to purge a whole drive.
+- Decided by: agent ([#5507](https://github.com/linagora/cozy-stack/issues/5507)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: one request would otherwise delete every file of the instance and leave the Drive without a root; the issue asks for a 403 here (trashing the root is already refused, with a 412).
+- Scope: `web/files` (`CheckDestroyable`), `model/vfs` (`ErrForbiddenDirDestroy`).

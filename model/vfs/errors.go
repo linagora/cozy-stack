@@ -9,6 +9,9 @@ var (
 	// ErrForbiddenDocMove is used when trying to move a document in an
 	// illicit destination
 	ErrForbiddenDocMove = errors.New("Forbidden document move")
+	// ErrForbiddenDirDestroy is used when trying to permanently delete the
+	// root or the trash directory
+	ErrForbiddenDirDestroy = errors.New("Forbidden permanent deletion of the root or trash directory")
 	// ErrIllegalFilename is used when the given filename is not allowed
 	ErrIllegalFilename = errors.New("Invalid filename: empty, too long or contains an illegal character")
 	// ErrIllegalPath is used when the path has too many levels
