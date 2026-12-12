@@ -61,6 +61,7 @@ func ContentDisposition(disposition, filename string) string {
 	if escaped == "" {
 		escaped = "download"
 	}
+	// Chromium decodes percent escapes in filename, so use filename* to preserve them literally.
 	if filename == escaped && !strings.Contains(filename, "%") {
 		return fmt.Sprintf(`%s; filename="%s"`, disposition, escaped)
 	}
