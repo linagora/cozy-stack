@@ -76,6 +76,15 @@ func TestExtractText(t *testing.T) {
 			`<p>Visible after</p><xmp><b>literal example</b></xmp>`
 		assert.Equal(t, "Visible before Visible after <b>literal example</b>", extract(t, "text/html", []byte(page)))
 	})
+	t.Run("html excludes hidden raw text and resumes after the end tag", func(t *testing.T) {
+		for _, start := range []string{"noscript/", "iframe", "noembed", "noframes"} {
+			t.Run(start, func(t *testing.T) {
+				end := strings.TrimSuffix(start, "/")
+				page := `<p>Before</p><` + start + `>Hidden <a>markup</a></` + end + `><p>After</p>`
+				assert.Equal(t, "Before After", extract(t, "text/html", []byte(page)))
+			})
+		}
+	})
 
 	t.Run("office files", func(t *testing.T) {
 		odf := `<office:document-content xmlns:office="o" xmlns:text="t" xmlns:table="tb"><office:body>
