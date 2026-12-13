@@ -1,7 +1,7 @@
 import { deepEqual, equal, match, ok } from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import {
-  chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -79,7 +79,7 @@ async function runCampaign(
   mkdirSync(join(dir, 'data', 'results'), { recursive: true })
   mkdirSync(bin)
   mkdirSync(steps)
-  for (const file of ['run-campaign.sh', 'lib/record-exit.sh', 'lib/shared-dev-lock.sh', 'lib/actions-campaign.py', 'capacity.sh', 'smoke.sh', 'dev-load.sh']) {
+  for (const file of ['run-campaign.sh', 'lib/record-exit.sh', 'lib/shared-dev-lock.sh', 'lib/actions-campaign.py', 'lib/supervise-campaign.py', 'capacity.sh', 'smoke.sh', 'dev-load.sh']) {
     copyFileSync(join(harness, 'campaigns', file), join(dir, 'campaigns', file))
   }
   // A copy, not a link: the summary only runs when invoked by its real path.
@@ -141,6 +141,7 @@ esac
   const code = await new Promise<number | null>(done => child.on('close', done))
 
   const runs = join(dir, 'data', 'results', 'campaigns')
+  ok(existsSync(runs), log)
   const [run] = readdirSync(runs)
   ok(run, log)
   const read = (name: string): string => {
@@ -306,6 +307,42 @@ test('losing the Actions shell or tmux pane stops the active producer under the 
     match(result.summary, /Interrupted by SIGTERM/)
     equal(spawnSync('flock', ['-n', lock, 'true']).status, 0)
   }
+})
+
+test('a stuck producer and its detached child stop before the supervisor releases the DEV lock', { timeout: 20_000 }, t => {
+  if (process.platform !== 'linux' || !hasFlock()) return t.skip('requires Linux and flock')
+  const dir = mkdtempSync(join(tmpdir(), 'actions-deadline-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'campaigns'))
+  writeFileSync(join(dir, 'campaigns/run-campaign.sh'), `trap '' TERM
+echo "$COZY_LOAD_CAMPAIGN" > campaign-id
+setsid sleep 15 &
+echo $! > detached-pid
+wait`)
+  writeFileSync(join(dir, 'docker'), `#!/bin/sh
+set -eu
+case "$1" in
+  ps)
+    test "$4" = "label=io.cozy.load.campaign=$(cat campaign-id)"
+    if ! test -f stopped; then echo run-container; fi ;;
+  rm)
+    test "$2 $3" = "-f run-container"
+    if flock -n lock true || kill -0 "$(cat detached-pid)" 2>/dev/null; then exit 1; fi
+    touch stopped ;;
+  *) exit 1 ;;
+esac`, { mode: 0o700 })
+  const driver = `import fcntl, os, runpy, sys
+os.dup2(os.open("lock", os.O_CREAT | os.O_RDWR, 0o600), 9)
+fcntl.flock(9, fcntl.LOCK_EX)
+reader, writer = os.pipe()
+os.dup2(reader, 0)
+sys.exit(runpy.run_path(sys.argv[1])["supervise"](False, runtime=1, grace=0.2))`
+  const run = spawnSync('python3', ['-c', driver, join(harness, 'campaigns/lib/supervise-campaign.py')], {
+    cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8', timeout: 10_000,
+  })
+  equal(run.status, 2, run.error?.message ?? run.stderr)
+  ok(readdirSync(dir).includes('stopped'), run.stderr)
+  equal(spawnSync('flock', ['-n', join(dir, 'lock'), 'true']).status, 0)
 })
 
 test('DEV dispatch checks the deployed version before starting the selected steps', async t => {
