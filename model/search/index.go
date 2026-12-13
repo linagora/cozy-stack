@@ -148,7 +148,7 @@ func Index(ctx context.Context, inst *instance.Instance, log logger.Logger) erro
 }
 
 // bulkActions turns the changes into the NDJSON body of a _bulk request: the
-// changed docs are indexed, the deleted ones and those in a skipped tree are
+// changed docs are upserted, the deleted ones and those in a skipped tree are
 // removed. parents are the parent folders of the changed files, ownerUID the
 // id of the instance.
 //
@@ -171,10 +171,33 @@ func bulkActions(domain, ownerUID string, changes []couchdb.Change, parents map[
 			continue
 		}
 		doc.OwnerUID = ownerUID
-		_ = enc.Encode(map[string]any{"index": map[string]string{"_id": doc.ResourceKey}})
-		_ = enc.Encode(doc)
+		_ = enc.Encode(map[string]any{"update": map[string]any{"_id": doc.ResourceKey, "retry_on_conflict": retryOnConflict}})
+		_ = enc.Encode(map[string]any{"doc": partialDoc(doc), "doc_as_upsert": true})
 	}
 	return buf.Bytes()
+}
+
+// retryOnConflict applies an update again when another job, like the content
+// job, has changed the doc in between.
+const retryOnConflict = 3
+
+// partialDoc is the doc of an update, which keeps the fields that it does not
+// send, like the content of ADR 015. The fields that can be empty are sent as
+// null, so that a value that is gone is cleared.
+func partialDoc(doc *FileDocument) any {
+	null := func(s string) any {
+		if s == "" {
+			return nil
+		}
+		return s
+	}
+	return struct {
+		*FileDocument
+		DisplayName any `json:"display_name"`
+		Mime        any `json:"mime"`
+		Class       any `json:"class"`
+		UpdatedAt   any `json:"updated_at"`
+	}{doc, null(doc.DisplayName), null(doc.Mime), null(doc.Class), null(doc.UpdatedAt)}
 }
 
 // docSkipped returns true if the file or folder is under a skipped folder. A
