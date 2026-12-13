@@ -1,6 +1,7 @@
 """Run a DEV campaign on the load runner's existing tmux server."""
 
 import os
+from pathlib import Path
 import signal
 import socket
 import subprocess
@@ -21,7 +22,7 @@ def dispatch(check):
         listener.settimeout(15)
         subprocess.run([
             "tmux", "-N", "new-session", "-d", "-E", "-s", os.path.basename(directory),
-            "-c", os.getcwd(), "-e", f"HOME={os.environ['HOME']}",
+            "-e", f"HOME={os.environ['HOME']}",
             sys.executable, os.path.abspath(__file__), "--worker", path,
             "check" if check else "campaign",
         ], check=True, timeout=15)
@@ -56,6 +57,7 @@ def worker(path, check):
             result = subprocess.run(
                 command,
                 stdin=control, stdout=log, stderr=log, start_new_session=True,
+                cwd=Path(__file__).resolve().parents[2],
                 env={**env, "PATH": os.defpath},
             )
             status = result.returncode
