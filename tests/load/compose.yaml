@@ -249,6 +249,8 @@ services:
       - load-test
 
   k6:
+    labels:
+      io.cozy.load.campaign: "${COZY_LOAD_CAMPAIGN:-}"
     image: grafana/k6:2.2.0
     profiles:
       - runner

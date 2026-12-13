@@ -388,3 +388,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov, in a private discussion on 2026-12-11.
 - Why: the VM's PAM configuration prevents the user manager from starting. The runner already runs in tmux, which can keep the campaign alive while it stops k6 and cleans up under the shared DEV lock.
 - Scope: the manual DEV load workflow and the load VM.
+
+## 2026-12-13, [Infra] A forced DEV campaign stop retains the lock through k6 cleanup
+
+- Decision: after 15 minutes of graceful shutdown, the load VM stops the remaining campaign processes and removes its k6 containers before releasing the shared DEV lock.
+- Decided by: Anton Shepilov, accepting the [PR review](https://github.com/linagora/cozy-stack/pull/5618#discussion_r4891179690) on 2026-12-13.
+- Why: a container can keep sending requests after its Compose client exits.
+- Scope: dispatched campaigns on shared DEV. Docker outages delay lock release until the supervisor can verify cleanup.
