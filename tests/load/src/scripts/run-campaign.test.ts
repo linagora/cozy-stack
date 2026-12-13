@@ -282,9 +282,10 @@ test('tmux returns completed, failed and inconclusive campaign results to Action
     const result = await runCampaign(t, '', { 'upload-capacity': exit === 2 ? { exit } : { exit, report } },
       undefined, { dispatch: true, env: {
         DEV_LOAD_PROFILE: 'smoke', DEV_LOAD_STEPS: 'upload-capacity', DEV_LOCK_FILE: join(dir, 'lock'),
-        EXPECTED_STACK_SHA: 'a'.repeat(40), DEV_INSTANCE: 'fixture.example',
+        EXPECTED_STACK_SHA: 'a'.repeat(40), DEV_INSTANCE: 'fixture.example', 'DEV_BAD-NAME': 'ignored',
       } })
     equal(result.code, exit, result.log)
+    ok(!result.log.includes('DEV_BAD-NAME'), result.log)
     deepEqual(result.targets, ['install', 'upload-capacity'])
   }
 })
