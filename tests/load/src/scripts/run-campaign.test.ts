@@ -61,7 +61,7 @@ type Run = {
   code: number | null, commands: string[], log: string, signals: (step: string) => number, steps: string[][], summary: string,
   targets: string[],
 }
-type Interrupt = { after: string, delayMs: number, signal?: NodeJS.Signals }
+type Interrupt = { after: string, delayMs: number, signal?: NodeJS.Signals | 'close-pane' }
 // campaign runs a real definition instead; during runs once the named step has started.
 type Options = { dispatch?: boolean, campaign?: string, env?: Record<string, string>, during?: { after: string, run: () => void } }
 
@@ -128,7 +128,14 @@ esac
     }
     if (interrupt === undefined || interrupting || !log.includes(`START ${interrupt.after}`)) return
     interrupting = true
-    setTimeout(() => child.kill(interrupt.signal ?? 'SIGTERM'), interrupt.delayMs)
+    setTimeout(() => {
+      if (interrupt.signal === 'close-pane') {
+        const session = spawnSync('tmux', ['-S', tmuxSocket, 'list-sessions', '-F', '#{session_name}'], { encoding: 'utf8' })
+          .stdout.split('\n').find(name => name.startsWith('cozy-load-'))
+        ok(session)
+        equal(spawnSync('tmux', ['-S', tmuxSocket, 'kill-session', '-t', session]).status, 0)
+      } else child.kill(interrupt.signal ?? 'SIGTERM')
+    }, interrupt.delayMs)
   })
   child.stderr.on('data', (chunk: Buffer) => { log += chunk })
   const code = await new Promise<number | null>(done => child.on('close', done))
@@ -281,11 +288,11 @@ test('tmux returns completed, failed and inconclusive campaign results to Action
   }
 })
 
-test('losing the Actions shell stops the active producer under the DEV lock', { timeout: 60_000 }, async t => {
+test('losing the Actions shell or tmux pane stops the active producer under the DEV lock', { timeout: 60_000 }, async t => {
   if (!hasFlock() || process.platform !== 'linux') return t.skip('requires Linux flock and bash')
   const dir = mkdtempSync(join(tmpdir(), 'actions-stop-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  for (const signal of ['SIGINT', 'SIGKILL'] as const) {
+  for (const signal of ['SIGINT', 'SIGKILL', 'close-pane'] as const) {
     const lock = join(dir, signal)
     const result = await runCampaign(t, '', { 'upload-capacity': { graceful: true } },
       { after: 'upload-capacity', delayMs: 200, signal }, { dispatch: true, env: {
