@@ -1004,7 +1004,9 @@ HTTP/1.1 204 No Content
 
 Deletes the `search-index` checkpoint of the instance, and launches a
 `search-index` job that indexes all its files again. Its search documents are
-overwritten or deleted by the job, so the search still works meanwhile.
+updated or deleted by the job, so the search still works meanwhile. The fields
+that the job does not write, like the content of the files, are kept: only
+`cozy-stack search rebuild` clears them.
 
 #### Request
 
