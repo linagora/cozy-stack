@@ -74,7 +74,7 @@ async function runCampaign(
     if (options.dispatch) spawnSync('tmux', ['-S', tmuxSocket, 'kill-server'])
     rmSync(root, { recursive: true, force: true })
   })
-  const [dir, bin, steps] = ['harness', 'bin', 'steps'].map(name => join(root, name)) as [string, string, string]
+  const [dir, bin, steps] = [options.dispatch ? 'harness #{session_name}' : 'harness', 'bin', 'steps'].map(name => join(root, name)) as [string, string, string]
   mkdirSync(join(dir, 'campaigns', 'lib'), { recursive: true })
   mkdirSync(join(dir, 'data', 'results'), { recursive: true })
   mkdirSync(bin)
