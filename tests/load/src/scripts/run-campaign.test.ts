@@ -1,7 +1,7 @@
 import { deepEqual, equal, match, ok } from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import {
-  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,6 +29,7 @@ case $target in
   upload-capacity | shared-drive-ramp | org-drive-fanout | mixed-capacity) suffix=$target ;;
   *) suffix= ;;
 esac
+if [[ -n $suffix && -n \${DEV_TEST_SENTINEL:-} ]]; then echo "$DEV_TEST_SENTINEL" >> "$FAKE_STEPS/sentinel"; fi
 echo "$target" >> "$FAKE_STEPS/targets"
 echo "$*" >> "$FAKE_STEPS/commands"
 # Runners take the shared DEV lock on DEV, as the Makefile does.
@@ -63,7 +64,7 @@ type Run = {
 }
 type Interrupt = { after: string, delayMs: number, signal?: NodeJS.Signals | 'close-pane' }
 // campaign runs a real definition instead; during runs once the named step has started.
-type Options = { dispatch?: boolean, campaign?: string, env?: Record<string, string>, during?: { after: string, run: () => void } }
+type Options = { dispatch?: boolean, campaign?: string, env?: Record<string, string>, during?: { after: string, run: (tmuxSocket: string) => void } }
 
 async function runCampaign(
   t: TestContext, definition: string, plays: Record<string, Play>, interrupt?: Interrupt, options: Options = {},
@@ -114,6 +115,7 @@ esac
     writeFileSync(join(root, '.config/cozy-load/dev.env'), 'DEV_LOAD_STEPS=mixed-capacity\n')
   }
   const child = spawn(options.dispatch ? 'python3' : 'bash', args, {
+    timeout: options.dispatch ? 35_000 : 0,
     cwd: dir, env: { ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH}`,
       ...(options.dispatch && { TMUX: `${tmuxSocket},0,0` }), ...options.env },
   })
@@ -123,7 +125,7 @@ esac
   child.stdout.on('data', (chunk: Buffer) => {
     log += chunk
     if (during && log.includes(`START ${during.after}`)) {
-      during.run()
+      during.run(tmuxSocket)
       during = undefined
     }
     if (interrupt === undefined || interrupting || !log.includes(`START ${interrupt.after}`)) return
@@ -149,6 +151,10 @@ esac
   }
   const lines = (name: string): string[] => {
     try { return readFileSync(join(steps, name), 'utf8').split('\n').filter(Boolean) } catch { return [] }
+  }
+  if (options.dispatch) {
+    equal(statSync(join(runs, run, 'run.log')).mode & 0o777, 0o600)
+    if (options.env?.DEV_TEST_SENTINEL) deepEqual(lines('sentinel'), [options.env.DEV_TEST_SENTINEL])
   }
   return {
     code,
@@ -273,17 +279,57 @@ test('an interruption stops the running step once, skips the rest and still summ
 const lockScript = join(harness, 'campaigns', 'lib', 'shared-dev-lock.sh')
 const hasFlock = () => spawnSync('sh', ['-c', 'command -v flock']).status === 0
 
-test('tmux returns completed, failed and inconclusive campaign results to Actions', async t => {
-  if (process.platform !== 'linux') return t.skip('requires Linux tmux and flock')
+const hasDispatchTools = () => process.platform === 'linux' && hasFlock()
+  && spawnSync('tmux', ['-V']).status === 0
+  && spawnSync('python3', ['-c', 'import os, socket; socket.send_fds; os.close(os.pidfd_open(os.getpid()))']).status === 0
+const dispatchPrerequisites = 'requires Linux pidfds, Python 3.9+, tmux and flock'
+
+test('the empty dispatch checks the existing server and starts no scenario', { timeout: 25_000 }, t => {
+  if (!hasDispatchTools()) return t.skip(dispatchPrerequisites)
+  const dir = mkdtempSync(join(tmpdir(), 'actions-check-'))
+  const socket = join(dir, 'tmux.sock')
+  t.after(() => {
+    spawnSync('tmux', ['-S', socket, 'kill-server'])
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const lib = join(dir, 'campaigns/lib')
+  mkdirSync(lib, { recursive: true })
+  for (const file of ['actions-campaign.py', 'supervise-campaign.py']) copyFileSync(join(harness, 'campaigns/lib', file), join(lib, file))
+  writeFileSync(join(dir, 'campaigns/run-campaign.sh'), 'touch unexpected-scenario')
+  const check = () => spawnSync('python3', [join(lib, 'actions-campaign.py'), '--check'], {
+    cwd: dir, env: { ...process.env, HOME: dir, TMUX: `${socket},0,0` }, encoding: 'utf8', timeout: 10_000,
+  })
+  const missing = check()
+  equal(missing.status, 2, missing.stderr)
+  match(missing.stderr, /DEV load launcher:/)
+  equal(spawnSync('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d']).status, 0)
+  const connected = check()
+  equal(connected.status, 0, connected.stderr)
+  ok(!readdirSync(dir).includes('unexpected-scenario'))
+})
+
+test('tmux returns completed, failed and inconclusive campaign results to Actions', { timeout: 60_000 }, async t => {
+  if (!hasDispatchTools()) return t.skip(dispatchPrerequisites)
   const dir = mkdtempSync(join(tmpdir(), 'actions-status-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   for (const exit of [0, 1, 2]) {
     const report = { ...upload, attempts: [{ cleanup_rate: 1, consistency_rate: exit === 1 ? 0 : 1 }] }
+    const sentinel = 'private-dispatch-fixture'
+    let inspected = false
     const result = await runCampaign(t, '', { 'upload-capacity': exit === 2 ? { exit } : { exit, report } },
       undefined, { dispatch: true, env: {
         DEV_LOAD_PROFILE: 'smoke', DEV_LOAD_STEPS: 'upload-capacity', DEV_LOCK_FILE: join(dir, 'lock'),
-        EXPECTED_STACK_SHA: 'a'.repeat(40), DEV_INSTANCE: 'fixture.example', 'DEV_BAD-NAME': 'ignored',
-      } })
+        EXPECTED_STACK_SHA: 'a'.repeat(40), DEV_INSTANCE: 'fixture.example', 'DEV_BAD-NAME': 'ignored', DEV_TEST_SENTINEL: sentinel,
+      }, during: { after: 'upload-capacity', run: socket => {
+        for (const args of [['show-environment', '-g'], ['list-panes', '-a', '-F', '#{pane_start_command}']]) {
+          const seen = spawnSync('tmux', ['-S', socket, ...args], { encoding: 'utf8' })
+          equal(seen.status, 0, seen.stderr)
+          ok(!seen.stdout.includes(sentinel))
+          if (args[0] === 'list-panes') match(seen.stdout, /--worker/)
+        }
+        inspected = true
+      } } })
+    ok(inspected)
     equal(result.code, exit, result.log)
     ok(!result.log.includes('DEV_BAD-NAME'), result.log)
     deepEqual(result.targets, ['install', 'upload-capacity'])
@@ -291,7 +337,7 @@ test('tmux returns completed, failed and inconclusive campaign results to Action
 })
 
 test('losing the Actions shell or tmux pane stops the active producer under the DEV lock', { timeout: 60_000 }, async t => {
-  if (!hasFlock() || process.platform !== 'linux') return t.skip('requires Linux flock and bash')
+  if (!hasDispatchTools()) return t.skip(dispatchPrerequisites)
   const dir = mkdtempSync(join(tmpdir(), 'actions-stop-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   for (const signal of ['SIGINT', 'SIGKILL', 'close-pane'] as const) {
@@ -311,7 +357,7 @@ test('losing the Actions shell or tmux pane stops the active producer under the 
 })
 
 test('a stuck producer and its detached child stop before the supervisor releases the DEV lock', { timeout: 20_000 }, t => {
-  if (process.platform !== 'linux' || !hasFlock()) return t.skip('requires Linux and flock')
+  if (!hasDispatchTools()) return t.skip(dispatchPrerequisites)
   const dir = mkdtempSync(join(tmpdir(), 'actions-deadline-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   mkdirSync(join(dir, 'campaigns'))
