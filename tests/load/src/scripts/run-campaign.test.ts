@@ -308,7 +308,7 @@ test('the empty dispatch checks the existing server and starts no scenario', { t
   ok(!readdirSync(dir).includes('unexpected-scenario'))
 })
 
-test('tmux returns completed, failed and inconclusive campaign results to Actions', { timeout: 60_000 }, async t => {
+test('the Actions launcher exits with the campaign status', { timeout: 60_000 }, async t => {
   if (!hasDispatchTools()) return t.skip(dispatchPrerequisites)
   const dir = mkdtempSync(join(tmpdir(), 'actions-status-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
