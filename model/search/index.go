@@ -185,7 +185,7 @@ const retryOnConflict = 3
 // send, like the content of ADR 015. The fields that can be empty are sent as
 // null, so that a value that is gone is cleared.
 func partialDoc(doc *FileDocument) any {
-	null := func(s string) any {
+	nilIfEmpty := func(s string) any {
 		if s == "" {
 			return nil
 		}
@@ -197,7 +197,7 @@ func partialDoc(doc *FileDocument) any {
 		Mime        any `json:"mime"`
 		Class       any `json:"class"`
 		UpdatedAt   any `json:"updated_at"`
-	}{doc, null(doc.DisplayName), null(doc.Mime), null(doc.Class), null(doc.UpdatedAt)}
+	}{doc, nilIfEmpty(doc.DisplayName), nilIfEmpty(doc.Mime), nilIfEmpty(doc.Class), nilIfEmpty(doc.UpdatedAt)}
 }
 
 // docSkipped returns true if the file or folder is under a skipped folder. A
