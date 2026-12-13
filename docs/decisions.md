@@ -435,5 +435,5 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 - Decision: the search-index job writes a file with an `update` action, `doc_as_upsert` and `retry_on_conflict` at 3, instead of an `index` action. The fields that can be empty are sent as `null`, so that a value that is gone is cleared.
 - Decided by: Anton Shepilov, in a session with an agent (Claude Code), 2026-12-13, as planned by ADR 015 ([#5524](https://github.com/linagora/cozy-stack/pull/5524)).
-- Why: the content job of ADR 015 writes `content`, `lang` and `content_md5` in the same documents; an `index` action replaces the whole document, so a rename would drop the text. An update reads and writes the whole document again, about 2 ms per file with text (ADR 015 notes).
+- Why: the content job of ADR 015 writes `content`, `lang` and `content_md5` in the same documents; an `index` action replaces the whole document, so a rename would drop the text. An update reads and writes the whole document again: about 2 ms for a file with 16 KB of text, 130 ms for 1 MB (ADR 015 notes). A job sends up to 500 changes in one `_bulk` request and the client times out after 10 s, so the content step must bound the text per request or raise that timeout.
 - Scope: `model/search` (`bulkActions`), the `files_v1` index.
