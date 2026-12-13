@@ -533,7 +533,9 @@ care of it later.
 -   A list of sharing `rules`, each rule being composed of:
     -   a `title`, that will be displayed to the recipients before they accept
         the sharing
-    -   a `doctype` (and a `mime` if the doctype is `io.cozy.files`)
+    -   a `doctype` (and a `mime` if the doctype is `io.cozy.files`); the
+        accounts (`io.cozy.accounts`) cannot be shared, as the stack seals
+        their credentials with its own keys
     -   a `selector` (by default, it’s the `id`) and `values` (one identifier, a
         list of identifiers, files and folders inside a folder, files that are
         referenced by the same document, documents bound to a previous sharing

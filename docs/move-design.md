@@ -124,14 +124,17 @@ the user before the move.
 
 ### Konnectors
 
-See the apps section. For konnectors that have a on_delete_accounts hook, we have
-to use some tricks:
+See the apps section. The accounts (`io.cozy.accounts` and
+`io.cozy.accounts.soft_deleted`) are not imported: the stack seals their
+credentials with its own keys, so it would decrypt a box taken from another
+instance. After a move, the user creates their konnector accounts again. The
+konnector triggers are imported, but the stack deletes each of them the first
+time it runs, as its account is missing.
 
-- we delete the accounts on the target instance for the reset while the
-  instance is blocked, but the konnectors can still make requests to the stack
-  for those executions (allowed via a flag in redis)
-- the accounts from the source instance are not imported on the target, as they
-  will be useless soon (when they will be deleted by the source).
+For konnectors that have a on_delete_accounts hook, we delete the accounts on
+the target instance for the reset while the instance is blocked, but the
+konnectors can still make requests to the stack for those executions (allowed
+via a flag in redis).
 
 ### Sessions
 

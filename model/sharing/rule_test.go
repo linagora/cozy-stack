@@ -33,6 +33,16 @@ func TestValidatesRules(t *testing.T) {
 		},
 	}
 	assert.Equal(t, ErrInvalidRule, s.ValidateRules())
+	for _, doctype := range []string{consts.Accounts, consts.SoftDeletedAccounts} {
+		s.Rules = []Rule{
+			{
+				Title:   "accounts cannot be shared",
+				DocType: doctype,
+				Values:  []string{"foo"},
+			},
+		}
+		assert.Equal(t, ErrInvalidRule, s.ValidateRules(), doctype)
+	}
 	s.Rules = []Rule{
 		{
 			Title:   "add is invalid",

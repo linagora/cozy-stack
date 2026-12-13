@@ -479,3 +479,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent (GHSA-gmqv-cxjp-j56p), to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: Go matches JSON keys whatever their case and CouchDB does not, so a body with `docs` and `Docs` passed the checks on one list while CouchDB wrote the other: a design document went through, and the events read past the end of the list.
 - Scope: `pkg/couchdb` (`ProxyBulkDocs`), every client that writes with `_bulk_docs`; numbers go through the Go JSON decoder, as on the other data routes.
+
+## 2026-12-13, [Product] Accounts are not shared, and a move does not import them
+
+- Decision: a sharing rule on `io.cozy.accounts` (or `io.cozy.accounts.soft_deleted`) is invalid, on the sharer and on the recipient. The import of a move or of an export skips the documents of these two doctypes; it reads the name of each folder of the archive as CouchDB names the database (any case, `-` or `:` for `.`), so an alias of a doctype cannot miss its special case. A sharing created before keeps its rule, with no migration, but the replication no longer writes the accounts it receives, and a new member cannot join it. The routes that write an account drop a foreign `*_encrypted` field whatever the case of its keys, since the `Account` struct decodes `Auth` or `Credentials_Encrypted` too.
+- Decided by: Anton Shepilov, in a session with an agent (Claude Code), 2026-12-13.
+- Why: the stack seals the credentials of an account with vault keys shared by every instance, so it would decrypt a box taken from another instance, sent by a sharing member or planted in an archive.
+- Scope: `model/sharing` (`ValidateRules`, `ApplyBulkDocs`), `model/move` (`importZip`), `model/account` (`DropForeignEncrypted`). After a move, the user creates the konnector accounts again; the imported konnector triggers are deleted at their first run, as their account is missing.

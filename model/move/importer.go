@@ -88,17 +88,6 @@ func (im *importer) downloadFile(cursor string) error {
 	return err
 }
 
-func reportImportDoctype(doctype string) string {
-	switch couchdb.EscapeCouchdbName(doctype) {
-	case couchdb.EscapeCouchdbName(consts.PublicLinkReports):
-		return consts.PublicLinkReports
-	case couchdb.EscapeCouchdbName(consts.Permissions):
-		return consts.Permissions
-	default:
-		return doctype
-	}
-}
-
 func (im *importer) importZip(zr *zip.Reader) error {
 	var errm error
 
@@ -111,11 +100,12 @@ func (im *importer) importZip(zr *zip.Reader) error {
 		if len(parts) != 2 {
 			continue // "instance.json" for example
 		}
-		doctype := parts[0]
+		// An alias of a doctype (case, '-' or ':' for '.') is written to its database, so it must reach its special case.
+		doctype := strings.ToLower(strings.NewReplacer("-", ".", ":", ".").Replace(parts[0]))
 		id := strings.TrimSuffix(parts[1], ".json")
 
 		// Special cases
-		switch reportImportDoctype(doctype) {
+		switch doctype {
 		case consts.PublicLinkReports:
 			// Checkpoints and bindings are local authority; CSVs remain ordinary files.
 			continue
@@ -169,10 +159,8 @@ func (im *importer) importZip(zr *zip.Reader) error {
 		case consts.Apps, consts.Konnectors:
 			im.installApp(id)
 			continue
-		case consts.Accounts:
-			if err := im.importAccount(file); err != nil {
-				errm = multierror.Append(errm, err)
-			}
+		case consts.Accounts, consts.SoftDeletedAccounts:
+			// The stack seals credentials with keys shared by every instance, so it would decrypt a planted box.
 			continue
 		case consts.Triggers:
 			if err := im.importTrigger(file); err != nil {
@@ -294,34 +282,6 @@ func (im *importer) readDoc(zf *zip.File) (map[string]interface{}, error) {
 		return nil, err
 	}
 	return doc, nil
-}
-
-func (im *importer) importAccount(zf *zip.File) error {
-	doc, err := im.readDoc(zf)
-	if err != nil {
-		return err
-	}
-
-	// Note: the slug will be empty for aggregator accounts, and it won't be
-	// imported as an aggregator account is used by other accounts with a hook
-	// on deletion.
-	slug, _ := doc["account_type"].(string)
-	man, err := app.GetKonnectorBySlug(im.inst, slug)
-	if errors.Is(err, app.ErrNotFound) {
-		im.installApp(consts.Konnectors + "/" + slug)
-		man, err = app.GetKonnectorBySlug(im.inst, slug)
-	}
-	if err != nil || man.OnDeleteAccount() != "" {
-		im.servicesInError[slug] = true
-		return nil
-	}
-
-	docs := []interface{}{doc}
-	olds := make([]interface{}, len(docs))
-	if err := couchdb.EnsureDBExist(im.inst, consts.Accounts); err != nil {
-		return err
-	}
-	return couchdb.BulkUpdateDocs(im.inst, consts.Accounts, docs, olds)
 }
 
 func (im *importer) readTrigger(zf *zip.File) (*job.TriggerInfos, error) {
