@@ -287,6 +287,23 @@ func rejectGuardedSettings(doctype, docid string) error {
 	return nil
 }
 
+func isBitwardenSettings(doctype, docid string) bool {
+	return doctype == consts.Settings && docid == consts.BitwardenSettingsID
+}
+
+// The vault key is shared by every instance, so a box from another one would open.
+func keepStoredOrgKey(doc, old map[string]interface{}) {
+	// encoding/json fills the field from a key in any case, like the Kelvin sign for a k.
+	for k := range doc {
+		if strings.EqualFold(k, "encrypted_organization_key") {
+			delete(doc, k)
+		}
+	}
+	if key, ok := old["encrypted_organization_key"]; ok {
+		doc["encrypted_organization_key"] = key
+	}
+}
+
 // UpdateDoc updates the document given in the request or creates a new one with
 // the given id.
 func UpdateDoc(c echo.Context) error {
@@ -328,8 +345,12 @@ func UpdateDoc(c echo.Context) error {
 		return jsonapi.Errorf(http.StatusBadRequest, "document _id doesnt match url")
 	}
 
+	bitwardenSettings := isBitwardenSettings(doctype, docid)
 	if doc.ID() == "" {
 		doc.SetID(docid)
+		if bitwardenSettings {
+			keepStoredOrgKey(doc.M, nil)
+		}
 		return createNamedDoc(c, doc)
 	}
 
@@ -339,7 +360,7 @@ func UpdateDoc(c echo.Context) error {
 
 	errWhole := middlewares.AllowWholeType(c, permission.PUT, doc.DocType())
 	var old *couchdb.JSONDoc
-	if orgdirectory.IsManagedDirectoryDoctype(doc.DocType()) || errWhole != nil {
+	if orgdirectory.IsManagedDirectoryDoctype(doc.DocType()) || errWhole != nil || bitwardenSettings {
 		old = &couchdb.JSONDoc{}
 		errFetch := couchdb.GetDoc(instance, doc.DocType(), doc.ID(), old)
 		if errFetch != nil {
@@ -364,6 +385,10 @@ func UpdateDoc(c echo.Context) error {
 		if errNew != nil {
 			return errNew
 		}
+	}
+
+	if bitwardenSettings {
+		keepStoredOrgKey(doc.M, old.M)
 	}
 
 	errUpdate := couchdb.UpdateDoc(instance, &doc)

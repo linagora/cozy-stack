@@ -2,11 +2,14 @@ package data
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/account"
+	bwsettings "github.com/cozy/cozy-stack/model/bitwarden/settings"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/settings"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -240,6 +243,49 @@ func TestData(t *testing.T) {
 			WithHeader("Authorization", "Bearer "+bitwardenToken).
 			Expect().Status(200).
 			JSON().Object().ValueEqual("key", "bitwarden-vault-key")
+	})
+
+	t.Run("BitwardenSettingsKeepStoredOrgKey", func(t *testing.T) {
+		_, settingsToken := setup.GetTestClient(consts.Settings)
+		e := testutils.CreateTestClient(t, ts.URL)
+		url := "/data/" + consts.Settings + "/" + consts.BitwardenSettingsID
+		foreign, err := account.EncryptCredentialsData(base64.StdEncoding.EncodeToString([]byte("foreign")))
+		require.NoError(t, err)
+		stored := func() *bwsettings.Settings {
+			s, err := bwsettings.Get(testInstance)
+			require.NoError(t, err)
+			return s
+		}
+
+		s := stored()
+		require.NoError(t, s.EnsureCozyOrganization(testInstance))
+		require.NoError(t, s.Save(testInstance))
+		orgKey, err := s.OrganizationKey()
+		require.NoError(t, err)
+		// encoding/json reads a key whatever its case (the Kelvin sign is a k), and the last one wins.
+		e.PUT(url).
+			WithHeader("Authorization", "Bearer "+settingsToken).
+			WithJSON(M{
+				"_id":                             consts.BitwardenSettingsID,
+				"_rev":                            s.Rev(),
+				"encrypted_organization_key":      foreign,
+				"encrypted_organization_\u212aey": foreign,
+				"extension_installed":             true,
+			}).
+			Expect().Status(200)
+		after := stored()
+		assert.True(t, after.ExtensionInstalled)
+		key, err := after.OrganizationKey()
+		require.NoError(t, err)
+		assert.Equal(t, orgKey, key)
+
+		// Without a stored document, every box is foreign.
+		require.NoError(t, couchdb.DeleteDoc(testInstance, after))
+		e.PUT(url).
+			WithHeader("Authorization", "Bearer "+settingsToken).
+			WithJSON(M{"Encrypted_Organization_Key": foreign}).
+			Expect().Status(200)
+		assert.Empty(t, stored().EncryptedOrgKey)
 	})
 
 	t.Run("InstanceSettingsAreNotWritable", func(t *testing.T) {

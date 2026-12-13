@@ -288,6 +288,9 @@ be returned.
 -   If no id is provided in URL, an error 400 is returned
 -   If the id provided in URL is not the same than the one in document, an error
     400 is returned.
+-   For `io.cozy.settings.bitwarden` in `io.cozy.settings`, the stack writes the
+    `encrypted_organization_key` already stored, whatever the client sends, and
+    none when the document is created with this route.
 
 ## Create a document with a fixed id
 
