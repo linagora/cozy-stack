@@ -62,6 +62,7 @@ Create a new sharing. The sharing rules and recipients must be specified. The
 
 To create a sharing, no permissions on `io.cozy.sharings` are needed: an
 application can create a sharing on the documents for whose it has a permission.
+A rule on `io.cozy.settings` is refused.
 
 A rule on `io.cozy.accounts` is refused with `400 Bad Request`, and a recipient
 refuses a sharing request with such a rule.

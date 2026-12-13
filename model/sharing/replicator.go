@@ -684,9 +684,9 @@ func (s *Sharing) ApplyBulkDocs(inst *instance.Instance, payload DocsByDoctype) 
 	for doctype, docs := range payload {
 		inst.Logger().WithNamespace("replicator").
 			Debugf("Apply bulk docs %s: %#v", doctype, docs)
-		// A sharing created before the rules refused the accounts must not bring
-		// a credentials box sealed by another instance.
-		if doctype == consts.Accounts {
+		// A sharing created before the rules refused the accounts and the settings
+		// must not bring a box sealed by another instance.
+		if doctype == consts.Accounts || doctype == consts.Settings {
 			continue
 		}
 		if doctype == consts.Files {

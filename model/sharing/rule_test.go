@@ -45,6 +45,14 @@ func TestValidatesRules(t *testing.T) {
 	}
 	s.Rules = []Rule{
 		{
+			Title:   "the settings hold a box sealed with the vault key",
+			DocType: consts.Settings,
+			Values:  []string{"foo"},
+		},
+	}
+	assert.Equal(t, ErrInvalidRule, s.ValidateRules())
+	s.Rules = []Rule{
+		{
 			Title:   "add is invalid",
 			DocType: "io.cozy.tests",
 			Values:  []string{"foo"},

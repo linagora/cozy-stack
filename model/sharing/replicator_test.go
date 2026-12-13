@@ -732,6 +732,28 @@ func TestReplicator(t *testing.T) {
 
 		assertNoDoc(t, inst, consts.Accounts, id)
 	})
+
+	t.Run("ApplyBulkDocsSkipsSettings", func(t *testing.T) {
+		s := Sharing{
+			SID:   uuidv7(),
+			Rules: []Rule{{Title: "settings", DocType: consts.Settings, Selector: "hello", Values: []string{"world"}}},
+		}
+		id := uuidv7()
+		payload := DocsByDoctype{
+			consts.Settings: DocsList{{
+				"_id":  id,
+				"_rev": "1-abc",
+				"_revisions": map[string]interface{}{
+					"start": float64(1),
+					"ids":   []interface{}{"abc"},
+				},
+				"hello":                      "world",
+				"encrypted_organization_key": "box from another instance",
+			}},
+		}
+		assert.NoError(t, s.ApplyBulkDocs(inst, payload))
+		assertNoDoc(t, inst, consts.Settings, id)
+	})
 }
 
 func uuidv7() string {

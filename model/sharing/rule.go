@@ -101,6 +101,9 @@ func (s *Sharing) ValidateRules() error {
 		} else if rule.DocType == consts.Accounts {
 			// The stack would decrypt a credentials box sealed by another instance.
 			return ErrInvalidRule
+		} else if rule.DocType == consts.Settings {
+			// A peer would write the instance settings, or an organization key sealed by another instance.
+			return ErrInvalidRule
 		}
 		if rule.Add == "" {
 			s.Rules[i].Add = ActionRuleNone
