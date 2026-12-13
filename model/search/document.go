@@ -20,7 +20,8 @@ type FileDocument struct {
 	ScopedDirKey    string `json:"scoped_dir_key"`
 	Type            string `json:"type"`
 	// Name is composed (NFC), as the queries; DisplayName is the name as
-	// stored, when it differs from its NFC form.
+	// stored, when it differs from its NFC form. A field that can be empty
+	// must also be sent as null by partialDoc, so that an update clears it.
 	Name        string `json:"name"`
 	DisplayName string `json:"display_name,omitempty"`
 	Mime        string `json:"mime,omitempty"`

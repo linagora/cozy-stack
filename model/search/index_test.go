@@ -21,11 +21,13 @@ import (
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/unicode/norm"
 )
 
 func TestBulkActions(t *testing.T) {
+	stored := norm.NFD.String("été.txt")
 	changes := []couchdb.Change{
-		{DocID: "f1", Doc: couchdb.JSONDoc{M: map[string]any{"_id": "f1", "type": "file", "name": "a.txt", "dir_id": "d1"}}},
+		{DocID: "f1", Doc: couchdb.JSONDoc{M: map[string]any{"_id": "f1", "type": "file", "name": stored, "dir_id": "d1", "mime": "text/plain"}}},
 		// Its parent was not loaded: indexed
 		{DocID: "f4", Doc: couchdb.JSONDoc{M: map[string]any{"_id": "f4", "type": "file", "name": "b.txt", "dir_id": "gone"}}},
 		{DocID: "f2", Deleted: true, Doc: couchdb.JSONDoc{M: map[string]any{"_id": "f2", "_deleted": true}}},
@@ -45,7 +47,8 @@ func TestBulkActions(t *testing.T) {
 	assert.Equal(t,
 		`{"update":{"_id":"alice.example.net:f1","retry_on_conflict":3}}`+"\n"+
 			`{"doc":{"resource_key":"alice.example.net:f1","owner_instance_id":"alice.example.net","doc_id":"f1","dir_id":"d1",`+
-			`"scoped_dir_key":"alice.example.net:d1","type":"file","name":"a.txt","trashed":false,"owner_uid":"alice-uid",`+nulls+`},"doc_as_upsert":true}`+"\n"+
+			`"scoped_dir_key":"alice.example.net:d1","type":"file","name":"`+norm.NFC.String(stored)+`","trashed":false,"owner_uid":"alice-uid",`+
+			`"display_name":"`+stored+`","mime":"text/plain","class":null,"updated_at":null},"doc_as_upsert":true}`+"\n"+
 			`{"update":{"_id":"alice.example.net:f4","retry_on_conflict":3}}`+"\n"+
 			`{"doc":{"resource_key":"alice.example.net:f4","owner_instance_id":"alice.example.net","doc_id":"f4","dir_id":"gone",`+
 			`"scoped_dir_key":"alice.example.net:gone","type":"file","name":"b.txt","trashed":false,"owner_uid":"alice-uid",`+nulls+`},"doc_as_upsert":true}`+"\n"+
