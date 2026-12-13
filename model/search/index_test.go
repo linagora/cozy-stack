@@ -133,20 +133,20 @@ func TestIndex(t *testing.T) {
 	})
 
 	t.Run("a change of the metadata keeps the content", func(t *testing.T) {
-		doc := createTextFile(t, inst, dir.ID(), "Café.txt")
+		name := "Café.txt" // the file is renamed to its composed form
+		doc := createTextFile(t, inst, dir.ID(), norm.NFD.String(name))
 		require.NoError(t, Index(ctx, inst, log))
-		assert.Equal(t, "Café.txt", indexed(t, client, inst.Domain, doc.ID())[doc.ID()]["display_name"])
+		assert.Equal(t, norm.NFD.String(name), indexed(t, client, inst.Domain, doc.ID())[doc.ID()]["display_name"])
 		// The content job writes its fields with a partial update (ADR 015)
 		content := fmt.Sprintf(`{"update":{"_id":%q}}`+"\n"+`{"doc":{"lang":"en","content":{"en":"hello"}}}`+"\n",
 			Key(inst.Domain, doc.ID()))
 		require.NoError(t, client.Bulk(ctx, FilesIndex, []byte(content)))
 
-		newName := "Café.txt"
-		_, err := vfs.ModifyFileMetadata(inst.VFS(), doc, &vfs.DocPatch{Name: &newName})
+		_, err := vfs.ModifyFileMetadata(inst.VFS(), doc, &vfs.DocPatch{Name: &name})
 		require.NoError(t, err)
 		require.NoError(t, Index(ctx, inst, log))
 		got := indexed(t, client, inst.Domain, doc.ID())[doc.ID()]
-		assert.Equal(t, newName, got["name"])
+		assert.Equal(t, name, got["name"])
 		assert.Nil(t, got["display_name"], "a field that is gone is cleared")
 		assert.Equal(t, "en", got["lang"])
 		assert.Equal(t, map[string]any{"en": "hello"}, got["content"])
