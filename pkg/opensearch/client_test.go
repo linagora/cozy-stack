@@ -174,6 +174,17 @@ func TestBulk(t *testing.T) {
 		assert.Equal(t, 429, osErr.Status)
 		assert.Equal(t, "c", osErr.DocID)
 	})
+
+	t.Run("a conflict left after the retries comes first", func(t *testing.T) {
+		c, _ := newTestClient(t, 200, `{"errors":true,"items":[
+			{"update":{"_id":"b","status":400,"error":{"type":"mapper_parsing_exception","reason":"failed to parse"}}},
+			{"update":{"_id":"c","status":409,"error":{"type":"version_conflict_engine_exception","reason":"conflict"}}}]}`)
+		err := c.Bulk(context.Background(), "files_v1", ndjson)
+		var osErr *Error
+		require.True(t, errors.As(err, &osErr))
+		assert.Equal(t, 409, osErr.Status)
+		assert.Equal(t, "c", osErr.DocID)
+	})
 }
 
 func TestErrors(t *testing.T) {

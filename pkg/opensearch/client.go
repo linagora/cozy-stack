@@ -143,8 +143,9 @@ func (c *Client) DeleteIndex(ctx context.Context, name string) error {
 
 // Bulk sends NDJSON actions to an index. The action lines must not set
 // _index. OpenSearch answers 200 even when some actions fail, so a failed
-// action is returned as an error: one that can be retried (429 or 5xx) if
-// there is one, else the first one.
+// action is returned as an error: one that can be retried (409 for an update
+// whose retries on conflict are used up, 429 or 5xx) if there is one, else
+// the first one.
 func (c *Client) Bulk(ctx context.Context, index string, ndjson []byte) error {
 	var res struct {
 		Errors bool                        `json:"errors"`
@@ -164,7 +165,7 @@ func (c *Client) Bulk(ctx context.Context, index string, ndjson []byte) error {
 				continue
 			}
 			err := &Error{Status: r.Status, Type: r.Error.Type, Reason: r.Error.Reason, DocID: r.ID}
-			if r.Status == http.StatusTooManyRequests || r.Status >= 500 {
+			if r.Status == http.StatusConflict || r.Status == http.StatusTooManyRequests || r.Status >= 500 {
 				return err
 			}
 			if first == nil {
