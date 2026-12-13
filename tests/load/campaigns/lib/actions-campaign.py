@@ -1,6 +1,7 @@
 """Run a DEV campaign on the load runner's existing tmux server."""
 
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -46,13 +47,16 @@ def worker(path, check):
         _, fds, _, _ = socket.recv_fds(control, 1, 1)
         if not fds:  # The dispatch ended before startup.
             return 2
+        # A pane hangup (or Ctrl-C) closes the same input as a cancelled Actions job.
+        for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda *_: control.shutdown(socket.SHUT_RD))
         command = ["/bin/true"] if check else ["/bin/bash", "campaigns/run-campaign.sh", "dev-load", "--watch-dispatch"]
         env = {key: os.environ[key] for key in ("HOME", "USER", "LOGNAME") if key in os.environ}
         with os.fdopen(fds[0], "wb") as log:
             # The campaign forwards TERM to its active step, which stops k6 under the DEV lock.
             result = subprocess.run(
                 ["timeout", "--foreground", "--kill-after=15m", "180m", *command],
-                stdin=control, stdout=log, stderr=log,
+                stdin=control, stdout=log, stderr=log, start_new_session=True,
                 env={**env, "PATH": os.defpath},
             )
             status = result.returncode
