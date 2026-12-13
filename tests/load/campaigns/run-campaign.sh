@@ -37,7 +37,7 @@ if [[ ${2:-} == --watch-dispatch ]]; then
     set +a
   fi
   # Dispatch settings take precedence over the VM fixture defaults.
-  # A closed pipe before the blank record means GitHub already cancelled.
+  # A closed control socket before the blank record means GitHub already cancelled.
   while :; do
     IFS= read -r -d '' setting || exit 2
     [[ -n $setting ]] || break
@@ -115,7 +115,6 @@ trap on_exit EXIT
 INTERRUPTED=
 trap 'INTERRUPTED=INT' INT
 trap 'INTERRUPTED=TERM' TERM
-
 
 {
   echo "campaign=$CAMPAIGN"

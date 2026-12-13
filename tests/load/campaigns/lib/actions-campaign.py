@@ -8,8 +8,8 @@ import subprocess
 import sys
 import tempfile
 
-SETTINGS = {"PATH", "EXPECTED_STACK_SHA", "GITHUB_STEP_SUMMARY", "GRAFANA_URL", "HTTPS_PROXY", "NO_PROXY"}
-PREFIXES = ("DEV_", "SEED_", "MIXED_", "FANOUT_", "CAPACITY_", "COZY_", "COMPOSE_", "DOCKER_", "SSL_CERT_")
+SETTING_NAMES = {"PATH", "EXPECTED_STACK_SHA", "GITHUB_STEP_SUMMARY", "GRAFANA_URL", "HTTPS_PROXY", "NO_PROXY"}
+SETTING_PREFIXES = ("DEV_", "SEED_", "MIXED_", "FANOUT_", "CAPACITY_", "COZY_", "COMPOSE_", "DOCKER_", "SSL_CERT_")
 
 
 def dispatch(check):
@@ -32,7 +32,7 @@ def dispatch(check):
         socket.send_fds(control, [b"L"], [sys.stdout.fileno()])
         if not check:
             for name, value in os.environ.items():
-                if name.isascii() and name.isidentifier() and (name in SETTINGS or name.startswith(PREFIXES)):
+                if name.isascii() and name.isidentifier() and (name in SETTING_NAMES or name.startswith(SETTING_PREFIXES)):
                     control.sendall(os.fsencode(f"{name}={value}") + b"\0")
             control.sendall(b"\0")
         status = control.recv(1)
