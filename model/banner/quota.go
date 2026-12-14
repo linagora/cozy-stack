@@ -82,6 +82,18 @@ func EvaluateQuotaLevels(levels *instance.QuotaStates, state QuotaState, now tim
 	}
 }
 
+// EvaluateQuotaFollowed returns the banner of an instance that follows the
+// Twake Quota levels: the higher of the banners of the levels and of the disk
+// quota of the instance, which still refuses the writes until the cloudery
+// lifts it (#2704).
+func EvaluateQuotaFollowed(levels *instance.QuotaStates, state QuotaState, now time.Time) *Banner {
+	fromLevels := EvaluateQuotaLevels(levels, state, now)
+	if fromDisk := EvaluateQuota(state, now); fromDisk != nil && (fromLevels == nil || fromDisk.Priority > fromLevels.Priority) {
+		return fromDisk
+	}
+	return fromLevels
+}
+
 func buildQuotaBanner(id, severity string, priority int, msgid string, state QuotaState, now time.Time) *Banner {
 	// No StartsAt: a re-evaluation states no window, so Materialize keeps the
 	// moment the occurrence began rather than moving it to this evaluation.

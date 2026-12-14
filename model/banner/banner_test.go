@@ -27,6 +27,21 @@ func TestEvaluateQuotaLevels(t *testing.T) {
 	assert.Equal(t, BannerIDQuotaExceeded, EvaluateQuotaLevels(states("ok", "exceeded"), QuotaState{}, now).BannerID)
 }
 
+func TestEvaluateQuotaFollowed(t *testing.T) {
+	states := func(pool string) *instance.QuotaStates {
+		return &instance.QuotaStates{Pool: &instance.QuotaState{Level: pool, Limit: 10 * gigabyte}}
+	}
+	fine := QuotaState{Used: gigabyte, Quota: 10 * gigabyte}
+	nearlyFull := QuotaState{Used: 9 * gigabyte, Quota: 10 * gigabyte}
+	full := QuotaState{Used: 10 * gigabyte, Quota: 10 * gigabyte}
+	assert.Nil(t, EvaluateQuotaFollowed(states("ok"), fine, now))
+	assert.Equal(t, BannerIDQuotaAlmostFull, EvaluateQuotaFollowed(states("critical"), fine, now).BannerID, "the pool")
+	assert.Equal(t, BannerIDQuotaAlmostFull, EvaluateQuotaFollowed(states("ok"), nearlyFull, now).BannerID, "the disk quota of the instance")
+	assert.Equal(t, BannerIDQuotaExceeded, EvaluateQuotaFollowed(states("critical"), full, now).BannerID, "the disk quota refuses the writes")
+	assert.Equal(t, BannerIDQuotaExceeded, EvaluateQuotaFollowed(states("exceeded"), nearlyFull, now).BannerID, "the pool refuses the writes")
+	assert.Nil(t, EvaluateQuotaFollowed(states("ok"), QuotaState{Used: 10 * gigabyte}, now), "no disk quota")
+}
+
 func TestEvaluateQuota(t *testing.T) {
 	t.Run("no banner below the warning threshold", func(t *testing.T) {
 		assert.Nil(t, EvaluateQuota(QuotaState{Used: 5 * gigabyte, Quota: 10 * gigabyte}, now))

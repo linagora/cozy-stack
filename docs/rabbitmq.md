@@ -705,9 +705,9 @@ JSON mode with the type as routing key. The Stack reads them from
   once.
 - It is off by default, turned on per context by `quota_states.enabled`: the
   instances of the other contexts store nothing. Once the pool has a limit,
-  the quota banner follows the states instead of the disk quota of the
-  instance, `quota.almost-full` while the pool is `critical` and
-  `quota.exceeded` while the pool or the member is `exceeded` (see
+  the quota banner follows the states too, `quota.almost-full` while the
+  pool is `critical` and `quota.exceeded` while the pool or the member is
+  `exceeded`, unless the disk quota of the instance gives a higher one (see
   [Banners](banners.md)), and `GET /settings/personal-usage` returns the
   member's personal limit and usage across the apps (see
   [Settings](settings.md#get-settingspersonal-usage)).
