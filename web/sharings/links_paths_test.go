@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cozy/cozy-stack/pkg/assets/dynamic"
 	build "github.com/cozy/cozy-stack/pkg/config"
@@ -152,8 +151,7 @@ func TestPublicLinkOnASharedDriveFolder(t *testing.T) {
 		ws := e.GET("/sharings/drives/" + sharingID + "/realtime").
 			WithWebsocketUpgrade().Expect().Status(http.StatusSwitchingProtocols).Websocket()
 		defer ws.Disconnect()
-		ws.WriteText(fmt.Sprintf(`{"method":"AUTH","payload":%q}`, twoRoots))
-		time.Sleep(50 * time.Millisecond)
+		authRealtime(t, ws, twoRoots)
 		patchDirName(t, e, acmeToken, notesID, "Reports")
 
 		msg := ws.Expect().TextMessage().JSON().Object()
