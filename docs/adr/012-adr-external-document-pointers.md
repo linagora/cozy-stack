@@ -14,14 +14,14 @@
 
 Accepting this ADR does **not** activate the integration.
 
-**What the lab already does:** it uses RabbitMQ to send pointer commands to Stack and to report Drive changes back. It supports nominal personal and shared-drive workflows and can rebuild personal entries from current Docs state. It does not provide the recovery for incomplete operations described in Appendix A.
+**What the lab already does:** `twake-docs-side-service` keeps Docs and Drive in sync for personal and shared drives. It already handles some refusals, such as a rejected move, and supports retries and manual replay. The `pending` field and the safeguards in [Appendix A](#appendix-a-recovering-from-incomplete-operations) are requirements of this proposal, not guarantees of the lab.
 
 ## Terms
 
 - **Docs**: the external app. It stores the document and decides who can read or edit it.
 - **Stack**: Cozy Stack. It stores the Drive entry and decides who can see it.
 - **Pointer**: a Drive entry that refers to a Docs document by the ID Docs assigned to it.
-- **Connector**: the service between Docs and Stack. It sends commands to Stack and receives Stack's events.
+- **`twake-docs-side-service`**: the service that translates changes in Docs into requests to Stack and vice versa.
 - **Provisional move**: a move shown in Drive while Docs has not yet confirmed the access change it requires.
 
 ## Who controls what
@@ -38,10 +38,30 @@ Consequences:
 
 - A role shown in Drive is information, not a grant.
 - Removing the pointer itself does not delete the document. Drive will not offer a separate action to permanently delete the document in Docs.
-- Drive does not offer downloads or file version history for Docs pointers. The other applicable Drive actions must work, including creating, copying, renaming, moving, trashing and restoring. A copy stays pending until Docs creates a distinct document and the connector associates it with the copied entry.
+- Drive does not offer downloads or file version history for Docs pointers. The other applicable Drive actions must work, including creating, copying, renaming, moving, trashing and restoring. A copy stays pending until Docs creates a distinct document and `twake-docs-side-service` associates it with the copied entry.
 - Ordinary Drive files do not change: they are still stored, opened and shared as before, without Docs.
 
 In the lab, when the document owner trashes a pointer from Drive, the document moves to the Docs trash. Restoring it brings back the same document. The lab's documented rule for emptying the Drive trash is to remove only the pointer, not the document in the Docs trash.
+
+## How twake-docs-side-service works
+
+`twake-docs-side-service` implements the rules specific to Docs so Stack does not need to understand the Docs permissions model. It has no database of its own.
+
+```mermaid
+flowchart LR
+    Drive -->|File actions| Stack
+    Stack -->|Drive events| MQ[RabbitMQ]
+    MQ -->|Drive and Docs events| Service[twake-docs-side-service]
+    Docs -->|Document and access events| MQ
+    Service -->|Read state or request changes over HTTP| Docs
+    Service -->|Pointer commands| MQ
+    MQ -->|Pointer commands| Stack
+```
+
+- **From Docs to Drive.** When someone creates, renames or shares a document, the service reads the current state from Docs and asks Stack to create, update or remove the corresponding pointers.
+- **From Drive to Docs.** Stack reports what happened to a pointer and who acted. The service determines whether to request a change in Docs on that person's behalf. For example, copying a pointer requires a new document in Docs. An event is not permission to make that change, nor proof that a command succeeded.
+- **Shared drives.** When membership changes, the service asks Docs to update access based on that drive's membership. Docs decides which rights each person retains.
+- **Periodic checks.** The service refreshes membership-based access and asks Stack to rebuild personal listings from current Docs permissions. This does not depend on receiving every event in order. Personal repair leaves shared-drive entries, replicas received from others and copies awaiting a new document alone.
 
 ## In a personal drive
 
@@ -64,34 +84,31 @@ Bob moves the *Team budget* entry into the Finance shared drive.
 
 Use the lab's rules as the starting point for access changes requested from Drive. For example, Docs can grant access based on a shared drive's accepted members and their reader or editor roles. If that grant goes away, a member may still have access through a separate Docs grant.
 
-When the move also asks Docs to change who can open the document:
+### What if Docs refuses the move?
 
-- Drive may show Bob a provisional move, not a completed one.
-- The entry and its title must not be revealed to anyone not already allowed to see them.
-- If Docs refuses, Stack must correct the stored placement without undoing a newer change. Drive must show the corrected listings, including after a reconnect.
+If Bob's move requires an access change in Docs, Stack marks the pointer `pending` and publishes the move event. Drive may show Bob the provisional move but must not reveal the entry or its title to anyone not already allowed to see them.
 
-[Appendix A](#appendix-a-recovering-from-incomplete-operations) covers recovery when the original folder is gone or the result is unknown.
+`twake-docs-side-service` asks Docs to change access for Finance members.
+
+- **Docs accepts.** Once Stack receives confirmation, it clears `pending` and Drive can show the completed move.
+- **Docs refuses.** The service asks Stack to move the pointer back. Stack corrects the stored placement without undoing a newer change. Drive refreshes both listings, including after a reconnect.
+- **The request times out.** Docs may already have applied the change. The move stays pending until the service can establish the outcome. A timeout is not a refusal.
+
+[Appendix A](#appendix-a-recovering-from-incomplete-operations) explains how to retry a failed correction and what to do if the original folder is gone.
 
 ## How the first rollout works
 
 The first rollout covers Docs pointers in both personal and shared drives. Shared-drive changes are in scope, but each action must meet the conditions for enabling it below.
 
-**Messages.** The connector reads the current document state in Docs and asks Stack, by message, to create, update or remove entries. In the other direction, Stack reports eligible changes. A report is an observation: it does not prove that a command succeeded and it does not allow anyone to change rights.
+**Why use RabbitMQ for Stack?** The proposal keeps the lab's message-based interface for Stack.
 
-**Repairing personal entries.**
-
-- To rebuild personal entries, the connector tells Stack which entries should exist according to current Docs permissions. It does not rely on a second permissions list or on the order of messages.
-- Personal repair leaves alone shared-drive entries, replicas received from others and copies awaiting a new document. It does not repair shared-drive changes.
-
-**Why use RabbitMQ for Stack?** The lab uses RabbitMQ for commands to Stack and events from Stack. The connector uses HTTP separately to read the current state from Docs.
-
-A scoped HTTP API on Stack would let us authenticate each request and return a result for each item. It would also require a new cross-instance API, credentials, and a reachable Stack for each request. The proposal keeps RabbitMQ for Stack, provided we can limit the connector's privileges and verify what actually changed.
+A scoped HTTP API on Stack would let us authenticate each request and return a result for each item. It would also require a new cross-instance API, credentials, and a reachable Stack for each request. With RabbitMQ, we must limit the service's privileges and verify what actually changed.
 
 **Unreliable delivery.** Messages can arrive twice, out of order, or not at all. For the pilot: run one worker, ignore duplicate deliveries, and reread the current state to repair personal entries. This favors a listing that can be corrected over an ordered history of every action. It never justifies delaying a revocation in Docs.
 
 ## Conditions for enabling it
 
-1. **Restricted connector.** Give the connector its own broker credentials, and limit what it can send and receive to the intended deployment. On a shared deployment, Stack enforces which apps, pointer file types and instances the connector may act on. An app name in a message does not authenticate its sender.
+1. **Restricted service account.** Give `twake-docs-side-service` its own broker credentials, and limit what it can send and receive to the intended deployment. On a shared deployment, Stack enforces which apps, pointer file types and instances the service may act on. An app name in a message does not authenticate its sender.
 2. **Restricted events.** Agree who may receive events and which fields they need. Restrict routing, retention and logging of titles, member identities, evidence of who acted, and recovery data.
 3. **Explicit activation and measurement.** Enable commands and events explicitly for known participants before exposing the UI. Measure missed writes, retries, queue delay, differences found during repair, and stale titles. Test actual access and revocation in Docs separately.
 4. **No early success.** For any action that needs both systems, a local change is not final: Drive does not report success until both systems confirm their part. Verify recovery from an interruption before enabling the action; the current implementation does not guarantee it.
@@ -114,21 +131,24 @@ This proposal does not:
 
 ## Appendix A: Recovering from incomplete operations
 
-### Pending operations
+### Who handles rollback?
 
-A change that only affects Drive can finish in Stack. A change that also needs Docs cannot be made atomic: Stack and Docs do not commit together. Checking permissions first avoids obvious failures but guarantees nothing, because permissions and folders can change before either write. For a provisional write, Stack needs a way to recover after a restart, even if the notification was never sent.
+Stack and Docs cannot commit a change together. For actions that need both systems, Stack marks the provisional entry with a `pending` field in its metadata. It clears the field when Docs confirms the action or Stack completes the correction. Drive-only changes need no confirmation from Docs.
 
-When Stack writes a provisional change to a pointer, it adds a `pending` field to the file’s metadata. Stack removes that field when Docs confirms the operation. If Docs refuses, Stack corrects the provisional change as described below. How Drive displays a file with `pending` metadata is still open.
+When Docs refuses an action, `twake-docs-side-service` sends Stack a command to correct the entry. For example, it asks Stack to move a pointer back after a refused move, trash a copy that Docs refused to create, or restore a pointer after a refused trash operation.
 
-### Rollback of a provisional move
+### What if processing fails?
 
-| Situation | What recovery must do |
-| --- | --- |
-| Docs confirms the refusal | Correct only the Stack state that still belongs to the rejected attempt. Each system must check that the action is still current when it applies a delayed write or correction, not just beforehand. If someone has since changed the entry or its access, reconcile from the current state, not from an old snapshot. Never restore a revoked Docs right or remove an unrelated grant. |
-| Timeout, missing reply or crash | No automatic rollback: Docs may already have applied the change. Keep the `pending` field until a reply or a check with Docs establishes the outcome of that specific attempt. Never retry an uncertain create or copy as a new action. |
-| Original folder after a refusal | If the attempt is still current, remove the rejected placement. Return the entry to its original folder if the write is still permitted there and does not widen visibility. If deletion is confirmed, Stack may recreate an equivalent folder under the original parent, but only if current permissions allow both creating the folder and returning the entry without widening visibility. |
-| Original folder cannot be used or safely recreated | An inaccessible folder or a failed check does not prove deletion. Do not recreate the folder in either case. If the rejected attempt is still current, keep its entry out of unapproved listings, retain enough information for assisted repair, and report the failure to an authorized user. |
-| Folder or batch only partly succeeds | Report partial results and repair the affected entries. One result does not cover every item. |
+The service retries transient failures. If retries run out, RabbitMQ keeps the failed message in the service's **dead-letter queue (DLQ)**. Once the cause is fixed, an operator can replay the message. This runs the handler again, including sending the correction if it is still needed. Putting a message in the queue does not itself undo a change.
+
+**For the first rollout, we consider retries and DLQ replay sufficient for rollback. We do not propose a separate rollback service in Stack.** This assumes the failed message reached the queue. Replay cannot recover an event Stack never published or a command Stack discarded after delivery (see Appendix B).
+
+### Applying a correction safely
+
+- **Unknown result.** Keep `pending` until a reply or a check with Docs establishes the outcome of that attempt. Never retry an uncertain create or copy as a new action.
+- **Newer changes.** Each system must check at write time that the operation is still current. Otherwise use current state, not an old snapshot. Never restore revoked rights or remove unrelated grants.
+- **Original folder unavailable.** Remove the rejected placement if the move is still current. Return the pointer only if current permissions allow it without widening visibility. Stack may recreate a confirmed deleted folder under its original parent only under the same conditions and with permission to create it. A failed check or lost access is not proof of deletion. If no safe return is possible, keep the pointer out of unapproved listings, retain the details needed for assisted repair and notify an authorized user.
+- **Partial success.** Report results per entry and repair only the affected entries.
 
 A correction changes stored state, not just what the initiating user sees:
 
