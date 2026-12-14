@@ -687,19 +687,24 @@ JSON mode with the type as routing key. The Stack reads them from
   state goes on the instance of `data.member.workplaceFqdn`; a member without
   an instance here is ignored, and so is one whose `data.member.organizationId`
   is not the `org_id` of that instance, with a warning.
-- The instance document keeps the latest states in `quota_states`. `limit` is
-  left out without a limit, and the usage of the pool is not kept:
+- The instance document keeps the latest levels and limits in
+  `quota_states`, `limit` left out without a limit. The usage is not kept
+  there, since it moves with every report: the member's usage goes in the
+  `io.cozy.settings.personal-usage` document of their `io.cozy.settings`
+  database, and the usage of the pool is not kept.
 
   ```json
   "quota_states": {
     "pool": { "level": "critical", "limit": 966367641600, "version": 42 },
-    "member": { "level": "ok", "limit": 32212254720, "used": 473956352, "version": 7 }
+    "member": { "level": "ok", "limit": 32212254720, "version": 7 }
   }
   ```
 
-- A state whose `version` is not above the stored one is dropped. One that
-  changes nothing but the version is still written, so that a delayed older
-  state is dropped too.
+- A state whose `version` is not above the highest one handled for that
+  pool or member, or the stored one, is dropped. One that changes nothing but
+  the version does not rewrite the instance document. The highest versions
+  handled are kept 30 days in the cache of the stacks: without them, the
+  stored versions are the floor again.
 - A state that is not JSON, with an unknown `level`, without a `version`, or
   a pool state without `organizationId`, goes to the dead letter queue at
   once.

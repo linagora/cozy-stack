@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/cozy/cozy-stack/model/banner"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 )
 
@@ -23,6 +26,31 @@ type QuotaStatesHandler struct{}
 // NewQuotaStatesHandler creates a new quota states handler.
 func NewQuotaStatesHandler() *QuotaStatesHandler {
 	return &QuotaStatesHandler{}
+}
+
+// latestVersionTTL outlives the daily republication of the states by far, and
+// lets the keys of the deleted organizations and members go.
+const latestVersionTTL = 30 * 24 * time.Hour
+
+// isLatest reports whether a version is above the highest one handled for
+// key, a pool or a member. An instance does not store a state that changes
+// nothing but the version, so its stored version alone would let a delayed
+// older state apply. The highest versions are in the cache, shared by the
+// stacks: without it, or once a key is evicted, the stored versions are the
+// floor again.
+func (h *QuotaStatesHandler) isLatest(key string, version int64) bool {
+	raw, ok := config.GetConfig().CacheStorage.Get("quota-states:" + key)
+	if !ok {
+		return true
+	}
+	latest, err := strconv.ParseInt(string(raw), 10, 64)
+	return err != nil || version > latest
+}
+
+// handled is only called for a version isLatest let through, by the single
+// active consumer of the queue.
+func (h *QuotaStatesHandler) handled(key string, version int64) {
+	config.GetConfig().CacheStorage.Set("quota-states:"+key, []byte(strconv.FormatInt(version, 10)), latestVersionTTL)
 }
 
 // QuotaStateMessage is a com.twake.quota.pool.changed.v1 or
@@ -46,7 +74,8 @@ type QuotaStateMessage struct {
 }
 
 // Handle stores a pool state on every instance of the organization, and a
-// member state on the member's instance. A state for no instance here is
+// member state on the member's instance, with the member's usage in their
+// database. A state for no instance here, or older than one handled, is
 // acked.
 func (h *QuotaStatesHandler) Handle(ctx context.Context, d amqp.Delivery) error {
 	var event QuotaStateMessage
@@ -64,6 +93,10 @@ func (h *QuotaStatesHandler) Handle(ctx context.Context, d amqp.Delivery) error 
 		if data.Pool.OrganizationID == "" {
 			return fmt.Errorf("quota states: %w: pool without organizationId", ErrMalformed)
 		}
+		key := "pool:" + data.Pool.OrganizationID
+		if !h.isLatest(key, state.Version) {
+			return nil
+		}
 		list, err := lifecycle.ListOrgInstancesByID(data.Pool.OrganizationID)
 		if err != nil {
 			return fmt.Errorf("quota states: list the instances of %s: %w", data.Pool.OrganizationID, err)
@@ -75,9 +108,17 @@ func (h *QuotaStatesHandler) Handle(ctx context.Context, d amqp.Delivery) error 
 				errs = append(errs, fmt.Errorf("quota states: pool version %d on %s: %w", state.Version, inst.Domain, err))
 			}
 		}
-		return errors.Join(errs...)
+		if len(errs) > 0 {
+			return errors.Join(errs...)
+		}
+		h.handled(key, state.Version)
+		return nil
 	case RoutingKeyQuotaMemberChanged:
 		if data.Member.WorkplaceFqdn == "" {
+			return nil
+		}
+		key := "member:" + data.Member.WorkplaceFqdn
+		if !h.isLatest(key, state.Version) {
 			return nil
 		}
 		inst, err := lifecycle.GetInstance(data.Member.WorkplaceFqdn)
@@ -92,10 +133,15 @@ func (h *QuotaStatesHandler) Handle(ctx context.Context, d amqp.Delivery) error 
 			log.Warnf("quota states: member state of %s for organization %q, not %q: ignored", inst.Domain, data.Member.OrganizationID, inst.OrgID)
 			return nil
 		}
-		state.Used = data.UsedBytes
 		if err := storeQuotaState(inst, true, state); err != nil {
 			return fmt.Errorf("quota states: member version %d on %s: %w", state.Version, inst.Domain, err)
 		}
+		if inst.QuotaStatesSettings().Enabled {
+			if err := inst.SetPersonalUsage(data.UsedBytes, state.Version); err != nil {
+				return fmt.Errorf("quota states: member usage version %d on %s: %w", state.Version, inst.Domain, err)
+			}
+		}
+		h.handled(key, state.Version)
 		return nil
 	default:
 		return fmt.Errorf("quota states: %w: routing key %s", ErrMalformed, d.RoutingKey)
@@ -126,7 +172,7 @@ func storeQuotaState(inst *instance.Instance, member bool, state instance.QuotaS
 		if err != nil {
 			return err
 		}
-		// The banners follow the levels and the pool limit, not the usage.
+		// The banners follow the levels and the pool limit, not the member limit.
 		bannersChange := previous == nil || previous.Level != state.Level || !member && previous.Limit != state.Limit
 		if bannersChange {
 			banner.RefreshQuota(inst.Domain)

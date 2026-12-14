@@ -41,10 +41,18 @@ func (h *HTTPHandler) personalUsage(c echo.Context) error {
 		return err
 	}
 
-	states := middlewares.GetInstance(c).FollowedQuotaStates()
+	inst := middlewares.GetInstance(c)
+	states := inst.FollowedQuotaStates()
 	if states == nil || states.Member == nil {
 		return jsonapi.NotFound(errors.New("the instance follows no Twake Quota member state"))
 	}
-	result.Used, result.Quota = states.Member.Used, states.Member.Limit
+	usage, err := inst.PersonalUsage()
+	if couchdb.IsNotFoundError(err) {
+		return jsonapi.NotFound(errors.New("the instance has no Twake Quota member usage"))
+	}
+	if err != nil {
+		return err
+	}
+	result.Used, result.Quota = usage.Used, states.Member.Limit
 	return jsonapi.Data(c, http.StatusOK, &result, nil)
 }

@@ -80,9 +80,11 @@ func TestQuotaStatesOnInstances(t *testing.T) {
 	assert.Equal(t, &instance.QuotaState{Level: "critical", Limit: 100, Version: 1}, get(on).QuotaStates.Pool)
 	assert.Nil(t, get(off).QuotaStates.Pool, "switch off")
 
+	rev := get(on).Rev()
 	require.NoError(t, pool("critical", 3))
+	assert.Equal(t, rev, get(on).Rev(), "a newer state with the same content does not rewrite the instance")
 	require.NoError(t, pool("exceeded", 2))
-	assert.Equal(t, &instance.QuotaState{Level: "critical", Limit: 100, Version: 3}, get(on).QuotaStates.Pool, "a delayed state older than the stored one is dropped")
+	assert.Equal(t, &instance.QuotaState{Level: "critical", Limit: 100, Version: 1}, get(on).QuotaStates.Pool, "a delayed state older than one handled is dropped")
 
 	// A stale copy of the instance conflicts, and is read again.
 	stale := get(on)
@@ -97,7 +99,19 @@ func TestQuotaStatesOnInstances(t *testing.T) {
 	require.NoError(t, handleQuotaState(RoutingKeyQuotaMemberChanged, fmt.Sprintf(ofOrg, "other-org", on)))
 	assert.Nil(t, get(on).QuotaStates.Member, "a member state of another organization is dropped")
 	require.NoError(t, handleQuotaState(RoutingKeyQuotaMemberChanged, fmt.Sprintf(ofOrg, orgID, on)))
-	assert.Equal(t, &instance.QuotaState{Level: "ok", Limit: 10, Used: 4, Version: 1}, get(on).QuotaStates.Member)
+	assert.Equal(t, &instance.QuotaState{Level: "ok", Limit: 10, Version: 1}, get(on).QuotaStates.Member)
+	usage, err := get(on).PersonalUsage()
+	require.NoError(t, err)
+	assert.EqualValues(t, 4, usage.Used)
+
+	rev = get(on).Rev()
+	moved := `{"data":{"member":{"organizationId":%q,"workplaceFqdn":%q},"limitBytes":10,"usedBytes":%d,"level":"ok","version":%d}}`
+	require.NoError(t, handleQuotaState(RoutingKeyQuotaMemberChanged, fmt.Sprintf(moved, orgID, on, 6, 3)))
+	require.NoError(t, handleQuotaState(RoutingKeyQuotaMemberChanged, fmt.Sprintf(moved, orgID, on, 5, 2)))
+	assert.Equal(t, rev, get(on).Rev(), "a usage change does not rewrite the instance")
+	usage, err = get(on).PersonalUsage()
+	require.NoError(t, err)
+	assert.EqualValues(t, 6, usage.Used, "a delayed usage is dropped")
 }
 
 func TestQuotaStatesAskReupload(t *testing.T) {

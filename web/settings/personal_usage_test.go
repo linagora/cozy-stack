@@ -58,18 +58,25 @@ func TestPersonalUsage(t *testing.T) {
 			Expect().Status(404)
 	})
 
-	t.Run("WithLimit", func(t *testing.T) {
+	t.Run("NoUsageYet", func(t *testing.T) {
 		testInstance.QuotaStates = instance.QuotaStates{
 			Pool:   &instance.QuotaState{Level: "ok", Limit: 1000},
-			Member: &instance.QuotaState{Level: "ok", Limit: 100, Used: 42},
+			Member: &instance.QuotaState{Level: "ok", Limit: 100},
 		}
+		e.GET("/settings/personal-usage").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(404)
+	})
+
+	t.Run("WithLimit", func(t *testing.T) {
+		require.NoError(t, testInstance.SetPersonalUsage(42, 1))
 		attrs := attributes()
 		attrs.HasValue("quota", "100")
 		attrs.HasValue("used", "42")
 	})
 
 	t.Run("WithoutPersonalLimit", func(t *testing.T) {
-		testInstance.QuotaStates.Member = &instance.QuotaState{Level: "ok", Used: 42}
+		testInstance.QuotaStates.Member = &instance.QuotaState{Level: "ok"}
 		attrs := attributes()
 		attrs.NotContainsKey("quota")
 		attrs.HasValue("used", "42")

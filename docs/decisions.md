@@ -465,3 +465,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Montassar Ghanmy, with the tech lead, on 2026-12-14.
 - Why: `GET /settings/disk-usage` is not to be changed. The attribute names of the disk usage let the clients read both responses the same way.
 - Scope: `web/settings` (`personalUsage`), `docs/settings.md`.
+
+## 2026-12-14, [Architecture] The Twake Quota states rewrite the instance only on a level or limit change
+
+- Decision: the instance document keeps the level, limit and version of the pool and member states, and is written only when the level or the limit changes. The member's usage goes in the `io.cozy.settings.personal-usage` document of their database, read by `GET /settings/personal-usage`. The consumer keeps the highest version handled per pool and member in the cache of the stacks, for 30 days, and drops the older states.
+- Decided by: Montassar Ghanmy, accepting the [PR review](https://github.com/linagora/cozy-stack/pull/5612#discussion_r4888108283) on 2026-12-14.
+- Why: Twake Quota publishes the states at most once per report window while the usage moves, and every instance of the organization rewritten each time makes the updaters that write the instance late fail on a conflict, as the storage migration flip after a full copy. The version in the cache keeps a delayed older state from applying, which storing every newer version did, and a stack that takes over the queue reads it too.
+- Scope: `model/instance` (`SetQuotaState`, `SetPersonalUsage`), `pkg/rabbitmq` (`QuotaStatesHandler`), `web/settings` (`personalUsage`). Without the cache entry, the stored versions are the floor again.
