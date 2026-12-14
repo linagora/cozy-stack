@@ -174,11 +174,27 @@ In both cases, a missing field or a missing reply does not mean the drive is emp
 
 [#5464](https://github.com/linagora/cozy-stack/pull/5464) is a candidate implementation, not an approval of the design. Its [message contract at the reviewed revision](https://github.com/linagora/cozy-stack/blob/5f3eadfc9aeddf1527b3b6205e41febc7fcfb092/docs/rabbitmq.md#pointers) describes the wire format. The earlier Docs–Drive prototype does not validate that revision: check the exact versions proposed for each rollout. The first rollout needs commands and events for eligible entries in both kinds of drive. Shared writes must identify the exact target. Review membership and link events separately; enable them only if an action needs them and they meet the disclosure rules above.
 
+### Commands sent to Stack
+
+`twake-docs-side-service` sends two RabbitMQ commands to Stack in the candidate implementation.
+
+**`drive.pointer.batch`** asks Stack to apply up to 200 operations to Drive pointers. Each item specifies one of the following operations. Stack sends no reply to the batch.
+
+| Operation | What Stack does |
+| --- | --- |
+| `ensure` | Create or update a pointer. Use the same operation to rename it, move it to a specified folder or update its displayed role. Set `onlyIfExists` to avoid creating a missing pointer. |
+| `trash` | Move the pointer to the Drive trash. |
+| `restore` | Bring the pointer back from the Drive trash. |
+| `remove` | Permanently remove the pointer, not the document in Docs. |
+| `sync` | Reconcile personal pointers with the complete list supplied by the service. Stack can remove duplicates and pointers not on that list. It does not repair shared drives. |
+
+**`drive.sharing.describe`** asks the instance that owns a shared drive to report its current membership and roles. The owner replies with a `com.twake.drive.sharing.drive.state.v1` event. An instance that does not own the drive sends no reply. Silence does not mean the drive has no members.
+
 ### Identity and writes
 
 - The candidate uses native files with four protected fields: the external document, the displayed role, the source read time, and the origin of a pending copy.
 - Ordinary API writes must not set those fields. Replication may carry them to replicas but must not overwrite an original's fields.
-- The app-neutral `drive.pointer.batch` command supports `ensure`, `remove`, `trash`, `restore` and personal `sync`, up to 200 items, without a per-batch reply. Inspect the resulting entries after stale, duplicate and partially applied batches.
+- Inspect the resulting entries after stale, duplicate and partially applied batches.
 - For shared writes, its `scope: drive` searches across owned drives. Require a drive-specific target, or an exact file ID for an existing pointer.
 
 ### Events and disclosure
