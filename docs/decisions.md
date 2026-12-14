@@ -528,3 +528,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Montassar Ghanmy, accepting the [PR review](https://github.com/linagora/cozy-stack/pull/5612#discussion_r4888108324) on 2026-12-14.
 - Why: turning every context off and restarting left a durable queue with no length limit bound to `quota` and no consumer. Acking unread keeps the earlier goal: no CouchDB read without a context that follows the states.
 - Scope: `pkg/rabbitmq` (`BuildExchangeSpecs`, `QuotaStatesHandler`), `cozy.example.yaml`, `docs/rabbitmq.md`. A stack rolled back to a version without the consumer still leaves the queue: delete it then.
+
+## 2026-12-14, [Tech] Locate folders in owned drives by directory ID
+
+- Decision: Index the roots of all active directory drives owned by the instance from their sharing rules. `DriveIDsContaining` matches the folder and its ancestors by ID, even when there are no owned drives. Distinguish a missing folder, a missing ancestor, trash, and a malformed drive rule or type. Cache only ancestry verified to the root, sharing common suffixes within one single-goroutine batch. Discard the cache after the batch or a mutation, and load a fresh resolver to recheck placement before mutating.
+- Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
+- Why: A replacement folder at the same path is not the previous root. A truncated drive list, trash, or a failed lookup must not classify a folder as outside all drives. Reusing verified ancestry avoids repeated reads of common parent folders, but the batch cache does not track concurrent changes.
+- Scope: `model/sharing` folder placement only, not membership permissions or the access resolver.
