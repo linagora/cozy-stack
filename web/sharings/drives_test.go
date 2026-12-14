@@ -5860,8 +5860,7 @@ func TestSharedDriveRealtime(t *testing.T) {
 			Websocket()
 		defer ws.Disconnect()
 
-		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.bettyToken))
-		time.Sleep(50 * time.Millisecond)
+		authRealtime(t, ws, env.bettyToken)
 
 		// Create a file as owner
 		newFileID := createFile(t, eA, env.meetingsDirID, "RealtimeTest.txt", env.acmeToken)
@@ -5882,11 +5881,10 @@ func TestSharedDriveRealtime(t *testing.T) {
 			Websocket()
 		defer ws.Disconnect()
 
-		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.bettyToken))
 		// lets the proxy reach the owner, to check that it leaves it
-		time.Sleep(200 * time.Millisecond)
+		authRealtime(t, ws, env.bettyToken)
 		expectCloseAnswered(ws)
-		requireNoOwnerHandler(t)
+		requireGoroutine(t, "sharings.wsOwner", false)
 	})
 
 	t.Run("AnswerCloseInOwnerMode", func(t *testing.T) {
@@ -5924,8 +5922,7 @@ func TestSharedDriveRealtime(t *testing.T) {
 			Websocket()
 		defer ws.Disconnect()
 
-		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.bettyToken))
-		time.Sleep(50 * time.Millisecond)
+		authRealtime(t, ws, env.bettyToken)
 
 		unrelatedFileID := createFile(t, eA, "", "RealtimeOutside.txt", env.acmeToken)
 		realtime.GetHub().Publish(env.acme, realtime.EventUpdate, &vfs.FileDoc{
@@ -5964,8 +5961,7 @@ func TestSharedDriveRealtime(t *testing.T) {
 			Websocket()
 		defer ws.Disconnect()
 
-		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.bettyToken))
-		time.Sleep(50 * time.Millisecond)
+		authRealtime(t, ws, env.bettyToken)
 
 		raw := ws.Raw()
 		require.NoError(t, raw.SetReadDeadline(time.Now().Add(5*time.Second)))
@@ -6008,15 +6004,24 @@ func expectCloseAnswered(ws *httpexpect.Websocket) {
 	}
 }
 
-// requireNoOwnerHandler waits for the realtime handlers of the owner to
-// return: none must outlive its client.
-func requireNoOwnerHandler(t *testing.T) {
+// authRealtime sends the AUTH of a drive realtime socket and waits for the
+// stack to forward the events: it subscribes after the AUTH, in a goroutine.
+func authRealtime(t *testing.T, ws *httpexpect.Websocket, token string) {
+	t.Helper()
+	requireGoroutine(t, "sharings.forwardEvents", false) // sockets of the previous tests
+	ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": %q}`, token))
+	requireGoroutine(t, "sharings.forwardEvents", true)
+}
+
+// requireGoroutine waits until a goroutine runs the function fn, or none does:
+// no realtime handler must outlive its client.
+func requireGoroutine(t *testing.T, fn string, running bool) {
 	t.Helper()
 	require.Eventually(t, func() bool {
 		var buf bytes.Buffer
 		_ = pprof.Lookup("goroutine").WriteTo(&buf, 1)
-		return !strings.Contains(buf.String(), "sharings.wsOwner")
-	}, 5*time.Second, 50*time.Millisecond)
+		return strings.Contains(buf.String(), fn) == running
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 // TestSharedDriveRealtimeHijack checks the same-stack shortcut of
@@ -6050,8 +6055,7 @@ func TestSharedDriveRealtimeHijack(t *testing.T) {
 			Websocket()
 		defer ws.Disconnect()
 
-		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.bettyToken))
-		time.Sleep(50 * time.Millisecond)
+		authRealtime(t, ws, env.bettyToken)
 
 		newFileID := createFile(t, eA, env.meetingsDirID, "HijackRealtime.txt", env.acmeToken)
 		obj := ws.Expect().TextMessage().JSON().Object()
@@ -6139,8 +6143,7 @@ func TestSharedDriveRealtimeNestedFolders(t *testing.T) {
 			Websocket()
 		defer ws.Disconnect()
 
-		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.daveToken))
-		time.Sleep(50 * time.Millisecond)
+		authRealtime(t, ws, env.daveToken)
 
 		nestedFileID := createFile(t, eA, childDirID, "InNestedChild.txt", env.acmeToken)
 
@@ -6160,8 +6163,7 @@ func TestSharedDriveRealtimeNestedFolders(t *testing.T) {
 			Websocket()
 		defer ws.Disconnect()
 
-		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.bettyToken))
-		time.Sleep(50 * time.Millisecond)
+		authRealtime(t, ws, env.bettyToken)
 
 		childFileID := createFile(t, eA, childDirID, "ChildRealtime.txt", env.acmeToken)
 
@@ -6181,8 +6183,7 @@ func TestSharedDriveRealtimeNestedFolders(t *testing.T) {
 			Websocket()
 		defer ws.Disconnect()
 
-		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.bettyToken))
-		time.Sleep(50 * time.Millisecond)
+		authRealtime(t, ws, env.bettyToken)
 
 		// A sibling of the child folder, in the parent tree but outside it
 		createFile(t, eA, d1RootID, "SiblingOutsideChild.txt", env.acmeToken)
@@ -6205,8 +6206,7 @@ func TestSharedDriveRealtimeNestedFolders(t *testing.T) {
 			Websocket()
 		defer ws.Disconnect()
 
-		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.daveToken))
-		time.Sleep(50 * time.Millisecond)
+		authRealtime(t, ws, env.daveToken)
 
 		// The child shared folder itself is renamed: both the new and the
 		// old paths are inside the parent tree
@@ -6238,8 +6238,7 @@ func TestSharedDriveRealtimeNestedFolders(t *testing.T) {
 			Websocket()
 		defer ws.Disconnect()
 
-		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, env.bettyToken))
-		time.Sleep(50 * time.Millisecond)
+		authRealtime(t, ws, env.bettyToken)
 
 		// A file inside the child folder is trashed: the event doc carries
 		// Trashed=true and its RestorePath points inside the child tree
