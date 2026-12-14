@@ -111,7 +111,7 @@ A scoped HTTP API on Stack would let us authenticate each request and return a r
 1. **Restricted service account.** Give `twake-docs-side-service` its own broker credentials, and limit what it can send and receive to the intended deployment. On a shared deployment, Stack enforces which apps, pointer file types and instances the service may act on. An app name in a message does not authenticate its sender.
 2. **Restricted events.** Agree who may receive events and which fields they need. Restrict routing, retention and logging of titles, member identities, evidence of who acted, and recovery data.
 3. **Explicit activation and measurement.** Enable commands and events explicitly for known participants before exposing the UI. Measure missed writes, retries, queue delay, differences found during repair, and stale titles. Test actual access and revocation in Docs separately.
-4. **No early success.** For any action that needs both systems, a local change is not final: Drive does not report success until both systems confirm their part. Verify recovery from an interruption before enabling the action; the current implementation does not guarantee it.
+4. **No early success.** Drive can report which files or folders Stack moved. That does not mean Docs accepted the access changes. For each pointer that needs a change in Docs, Drive must wait for both systems to confirm their part before showing that change as complete. Verify recovery from an interruption before enabling the action; the current implementation does not guarantee it.
 5. **Access changes from Drive.** Before enabling an action, verify who may request the change and who may authorize it in Docs under the lab's rules, including across organizations if applicable. Stack must verify who made the change, not just that someone could write to the folder. Set the size and age of membership list the workflow accepts.
 
 ## Open questions
@@ -148,11 +148,16 @@ The service retries transient failures. If retries run out, RabbitMQ keeps the f
 - **Unknown result.** Keep `pending` until a reply or a check with Docs establishes the outcome of that attempt. Never retry an uncertain create or copy as a new action.
 - **Newer changes.** Each system must check at write time that the operation is still current. Otherwise use current state, not an old snapshot. Never restore revoked rights or remove unrelated grants.
 - **Original folder unavailable.** Remove the rejected placement if the move is still current. Return the pointer only if current permissions allow it without widening visibility. Stack may recreate a confirmed deleted folder under its original parent only under the same conditions and with permission to create it. A failed check or lost access is not proof of deletion. If no safe return is possible, keep the pointer out of unapproved listings, retain the details needed for assisted repair and notify an authorized user.
-- **Partial success.** Report results per entry and repair only the affected entries.
+
+### When only some documents move
+
+Suppose Bob moves a folder into Finance. Docs accepts the access change for eight documents and refuses it for two. `twake-docs-side-service` handles each document independently and asks Stack to correct only the two rejected placements. The other eight stay in Finance.
+
+Drive shows each correction through real-time updates. The first rollout does not require a separate summary of the asynchronous results from Docs.
 
 A correction changes stored state, not just what the initiating user sees:
 
-- When connected, Drive must refresh both affected listings through real-time updates.
+- When connected, Drive must refresh both affected listings.
 - On reconnect or reload, Drive must reread the current permitted listings and any outstanding result from Stack, even if every update was missed.
 - Once Drive learns that access to a folder is gone, it must stop showing the folder's cached contents.
 
@@ -202,6 +207,7 @@ In both cases, a missing field or a missing reply does not mean the drive is emp
 - Docs applies the change, then its reply is lost.
 - While a shared move is pending, a destination member not already allowed to see the entry cannot see it or its title.
 - If Docs refuses a shared move, the correction refreshes both listings without overwriting a newer move or exposing the title at the rejected destination.
+- Move a folder into a shared drive and have Docs refuse access changes for only some documents. Verify that only those pointers leave the rejected destination. Returning them to the same parent folder is not enough if that folder moved too.
 - A confirmed folder deletion allows safe recreation only when current permissions and visibility permit it. An inaccessible folder or failed check does not trigger recreation.
 - A connected Drive, and a Drive that misses the updates. In the latter case, reconnecting alone refreshes the affected listings, without a reload or a later file event.
 - A reread denied because folder access was lost removes the cached rows.
