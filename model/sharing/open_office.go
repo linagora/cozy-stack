@@ -163,7 +163,9 @@ func (o *OfficeOpener) GetResult(memberIndex int, readOnly bool) (jsonapi.Object
 	}
 
 	result.FileID = o.File.ID()
-	result.PublicName = publicName
+	if publicName != "" {
+		result.PublicName = publicName
+	}
 	return result, nil
 }
 

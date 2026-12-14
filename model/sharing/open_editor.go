@@ -74,7 +74,9 @@ func (o *EditorOpener) GetResult(memberIndex int, readOnly bool) (jsonapi.Object
 	// Keep JSON:API data.id local to the caller. FileID remains the file id on
 	// the instance returned in Instance, which can differ for cozy-to-cozy shares.
 	result.DocID = o.File.ID()
-	result.PublicName = publicName
+	if publicName != "" {
+		result.PublicName = publicName
+	}
 	return result, nil
 }
 

@@ -75,7 +75,9 @@ func (o *NoteOpener) GetResult(memberIndex int, readOnly bool) (jsonapi.Object, 
 
 	// Enforce DocID and PublicName with local values
 	result.DocID = o.File.ID()
-	result.PublicName = publicName
+	if publicName != "" {
+		result.PublicName = publicName
+	}
 	return result, nil
 }
 
