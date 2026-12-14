@@ -114,14 +114,18 @@ This proposal does not:
 
 ## Appendix A: Recovering from incomplete operations
 
-### Rollback of a provisional move
+### Pending operations
 
 A change that only affects Drive can finish in Stack. A change that also needs Docs cannot be made atomic: Stack and Docs do not commit together. Checking permissions first avoids obvious failures but guarantees nothing, because permissions and folders can change before either write. For a provisional write, Stack needs a way to recover after a restart, even if the notification was never sent.
+
+When Stack writes a provisional change to a pointer, it adds a `pending` field to the file’s metadata. Stack removes that field when Docs confirms the operation. If Docs refuses, Stack corrects the provisional change as described below. How Drive displays a file with `pending` metadata is still open.
+
+### Rollback of a provisional move
 
 | Situation | What recovery must do |
 | --- | --- |
 | Docs confirms the refusal | Correct only the Stack state that still belongs to the rejected attempt. Each system must check that the action is still current when it applies a delayed write or correction, not just beforehand. If someone has since changed the entry or its access, reconcile from the current state, not from an old snapshot. Never restore a revoked Docs right or remove an unrelated grant. |
-| Timeout, missing reply or crash | No automatic rollback: Docs may already have applied the change. Keep the attempt pending or unresolved until a reply or a check with the responsible system establishes the outcome of that specific attempt. Never retry an uncertain create or copy as a new action. |
+| Timeout, missing reply or crash | No automatic rollback: Docs may already have applied the change. Keep the `pending` field until a reply or a check with Docs establishes the outcome of that specific attempt. Never retry an uncertain create or copy as a new action. |
 | Original folder after a refusal | If the attempt is still current, remove the rejected placement. Return the entry to its original folder if the write is still permitted there and does not widen visibility. If deletion is confirmed, Stack may recreate an equivalent folder under the original parent, but only if current permissions allow both creating the folder and returning the entry without widening visibility. |
 | Original folder cannot be used or safely recreated | An inaccessible folder or a failed check does not prove deletion. Do not recreate the folder in either case. If the rejected attempt is still current, keep its entry out of unapproved listings, retain enough information for assisted repair, and report the failure to an authorized user. |
 | Folder or batch only partly succeeds | Report partial results and repair the affected entries. One result does not cover every item. |
