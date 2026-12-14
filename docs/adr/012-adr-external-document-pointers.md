@@ -47,6 +47,10 @@ In the lab, when the document owner trashes a pointer from Drive, the document m
 
 Alice can read *Team budget* in Docs. In the pilot, she finds an entry named *Team budget* in her personal Drive. Opening it takes her to the document in Docs, not to a file download from Stack.
 
+If Alice creates a document from a Drive folder, its pointer goes in that folder. If no Drive folder is specified, Stack must place the new personal pointer in the Docs [magic folder](../files.md#magic-folders), `/Docs` by default. Stack finds or creates this folder on demand. Only the pointer goes there, not the document itself.
+
+The lab currently uses a configurable folder name instead. The magic folder is part of this proposal.
+
 Docs checks Alice's current rights on every open. If her access was revoked a minute ago, Docs refuses to open the document, even if Drive still lists the title.
 
 **Seeing the title does not grant access.** Like other native files, a pointer and its title are visible to people who can see that entry under normal Drive permissions, including existing Drive sharing. The proposal accepts that they may see the title even if Docs denies them access to the document.
