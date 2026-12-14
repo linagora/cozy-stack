@@ -7,13 +7,12 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/driveactivity/window"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 )
-
-const defaultWindow = 30 * time.Second
 
 // Count records a change made by member in the drive s. The change itself is
 // already done, so the digest is best effort: Count only logs its errors.
@@ -25,10 +24,10 @@ func Count(inst *instance.Instance, s *sharing.Sharing, member *sharing.Member, 
 	if !ok {
 		return
 	}
-	window := windowOf(inst)
+	delay := window.Of(inst)
 	start := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	c := change{member: member.Email, folder: file.DirID, kind: kind, name: file.DocName}
-	start, opened, err := st.add(driveKey(inst, s.SID), c, start, window)
+	start, opened, err := st.add(driveKey(inst, s.SID), c, start, delay)
 	if err != nil {
 		inst.Logger().WithNamespace("drive-activity").
 			Warnf("Cannot count a change in drive %s: %s", s.SID, err)
@@ -37,23 +36,10 @@ func Count(inst *instance.Instance, s *sharing.Sharing, member *sharing.Member, 
 	if !opened {
 		return
 	}
-	if err := scheduleFlush(inst, s.SID, start, window); err != nil {
+	if err := scheduleFlush(inst, s.SID, start, delay); err != nil {
 		inst.Logger().WithNamespace("drive-activity").
 			Warnf("Cannot schedule the flush of drive %s: %s", s.SID, err)
 	}
-}
-
-func windowOf(inst *instance.Instance) time.Duration {
-	settings, ok := inst.SettingsContext()
-	if !ok {
-		return defaultWindow
-	}
-	cfg, _ := settings["drive_activity"].(map[string]interface{})
-	w, _ := cfg["window"].(string)
-	if d, err := time.ParseDuration(w); err == nil && d > 0 {
-		return d
-	}
-	return defaultWindow
 }
 
 func scheduleFlush(inst *instance.Instance, sharingID, start string, window time.Duration) error {

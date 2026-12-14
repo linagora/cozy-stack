@@ -743,7 +743,7 @@ func DestroyFileHandler(c echo.Context, inst *instance.Instance, s *sharing.Shar
 // OverwriteFileContentHandler handles PUT requests to overwrite the content of
 // a file given its identifier.
 func OverwriteFileContentHandler(c echo.Context, inst *instance.Instance, s *sharing.Sharing) error {
-	file, err := files.OverwriteFileContent(c, s)
+	_, file, err := files.OverwriteFileContent(c, s)
 	driveactivity.Count(inst, s, GetSharedDriveMember(c), driveactivity.Updated, file)
 	return err
 }

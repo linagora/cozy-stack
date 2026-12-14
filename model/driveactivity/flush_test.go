@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/cozy/cozy-stack/model/driveactivity/window"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
@@ -150,20 +150,6 @@ func TestFlush(t *testing.T) {
 
 		assert.Empty(t, flushTriggers(t, org))
 	})
-
-	t.Run("ReadsTheWindowFromTheContext", func(t *testing.T) {
-		org := newOrgInstance(t)
-		assert.Equal(t, defaultWindow, windowOf(org))
-
-		contexts := config.GetConfig().Contexts
-		t.Cleanup(func() { config.GetConfig().Contexts = contexts })
-		config.GetConfig().Contexts = map[string]interface{}{
-			config.DefaultInstanceContext: map[string]interface{}{
-				"drive_activity": map[string]interface{}{"window": "5s"},
-			},
-		}
-		assert.Equal(t, 5*time.Second, windowOf(org))
-	})
 }
 
 func newOrgInstance(t *testing.T) *instance.Instance {
@@ -237,7 +223,7 @@ func flushMessage(t *testing.T, org *instance.Instance, s *sharing.Sharing) *Flu
 			continue
 		}
 		assert.Equal(t, "@in", infos.Type)
-		assert.Equal(t, defaultWindow.String(), infos.Arguments)
+		assert.Equal(t, window.Default.String(), infos.Arguments)
 		require.NoError(t, job.System().DeleteTrigger(org, infos.TID))
 		return &msg
 	}
