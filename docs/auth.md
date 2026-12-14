@@ -973,7 +973,8 @@ will be asked too. This strong action seems adequate for authorizing to erase
 the data in the Cozy before importing data from another Cozy.
 
 The redirect URI must be on the move service of the instance (same scheme and
-host as its `move_url`): any other one is refused with a 400.
+host as `move.url` in the config, or `move_url` in the context): any other one
+is refused with a 400.
 
 #### Request GET
 
