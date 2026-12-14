@@ -744,6 +744,38 @@ _cozy-stack_assets()
     noun_aliases=()
 }
 
+_cozy-stack_check_emails()
+{
+    last_command="cozy-stack_check_emails"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
 _cozy-stack_check_fs()
 {
     last_command="cozy-stack_check_fs"
@@ -887,6 +919,7 @@ _cozy-stack_check()
     command_aliases=()
 
     commands=()
+    commands+=("emails")
     commands+=("fs")
     commands+=("shared")
     commands+=("sharings")
@@ -1969,6 +2002,42 @@ _cozy-stack_fix_contact-emails()
     noun_aliases=()
 }
 
+_cozy-stack_fix_emails()
+{
+    last_command="cozy-stack_fix_emails"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--dry-run")
+    local_nonpersistent_flags+=("--dry-run")
+    flags+=("--force")
+    local_nonpersistent_flags+=("--force")
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
 _cozy-stack_fix_indexes()
 {
     last_command="cozy-stack_fix_indexes"
@@ -2033,6 +2102,42 @@ _cozy-stack_fix_jobs()
     noun_aliases=()
 }
 
+_cozy-stack_fix_member-copies()
+{
+    last_command="cozy-stack_fix_member-copies"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--dry-run")
+    local_nonpersistent_flags+=("--dry-run")
+    flags+=("--force")
+    local_nonpersistent_flags+=("--force")
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
 _cozy-stack_fix_mime()
 {
     last_command="cozy-stack_fix_mime"
@@ -2047,6 +2152,54 @@ _cozy-stack_fix_mime()
     flags_with_completion=()
     flags_completion=()
 
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_cozy-stack_fix_org-contacts()
+{
+    last_command="cozy-stack_fix_org-contacts"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--dry-run")
+    local_nonpersistent_flags+=("--dry-run")
+    flags+=("--expected-contacts=")
+    two_word_flags+=("--expected-contacts")
+    local_nonpersistent_flags+=("--expected-contacts")
+    local_nonpersistent_flags+=("--expected-contacts=")
+    flags+=("--force")
+    local_nonpersistent_flags+=("--force")
+    flags+=("--paths-file=")
+    two_word_flags+=("--paths-file")
+    local_nonpersistent_flags+=("--paths-file")
+    local_nonpersistent_flags+=("--paths-file=")
+    flags+=("--since=")
+    two_word_flags+=("--since")
+    local_nonpersistent_flags+=("--since")
+    local_nonpersistent_flags+=("--since=")
     flags+=("--admin-host=")
     two_word_flags+=("--admin-host")
     flags+=("--admin-port=")
@@ -2129,6 +2282,50 @@ _cozy-stack_fix_password-defined()
     noun_aliases=()
 }
 
+_cozy-stack_fix_personal-contacts()
+{
+    last_command="cozy-stack_fix_personal-contacts"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--context=")
+    two_word_flags+=("--context")
+    local_nonpersistent_flags+=("--context")
+    local_nonpersistent_flags+=("--context=")
+    flags+=("--domain=")
+    two_word_flags+=("--domain")
+    local_nonpersistent_flags+=("--domain")
+    local_nonpersistent_flags+=("--domain=")
+    flags+=("--dry-run")
+    local_nonpersistent_flags+=("--dry-run")
+    flags+=("--force")
+    local_nonpersistent_flags+=("--force")
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
 _cozy-stack_fix_redis()
 {
     last_command="cozy-stack_fix_redis"
@@ -2166,6 +2363,38 @@ _cozy-stack_fix_redis()
 _cozy-stack_fix_service-triggers()
 {
     last_command="cozy-stack_fix_service-triggers"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_cozy-stack_fix_sharings()
+{
+    last_command="cozy-stack_fix_sharings"
 
     command_aliases=()
 
@@ -2272,13 +2501,18 @@ _cozy-stack_fix()
     commands=()
     commands+=("antivirus-pending")
     commands+=("contact-emails")
+    commands+=("emails")
     commands+=("indexes")
     commands+=("jobs")
+    commands+=("member-copies")
     commands+=("mime")
+    commands+=("org-contacts")
     commands+=("orphan-account")
     commands+=("password-defined")
+    commands+=("personal-contacts")
     commands+=("redis")
     commands+=("service-triggers")
+    commands+=("sharings")
     commands+=("sharings-moved")
     commands+=("thumbnails")
 
@@ -2467,6 +2701,44 @@ _cozy-stack_instances_auth-mode()
     flags_with_completion=()
     flags_completion=()
 
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_cozy-stack_instances_clean-oauth-clients()
+{
+    last_command="cozy-stack_instances_clean-oauth-clients"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--domain=")
+    two_word_flags+=("--domain")
+    local_nonpersistent_flags+=("--domain")
+    local_nonpersistent_flags+=("--domain=")
+    flags+=("--dry-run")
+    local_nonpersistent_flags+=("--dry-run")
     flags+=("--admin-host=")
     two_word_flags+=("--admin-host")
     flags+=("--admin-port=")
@@ -2849,6 +3121,50 @@ _cozy-stack_instances_ls()
     local_nonpersistent_flags+=("--fields=")
     flags+=("--json")
     local_nonpersistent_flags+=("--json")
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_cozy-stack_instances_migrate-storage()
+{
+    last_command="cozy-stack_instances_migrate-storage"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--dry-run")
+    local_nonpersistent_flags+=("--dry-run")
+    flags+=("--flag-only")
+    local_nonpersistent_flags+=("--flag-only")
+    flags+=("--force")
+    local_nonpersistent_flags+=("--force")
+    flags+=("--purge-source")
+    local_nonpersistent_flags+=("--purge-source")
+    flags+=("--to=")
+    two_word_flags+=("--to")
+    local_nonpersistent_flags+=("--to")
+    local_nonpersistent_flags+=("--to=")
     flags+=("--admin-host=")
     two_word_flags+=("--admin-host")
     flags+=("--admin-port=")
@@ -3348,6 +3664,7 @@ _cozy-stack_instances()
         aliashash["create"]="add"
     fi
     commands+=("auth-mode")
+    commands+=("clean-oauth-clients")
     commands+=("clean-sessions")
     commands+=("client-oauth")
     commands+=("count")
@@ -3370,6 +3687,7 @@ _cozy-stack_instances()
         command_aliases+=("list")
         aliashash["list"]="ls"
     fi
+    commands+=("migrate-storage")
     commands+=("modify")
     commands+=("refresh-token-oauth")
     commands+=("set-disk-quota")
@@ -3927,6 +4245,174 @@ _cozy-stack_konnectors()
     noun_aliases=()
 }
 
+_cozy-stack_search_enable()
+{
+    last_command="cozy-stack_search_enable"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--all")
+    local_nonpersistent_flags+=("--all")
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_cozy-stack_search_rebuild()
+{
+    last_command="cozy-stack_search_rebuild"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--force")
+    local_nonpersistent_flags+=("--force")
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_cozy-stack_search_reset()
+{
+    last_command="cozy-stack_search_reset"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_cozy-stack_search_status()
+{
+    last_command="cozy-stack_search_status"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_cozy-stack_search()
+{
+    last_command="cozy-stack_search"
+
+    command_aliases=()
+
+    commands=()
+    commands+=("enable")
+    commands+=("rebuild")
+    commands+=("reset")
+    commands+=("status")
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
 _cozy-stack_serve()
 {
     last_command="cozy-stack_serve"
@@ -4394,6 +4880,42 @@ _cozy-stack_tools_encrypt-with-rsa()
     noun_aliases=()
 }
 
+_cozy-stack_tools_goroutine()
+{
+    last_command="cozy-stack_tools_goroutine"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--debug=")
+    two_word_flags+=("--debug")
+    local_nonpersistent_flags+=("--debug")
+    local_nonpersistent_flags+=("--debug=")
+    flags+=("--admin-host=")
+    two_word_flags+=("--admin-host")
+    flags+=("--admin-port=")
+    two_word_flags+=("--admin-port")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    two_word_flags+=("-c")
+    flags+=("--host=")
+    two_word_flags+=("--host")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    two_word_flags+=("-p")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
 _cozy-stack_tools_heap()
 {
     last_command="cozy-stack_tools_heap"
@@ -4467,6 +4989,7 @@ _cozy-stack_tools()
     commands=()
     commands+=("bug")
     commands+=("encrypt-with-rsa")
+    commands+=("goroutine")
     commands+=("heap")
     commands+=("unxor-document-id")
 
@@ -4697,6 +5220,7 @@ _cozy-stack_root_command()
     fi
     commands+=("jobs")
     commands+=("konnectors")
+    commands+=("search")
     commands+=("serve")
     commands+=("settings")
     commands+=("status")

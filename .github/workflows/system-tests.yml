@@ -6,6 +6,7 @@ on:
     paths-ignore:
       - 'docs/**'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore:
       - 'docs/**'
 concurrency:
@@ -15,6 +16,7 @@ permissions:
   contents: read
 jobs:
   system:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-22.04
     services:
       mailhog:

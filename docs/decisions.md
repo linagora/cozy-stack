@@ -382,6 +382,41 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: the organization's plan is written on every member, so with the manager first a cluster admin could not change a flag of the plan for one organization.
 - Scope: `model/feature` (`GetFlags`, `resolveEnabled`).
 
+## 2026-12-11, [Infra] The drive usage reports need Redis
+
+- Decision: the windows and the daily schedule of the drive usage reports are held in Redis, shared by the stack processes, as for the drive activity digest; a stack without Redis reports no drive usage, even with `drive_usage.enabled`.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: the stack processes must agree on one report per window and one daily sweep, and Redis is what they already share for that.
+- Scope: `model/driveusage`, contexts with `drive_usage.enabled`.
+
+## 2026-12-11, [Architecture] The first stack process that sees the daily drive usage reports due sends them
+
+- Decision: every stack process checks each minute whether the daily reports are due; the first one to claim the Redis key `drive-usage:sweep` (for an hour, then for 24 hours once it has pushed them all) pushes a report job for every instance of an organization in a context with `drive_usage.enabled`.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: the stack processes have no leader, and one claim in Redis keeps a single sweep a day across them; a sweep that stops midway is done again an hour later, which the absolute reports make harmless.
+- Scope: `model/driveusage`.
+
+## 2026-12-11, [Architecture] The trash and versions figure of a drive usage report is capped at its used figure
+
+- Decision: `trashAndVersionsBytes` is at most `usedBytes` in `storage.usage.reported`.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: the trash is read apart from the files, so a file destroyed between the reads could make the part outgrow the whole, and Twake Quota dead letters such a report.
+- Scope: `model/driveusage`, the `storage.usage.reported` contract with Twake Quota.
+
+## 2026-12-11, [Architecture] The time of a drive usage report is taken before its reads
+
+- Decision: `measuredAt` of `storage.usage.reported` is the time before the usage is read, not after.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: a report then holds every change made before its time, so the latest one by `measuredAt`, which Twake Quota keeps, is never behind an older one.
+- Scope: `model/driveusage`, the `storage.usage.reported` contract with Twake Quota.
+
+## 2026-12-11, [Product] The drive usage reports go out past the terms of service deadline
+
+- Decision: the `drive-usage` jobs of an instance past its terms of service deadline run, like `sendmail` and `migrations`, while its other jobs are dropped.
+- Decided by: Montassar Ghanmy, review of [#5609](https://github.com/linagora/cozy-stack/pull/5609#discussion_r4888525227), 2026-12-11.
+- Why: its files still count in the storage of its organization, and an instance blocked before the reports are turned on would never reach Twake Quota.
+- Scope: `model/job` (worker dispatch), `model/driveusage`.
+
 ## 2026-12-11, [Infra] The load VM runs dispatched campaigns in tmux
 
 - Decision: the runner user's existing tmux server supervises each dispatched DEV campaign. This replaces the systemd user manager in the cancellation rule of “GitHub dispatches shared DEV load tests to the load VM” (2026-12-10).
@@ -416,6 +451,13 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Khaled FERJANI, in an agent session on 2026-12-11.
 - Why: ADR 076 has `quota` declared by each of its producers, as ADR 002 asks of every producer.
 - Scope: `cozy.example.yaml`, `docs/rabbitmq.md`, the `quota` exchange shared with Twake Quota.
+
+## 2026-12-13, [Tech] The search-index job sends partial updates
+
+- Decision: the search-index job writes a file with an `update` action, `doc_as_upsert` and `retry_on_conflict` at 3, instead of an `index` action. The fields that can be empty are sent as `null`, so that a value that is gone is cleared.
+- Decided by: Anton Shepilov, in a session with an agent (Claude Code), 2026-12-13, as planned by ADR 015 ([#5524](https://github.com/linagora/cozy-stack/pull/5524)).
+- Why: the content job of ADR 015 writes `content`, `lang` and `content_md5` in the same documents; an `index` action replaces the whole document, so a rename would drop the text. An update reads and writes the whole document again: about 2 ms for a file with 16 KB of text, 130 ms for 1 MB (ADR 015 notes). A job sends up to 500 changes in one `_bulk` request and the client times out after 10 s, so the content step must bound the text per request or raise that timeout.
+- Scope: `model/search` (`bulkActions`), the `files_v1` index.
 
 ## 2026-12-14, [Architecture] The member's personal figures get their own route, and the disk usage stays as it is
 

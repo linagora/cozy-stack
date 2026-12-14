@@ -117,17 +117,11 @@ func (c *couchdbIndexer) VersionsUsage() (int64, error) {
 
 // TrashUsage returns the space taken by the files in the trash.
 func (c *couchdbIndexer) TrashUsage() (int64, error) {
-	var size int64
 	trash, err := c.DirByID(consts.TrashDirID)
 	if err != nil {
 		return 0, err
 	}
-	err = walk(c, trash.Name(), trash, nil, func(_ string, _ *DirDoc, file *FileDoc, err error) error {
-		if file != nil {
-			size += file.ByteSize
-		}
-		return err
-	}, 0)
+	size, _, err := c.DirSize(trash)
 	return size, err
 }
 

@@ -21,11 +21,13 @@ import (
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/unicode/norm"
 )
 
 func TestBulkActions(t *testing.T) {
+	stored := norm.NFD.String("été.txt")
 	changes := []couchdb.Change{
-		{DocID: "f1", Doc: couchdb.JSONDoc{M: map[string]any{"_id": "f1", "type": "file", "name": "a.txt", "dir_id": "d1"}}},
+		{DocID: "f1", Doc: couchdb.JSONDoc{M: map[string]any{"_id": "f1", "type": "file", "name": stored, "dir_id": "d1", "mime": "text/plain"}}},
 		// Its parent was not loaded: indexed
 		{DocID: "f4", Doc: couchdb.JSONDoc{M: map[string]any{"_id": "f4", "type": "file", "name": "b.txt", "dir_id": "gone"}}},
 		{DocID: "f2", Deleted: true, Doc: couchdb.JSONDoc{M: map[string]any{"_id": "f2", "_deleted": true}}},
@@ -40,19 +42,22 @@ func TestBulkActions(t *testing.T) {
 		"d1": {DocID: "d1", Fullpath: "/Documents"},
 		"nm": {DocID: "nm", Fullpath: "/code/node_modules"},
 	}
+	// The fields that can be empty are sent as null, to clear an old value
+	const nulls = `"display_name":null,"mime":null,"class":null,"updated_at":null`
 	assert.Equal(t,
-		`{"index":{"_id":"alice.example.net:f1"}}`+"\n"+
-			`{"resource_key":"alice.example.net:f1","owner_instance_id":"alice.example.net","doc_id":"f1","dir_id":"d1",`+
-			`"scoped_dir_key":"alice.example.net:d1","type":"file","name":"a.txt","trashed":false,"owner_uid":"alice-uid"}`+"\n"+
-			`{"index":{"_id":"alice.example.net:f4"}}`+"\n"+
-			`{"resource_key":"alice.example.net:f4","owner_instance_id":"alice.example.net","doc_id":"f4","dir_id":"gone",`+
-			`"scoped_dir_key":"alice.example.net:gone","type":"file","name":"b.txt","trashed":false,"owner_uid":"alice-uid"}`+"\n"+
+		`{"update":{"_id":"alice.example.net:f1","retry_on_conflict":3}}`+"\n"+
+			`{"doc":{"resource_key":"alice.example.net:f1","owner_instance_id":"alice.example.net","doc_id":"f1","dir_id":"d1",`+
+			`"scoped_dir_key":"alice.example.net:d1","type":"file","name":"`+norm.NFC.String(stored)+`","trashed":false,"owner_uid":"alice-uid",`+
+			`"display_name":"`+stored+`","mime":"text/plain","class":null,"updated_at":null},"doc_as_upsert":true}`+"\n"+
+			`{"update":{"_id":"alice.example.net:f4","retry_on_conflict":3}}`+"\n"+
+			`{"doc":{"resource_key":"alice.example.net:f4","owner_instance_id":"alice.example.net","doc_id":"f4","dir_id":"gone",`+
+			`"scoped_dir_key":"alice.example.net:gone","type":"file","name":"b.txt","trashed":false,"owner_uid":"alice-uid",`+nulls+`},"doc_as_upsert":true}`+"\n"+
 			`{"delete":{"_id":"alice.example.net:f2"}}`+"\n"+
 			`{"delete":{"_id":"alice.example.net:f3"}}`+"\n"+
 			`{"delete":{"_id":"alice.example.net:d2"}}`+"\n"+
-			`{"index":{"_id":"alice.example.net:nm"}}`+"\n"+
-			`{"resource_key":"alice.example.net:nm","owner_instance_id":"alice.example.net","doc_id":"nm","dir_id":"code",`+
-			`"scoped_dir_key":"alice.example.net:nm","type":"directory","name":"node_modules","trashed":false,"owner_uid":"alice-uid"}`+"\n",
+			`{"update":{"_id":"alice.example.net:nm","retry_on_conflict":3}}`+"\n"+
+			`{"doc":{"resource_key":"alice.example.net:nm","owner_instance_id":"alice.example.net","doc_id":"nm","dir_id":"code",`+
+			`"scoped_dir_key":"alice.example.net:nm","type":"directory","name":"node_modules","trashed":false,"owner_uid":"alice-uid",`+nulls+`},"doc_as_upsert":true}`+"\n",
 		string(bulkActions(domain, "alice-uid", changes, parents)))
 	assert.Empty(t, bulkActions(domain, "alice-uid", nil, nil))
 }
@@ -125,6 +130,26 @@ func TestIndex(t *testing.T) {
 		require.NoError(t, Index(ctx, inst, log))
 		docs = indexed(t, client, inst.Domain, other.ID())
 		assert.NotContains(t, docs, other.ID())
+	})
+
+	t.Run("a change of the metadata keeps the content", func(t *testing.T) {
+		name := "Café.txt" // the file is renamed to its composed form
+		doc := createTextFile(t, inst, dir.ID(), norm.NFD.String(name))
+		require.NoError(t, Index(ctx, inst, log))
+		assert.Equal(t, norm.NFD.String(name), indexed(t, client, inst.Domain, doc.ID())[doc.ID()]["display_name"])
+		// The content job writes its fields with a partial update (ADR 015)
+		content := fmt.Sprintf(`{"update":{"_id":%q}}`+"\n"+`{"doc":{"lang":"en","content":{"en":"hello"}}}`+"\n",
+			Key(inst.Domain, doc.ID()))
+		require.NoError(t, client.Bulk(ctx, FilesIndex, []byte(content)))
+
+		_, err := vfs.ModifyFileMetadata(inst.VFS(), doc, &vfs.DocPatch{Name: &name})
+		require.NoError(t, err)
+		require.NoError(t, Index(ctx, inst, log))
+		got := indexed(t, client, inst.Domain, doc.ID())[doc.ID()]
+		assert.Equal(t, name, got["name"])
+		assert.Nil(t, got["display_name"], "a field that is gone is cleared")
+		assert.Equal(t, "en", got["lang"])
+		assert.Equal(t, map[string]any{"en": "hello"}, got["content"])
 	})
 
 	t.Run("skipped trees", func(t *testing.T) {
