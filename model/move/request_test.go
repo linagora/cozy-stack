@@ -12,6 +12,9 @@ import (
 )
 
 func TestSourceCodeIsSingleUse(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
 	setup := testutils.NewSetup(t, t.Name())
@@ -25,6 +28,9 @@ func TestSourceCodeIsSingleUse(t *testing.T) {
 }
 
 func TestSourceTokenNeedsTheMoveScope(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
 	setup := testutils.NewSetup(t, t.Name())
