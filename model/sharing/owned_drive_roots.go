@@ -88,6 +88,34 @@ func LoadOwnedDriveRoots(inst *instance.Instance) (*OwnedDriveRoots, error) {
 // A missing dirID returns os.ErrNotExist, a missing ancestor returns
 // vfs.ErrParentDoesNotExist, and a trashed folder or ancestor returns ErrTrashedFile.
 func (roots *OwnedDriveRoots) DriveIDsContaining(dirID string) ([]string, error) {
+	return roots.walk(dirID, nil)
+}
+
+// LiveFileRoots returns enclosing drive IDs and sharing references from a
+// file and its parents. References alone do not prove active membership.
+func (roots *OwnedDriveRoots) LiveFileRoots(file *vfs.FileDoc) ([]string, []string, error) {
+	if file.Trashed || file.RestorePath != "" {
+		return nil, nil, ErrTrashedFile
+	}
+	var refs []string
+	collect := func(references []couchdb.DocReference) {
+		for _, ref := range references {
+			if ref.Type == consts.Sharings {
+				refs = append(refs, ref.ID)
+			}
+		}
+	}
+	collect(file.ReferencedBy)
+	ids, err := roots.walk(file.DirID, func(dir *vfs.DirDoc) {
+		collect(dir.ReferencedBy)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return ids, refs, nil
+}
+
+func (roots *OwnedDriveRoots) walk(dirID string, visit func(*vfs.DirDoc)) ([]string, error) {
 	var chain *ownedDriveChain
 	var path []string
 	seen := make(map[string]bool)
@@ -95,7 +123,8 @@ func (roots *OwnedDriveRoots) DriveIDsContaining(dirID string) ([]string, error)
 		if id == consts.TrashDirID {
 			return nil, ErrTrashedFile
 		}
-		if cached, ok := roots.ancestry[id]; ok {
+		// Cached drive IDs do not include sharing references on ancestors.
+		if cached, ok := roots.ancestry[id]; visit == nil && ok {
 			chain = cached
 			break
 		}
@@ -113,6 +142,9 @@ func (roots *OwnedDriveRoots) DriveIDsContaining(dirID string) ([]string, error)
 		if dir.RestorePath != "" {
 			return nil, ErrTrashedFile
 		}
+		if visit != nil {
+			visit(dir)
+		}
 		path = append(path, id)
 		if id == consts.RootDirID {
 			break
@@ -126,7 +158,9 @@ func (roots *OwnedDriveRoots) DriveIDsContaining(dirID string) ([]string, error)
 		if ids := roots.byRoot[id]; len(ids) != 0 {
 			chain = &ownedDriveChain{ids: ids, parent: chain}
 		}
-		roots.ancestry[id] = chain
+		if visit == nil {
+			roots.ancestry[id] = chain
+		}
 	}
 	var ids []string
 	for ; chain != nil; chain = chain.parent {
