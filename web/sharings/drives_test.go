@@ -7002,17 +7002,15 @@ func TestSharedDriveGroupDynamicMembership(t *testing.T) {
 	// Step 10: Add Bob to the group by updating the contact
 	addContactToExistingGroup(t, ownerInstance, bobContact, teamGroup)
 
-	// Step 11: Call UpdateGroups to simulate the trigger that fires when contact group membership changes
-	msg := job.ShareGroupMessage{
-		ContactID:   bobContact.ID(),
-		GroupsAdded: []string{teamGroup.ID()},
-	}
-	require.NoError(t, sharing.UpdateGroups(ownerInstance, msg))
-
-	// Step 12: Reload the sharing to verify Bob was added
+	// Step 11-12: the share-group trigger adds and invites Bob. Calling
+	// UpdateGroups here too would invite him twice, and the second request
+	// would reset the owner URL set on his side.
 	var s sharing.Sharing
-	require.NoError(t, couchdb.GetDoc(ownerInstance, consts.Sharings, sharingID, &s))
-	require.Len(t, s.Members, 3, "Should now have 3 members: Owner, Alice, Bob")
+	require.Eventually(t, func() bool {
+		s = sharing.Sharing{}
+		err := couchdb.GetDoc(ownerInstance, consts.Sharings, sharingID, &s)
+		return err == nil && len(s.Members) == 3 && s.Members[2].Status != sharing.MemberStatusMailNotSent
+	}, 10*time.Second, 100*time.Millisecond, "Bob should be added to the sharing and invited")
 	require.Equal(t, "Bob", s.Members[2].Name)
 	require.True(t, s.Members[2].OnlyInGroups)
 	require.Equal(t, []int{0}, s.Members[2].Groups)
