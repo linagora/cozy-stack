@@ -1203,23 +1203,19 @@ func TestApps(t *testing.T) {
 		links.HasValue("self", "/apps/mini/open")
 	})
 
+	// installDrive saves the drive manifest without the apps registry, which
+	// may time out: uninstalling only removes the document.
+	installDrive := func(t *testing.T) {
+		var man apps.WebappManifest
+		require.NoError(t, json.Unmarshal([]byte(
+			`{"slug":"drive","source":"registry://drive","state":"ready","version":"1.0.0"}`), &man))
+		require.NoError(t, man.Create(testInstance))
+	}
+
 	t.Run("UninstallAppWithLinkedClient", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
-		// Install drive app
-		installer, err := apps.NewInstaller(testInstance, apps.Copier(consts.WebappType, testInstance),
-			&apps.InstallerOptions{
-				Operation:  apps.Install,
-				Type:       consts.WebappType,
-				Slug:       "drive",
-				SourceURL:  "registry://drive",
-				Registries: testInstance.Registries(),
-			},
-		)
-		require.NoError(t, err)
-
-		_, err = installer.RunSync()
-		require.NoError(t, err)
+		installDrive(t)
 
 		// Link an OAuthClient to drive
 		oauthClient := &oauth.Client{
@@ -1230,7 +1226,7 @@ func TestApps(t *testing.T) {
 
 		oauthClient.Create(testInstance)
 		// Forcing the oauthClient to get a couchID for the purpose of later deletion
-		oauthClient, err = oauth.FindClient(testInstance, oauthClient.ClientID)
+		oauthClient, err := oauth.FindClient(testInstance, oauthClient.ClientID)
 		require.NoError(t, err)
 
 		scope := "io.cozy.apps:ALL"
@@ -1264,20 +1260,7 @@ func TestApps(t *testing.T) {
 	t.Run("UninstallAppWithoutLinkedClient", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
-		// Install drive app
-		installer, err := apps.NewInstaller(testInstance, apps.Copier(consts.WebappType, testInstance),
-			&apps.InstallerOptions{
-				Operation:  apps.Install,
-				Type:       consts.WebappType,
-				Slug:       "drive",
-				SourceURL:  "registry://drive",
-				Registries: testInstance.Registries(),
-			},
-		)
-		require.NoError(t, err)
-
-		_, err = installer.RunSync()
-		require.NoError(t, err)
+		installDrive(t)
 
 		// Create an OAuth client not linked to drive
 		oauthClient := &oauth.Client{
@@ -1287,7 +1270,7 @@ func TestApps(t *testing.T) {
 		}
 		oauthClient.Create(testInstance)
 		// Forcing the oauthClient to get a couchID for the purpose of later deletion
-		oauthClient, err = oauth.FindClient(testInstance, oauthClient.ClientID)
+		oauthClient, err := oauth.FindClient(testInstance, oauthClient.ClientID)
 		require.NoError(t, err)
 
 		scope := "io.cozy.apps:ALL"
