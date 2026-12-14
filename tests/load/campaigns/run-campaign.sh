@@ -13,6 +13,22 @@ HARNESS_DIR=$(cd "$(dirname "$0")/.." && pwd)
 CAMPAIGN=${1:?usage: run-campaign.sh <campaign>}
 DEFINITION="$HARNESS_DIR/campaigns/$CAMPAIGN.sh"
 
+lock_dev() {
+  export DEV_LOCK_FILE=${DEV_LOCK_FILE:-/tmp/cozy-load-shared-dev.lock}
+  command -v flock > /dev/null || { echo "flock is required to share DEV" >&2; exit 2; }
+  if [[ ${2:-} != --locked-dispatch || ! /dev/fd/9 -ef $DEV_LOCK_FILE ]]; then
+    exec 9>> "$DEV_LOCK_FILE" || exit 2
+  fi
+  if ! flock -n 9; then
+    echo "Shared DEV is busy: another run holds $DEV_LOCK_FILE" >&2
+    if [ "$CAMPAIGN" = dev-load ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+      echo 'Shared DEV is busy. Retry when the current run finishes.' >> "$GITHUB_STEP_SUMMARY"
+    fi
+    exit 2
+  fi
+  export DEV_LOCK_HELD=$DEV_LOCK_FILE
+}
+
 if [[ ${2:-} == --watch-dispatch ]]; then
   if [[ -f "$HOME/.config/cozy-load/dev.env" ]]; then
     set -a
@@ -20,14 +36,16 @@ if [[ ${2:-} == --watch-dispatch ]]; then
     source "$HOME/.config/cozy-load/dev.env" < /dev/null || exit 2
     set +a
   fi
-  # The user service gets only the settings written by actions-campaign.sh.
-  # A closed pipe before the blank record means GitHub already cancelled.
+  # Dispatch settings take precedence over the VM fixture defaults.
+  # A closed control socket before the blank record means GitHub already cancelled.
   while :; do
     IFS= read -r -d '' setting || exit 2
     [[ -n $setting ]] || break
     declare -x -- "$setting"
   done
   export LOAD_TARGET=dev
+  lock_dev "$@"
+  exec python3 "$HARNESS_DIR/campaigns/lib/supervise-campaign.py"
 fi
 
 if [ ! -f "$DEFINITION" ] || [ "$CAMPAIGN" = run-campaign ]; then
@@ -46,7 +64,7 @@ RUN_DIR="data/results/campaigns/$RUN_ID-$CAMPAIGN"
 mkdir -p "$RUN_DIR"
 : > "$RUN_DIR/steps.tsv"
 # tee outlives an interruption so the summary still reaches run.log.
-exec > >(trap '' INT TERM; exec tee -a "$RUN_DIR/run.log") 2>&1
+exec > >(exec 9>&-; trap '' INT TERM; exec tee -a "$RUN_DIR/run.log") 2>&1
 
 now() {
   date -u +%Y-%m-%dT%H:%M:%SZ
@@ -79,13 +97,12 @@ record_resources() {
   done
 }
 
-record_resources > "$RUN_DIR/stats.log" 2>&1 &
+record_resources 9>&- > "$RUN_DIR/stats.log" 2>&1 &
 STATS_PID=$!
 FINISHED=
 on_exit() {
   local status=$?
   kill "$STATS_PID" 2>/dev/null
-  if [[ -n ${dispatch_watcher:-} ]]; then kill "$dispatch_watcher" 2>/dev/null; fi
   # An abort before the summary (an unset variable in a definition) is
   # inconclusive, never a correctness failure.
   [ -n "$FINISHED" ] || exit 2
@@ -98,12 +115,6 @@ trap on_exit EXIT
 INTERRUPTED=
 trap 'INTERRUPTED=INT' INT
 trap 'INTERRUPTED=TERM' TERM
-
-if [[ ${2:-} == --watch-dispatch ]]; then
-  # Read from the Actions pipe explicitly because background jobs default to /dev/null.
-  { IFS= read -r _; kill -TERM "$$"; } <&0 &
-  dispatch_watcher=$!
-fi
 
 {
   echo "campaign=$CAMPAIGN"
@@ -196,19 +207,9 @@ echo "Campaign $CAMPAIGN, run $RUN_ID, directory $RUN_DIR"
 # shellcheck source=/dev/null
 source "$DEFINITION"
 # A shared DEV campaign holds the shared DEV lock once, through every step and its cleanup: steps
-# inherit descriptor 9 and reuse it. Taken after tee and the stats loop start, which never hold it.
+# inherit descriptor 9 and reuse it. The log and stats processes close it.
 if [ "${SHARED_DEV:-}" = 1 ]; then
-  export DEV_LOCK_FILE=${DEV_LOCK_FILE:-/tmp/cozy-load-shared-dev.lock}
-  command -v flock > /dev/null || { echo "flock is required to share DEV" >&2; exit 2; }
-  exec 9>> "$DEV_LOCK_FILE" || exit 2
-  if ! flock -n 9; then
-    echo "Shared DEV is busy: another run holds $DEV_LOCK_FILE" >&2
-    if [ "$CAMPAIGN" = dev-load ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-      echo 'Shared DEV is busy. Retry when the current run finishes.' >> "$GITHUB_STEP_SUMMARY"
-    fi
-    exit 2
-  fi
-  export DEV_LOCK_HELD=$DEV_LOCK_FILE
+  lock_dev "$@"
   # The local Stack's topology and limits say nothing about shared DEV; later keys win.
   echo "topology=shared-dev" >> "$RUN_DIR/environment.txt"
 fi

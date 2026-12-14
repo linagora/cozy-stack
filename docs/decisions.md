@@ -382,6 +382,20 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: the organization's plan is written on every member, so with the manager first a cluster admin could not change a flag of the plan for one organization.
 - Scope: `model/feature` (`GetFlags`, `resolveEnabled`).
 
+## 2026-12-11, [Infra] The load VM runs dispatched campaigns in tmux
+
+- Decision: the runner user's existing tmux server supervises each dispatched DEV campaign. This replaces the systemd user manager in the cancellation rule of “GitHub dispatches shared DEV load tests to the load VM” (2026-12-10).
+- Decided by: Anton Shepilov, in a private discussion on 2026-12-11.
+- Why: the VM's PAM configuration prevents the user manager from starting. The runner already runs in tmux, which can keep the campaign alive while it stops k6 and cleans up under the shared DEV lock.
+- Scope: the manual DEV load workflow and the load VM.
+
+## 2026-12-13, [Infra] A forced DEV campaign stop retains the lock through k6 cleanup
+
+- Decision: after 15 minutes of graceful shutdown, the load VM stops the remaining campaign processes and removes its k6 containers before releasing the shared DEV lock.
+- Decided by: Anton Shepilov, accepting the [PR review](https://github.com/linagora/cozy-stack/pull/5618#discussion_r4891179690) on 2026-12-13.
+- Why: a container can keep sending requests after its Compose client exits.
+- Scope: dispatched campaigns on shared DEV. Docker outages delay lock release until the supervisor can verify cleanup.
+
 ## 2026-12-11, [Architecture] An instance that leaves exceeded asks for the shared files it refused
 
 - Decision: when the Twake Quota states stop refusing the writes of an instance, because its pool or its member leaves `exceeded`, it asks the instances it shares with to send again the files they could not send, as a raised disk quota does; for a pool, each instance of the organization that leaves `exceeded` asks, and no other state asks.

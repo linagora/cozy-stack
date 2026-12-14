@@ -362,30 +362,9 @@ func ParseJWT(c echo.Context, instance *instance.Instance, token string) (*permi
 
 		// A share token is only valid if the user has not been revoked
 		if pdoc.Type == permission.TypeSharePreview || pdoc.Type == permission.TypeShareInteract {
-			sharingID := strings.Split(pdoc.SourceID, "/")
-			sharingDoc, err := sharing.FindSharing(instance, sharingID[1])
+			member, err := sharing.MemberOfCode(instance, pdoc, token)
 			if err != nil {
 				return nil, err
-			}
-
-			var member *sharing.Member
-			if pdoc.Type == permission.TypeSharePreview {
-				member, err = sharingDoc.FindMemberBySharecode(instance, token)
-			} else {
-				member, err = sharingDoc.FindMemberByInteractCode(instance, token)
-			}
-			if err != nil {
-				return nil, err
-			}
-
-			if member.Status == sharing.MemberStatusRevoked {
-				return nil, permission.ErrInvalidToken
-			}
-
-			if member.Status == sharing.MemberStatusMailNotSent ||
-				member.Status == sharing.MemberStatusPendingInvitation {
-				member.Status = sharing.MemberStatusSeen
-				_ = couchdb.UpdateDoc(instance, sharingDoc)
 			}
 			c.Set(contextShareMember, member)
 

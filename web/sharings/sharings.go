@@ -1309,6 +1309,9 @@ func wrapErrors(err error) error {
 		return jsonapi.BadRequest(err)
 	case sharing.ErrMemberNotFound:
 		return jsonapi.NotFound(err)
+	case sharing.ErrDriveNotReplicated:
+		// A plain HTTP error, as it was before this error moved to the model
+		return echo.NewHTTPError(http.StatusForbidden, err.Error())
 	case sharing.ErrInvitationNotSent:
 		return jsonapi.BadRequest(err)
 	case sharing.ErrRequestFailed:
