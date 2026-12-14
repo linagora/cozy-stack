@@ -542,3 +542,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
 - Why: Removing the root reference can hide the drive from consumers of the referenced-by view while leaving its sharing rule intact. This check prevents client removal; it does not repair missing references.
 - Scope: `web/files` relationship deletion only, not creation, internal cleanup, rename, move, trash, or the access resolver.
+
+## 2026-12-14, [Tech] Classify live pointer candidates before reconciliation
+
+- Decision: Distinguish files in owned directory drives from personal originals. Exclude active received replicas even after moving out of the shared folder, referenced single-file drive roots and trash from both live scopes. Propagate incomplete ancestry or unresolved sharing references.
+- Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
+- Why: A personal document list cannot account for another owner's replicas or drive contents. An original shared by its owner is still that owner's document.
+- Scope: `model/pointer` placement only. Neither scope grants access. Restore location and write-time revalidation are separate concerns.
