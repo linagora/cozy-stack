@@ -32,6 +32,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/couchdb/revision"
 	"github.com/cozy/cozy-stack/pkg/crypto"
 	"github.com/cozy/cozy-stack/pkg/limits"
 	"github.com/cozy/cozy-stack/pkg/lock"
@@ -3683,8 +3684,13 @@ func TestTokenExchange(t *testing.T) {
 		require.NoError(t, err)
 		client.LastRefreshedAt = time.Now().Add(-time.Hour)
 		require.NoError(t, couchdb.UpdateDoc(testInstance, client))
+		revBefore := client.Rev()
 
 		second := exchange(t, sid, "admin", "io.cozy.contacts", "https://admin.example.com", http.StatusOK)
+		reused, err := oauth.FindClient(testInstance, id)
+		require.NoError(t, err)
+		require.Equal(t, revision.Generation(revBefore)+1, revision.Generation(reused.Rev()),
+			"a reused client is written once per exchange")
 		for _, field := range []string{"client_id", "client_secret", "registration_access_token"} {
 			second.ValueEqual(field, first.Value(field).Raw())
 		}
@@ -3853,14 +3859,20 @@ func TestTokenExchange(t *testing.T) {
 		id := first.Value("client_id").String().Raw()
 		before, _, err := oauth.GetAll(testInstance, 1000, "")
 		require.NoError(t, err)
-		for _, method := range []string{http.MethodGet, http.MethodPut} {
+		stored, err := oauth.FindClient(testInstance, id)
+		require.NoError(t, err)
+		rev := stored.Rev()
+		// A reused client is only written for last_refreshed_at, whose failure
+		// is logged, as in the refresh token flow.
+		for method, status := range map[string]int{http.MethodGet: http.StatusServiceUnavailable, http.MethodPut: http.StatusOK} {
 			t.Run(method, func(t *testing.T) {
 				couchTransport.failMethod.Store(method)
 				t.Cleanup(func() { couchTransport.failMethod.Store("") })
-				exchange(t, sid, "admin", "io.cozy.files", "https://admin.example.com", http.StatusServiceUnavailable)
+				exchange(t, sid, "admin", "io.cozy.files", "https://admin.example.com", status)
 			})
 			client, err := oauth.FindClient(testInstance, id)
 			require.NoError(t, err)
+			require.Equal(t, rev, client.Rev(), "the failed exchange wrote nothing")
 			require.Equal(t, first.Value("client_secret").String().Raw(), client.ClientSecret)
 			refs, err := oidcbinding.ListOAuthClients(contextName, sid)
 			require.NoError(t, err)
@@ -3870,6 +3882,9 @@ func TestTokenExchange(t *testing.T) {
 			require.Len(t, after, len(before))
 		}
 		exchange(t, sid, "admin", "io.cozy.files", "https://admin.example.com", http.StatusOK).ValueEqual("client_id", id)
+		stored, err = oauth.FindClient(testInstance, id)
+		require.NoError(t, err)
+		require.Equal(t, revision.Generation(rev)+1, revision.Generation(stored.Rev()), "the next exchange writes the client once")
 	})
 
 	t.Run("FailedBindingDeletesOnlyNewClient", func(t *testing.T) {
