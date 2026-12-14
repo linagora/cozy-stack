@@ -536,6 +536,27 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: A replacement folder at the same path is not the previous root. A truncated drive list, trash, or a failed lookup must not classify a folder as outside all drives. Reusing verified ancestry avoids repeated reads of common parent folders, but the batch cache does not track concurrent changes.
 - Scope: `model/sharing` folder placement only, not membership permissions or the access resolver.
 
+## 2026-12-14, [Architecture] Member list rounds are batched with a window key and an `@in` trigger
+
+- Decision: a change to the members of a sharing sets a Redis key per sharing with `SetNX` and a 3 second TTL. Only the call that sets it schedules an `@in` trigger, which runs a `share-members` job that reads the current sharing and sends the list. There is no batched job in the scheduler.
+- Decided by: Anton Shepilov (author), in an agent session on 2026-12-14, [ADR 018](adr/018-adr-sharing-member-list-batch.md) and [review comment](https://github.com/linagora/cozy-stack/pull/5145#discussion_r4787554744).
+- Why: the member list is the only user today. The drive activity digest and the drive usage report already batch this way, and an `@in` trigger is removed with its instance and goes through the existing poll.
+- Scope: `model/sharing` (`NotifyRecipients`), `worker/share`, `model/job` (`@in` triggers with an unknown worker).
+
+## 2026-12-14, [Architecture] Member lists carry the sharing revision, and recipients ignore older ones
+
+- Decision: each member list carries the revision number of the owner's sharing it was read from, and the recipient ignores a list older than the last one it applied. Rounds of a sharing are not locked. ADR 018 holds this rule, and ADR 014 links to it.
+- Decided by: Anton Shepilov (author), in an agent session on 2026-12-14, [ADR 018](adr/018-adr-sharing-member-list-batch.md) and [review comment](https://github.com/linagora/cozy-stack/pull/5145#discussion_r4787524008).
+- Why: `pkg/lock` cannot try a lock without waiting, and a `ReadWrite` lock expires after 20 seconds, which a round to 100 recipients can take. With the revision, overlapping rounds and late retries cannot put an older list back.
+- Scope: `model/sharing` (`NotifyRecipients` and the update of the member list on the recipient).
+
+## 2026-12-14, [Architecture] A failed member list delivery is retried for its recipient only
+
+- Decision: when a recipient fails, the round pushes a `share-members` job for that recipient only, which reloads the sharing and sends the current list. The worker has `MaxExecCount: 3`; a round does not fail when a recipient fails, and answers that will not change on a retry are not retried.
+- Decided by: Anton Shepilov (author), in an agent session on 2026-12-14, [ADR 018](adr/018-adr-sharing-member-list-batch.md) and [review comment](https://github.com/linagora/cozy-stack/pull/5145#discussion_r4787524025).
+- Why: retrying the whole round repeats the requests to every recipient for one failure, and the job system already keeps the count of tries.
+- Scope: `worker/share` (`share-members`), `model/sharing`.
+
 ## 2026-12-15, [Tech] Clients cannot remove an owned drive's root reference
 
 - Decision: Both relationship DELETE routes reject removal of a stored sharing reference from the directory or file named as the root of an active drive owned by the instance. Check both ID variants when the reverse route removes both. Keep the existing provisioned-drive protection for stored references, including inactive provisioned roots, and do not look up sharings for absent references.
