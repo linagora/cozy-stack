@@ -36,11 +36,11 @@ func TestCheckURL(t *testing.T) {
 func TestParseReadsABoundedPart(t *testing.T) {
 	// A .url file is a few lines: a huge upload with this extension must not
 	// be read whole. The upload goes on when the extractor stops reading.
-	buf := append([]byte("[InternetShortcut]\n"), bytes.Repeat([]byte{'\n'}, 2*maxSize)...)
+	buf := append([]byte("[InternetShortcut]\n"), bytes.Repeat([]byte{'\n'}, 2*MaxSize)...)
 	buf = append(buf, []byte("URL=https://late.example/\n")...)
 	r := bytes.NewReader(buf)
 	res, err := Parse(r)
 	assert.NoError(t, err)
 	assert.Empty(t, res.URL)
-	assert.Equal(t, len(buf)-maxSize, r.Len())
+	assert.Equal(t, len(buf)-MaxSize, r.Len())
 }

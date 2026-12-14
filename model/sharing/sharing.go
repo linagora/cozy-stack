@@ -32,6 +32,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/cozy/cozy-stack/pkg/realtime"
+	"github.com/cozy/cozy-stack/pkg/shortcut"
 	"github.com/cozy/cozy-stack/pkg/utils"
 	multierror "github.com/hashicorp/go-multierror"
 	"github.com/labstack/echo/v4"
@@ -1010,7 +1011,8 @@ func (s *Sharing) GetSharecodeFromShortcut(inst *instance.Instance) (string, err
 
 	fs := inst.VFS()
 	file, err := fs.FileByID(res.Rows[0].ID)
-	if err != nil || file.Mime != consts.ShortcutMimeType {
+	// The whole file is read below, and the request needs no credentials.
+	if err != nil || file.Mime != consts.ShortcutMimeType || file.ByteSize > shortcut.MaxSize {
 		return "", ErrInvalidSharing
 	}
 	f, err := fs.OpenFile(file)
