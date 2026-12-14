@@ -28,10 +28,9 @@ func TestLogger_RedisDebugger(t *testing.T) {
 		err = dbg.AddDomain(domain, time.Second)
 		require.NoError(t, err)
 
-		time.Sleep(30 * time.Millisecond)
-
-		expirationDate := dbg.ExpiresAt(domain)
-		assert.NotNil(t, expirationDate)
+		// The domain comes back through Redis
+		assert.Eventually(t, func() bool { return dbg.ExpiresAt(domain) != nil },
+			5*time.Second, 10*time.Millisecond)
 	})
 
 	t.Run("a new domain is propagated across instances", func(t *testing.T) {
@@ -45,24 +44,21 @@ func TestLogger_RedisDebugger(t *testing.T) {
 
 		domain := createValidName(t)
 
-		// The instance "dbg1" add the domain "foo"
-		err = dbg1.AddDomain(domain, time.Second)
+		// The instance "dbg1" add the domain "foo", for longer than the test
+		// so that only the removal can make it go away
+		err = dbg1.AddDomain(domain, time.Minute)
 		require.NoError(t, err)
 
-		time.Sleep(30 * time.Millisecond)
-
 		// The instance "dbg2" also have the expiration
-		expirationDate := dbg2.ExpiresAt(domain)
-		assert.NotNil(t, expirationDate)
+		assert.Eventually(t, func() bool { return dbg2.ExpiresAt(domain) != nil },
+			5*time.Second, 10*time.Millisecond)
 
 		// Delete the key with "dbg2"
 		dbg2.RemoveDomain(domain)
 
-		time.Sleep(30 * time.Millisecond)
-
 		// The key doesn't exist for "dbg1" anymore
-		expirationDate = dbg1.ExpiresAt(domain)
-		assert.Nil(t, expirationDate)
+		assert.Eventually(t, func() bool { return dbg1.ExpiresAt(domain) == nil },
+			5*time.Second, 10*time.Millisecond)
 	})
 
 	t.Run("Invalid domain name format", func(t *testing.T) {
