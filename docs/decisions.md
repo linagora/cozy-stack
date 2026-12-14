@@ -641,3 +641,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Erwan Guyader, answering a [review comment](https://github.com/linagora/cozy-stack/pull/5614#discussion_r4888940674) by Anton Shepilov on 2026-12-11.
 - Why: file copies and sync conflicts already follow this rule (`vfs.ConflictName`, `conflictName`), where the renumbering is wanted; the case needs a conflict on a title that ends with a number in brackets, and a name generator of its own for shortcuts is not worth it.
 - Scope: `createShortcutFile` in `model/sharing`, the shortcuts of shared drives and of Cozy-to-Cozy sharings, and the folder names that clients such as Desktop derive from them.
+
+## 2026-12-14, [Tech] The intent inlined in its service page has no permissions link
+
+- Decision: the intent that the page of its service inlines (`<script id="cozy-intent">`) keeps the `self` link but not the `permissions` link of the client app. `POST /intents` and `GET /intents/:id` keep both, as `docs/intents.md` documents them.
+- Decided by: agent (Twake Hotspot finding 12 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: the link costs a `_find` on `io.cozy.permissions` at each serialization, and cozy-interapp reads only the attributes of the inlined intent. Dropping it from the REST answers too would save the other `_find`, but it changes a documented API: that is left to the maintainers.
+- Scope: `web/intents` (`NewAPIIntent`), `web/apps` (the intent of a service page).
