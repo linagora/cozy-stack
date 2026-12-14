@@ -190,6 +190,22 @@ In both cases, a missing field or a missing reply does not mean the drive is emp
 
 **`drive.sharing.describe`** asks the instance that owns a shared drive to report its current membership and roles. The owner replies with a `com.twake.drive.sharing.drive.state.v1` event. An instance that does not own the drive sends no reply. Silence does not mean the drive has no members.
 
+### Message acknowledgements and delivery guarantees
+
+Stack and `twake-docs-side-service` use two RabbitMQ mechanisms in both directions:
+
+- **Publisher confirm:** RabbitMQ tells the sender it accepted the message. The recipient may not have processed it yet.
+- **Consumer acknowledgement (ACK):** after processing the message, the recipient tells RabbitMQ it can stop delivering it. RabbitMQ does not forward this ACK to the sender.
+
+For example, when Docs refuses a move, the service waits for RabbitMQ to confirm publication of the correction command before acknowledging the original move event. It does not wait for Stack to move the pointer back. Neither acknowledgement proves that the correction succeeded or that Docs accepted an operation. Neither is sufficient to clear `pending`.
+
+RabbitMQ can retry delivery without the sender tracking each attempt. The lab has a separate dead-letter queue (DLQ) for each direction. An operator can replay messages from either queue independently:
+
+- `twake-docs-side-service.dlq` holds events the service rejected without requeuing or could not process after retries.
+- `stack.dead.letter.drive.pointers` holds commands Stack rejected without requeuing or that reached the queue's delivery limit.
+
+A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to redeliver the whole batch. In contrast, Stack logs and drops an item with a permanent error. Stack can then acknowledge the batch even though that item failed. The failed item does not go to the DLQ.
+
 ### Identity and writes
 
 - The candidate uses native files with four protected fields: the external document, the displayed role, the source read time, and the origin of a pending copy.
@@ -211,7 +227,6 @@ In both cases, a missing field or a missing reply does not mean the drive is emp
 
 - Stack can write an entry and fail before queuing the event.
 - Event retries reuse an ID. Event timestamps are not sequence numbers.
-- On the command side, a transient item error can replay a partly applied batch; permanent item errors are logged and dropped.
 - Both the entry and the last personal sync reject commands based on strictly older source reads, not equal ones. A hard delete removes the entry's time guard.
 - Ordering within a group does not extend across batches or redirects.
 - The failed-message queue and the member repair tool cannot reconstruct missing history.
