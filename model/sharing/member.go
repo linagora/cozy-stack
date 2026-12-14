@@ -10,7 +10,6 @@ import (
 	stdmail "net/mail"
 	"net/url"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -923,67 +922,6 @@ func (s *Sharing) readyMemberOf(inst *instance.Instance) *Member {
 	return nil
 }
 
-// FindMemberBySharecode returns the member that is linked to the sharing by
-// the given sharecode
-func (s *Sharing) FindMemberBySharecode(db prefixer.Prefixer, sharecode string) (*Member, error) {
-	perms, err := permission.GetForSharePreview(db, s.SID)
-	if err != nil {
-		return nil, err
-	}
-	return s.FindMemberByCode(perms, sharecode)
-}
-
-// FindMemberByInteractCode returns the member that is linked to the sharing by
-// the given sharecode via a share-interact permission.
-func (s *Sharing) FindMemberByInteractCode(db prefixer.Prefixer, sharecode string) (*Member, error) {
-	perms, err := permission.GetForShareInteract(db, s.SID)
-	if err != nil {
-		return nil, err
-	}
-	return s.FindMemberByCode(perms, sharecode)
-}
-
-// FindMemberByCode returns the member that is linked to the sharing by the
-// given code.
-func (s *Sharing) FindMemberByCode(perms *permission.Permission, sharecode string) (*Member, error) {
-	var emailOrInstance string
-	for e, code := range perms.Codes {
-		if code == sharecode {
-			emailOrInstance = e
-			break
-		}
-	}
-	if emailOrInstance == "" {
-		for e, code := range perms.ShortCodes {
-			if code == sharecode {
-				emailOrInstance = e
-				break
-			}
-		}
-	}
-	if emailOrInstance == "" {
-		return nil, ErrMemberNotFound
-	}
-
-	for i, m := range s.Members {
-		if m.Email == emailOrInstance {
-			return &s.Members[i], nil
-		}
-	}
-	for i, m := range s.Members {
-		if m.Instance == emailOrInstance {
-			return &s.Members[i], nil
-		}
-	}
-	if strings.HasPrefix(emailOrInstance, "index:") {
-		i, err := strconv.Atoi(strings.TrimPrefix(emailOrInstance, "index:"))
-		if err == nil && i > 0 && i < len(s.Members) {
-			return &s.Members[i], nil
-		}
-	}
-	return nil, ErrMemberNotFound
-}
-
 // FindMemberByInboundClientID returns the member that have used this client
 // ID to make a request on the given sharing. A member who has not accepted the
 // sharing has no client ID, so an empty one never identifies a member.
@@ -1280,6 +1218,10 @@ func (s *Sharing) DowngradeToReadOnly(inst *instance.Instance, creds *APICredent
 	if err := couchdb.UpdateDoc(inst, s); err != nil {
 		return err
 	}
+	// A drive has no last changes to send
+	if s.Drive {
+		return nil
+	}
 
 	s.pushJob(inst, "share-replicate")
 	if s.FirstFilesRule() != nil {
@@ -1476,18 +1418,8 @@ func (s *Sharing) revokeMember(inst *instance.Instance, index int) error {
 
 	c := &s.Credentials[index-1]
 
-	// No need to contact the revoked member if the sharing is not ready
-	if m.Status == MemberStatusReady || s.Drive {
-		if err := s.NotifyMemberRevocation(inst, m, c); err != nil {
-			inst.Logger().WithNamespace("sharing").
-				Warnf("Error on revocation notification: %s", err)
-		}
-	}
-
-	if m.Status == MemberStatusReady {
-		if err := DeleteOAuthClient(inst, m, c); err != nil {
-			return err
-		}
+	if err := s.mode().cleanupMember(inst, s, m, c); err != nil {
+		return err
 	}
 
 	if err := s.RemoveInteractPermissionsForAMember(inst, m, index); err != nil {
@@ -1549,31 +1481,9 @@ func (s *Sharing) NotifyMemberRevocation(inst *instance.Instance, m *Member, c *
 	if m.Instance == "" || err != nil {
 		return ErrInvalidSharing
 	}
-	var token string
-	if s.Drive {
-		if m.Status == MemberStatusOwner {
-			// Recipient notifying owner - use DriveToken from credentials
-			if c == nil || c.DriveToken == "" {
-				return ErrNoOAuthClient
-			}
-			token = c.DriveToken
-		} else {
-			// Owner notifying recipient - use interact codes
-			interact, err := permission.GetForShareInteract(inst, s.ID())
-			if err != nil {
-				return err
-			}
-			if code, ok := interact.Codes[m.Instance]; ok {
-				token = code
-			} else if code, ok := interact.Codes[m.Email]; ok {
-				token = code
-			}
-		}
-	} else {
-		if c.Client == nil || c.AccessToken == nil {
-			return ErrNoOAuthClient
-		}
-		token = c.AccessToken.AccessToken
+	token, err := s.mode().revocationToken(inst, s, m, c)
+	if err != nil {
+		return err
 	}
 
 	var path string

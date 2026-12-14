@@ -284,6 +284,14 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: an organization's admin can put a member on another plan than the organization's.
 - Scope: `pkg/rabbitmq` (`DomainSubscriptionChangedHandler`), `model/instance/lifecycle`, `PATCH /instances/:domain`.
 
+## 2026-12-10, [Infra] GitHub dispatches shared DEV load tests to the load VM
+
+- Decision: a manual workflow on master runs the selected scenarios from the load VM against the Stack revision already deployed on shared DEV.
+- Decided by: Anton Shepilov, in a private discussion on 2026-12-10.
+- Why: developers need to repeat individual workloads after deploying a change and compare the results with earlier runs in Grafana. The VM already owns the fixture credentials, DEV lock, budgets and report history.
+- Cancellation: the runner user's systemd manager owns the campaign. Closing the dispatch pipe signals the campaign to stop and lets fixture cleanup finish under the DEV lock after the Actions shell exits. [PR review](https://github.com/linagora/cozy-stack/pull/5599#discussion_r4873196448)
+- Scope: the DEV load workflow, the load VM and `tests/load`.
+
 ## 2026-12-10, [Tech] Search bounds work on Office archive directories
 
 - Decision: content extraction skips an Office archive if reading its directory takes over 1 MiB of ZIP reader requests or the archive has more than 4096 entries.
@@ -408,3 +416,17 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Montassar Ghanmy, review of [#5609](https://github.com/linagora/cozy-stack/pull/5609#discussion_r4888525227), 2026-12-11.
 - Why: its files still count in the storage of its organization, and an instance blocked before the reports are turned on would never reach Twake Quota.
 - Scope: `model/job` (worker dispatch), `model/driveusage`.
+
+## 2026-12-11, [Infra] The load VM runs dispatched campaigns in tmux
+
+- Decision: the runner user's existing tmux server supervises each dispatched DEV campaign. This replaces the systemd user manager in the cancellation rule of “GitHub dispatches shared DEV load tests to the load VM” (2026-12-10).
+- Decided by: Anton Shepilov, in a private discussion on 2026-12-11.
+- Why: the VM's PAM configuration prevents the user manager from starting. The runner already runs in tmux, which can keep the campaign alive while it stops k6 and cleans up under the shared DEV lock.
+- Scope: the manual DEV load workflow and the load VM.
+
+## 2026-12-13, [Infra] A forced DEV campaign stop retains the lock through k6 cleanup
+
+- Decision: after 15 minutes of graceful shutdown, the load VM stops the remaining campaign processes and removes its k6 containers before releasing the shared DEV lock.
+- Decided by: Anton Shepilov, accepting the [PR review](https://github.com/linagora/cozy-stack/pull/5618#discussion_r4891179690) on 2026-12-13.
+- Why: a container can keep sending requests after its Compose client exits.
+- Scope: dispatched campaigns on shared DEV. Docker outages delay lock release until the supervisor can verify cleanup.

@@ -1,6 +1,7 @@
 package sharing
 
 import (
+	"github.com/cozy/cozy-stack/client/auth"
 	"testing"
 	"time"
 
@@ -663,4 +664,69 @@ func TestCheckSharingsSharedDrive_NestedDriveDoesNotThrowSharingInSharing(t *tes
 	checks, err := CheckSharings(ownerInst, false)
 	require.NoError(t, err)
 	assert.Empty(t, checks, "nested shared drives must not trigger sharing_in_sharing or missing_matching_docs errors")
+}
+
+func TestCheckSharingsReportsTheFieldsOfTheOtherMode(t *testing.T) {
+	ownerInst, recipientInst := setupTwoTestInstances(t)
+
+	newDrive := func(rules []Rule) *Sharing {
+		s := &Sharing{
+			SID:           uuidv7(),
+			Drive:         true,
+			DriveRootType: DriveRootTypeDirectory,
+			Owner:         true,
+			Active:        true,
+			Rules:         rules,
+			Triggers:      Triggers{ReplicateID: "leftover"},
+			Members: []Member{
+				{Status: MemberStatusOwner, Instance: "https://" + ownerInst.Domain},
+				{Status: MemberStatusReady, Instance: "https://" + recipientInst.Domain},
+			},
+			Credentials: []Credentials{{State: "state-1", XorKey: MakeXorKey()}},
+		}
+		require.NoError(t, couchdb.CreateNamedDoc(ownerInst, s))
+		return s
+	}
+	missingRoot := newDrive([]Rule{{Title: "Projects", DocType: consts.Files, Values: []string{uuidv7()}}})
+	invalidRules := newDrive(nil)
+
+	checks, err := CheckSharings(ownerInst, true)
+	require.NoError(t, err)
+	types := map[string][]string{}
+	for _, check := range checks {
+		id, _ := check["id"].(string)
+		types[id] = append(types[id], check["type"].(string))
+	}
+	// The other checks still run, and invalid rules don't hide the fields
+	require.ElementsMatch(t, []string{"fields_of_other_mode", "missing_matching_root_doc"}, types[missingRoot.SID])
+	require.ElementsMatch(t, []string{"fields_of_other_mode", "invalid_rules"}, types[invalidRules.SID])
+}
+
+func TestCheckSharingsSynchronizedShare_MissingTriggers(t *testing.T) {
+	ownerInst, recipientInst := setupTwoTestInstances(t)
+
+	s := &Sharing{
+		SID:    uuidv7(),
+		Owner:  true,
+		Active: true,
+		Rules:  []Rule{{Title: "Projects", DocType: consts.Files, Values: []string{uuidv7()}}},
+		Members: []Member{
+			{Status: MemberStatusOwner, Instance: "https://" + ownerInst.Domain},
+			{Status: MemberStatusReady, Instance: "https://" + recipientInst.Domain},
+		},
+		Credentials: []Credentials{{
+			Client:      &auth.Client{ClientID: "client-id"},
+			AccessToken: &auth.AccessToken{AccessToken: "token"},
+		}},
+	}
+	require.NoError(t, couchdb.CreateNamedDoc(ownerInst, s))
+
+	checks, err := CheckSharings(ownerInst, true)
+	require.NoError(t, err)
+	var triggers []interface{}
+	for _, check := range checks {
+		require.Equal(t, "missing_trigger_on_active_sharing", check["type"])
+		triggers = append(triggers, check["trigger"])
+	}
+	require.ElementsMatch(t, []interface{}{"track", "replicate", "upload"}, triggers)
 }

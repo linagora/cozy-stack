@@ -1472,6 +1472,18 @@ skipped as we expect the synchronization to happen later.
 The member's domain will be available in the `member` attribute and the complete
 missing owner document in `ownerDoc`.
 
+##### fields_of_other_mode
+
+This will be raised if a sharing has fields that only the other mode sets:
+`triggers` for a shared drive, or `drive_root_type`, `org_drive` and a
+`drive_token` in the credentials for a synchronized share. The names of these
+fields will be available in the `fields` attribute, and the mode of the sharing
+in `drive`.
+
+The stack checks the mode before it sets these fields, so such a sharing was
+written by hand, by an older version of the stack, or imported: it is not the
+sign of a setup that stopped halfway.
+
 ===
 
 Other error types include `missing_trigger_on_active_sharing`,

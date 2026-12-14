@@ -13,6 +13,41 @@ HARNESS_DIR=$(cd "$(dirname "$0")/.." && pwd)
 CAMPAIGN=${1:?usage: run-campaign.sh <campaign>}
 DEFINITION="$HARNESS_DIR/campaigns/$CAMPAIGN.sh"
 
+lock_dev() {
+  export DEV_LOCK_FILE=${DEV_LOCK_FILE:-/tmp/cozy-load-shared-dev.lock}
+  command -v flock > /dev/null || { echo "flock is required to share DEV" >&2; exit 2; }
+  if [[ ${2:-} != --locked-dispatch || ! /dev/fd/9 -ef $DEV_LOCK_FILE ]]; then
+    exec 9>> "$DEV_LOCK_FILE" || exit 2
+  fi
+  if ! flock -n 9; then
+    echo "Shared DEV is busy: another run holds $DEV_LOCK_FILE" >&2
+    if [ "$CAMPAIGN" = dev-load ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+      echo 'Shared DEV is busy. Retry when the current run finishes.' >> "$GITHUB_STEP_SUMMARY"
+    fi
+    exit 2
+  fi
+  export DEV_LOCK_HELD=$DEV_LOCK_FILE
+}
+
+if [[ ${2:-} == --watch-dispatch ]]; then
+  if [[ -f "$HOME/.config/cozy-load/dev.env" ]]; then
+    set -a
+    # shellcheck source=/dev/null
+    source "$HOME/.config/cozy-load/dev.env" < /dev/null || exit 2
+    set +a
+  fi
+  # Dispatch settings take precedence over the VM fixture defaults.
+  # A closed control socket before the blank record means GitHub already cancelled.
+  while :; do
+    IFS= read -r -d '' setting || exit 2
+    [[ -n $setting ]] || break
+    declare -x -- "$setting"
+  done
+  export LOAD_TARGET=dev
+  lock_dev "$@"
+  exec python3 "$HARNESS_DIR/campaigns/lib/supervise-campaign.py"
+fi
+
 if [ ! -f "$DEFINITION" ] || [ "$CAMPAIGN" = run-campaign ]; then
   echo "Unknown campaign '$CAMPAIGN'. Available: $(cd "$HARNESS_DIR/campaigns" && ls *.sh | grep -v '^run-campaign' | sed 's/\.sh$//' | tr '\n' ' ')" >&2
   exit 2
@@ -29,7 +64,7 @@ RUN_DIR="data/results/campaigns/$RUN_ID-$CAMPAIGN"
 mkdir -p "$RUN_DIR"
 : > "$RUN_DIR/steps.tsv"
 # tee outlives an interruption so the summary still reaches run.log.
-exec > >(trap '' INT TERM; exec tee -a "$RUN_DIR/run.log") 2>&1
+exec > >(exec 9>&-; trap '' INT TERM; exec tee -a "$RUN_DIR/run.log") 2>&1
 
 now() {
   date -u +%Y-%m-%dT%H:%M:%SZ
@@ -62,7 +97,7 @@ record_resources() {
   done
 }
 
-record_resources > "$RUN_DIR/stats.log" 2>&1 &
+record_resources 9>&- > "$RUN_DIR/stats.log" 2>&1 &
 STATS_PID=$!
 FINISHED=
 on_exit() {
@@ -113,7 +148,14 @@ run_step() {
   # reads the terminal from the background.
   set -m
   # On the command line, the campaign's target outranks any LOAD_TARGET in .env.
-  make "$@" LOAD_TARGET="$LOAD_TARGET" RECORD_EXIT="bash campaigns/lib/record-exit.sh $exit_file" < /dev/null &
+  (
+    # make may exit on TERM before its producer has stopped k6. Keep the step
+    # alive until the last producer closes its output, including during cleanup.
+    set +m
+    trap ':' INT TERM
+    make "$@" LOAD_TARGET="$LOAD_TARGET" RECORD_EXIT="bash campaigns/lib/record-exit.sh $exit_file" 2>&1 |
+      (trap '' INT TERM; exec cat)
+  ) < /dev/null &
   pid=$!
   set +m
   # wait also returns when a trapped signal arrives.
@@ -165,13 +207,9 @@ echo "Campaign $CAMPAIGN, run $RUN_ID, directory $RUN_DIR"
 # shellcheck source=/dev/null
 source "$DEFINITION"
 # A shared DEV campaign holds the shared DEV lock once, through every step and its cleanup: steps
-# inherit descriptor 9 and reuse it. Taken after tee and the stats loop start, which never hold it.
+# inherit descriptor 9 and reuse it. The log and stats processes close it.
 if [ "${SHARED_DEV:-}" = 1 ]; then
-  export DEV_LOCK_FILE=${DEV_LOCK_FILE:-/tmp/cozy-load-shared-dev.lock}
-  command -v flock > /dev/null || { echo "flock is required to share DEV" >&2; exit 2; }
-  exec 9>> "$DEV_LOCK_FILE" || exit 2
-  flock -n 9 || { echo "Shared DEV is busy: another run holds $DEV_LOCK_FILE" >&2; exit 2; }
-  export DEV_LOCK_HELD=$DEV_LOCK_FILE
+  lock_dev "$@"
   # The local Stack's topology and limits say nothing about shared DEV; later keys win.
   echo "topology=shared-dev" >> "$RUN_DIR/environment.txt"
 fi

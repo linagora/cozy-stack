@@ -1,0 +1,97 @@
+name: Run load tests on DEV
+on:
+  workflow_dispatch:
+    inputs:
+      stack_ref:
+        description: 'Stack branch, commit or #PR already deployed on DEV'
+        type: string
+        default: master
+        required: true
+      profile:
+        description: Workload profile
+        type: choice
+        options: [smoke, capacity]
+        default: smoke
+      upload:
+        description: Personal upload capacity
+        type: boolean
+        default: false
+      shared_drive:
+        description: Shared-drive activity
+        type: boolean
+        default: false
+      fanout:
+        description: Organization group fan-out
+        type: boolean
+        default: false
+      mixed:
+        description: Mixed Drive workload
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  dev-load:
+    if: github.repository == 'linagora/cozy-stack' && github.ref == 'refs/heads/master'
+    runs-on:
+      group: cozy-stack-dev-load
+      labels: dev-load
+    timeout-minutes: 180
+    env:
+      DEV_LOAD_HARNESS: ${{ vars.DEV_LOAD_HARNESS }}
+    steps:
+      - name: Check the load VM
+        run: |
+          cd "${DEV_LOAD_HARNESS:-$HOME/load-vm/cozy-stack/tests/load}"
+          docker info --format '{{.ServerVersion}}'
+          test -r campaigns/lib/actions-campaign.py || { echo 'Update the load harness checkout on the VM'; exit 2; }
+          python3 campaigns/lib/actions-campaign.py --check
+          docker compose version
+          node --version
+          harness_sha=$(git rev-parse --verify HEAD)
+          if ! git diff --quiet HEAD -- .; then harness_sha+=" (local changes)"; fi
+          printf 'Connected to the load VM. Harness commit %s.\n' "$harness_sha" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run selected scenarios
+        if: inputs.upload || inputs.shared_drive || inputs.fanout || inputs.mixed
+        env:
+          STACK_REF: ${{ inputs.stack_ref }}
+          API_TOKEN: ${{ github.token }}
+          DEV_LOAD_PROFILE: ${{ inputs.profile }}
+          UPLOAD: ${{ inputs.upload }}
+          SHARED_DRIVE: ${{ inputs.shared_drive }}
+          FANOUT: ${{ inputs.fanout }}
+          MIXED: ${{ inputs.mixed }}
+          DEV_LOAD_GRAFANA_URL: ${{ vars.DEV_LOAD_GRAFANA_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ $STACK_REF =~ ^#([0-9]+)$ ]]; then
+            endpoint="pulls/${BASH_REMATCH[1]}"
+          else
+            endpoint="commits/$(jq -rn --arg ref "$STACK_REF" '$ref | @uri')"
+          fi
+          response=$(curl -fsS --max-time 30 -H @- "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$endpoint" \
+            <<< "Authorization: Bearer $API_TOKEN")
+          EXPECTED_STACK_SHA=$(jq -er '(.head.sha // .sha) | select(test("^[0-9a-f]{40}$"))' <<< "$response")
+          export EXPECTED_STACK_SHA
+          unset API_TOKEN response
+          steps=()
+          if [[ $UPLOAD == true ]]; then steps+=(upload-capacity); fi
+          if [[ $SHARED_DRIVE == true ]]; then steps+=(shared-drive-ramp); fi
+          if [[ $FANOUT == true ]]; then steps+=(org-drive-fanout); fi
+          if [[ $MIXED == true ]]; then steps+=(mixed-capacity); fi
+
+          cd "${DEV_LOAD_HARNESS:-$HOME/load-vm/cozy-stack/tests/load}"
+          umask 077
+          logs="$HOME/.local/state/cozy-load"
+          mkdir -p "$logs"
+          log="$logs/actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log"
+          printf 'Requested Stack commit %s with the %s profile.\n' "$EXPECTED_STACK_SHA" "$DEV_LOAD_PROFILE" >> "$GITHUB_STEP_SUMMARY"
+          # Campaign diagnostics can identify private fixtures. Only the classified summary goes to GitHub.
+          export DEV_LOAD_STEPS="${steps[*]}"
+          echo "Private campaign log on the VM: actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log"
+          exec python3 campaigns/lib/actions-campaign.py > "$log" 2>&1

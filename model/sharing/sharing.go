@@ -2,7 +2,6 @@ package sharing
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,14 +28,11 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
 	"github.com/cozy/cozy-stack/pkg/couchdb/revision"
-	"github.com/cozy/cozy-stack/pkg/crypto"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
 	"github.com/cozy/cozy-stack/pkg/logger"
-	"github.com/cozy/cozy-stack/pkg/metadata"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/cozy/cozy-stack/pkg/realtime"
 	"github.com/cozy/cozy-stack/pkg/utils"
-	"github.com/gofrs/uuid/v5"
 	multierror "github.com/hashicorp/go-multierror"
 	"github.com/labstack/echo/v4"
 )
@@ -405,218 +401,6 @@ func (s *Sharing) BeOwner(inst *instance.Instance, slug string) error {
 	return nil
 }
 
-// CreatePreviewPermissions creates the permissions doc for previewing this sharing,
-// or updates it with the new codes if the document already exists
-func (s *Sharing) CreatePreviewPermissions(inst *instance.Instance) (*permission.Permission, error) {
-	doc, _ := permission.GetForSharePreview(inst, s.SID)
-	permissionID := ""
-	if doc == nil {
-		id, err := uuid.NewV7()
-		if err != nil {
-			return nil, err
-		}
-		permissionID = id.String()
-	} else {
-		permissionID = doc.ID()
-	}
-
-	codes := make(map[string]string, len(s.Members)-1)
-	shortcodes := make(map[string]string, len(s.Members)-1)
-
-	for i, m := range s.Members {
-		// A recipient can host a file opened read-only by the owner.
-		if i == 0 && (s.Owner || s.Drive) {
-			continue
-		}
-		var err error
-		var previousCode, previousShort string
-		var okCode, okShort bool
-		key := previewCodeKey(&m, i)
-
-		// Checks that we don't already have a sharing code
-		if doc != nil {
-			previousCode, okCode = doc.Codes[key]
-			previousShort, okShort = doc.ShortCodes[key]
-		}
-
-		if !okCode {
-			// Use a scoped subject to avoid generating identical share codes
-			// for different permission types or sharings within the same second.
-			codes[key], err = inst.CreateShareCode("preview:"+s.SID+":"+key, permissionID)
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			codes[key] = previousCode
-		}
-		if !okShort {
-			shortcodes[key] = crypto.GenerateRandomString(consts.ShortCodeLen)
-		} else {
-			shortcodes[key] = previousShort
-		}
-	}
-
-	set := make(permission.Set, len(s.Rules))
-	getVerb := permission.VerbSplit("GET")
-	for i, rule := range s.Rules {
-		set[i] = permission.Rule{
-			Type:     rule.DocType,
-			Title:    rule.Title,
-			Verbs:    getVerb,
-			Selector: rule.Selector,
-			Values:   rule.Values,
-		}
-	}
-
-	if doc == nil {
-		md := metadata.New()
-		md.CreatedByApp = s.AppSlug
-		subdoc := permission.Permission{
-			PID:         permissionID,
-			Permissions: set,
-			Metadata:    md,
-		}
-		return permission.CreateSharePreviewSet(inst, s.SID, codes, shortcodes, subdoc)
-	}
-
-	if doc.Metadata != nil {
-		if s.AppSlug == "" {
-			doc.Metadata.ChangeUpdatedAt()
-		} else if err := doc.Metadata.UpdatedByApp(s.AppSlug, ""); err != nil {
-			return nil, err
-		}
-	}
-	doc.Permissions = set
-	doc.Codes = codes
-	doc.ShortCodes = shortcodes
-	if err := couchdb.UpdateDoc(inst, doc); err != nil {
-		return nil, err
-	}
-	return doc, nil
-}
-
-func previewCodeKey(m *Member, index int) string {
-	return cmp.Or(m.Email, m.Instance, keyFromMemberIndex(index))
-}
-
-func keyFromMemberIndex(index int) string {
-	return fmt.Sprintf("index:%d", index)
-}
-
-// GetInteractCode returns a sharecode that can be used for reading and writing
-// the file. It uses a share-interact token.
-func (s *Sharing) GetInteractCode(inst *instance.Instance, member *Member, memberIndex int) (string, error) {
-	interact, err := permission.GetForShareInteract(inst, s.ID())
-	if err != nil {
-		if couchdb.IsNotFoundError(err) {
-			return s.createInteractPermissions(inst, member)
-		}
-		return "", err
-	}
-
-	// Check if the sharing has not been revoked and accepted again, in which
-	// case, we need to update the permission set.
-	needUpdate := false
-	set := s.CreateInteractSet()
-	if !set.HasSameRules(interact.Permissions) {
-		interact.Permissions = set
-		needUpdate = true
-	}
-
-	// If we already have a code for this member, let's use it
-	indexKey := keyFromMemberIndex(memberIndex)
-	for key, code := range interact.Codes {
-		if key == "" {
-			continue
-		}
-		if key == member.Instance || key == member.Email || key == indexKey {
-			if needUpdate {
-				_, err := permission.CreateShareInteractSet(inst, s.SID, nil, permission.Permission{
-					Permissions: set,
-					Metadata:    interact.Metadata,
-				})
-				if err != nil {
-					return "", err
-				}
-			}
-			return code, nil
-		}
-	}
-
-	// Else, create a code and add it to the permission doc
-	key := member.Email
-	if key == "" {
-		key = member.Instance
-	}
-	if key == "" {
-		key = indexKey
-	}
-	// Use a scoped subject to avoid collisions with preview codes or other sharings
-	code, err := inst.CreateShareCode("interact:"+s.SID+":"+key, permission.ShareInteractPermissionID(s.SID))
-	if err != nil {
-		return "", err
-	}
-
-	updated, err := permission.CreateShareInteractSet(inst, s.SID, map[string]string{key: code}, permission.Permission{
-		Permissions: set,
-		Metadata:    interact.Metadata,
-	})
-	if err != nil {
-		return "", err
-	}
-	if stored, ok := updated.Codes[key]; ok {
-		return stored, nil
-	}
-	return "", fmt.Errorf("share-interact code for %s was not stored in sharing %s", key, s.SID)
-}
-
-func (s *Sharing) createInteractPermissions(inst *instance.Instance, m *Member) (string, error) {
-	key := m.Email
-	if key == "" {
-		key = m.Instance
-	}
-	// Use a scoped subject to avoid collisions with preview codes or other sharings
-	code, err := inst.CreateShareCode("interact:"+s.SID+":"+key, permission.ShareInteractPermissionID(s.SID))
-	if err != nil {
-		return "", err
-	}
-	codes := map[string]string{key: code}
-	set := s.CreateInteractSet()
-
-	md := metadata.New()
-	md.CreatedByApp = s.AppSlug
-	doc := permission.Permission{
-		Permissions: set,
-		Metadata:    md,
-	}
-
-	interact, err := permission.CreateShareInteractSet(inst, s.SID, codes, doc)
-	if err != nil {
-		return "", err
-	}
-	if stored, ok := interact.Codes[key]; ok {
-		return stored, nil
-	}
-	return code, nil
-}
-
-// CreateInteractSet returns a set of permissions that can be used for
-// share-interact.
-func (s *Sharing) CreateInteractSet() permission.Set {
-	set := make(permission.Set, len(s.Rules))
-	getVerb := permission.ALL
-	for i, rule := range s.Rules {
-		set[i] = permission.Rule{
-			Type:     rule.DocType,
-			Title:    rule.Title,
-			Verbs:    getVerb,
-			Selector: rule.Selector,
-			Values:   rule.Values,
-		}
-	}
-	return set
-}
-
 // Create checks that the sharing is OK and it persists it in CouchDB if it is the case.
 func (s *Sharing) Create(inst *instance.Instance) (*permission.Permission, error) {
 	if err := s.ValidateRules(); err != nil {
@@ -768,6 +552,10 @@ func (s *Sharing) CreateRequest(inst *instance.Instance) error {
 		if old.Active {
 			return ErrAlreadyAccepted
 		}
+		// The mode of a sharing never changes
+		if old.Drive != s.Drive {
+			return ErrInvalidSharing
+		}
 		s.ShortcutID = old.ShortcutID
 		s.SRev = old.SRev
 		err = couchdb.UpdateDoc(inst, s)
@@ -836,55 +624,6 @@ func (s *Sharing) revoke(inst *instance.Instance, opts revokeOptions) error {
 	return errm
 }
 
-// RevokePreviewPermissions ensure that the permissions for the preview page
-// are no longer valid.
-func (s *Sharing) RevokePreviewPermissions(inst *instance.Instance) error {
-	perms, err := permission.GetForSharePreview(inst, s.SID)
-	if err != nil {
-		return err
-	}
-	now := time.Now()
-	perms.ExpiresAt = &now
-	return couchdb.UpdateDoc(inst, perms)
-}
-
-// RevokeInteractPermissions ensure that the permissions for interact tokens
-// are no longer valid.
-func (s *Sharing) RevokeInteractPermissions(inst *instance.Instance) error {
-	perms, err := permission.GetForShareInteract(inst, s.SID)
-	if err != nil {
-		if couchdb.IsNotFoundError(err) {
-			return nil
-		}
-		return err
-	}
-	now := time.Now()
-	perms.ExpiresAt = &now
-	return couchdb.UpdateDoc(inst, perms)
-}
-
-func (s *Sharing) RemoveInteractPermissionsForAMember(inst *instance.Instance, m *Member, memberIndex int) error {
-	interact, err := permission.GetForShareInteract(inst, s.SID)
-	if err != nil {
-		if couchdb.IsNotFoundError(err) {
-			return nil
-		}
-		return err
-	}
-
-	indexKey := keyFromMemberIndex(memberIndex)
-	for key := range interact.Codes {
-		if key == "" {
-			continue
-		}
-		if key == m.Instance || key == m.Email || key == indexKey {
-			delete(interact.Codes, key)
-			return couchdb.UpdateDoc(inst, interact)
-		}
-	}
-	return nil
-}
-
 // RevokeRecipient revokes one recipient on the sharer. Empty org drives remain
 // active, while other sharings are disabled when no active recipients remain.
 func (s *Sharing) RevokeRecipient(inst *instance.Instance, index int) error {
@@ -936,26 +675,7 @@ func (s *Sharing) RevokeRecipientBySelf(inst *instance.Instance, sharingDirTrash
 			Warnf("RevokeRecipientBySelf failed to remove shared refs (%s)': %s", s.ID(), err)
 	}
 	if !sharingDirTrashed {
-		if s.Drive {
-			// The recipient has no local copy of a shared drive, only a
-			// shortcut to it. Looking for the sharing dir would create one.
-			if _, err := s.cleanShortcutID(inst); err != nil {
-				inst.Logger().WithNamespace("sharing").
-					Warnf("RevokeRecipientBySelf failed to clean the shortcut of %s: %s", s.ID(), err)
-			}
-		} else {
-			if err := s.FixRevokedNotes(inst); err != nil {
-				inst.Logger().WithNamespace("sharing").
-					Warnf("RevokeRecipientBySelf failed to fix notes for revoked sharing %s: %s", s.ID(), err)
-			}
-
-			if rule := s.FirstFilesRule(); rule != nil && rule.Mime == "" {
-				if err := s.RemoveSharingDir(inst); err != nil {
-					inst.Logger().WithNamespace("sharing").
-						Warnf("RevokeRecipientBySelf failed to delete dir %s: %s", s.ID(), err)
-				}
-			}
-		}
+		s.mode().cleanupRecipientFiles(inst, s)
 	}
 	if rule := s.FirstBitwardenOrganizationRule(); rule != nil && len(rule.Values) > 0 {
 		if err := s.RemoveBitwardenOrganization(inst, rule.Values[0]); err != nil {
@@ -1025,40 +745,9 @@ func (s *Sharing) RevokeByNotification(inst *instance.Instance) error {
 		return ErrInvalidSharing
 	}
 	oldShortcutID := s.ShortcutID
-	var shortcutCleared bool
-	if s.Drive {
-		if _, err := s.cleanShortcutID(inst); err != nil {
-			inst.Logger().WithNamespace("sharing").
-				Warnf("RevokeByNotification failed to clean the shortcut of %s: %s", s.ID(), err)
-		}
-		shortcutCleared = oldShortcutID != "" && s.ShortcutID == ""
-	} else {
-		if err := DeleteOAuthClient(inst, &s.Members[0], &s.Credentials[0]); err != nil {
-			return err
-		}
-		if err := s.RemoveTriggers(inst); err != nil {
-			return err
-		}
-		if err := s.ClearLastSequenceNumbers(inst, &s.Members[0]); err != nil {
-			return err
-		}
-		if err := s.FixRevokedNotes(inst); err != nil {
-			inst.Logger().WithNamespace("sharing").
-				Warnf("RevokeByNotification failed to fix notes for revoked sharing %s: %s", s.ID(), err)
-		}
-		if rule := s.FirstFilesRule(); rule != nil && rule.Mime == "" {
-			if err := s.RemoveSharingDir(inst); err != nil {
-				return err
-			}
-		}
-		if err := RemoveSharedRefs(inst, s.SID); err != nil {
-			return err
-		}
-		if rule := s.FirstBitwardenOrganizationRule(); rule != nil && len(rule.Values) > 0 {
-			if err := s.RemoveBitwardenOrganization(inst, rule.Values[0]); err != nil {
-				return err
-			}
-		}
+	shortcutCleared, err := s.mode().cleanupRecipient(inst, s)
+	if err != nil {
+		return err
 	}
 
 	s.markRevokedByNotification()
@@ -1110,44 +799,7 @@ func (s *Sharing) RevokeRecipientByNotification(inst *instance.Instance, m *Memb
 
 // NoMoreRecipient keeps empty org drives active and cleans up other sharings.
 func (s *Sharing) NoMoreRecipient(inst *instance.Instance) error {
-	if s.Drive {
-		if s.hasRemainingRecipients() || s.OrgDrive {
-			return couchdb.UpdateDoc(inst, s)
-		}
-		if err := s.RemoveTriggers(inst); err != nil {
-			return err
-		}
-		if err := RemoveSharedRefs(inst, s.SID); err != nil {
-			return err
-		}
-		if err := s.RemoveReferenceForSharing(inst, s.FirstFilesRule()); err != nil {
-			return err
-		}
-		if err := s.RevokeInteractPermissions(inst); err != nil {
-			return err
-		}
-		s.Active = false
-		if err := couchdb.UpdateDoc(inst, s); err != nil {
-			return err
-		}
-		return s.deleteRevokedDriveSharing(inst)
-	}
-	for _, m := range s.Members {
-		if m.Status == MemberStatusReady {
-			return couchdb.UpdateDoc(inst, s)
-		}
-	}
-	if err := s.RemoveTriggers(inst); err != nil {
-		return err
-	}
-	if err := s.RemoveReferenceForSharing(inst, s.FirstFilesRule()); err != nil {
-		return err
-	}
-	s.Active = false
-	if err := couchdb.UpdateDoc(inst, s); err != nil {
-		return err
-	}
-	return RemoveSharedRefs(inst, s.SID)
+	return s.mode().cleanupSharing(inst, s)
 }
 
 func (s *Sharing) hasRemainingRecipients() bool {
@@ -1331,40 +983,6 @@ func (s *Sharing) EndInitial(inst *instance.Instance) error {
 		}
 	}
 	return nil
-}
-
-// GetSharecode returns a sharecode for the given client that can be used to
-// preview the sharing.
-func GetSharecode(inst *instance.Instance, sharingID, clientID string) (string, error) {
-	var s Sharing
-	if err := couchdb.GetDoc(inst, consts.Sharings, sharingID, &s); err != nil {
-		return "", err
-	}
-	member, err := s.FindMemberByInboundClientID(clientID)
-	if err != nil {
-		return "", err
-	}
-	preview, err := permission.GetForSharePreview(inst, sharingID)
-	if err != nil {
-		if couchdb.IsNotFoundError(err) {
-			preview, err = s.CreatePreviewPermissions(inst)
-		}
-		if err != nil {
-			return "", err
-		}
-	}
-
-	for key, code := range preview.ShortCodes {
-		if key == member.Instance || key == member.Email {
-			return code, nil
-		}
-	}
-	for key, code := range preview.Codes {
-		if key == member.Instance || key == member.Email {
-			return code, nil
-		}
-	}
-	return "", ErrMemberNotFound
 }
 
 var _ couchdb.Doc = &Sharing{}
@@ -1873,6 +1491,8 @@ func CheckSharings(inst *instance.Instance, skipFSConsistency bool) ([]map[strin
 			return err
 		}
 
+		checks = append(checks, s.checkModeFields()...)
+
 		if err := s.ValidateRules(); err != nil {
 			checks = append(checks, map[string]interface{}{
 				"id":    s.SID,
@@ -1882,157 +1502,46 @@ func CheckSharings(inst *instance.Instance, skipFSConsistency bool) ([]map[strin
 			return nil
 		}
 
-		accepted := false
-		for _, m := range s.Members {
-			if m.Status == MemberStatusReady {
-				accepted = true
-			}
-		}
-
-		membersChecks, validMembers := s.checkSharingMembers()
-		checks = append(checks, membersChecks...)
-
-		var triggersChecks, credentialsChecks []map[string]interface{}
-		if !s.Drive {
-			triggersChecks = s.checkSharingTriggers(inst, accepted)
-			checks = append(checks, triggersChecks...)
-
-			credentialsChecks = s.checkSharingCredentials()
-			checks = append(checks, credentialsChecks...)
-		} else if !s.Owner {
-			// For shared drives on member instances, check that DriveToken credentials exist
-			credentialsChecks = s.checkSharingCredentials()
-			checks = append(checks, credentialsChecks...)
-			if len(credentialsChecks) == 0 {
-				revokedChecks, err := s.checkDriveRevokedByOwner()
-				if err != nil {
-					return err
-				}
-				checks = append(checks, revokedChecks...)
-			}
-		}
-
-		if len(membersChecks) == 0 && len(triggersChecks) == 0 && len(credentialsChecks) == 0 {
-			if !s.Owner || !s.Active {
-				return nil
-			}
-
-			// Shared drives allow nested folder sharing, so skip parent-sharing checks for drives
-			if !s.Drive {
-				parentSharingID, err := findParentFileSharingID(inst, s)
-				if err != nil {
-					return err
-				} else if parentSharingID != "" {
-					checks = append(checks, map[string]interface{}{
-						"id":             s.SID,
-						"type":           "sharing_in_sharing",
-						"instance":       inst.Domain,
-						"parent_sharing": parentSharingID,
-					})
-					return nil
-				}
-			}
-
-			if s.Initial || s.ReadOnly() {
-				return nil
-			}
-
-			isSharingReady := false
-			for _, m := range s.Members {
-				if m.Status == MemberStatusReady {
-					isSharingReady = true
-					break
-				}
-			}
-			if !isSharingReady {
-				return nil
-			}
-
-			rule := s.FirstFilesRule()
-			if rule == nil {
-				return nil
-			}
-
-			if s.Drive {
-				// Validate that the drive root exists and is not trashed in owner VFS
-				if ownerChecks := s.checkDriveOwnerRoot(inst); len(ownerChecks) > 0 {
-					checks = append(checks, ownerChecks...)
-					return nil
-				}
-
-				// Check each ready member on their instance for drive consistency
-				for _, m := range validMembers {
-					ms, err := FindSharing(m, s.ID())
-					if err != nil {
-						checks = append(checks, map[string]interface{}{
-							"id":     s.SID,
-							"type":   "missing_sharing_for_member",
-							"member": m.Domain,
-							"error":  err.Error(),
-						})
-						continue
-					}
-
-					// Skip members whose sharing doc is not active yet
-					if !ms.Active {
-						continue
-					}
-
-					// Validate member's drive rules, token authentication, and shortcut file
-					checks = append(checks, s.checkDriveMemberConsistency(inst, m, ms, skipFSConsistency)...)
-				}
-
-				return nil
-			}
-
-			ownerDocs, err := FindMatchingDocs(inst, *rule)
-			if err != nil {
-				checks = append(checks, map[string]interface{}{
-					"id":    s.SID,
-					"type":  "missing_matching_docs_for_owner",
-					"error": err.Error(),
-				})
-				return nil
-			}
-
-			for _, m := range validMembers {
-				ms, err := FindSharing(m, s.ID())
-				if err != nil {
-					checks = append(checks, map[string]interface{}{
-						"id":     s.SID,
-						"type":   "missing_sharing_for_member",
-						"member": m.Domain,
-						"error":  err.Error(),
-					})
-					continue
-				}
-
-				if !ms.Active {
-					continue
-				}
-
-				parentSharingID, err := findParentFileSharingID(m, ms)
-				if err != nil {
-					return err
-				} else if parentSharingID != "" {
-					checks = append(checks, map[string]interface{}{
-						"id":             ms.SID,
-						"type":           "sharing_in_sharing",
-						"instance":       m.Domain,
-						"parent_sharing": parentSharingID,
-					})
-					continue
-				}
-
-				if !skipFSConsistency {
-					checks = append(checks, s.checkSharingTreesConsistency(inst, ownerDocs, m, ms)...)
-				}
-			}
-		}
-
-		return nil
+		modeChecks, err := s.mode().check(inst, s, skipFSConsistency)
+		checks = append(checks, modeChecks...)
+		return err
 	})
 	return checks, err
+}
+
+// checkModeFields reports the fields that only the other mode sets. The stack
+// checks the mode before it sets them, so they come from a document written by
+// hand, by an older version, or imported.
+func (s *Sharing) checkModeFields() []map[string]interface{} {
+	var fields []string
+	if s.Drive {
+		t := s.Triggers
+		if t.TrackID != "" || len(t.TrackIDs) > 0 || t.ReplicateID != "" || t.UploadID != "" {
+			fields = append(fields, "triggers")
+		}
+	} else {
+		if s.DriveRootType != "" {
+			fields = append(fields, "drive_root_type")
+		}
+		if s.OrgDrive {
+			fields = append(fields, "org_drive")
+		}
+		for _, c := range s.Credentials {
+			if c.DriveToken != "" {
+				fields = append(fields, "drive_token")
+				break
+			}
+		}
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	return []map[string]interface{}{{
+		"id":     s.SID,
+		"type":   "fields_of_other_mode",
+		"drive":  s.Drive,
+		"fields": fields,
+	}}
 }
 
 // findParentFileSharingID returns the first sharing found accepting the root of
