@@ -382,13 +382,6 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: the organization's plan is written on every member, so with the manager first a cluster admin could not change a flag of the plan for one organization.
 - Scope: `model/feature` (`GetFlags`, `resolveEnabled`).
 
-## 2026-12-11, [Architecture] The disk usage keeps used and quota, and adds the member's personal limit and usage
-
-- Decision: in a context with `quota_states.enabled`, once the pool has a limit, `GET /settings/disk-usage` also returns the member's personal limit and usage across the apps, from their Twake Quota state, as `personal_quota` and `personal_used`; `used` and `quota` stay the usage and the disk quota of the instance.
-- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
-- Why: ADR 076 adds the personal figures to this response, and `used` is the number the drive usage reports send to Twake Quota, so the existing attributes keep their meaning for every client.
-- Scope: `web/settings` (`diskUsage`), the clients of `GET /settings/disk-usage`.
-
 ## 2026-12-11, [Architecture] An instance that leaves exceeded asks for the shared files it refused
 
 - Decision: when the Twake Quota states stop refusing the writes of an instance, because its pool or its member leaves `exceeded`, it asks the instances it shares with to send again the files they could not send, as a raised disk quota does; for a pool, each instance of the organization that leaves `exceeded` asks, and no other state asks.
@@ -410,9 +403,9 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: ADR 076 has `quota` declared by each of its producers, as ADR 002 asks of every producer.
 - Scope: `cozy.example.yaml`, `docs/rabbitmq.md`, the `quota` exchange shared with Twake Quota.
 
-## 2026-12-11, [Product] The visitors of a share do not get the member's personal figures
+## 2026-12-14, [Architecture] The member's personal figures get their own route, and the disk usage stays as it is
 
-- Decision: `GET /settings/disk-usage` returns `personal_quota` and `personal_used` to every caller but the visitor of a share (by link, preview or interact), OAuth clients like the desktop and mobile apps included.
-- Decided by: Montassar Ghanmy, [review of #5612](https://github.com/linagora/cozy-stack/pull/5612#discussion_r4888108293), 2026-12-11.
-- Why: a visitor of a folder shared by link with write access sees the disk usage of the instance, but the member's usage across the apps, mail included, is not theirs to see.
-- Scope: `web/settings` (`diskUsage`), the clients of `GET /settings/disk-usage`.
+- Decision: in a context with `quota_states.enabled`, once the pool has a limit, `GET /settings/personal-usage` returns the member's personal limit and usage across the apps, from their Twake Quota state, as `quota` and `used`, and answers 404 without a member state. It needs a read permission on `io.cozy.settings`, so the visitors of a share do not get it. `GET /settings/disk-usage` is left unchanged.
+- Decided by: Montassar Ghanmy, with the tech lead, on 2026-12-14.
+- Why: `GET /settings/disk-usage` is not to be changed. The attribute names of the disk usage let the clients read both responses the same way.
+- Scope: `web/settings` (`personalUsage`), `docs/settings.md`.

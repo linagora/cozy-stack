@@ -671,9 +671,9 @@ JSON mode with the type as routing key. The Stack reads them from
   the quota banner follows the states instead of the disk quota of the
   instance, `quota.almost-full` while the pool is `critical` and
   `quota.exceeded` while the pool or the member is `exceeded` (see
-  [Banners](banners.md)), and `GET /settings/disk-usage` also returns the
-  member's personal limit and usage across the apps, as `personal_quota` and
-  `personal_used` (see [Settings](settings.md#get-settingsdisk-usage)).
+  [Banners](banners.md)), and `GET /settings/personal-usage` returns the
+  member's personal limit and usage across the apps (see
+  [Settings](settings.md#get-settingspersonal-usage)).
 - With `quota_states.refuse_writes` too, also off by default, the writes get
   the 413 of a full disk quota while the pool or the member is `exceeded`.
   The disk quota of the instance still applies.
@@ -684,7 +684,7 @@ JSON mode with the type as routing key. The Stack reads them from
 - A context turned on gets its states from the next ones Twake Quota
   publishes, or at once with `POST /organizations/:organizationId/states/republish`
   on Twake Quota. Turning it off brings back the disk quota at once for the
-  writes, drops the personal figures of the disk usage, and brings back the
+  writes, makes `GET /settings/personal-usage` answer 404, and brings back the
   banner of the disk quota at its next evaluation. The states stay on the
   instances: turned on again, a context follows them until the next ones, so
   ask for them again then too.

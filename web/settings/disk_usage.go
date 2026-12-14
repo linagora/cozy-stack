@@ -19,11 +19,6 @@ type apiDiskUsage struct {
 	Files    int64  `json:"files,string"`
 	Trash    *int64 `json:"trash,string,omitempty"`
 	Versions int64  `json:"versions,string"`
-	// The member's personal limit and usage across the apps, from their Twake
-	// Quota state, once the pool has a limit. PersonalQuota is left out
-	// without a personal limit.
-	PersonalQuota *int64 `json:"personal_quota,string,omitempty"`
-	PersonalUsed  *int64 `json:"personal_used,string,omitempty"`
 }
 
 func (j *apiDiskUsage) ID() string                             { return consts.DiskUsageID }
@@ -55,20 +50,6 @@ func checkAccessToDiskUsage(c echo.Context, result *apiDiskUsage) error {
 		return nil
 	}
 	return middlewares.CanWriteToAnyDirectory(c)
-}
-
-// isShareVisitor tells whether the request comes from the visitor of a share,
-// who gets the usage of the instance but not the member's personal figures.
-func isShareVisitor(c echo.Context) bool {
-	pdoc, err := middlewares.GetPermission(c)
-	if err != nil {
-		return true
-	}
-	switch pdoc.Type {
-	case permission.TypeShareByLink, permission.TypeSharePreview, permission.TypeShareInteract:
-		return true
-	}
-	return false
 }
 
 func (h *HTTPHandler) diskUsage(c echo.Context) error {
@@ -103,11 +84,5 @@ func (h *HTTPHandler) diskUsage(c echo.Context) error {
 	result.Quota = quota
 	result.Files = files
 	result.Versions = versions
-	if states := instance.FollowedQuotaStates(); states != nil && states.Member != nil && !isShareVisitor(c) {
-		result.PersonalUsed = &states.Member.Used
-		if states.Member.Limit > 0 {
-			result.PersonalQuota = &states.Member.Limit
-		}
-	}
 	return jsonapi.Data(c, http.StatusOK, &result, nil)
 }

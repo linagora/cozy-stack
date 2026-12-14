@@ -499,57 +499,6 @@ func TestSettings(t *testing.T) {
 		attrs.HasValue("used", "0")
 		attrs.HasValue("files", "0")
 		attrs.HasValue("versions", "0")
-		attrs.NotContainsKey("personal_quota")
-		attrs.NotContainsKey("personal_used")
-
-		// The Twake Quota states add the personal figures, and leave used as is.
-		conf.Contexts["test-context"] = map[string]interface{}{"quota_states": map[string]interface{}{"enabled": true}}
-		testInstance.QuotaStates = instance.QuotaStates{
-			Pool:   &instance.QuotaState{Level: "ok", Limit: 1000},
-			Member: &instance.QuotaState{Level: "ok", Limit: 100, Used: 42},
-		}
-		t.Cleanup(func() {
-			delete(conf.Contexts, "test-context")
-			testInstance.QuotaStates = instance.QuotaStates{}
-		})
-		attrs = e.GET("/settings/disk-usage").
-			WithCookie(sessCookie, "connected").
-			WithHeader("Authorization", "Bearer "+token).
-			Expect().Status(200).
-			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
-			Object().Value("data").Object().Value("attributes").Object()
-		attrs.HasValue("used", "0")
-		attrs.NotContainsKey("quota")
-		attrs.HasValue("personal_quota", "100")
-		attrs.HasValue("personal_used", "42")
-
-		// The visitor of a folder shared by link with write access only gets
-		// the figures of the instance.
-		link, err := testInstance.CreateShareCode("disk-usage", "")
-		require.NoError(t, err)
-		rules := permission.Set{{Type: consts.Files, Verbs: permission.Verbs(permission.POST), Values: []string{"some-dir"}}}
-		_, err = permission.CreateShareSet(testInstance, nil, "", map[string]string{"disk-usage": link}, nil,
-			permission.Permission{Permissions: rules}, nil, true)
-		require.NoError(t, err)
-		attrs = e.GET("/settings/disk-usage").
-			WithHeader("Authorization", "Bearer "+link).
-			Expect().Status(200).
-			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
-			Object().Value("data").Object().Value("attributes").Object()
-		attrs.HasValue("used", "0")
-		attrs.NotContainsKey("personal_quota")
-		attrs.NotContainsKey("personal_used")
-
-		// Without a personal limit, the personal usage comes alone.
-		testInstance.QuotaStates.Member = &instance.QuotaState{Level: "ok", Used: 42}
-		attrs = e.GET("/settings/disk-usage").
-			WithCookie(sessCookie, "connected").
-			WithHeader("Authorization", "Bearer "+token).
-			Expect().Status(200).
-			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
-			Object().Value("data").Object().Value("attributes").Object()
-		attrs.NotContainsKey("personal_quota")
-		attrs.HasValue("personal_used", "42")
 	})
 
 	t.Run("RegisterPassphraseWrongToken", func(t *testing.T) {
