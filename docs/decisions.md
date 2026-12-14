@@ -627,3 +627,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent (Twake Hotspot finding 13 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: every request made with a token of the instance owner read `io.cozy.settings.instance` for a name that only the trash of a file or a folder writes.
 - Scope: `web/middlewares` (`Actor`), `web/files` (`setTrashCozyMetadata`).
+
+## 2026-12-14, [Tech] A reused token exchange client is written once
+
+- Decision: the token exchange writes the OAuth client for its OIDC session only when the session id or `pending` changes, so a reused client is written once, for `last_refreshed_at`; a failure of that write is logged and the exchange still answers 200, as in the refresh token flow.
+- Decided by: agent ([#5583](https://github.com/linagora/cozy-stack/issues/5583)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: the first write stored an identical document under a new revision on every exchange, under the locks of the session and the client; it was also the only write whose failure turned a reuse into a 503.
+- Scope: `web/auth` (`bindTokenExchangeOIDCSession`), `POST /auth/token_exchange`.

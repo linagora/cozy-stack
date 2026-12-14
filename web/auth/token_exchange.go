@@ -460,15 +460,18 @@ func tokenExchangeLinkedAppClientName(manifest *app.WebappManifest, slug string)
 
 func bindTokenExchangeOIDCSession(inst *instance.Instance, client *oauth.Client, claims jwt.MapClaims) error {
 	sessionID, _ := tokenExchangeClaimString(claims, "sid")
-	if sessionID != "" {
-		client.OIDCSessionID = sessionID
-	}
-
-	client.Pending = false
-	client.ClientID = ""
-	if err := couchdb.UpdateDoc(inst, client); err != nil {
-		inst.Logger().WithNamespace("oidc").Warnf("Cannot update OAuth client %s: %s", client.CouchID, err)
-		return err
+	// A reused client already has its session and is not pending: the single
+	// write of the exchange is then the one of buildTokenExchangeResponse.
+	if client.Pending || (sessionID != "" && client.OIDCSessionID != sessionID) {
+		if sessionID != "" {
+			client.OIDCSessionID = sessionID
+		}
+		client.Pending = false
+		client.ClientID = ""
+		if err := couchdb.UpdateDoc(inst, client); err != nil {
+			inst.Logger().WithNamespace("oidc").Warnf("Cannot update OAuth client %s: %s", client.CouchID, err)
+			return err
+		}
 	}
 
 	if sessionID != "" {
