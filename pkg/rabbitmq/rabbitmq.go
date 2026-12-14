@@ -10,7 +10,6 @@ import (
 	"crypto/x509"
 	"os"
 
-	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -293,12 +292,6 @@ func (s *RabbitMQService) BuildExchangeSpecs(exchangesCfg []config.RabbitExchang
 			case QueueCommonContacts:
 				handler = NewCommonContactsHandler()
 			case QueueQuotaStates:
-				// Without a context that follows the states, the queue is
-				// neither declared nor consumed.
-				if !instance.QuotaStatesEnabledInAnyContext() {
-					log.Infof("Skipping queue %s: no context sets quota_states.enabled", configQueue.Name)
-					continue
-				}
 				handler = NewQuotaStatesHandler()
 			default:
 				if factory, ok := registeredHandlers[configQueue.Name]; ok {

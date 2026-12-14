@@ -20,6 +20,11 @@ func handleQuotaState(routingKey, body string) error {
 }
 
 func TestQuotaStatesHandler(t *testing.T) {
+	config.UseTestFile(t)
+	conf := config.GetConfig()
+	previous := conf.Contexts
+	t.Cleanup(func() { conf.Contexts = previous })
+	conf.Contexts = map[string]interface{}{"on": map[string]interface{}{"quota_states": map[string]interface{}{"enabled": true}}}
 	handle := handleQuotaState
 
 	t.Run("malformed states are dead lettered", func(t *testing.T) {
@@ -170,7 +175,7 @@ func TestQuotaStatesAskReupload(t *testing.T) {
 	assert.Never(t, called, 200*time.Millisecond, 20*time.Millisecond, "no call on the other states")
 }
 
-func TestQuotaStatesQueueNeedsAContext(t *testing.T) {
+func TestQuotaStatesWithoutAContext(t *testing.T) {
 	config.UseTestFile(t)
 	conf := config.GetConfig()
 	previous := conf.Contexts
@@ -178,8 +183,6 @@ func TestQuotaStatesQueueNeedsAContext(t *testing.T) {
 	exchanges := []config.RabbitExchange{{Name: "quota", Kind: "topic", Queues: []config.RabbitQueue{{Name: QueueQuotaStates}}}}
 
 	conf.Contexts = map[string]interface{}{"off": map[string]interface{}{"quota_states": map[string]interface{}{"enabled": false}}}
-	assert.Empty(t, new(RabbitMQService).BuildExchangeSpecs(exchanges)[0].Queues, "no context follows the states")
-
-	conf.Contexts["on"] = map[string]interface{}{"quota_states": map[string]interface{}{"enabled": true}}
-	assert.Len(t, new(RabbitMQService).BuildExchangeSpecs(exchanges)[0].Queues, 1)
+	assert.Len(t, new(RabbitMQService).BuildExchangeSpecs(exchanges)[0].Queues, 1, "the queue is consumed, so that it does not grow")
+	assert.NoError(t, handleQuotaState(RoutingKeyQuotaPoolChanged, `{`), "a state is acked unread")
 }

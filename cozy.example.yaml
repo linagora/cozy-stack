@@ -587,8 +587,7 @@ contexts:
     # stack.quota.states queue (off by default). Once the pool of an
     # organization has a limit, the quota banners come from the states, and
     # GET /settings/personal-usage returns the member's personal limit and
-    # usage. The stack declares and consumes the queue only when a context
-    # sets it at startup.
+    # usage.
     quota_states:
       enabled: false
       # Refuse the writes with a 413 while the pool or the member is
@@ -928,8 +927,8 @@ rabbitmq:
             - drive.org_drive.ensure
     # The pool and member states of Twake Quota. The Stack declares the
     # exchange too, as it publishes the drive usage reports on it (ADR 076).
-    # The queue is declared and consumed only when a context sets
-    # quota_states.enabled, and only those contexts store the states.
+    # Only the contexts that set quota_states.enabled store the states; without
+    # any, the queue is still consumed and the states acked unread.
     - name: quota
       kind: topic
       durable: true

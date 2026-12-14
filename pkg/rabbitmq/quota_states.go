@@ -75,9 +75,14 @@ type QuotaStateMessage struct {
 
 // Handle stores a pool state on every instance of the organization, and a
 // member state on the member's instance, with the member's usage in their
-// database. A state for no instance here, or older than one handled, is
-// acked.
+// database. A state for no instance here, or older than one handled, or read
+// while no context sets quota_states.enabled, is acked.
 func (h *QuotaStatesHandler) Handle(ctx context.Context, d amqp.Delivery) error {
+	// The queue is consumed even then, so that turning every context off
+	// does not leave it growing with no consumer.
+	if !instance.QuotaStatesEnabledInAnyContext() {
+		return nil
+	}
 	var event QuotaStateMessage
 	if err := json.Unmarshal(d.Body, &event); err != nil {
 		return fmt.Errorf("quota states: %w: %w", ErrMalformed, err)

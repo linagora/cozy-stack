@@ -730,9 +730,9 @@ JSON mode with the type as routing key. The Stack reads them from
   banner of the disk quota at its next evaluation. The states stay on the
   instances: turned on again, a context follows them until the next ones, so
   ask for them again then too.
-- The Stack declares and consumes `stack.quota.states` only when a context
-  sets `quota_states.enabled` at startup. A queue declared before keeps
-  getting the states with no consumer once no context sets it: delete it then.
+- The Stack consumes `stack.quota.states` even when no context sets
+  `quota_states.enabled`, and acks the states unread then, so that turning
+  every context off does not leave the queue growing with no consumer.
 - The `quota` exchange is declared by each of its producers (ADR 076), so
   the Stack declares it on startup, with `declare_exchange: true`, before it
   binds `stack.quota.states`.

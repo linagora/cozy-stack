@@ -438,13 +438,6 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: the sending instances stop retrying a refused file after a few tries, and asking only on this rare level change keeps the states published each window from calling the sharing peers.
 - Scope: `pkg/rabbitmq` (`QuotaStatesHandler`), `model/sharing` (`AskReupload`).
 
-## 2026-12-11, [Infra] The stack reads the Twake Quota states only when a context follows them
-
-- Decision: the stack neither declares nor consumes `stack.quota.states` when no context sets `quota_states.enabled` at startup, even with the queue in its RabbitMQ config.
-- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
-- Why: a stack where no context follows the states would otherwise read every pool and member state of Twake Quota only to drop it.
-- Scope: `pkg/rabbitmq` (`BuildExchangeSpecs`), `model/instance`, `cozy.example.yaml`.
-
 ## 2026-12-11, [Infra] The stack declares the quota exchange
 
 - Decision: the `quota` exchange of `cozy.example.yaml` has `declare_exchange: true`, so the stack declares it (topic, durable) on startup, as a producer of `storage.usage.reported`, instead of waiting for Twake Quota to declare it before binding `stack.quota.states`.
@@ -472,3 +465,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Montassar Ghanmy, accepting the [PR review](https://github.com/linagora/cozy-stack/pull/5612#discussion_r4888108283) on 2026-12-14.
 - Why: Twake Quota publishes the states at most once per report window while the usage moves, and every instance of the organization rewritten each time makes the updaters that write the instance late fail on a conflict, as the storage migration flip after a full copy. The version in the cache keeps a delayed older state from applying, which storing every newer version did, and a stack that takes over the queue reads it too.
 - Scope: `model/instance` (`SetQuotaState`, `SetPersonalUsage`), `pkg/rabbitmq` (`QuotaStatesHandler`), `web/settings` (`personalUsage`). Without the cache entry, the stored versions are the floor again.
+
+## 2026-12-14, [Infra] The stack consumes the Twake Quota states even when no context follows them
+
+- Decision: the stack declares and consumes `stack.quota.states` whenever the queue is in its RabbitMQ config, and acks the states unread while no context sets `quota_states.enabled`. It replaces the 2026-12-11 choice of this pull request, to neither declare nor consume the queue then.
+- Decided by: Montassar Ghanmy, accepting the [PR review](https://github.com/linagora/cozy-stack/pull/5612#discussion_r4888108324) on 2026-12-14.
+- Why: turning every context off and restarting left a durable queue with no length limit bound to `quota` and no consumer. Acking unread keeps the earlier goal: no CouchDB read without a context that follows the states.
+- Scope: `pkg/rabbitmq` (`BuildExchangeSpecs`, `QuotaStatesHandler`), `cozy.example.yaml`, `docs/rabbitmq.md`. A stack rolled back to a version without the consumer still leaves the queue: delete it then.
