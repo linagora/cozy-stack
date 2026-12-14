@@ -3,10 +3,10 @@ package utils
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -58,18 +58,25 @@ func TestShutdowner_return_errors(t *testing.T) {
 }
 
 func TestShutdowner_are_run_in_parallel(t *testing.T) {
-	s1 := newAppStub(t)
-	s2 := newAppStub(t)
-	s3 := newAppStub(t)
+	var started sync.WaitGroup
+	started.Add(3)
+	allStarted := make(chan struct{})
+	go func() { started.Wait(); close(allStarted) }()
 
-	s1.On("Shutdown").Return(nil).Once().WaitUntil(time.After(5 * time.Millisecond))
-	s2.On("Shutdown").Return(nil).Once().WaitUntil(time.After(5 * time.Millisecond))
-	s3.On("Shutdown").Return(nil).Once().WaitUntil(time.After(5 * time.Millisecond))
+	stubs := make([]Shutdowner, 3)
+	for i := range stubs {
+		s := newAppStub(t)
+		// Each call waits for the others: sequential calls would time out
+		s.On("Shutdown").Return(nil).Once().Run(func(mock.Arguments) {
+			started.Done()
+			select {
+			case <-allStarted:
+			case <-time.After(5 * time.Second):
+				t.Error("the Shutdown calls are not run in parallel")
+			}
+		})
+		stubs[i] = s
+	}
 
-	group := NewGroupShutdown(s1, s2, s3)
-
-	start := time.Now()
-	err := group.Shutdown(context.Background())
-	require.NoError(t, err)
-	assert.WithinDuration(t, time.Now(), start, 10*time.Millisecond)
+	require.NoError(t, NewGroupShutdown(stubs...).Shutdown(context.Background()))
 }
