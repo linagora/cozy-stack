@@ -285,6 +285,8 @@ func TestOpenFileOfDriveNamesTheMember(t *testing.T) {
 	}
 
 	env := setupSharedDrivesEnv(t)
+	configured := config.GetConfig().Office
+	t.Cleanup(func() { config.GetConfig().Office = configured })
 	config.GetConfig().Office = map[string]config.Office{
 		config.DefaultInstanceContext: {OnlyOfficeURL: "https://documentserver.example", InboxSecret: "inbox", OutboxSecret: "outbox"},
 	}
