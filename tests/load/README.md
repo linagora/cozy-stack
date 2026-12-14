@@ -684,27 +684,35 @@ all the cores) and of the Stack (of one core), and the dropped iterations.
 
 ## Campaigns
 
-### Run selected scenarios on shared DEV from GitHub
+### Run selected scenarios from GitHub
 
-1. Deploy the Stack revision through the usual DEV deployment process.
-2. Open **Actions → Run load tests on DEV → Run workflow** on `master`. Leave all
-   four scenarios unchecked for a connectivity check of the VM and its local tools.
-3. For a load run, enter the deployed branch, commit or `#PR`, choose `smoke`
-   or `capacity`, and tick the scenarios you need. The VM checks the selected
-   fixture origins' `/version` against the resolved commit before sending load.
-   A PR number selects its head commit. If DEV deploys a merge commit, enter
-   that commit's SHA. Before the first dispatch, check the version on the VM with
-   `curl -fsS "https://$DEV_INSTANCE/version" | jq -r .version`. The build must
-   report the full commit SHA, either alone or after a hyphen. A short
-   `git describe` version or `docker-build` cannot identify it for this check.
-   The scenarios share the existing DEV lock, budgets and stop conditions.
-4. Open the Actions summary for each scenario's outcome and Grafana run link
-   (or its run ID). The VM keeps producer reports, k6 summaries and campaign logs.
+Open **Actions → Run load tests → Run workflow** on `master`. Select a target,
+choose `smoke` or `capacity`, and tick the scenarios you need. Leaving all four
+unchecked checks runner connectivity and skips the build and load.
+
+- **local** builds the dispatch's `master` commit on the VM with the existing
+  development Dockerfile settings. Leave the Stack ref at `master`. Compose
+  starts the image with the VM's existing volumes and waits for health. The
+  harness checks the running binary's full SHA before preparing fixtures.
+  The VM keeps serving that image after the campaign. Schedule manual local
+  campaigns separately because they share these containers.
+- **dev** (default) tests shared DEV. Deploy the revision through the usual
+  DEV process, then enter its branch, commit or `#PR`. The harness checks
+  each selected fixture origin's `/version` before sending load. A PR number
+  resolves to its head. If DEV deployed a merge commit, enter that SHA.
+  The deployed version must end in the full SHA, alone or after a hyphen.
+
+The Actions summary records the target and SHA and links each measured
+scenario to Grafana. To compare two runs, use the same target, profile and
+scenario in both. The VM keeps producer reports, k6 summaries and campaign logs.
 
 **One-time runner setup.** Deploy this harness revision to the VM's existing
 load checkout, preserving its Compose configuration, private fixtures and
 results directory. The workflow uses `~/load-vm/cozy-stack/tests/load`; the
-repository variable `DEV_LOAD_HARNESS` can override that directory. The runner
+repository variable `DEV_LOAD_HARNESS` can override that directory. For local
+runs the harness uses `COMPOSE_FILE` or the existing `~/load-vm/compose.vm.yaml`
+overlay when present. Keep the harness's local fixture settings in its `.env`.
+The runner
 needs the [harness prerequisites](#prerequisites), `curl`, `jq`, `flock`, Python
 3.9 or later on Linux 5.3 or later (pidfds). Start the Actions runner in its user's existing
 tmux server. An empty dispatch runs `/bin/true` in a new detached session on

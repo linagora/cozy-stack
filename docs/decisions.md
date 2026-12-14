@@ -486,3 +486,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov, in a session with an agent (Claude Code), 2026-12-13.
 - Why: the stack seals the credentials of an account with vault keys shared by every instance, so it would decrypt a box taken from another instance, sent by a sharing member or planted in an archive.
 - Scope: `model/sharing` (`ValidateRules`, `ApplyBulkDocs`), `model/move` (`importZip`), `model/account` (`DropForeignEncrypted`). After a move, the user creates the konnector accounts again; the imported konnector triggers are deleted at their first run, as their account is missing.
+
+## 2026-12-14, [Infra] Build master on the load VM for local load tests
+
+- Decision: add a local target to the manual load workflow. Build the dispatched master SHA on the VM, start it with the existing Compose volumes and verify its version before sending load. Shared DEV keeps its existing deployment process.
+- Decided by: Anton Shepilov requested a VM-local CI build on 2026-12-14.
+- Why: a developer can measure master as soon as it lands and compare the selected scenarios with earlier VM runs in Grafana.
+- Scope: the load workflow and bundled Stack in `tests/load`.
