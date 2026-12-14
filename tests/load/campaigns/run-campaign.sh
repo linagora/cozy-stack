@@ -114,7 +114,8 @@ on_exit() {
 trap on_exit EXIT
 
 # A signal stops the running step's whole process group and skips the
-# remaining steps; the summary still runs and reports the run inconclusive.
+# remaining steps but the fixture cleanups, which run to their end within the
+# dispatch's grace; the summary still runs and reports the run inconclusive.
 INTERRUPTED=
 trap 'INTERRUPTED=INT' INT
 trap 'INTERRUPTED=TERM' TERM
@@ -128,15 +129,15 @@ trap 'INTERRUPTED=TERM' TERM
   echo "configured_limits=COZY_STACK_CPUS=${COZY_STACK_CPUS:-} COZY_STACK_MEMORY=${COZY_STACK_MEMORY:-} COUCHDB_CPUS=${COUCHDB_CPUS:-} COUCHDB_MEMORY=${COUCHDB_MEMORY:-}"
 } > "$RUN_DIR/environment.txt"
 
-# Local steps keep going after a failure. On shared DEV, a step that did not
-# complete skips the rest, so a failing target takes no more load. Each step is
-# recorded in steps.tsv for the summary, with make's exit and the producer's
-# own exit (empty when the producer never ran).
+# Locally, a failed step skips only the steps that need it (capacity.sh). On
+# shared DEV, a step that did not complete skips the rest, so a failing target
+# takes no more load. Each step is recorded in steps.tsv for the summary, with
+# make's exit and the producer's own exit (empty when the producer never ran).
 STOPPED_BY=
 run_step() {
   local name=$1 kind=$2 id=$3 started pid status= code signalled= producer exit_file
   shift 3
-  if [ -n "$INTERRUPTED" ]; then
+  if [ -n "$INTERRUPTED" ] && [ "$kind" != cleanup ]; then
     echo "=== $(now) SKIP $name: campaign interrupted"
     return 2
   fi
@@ -164,6 +165,8 @@ run_step() {
   ) < /dev/null &
   pid=$!
   set +m
+  # A stopped cleanup would leave its fixture behind.
+  [ "$kind" != cleanup ] || signalled=1
   # wait also returns when a trapped signal arrives.
   until [ -n "$status" ]; do
     if [ -n "$INTERRUPTED" ] && [ -z "$signalled" ]; then

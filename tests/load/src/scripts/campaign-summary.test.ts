@@ -240,6 +240,18 @@ describe('formatDevLoadSummary', () => {
     doesNotMatch(summary, /private-|no result file/)
     match(formatDevLoadSummary(input), /\| run-upload-1m \|/)
   })
+
+  it('names the target, DEV by default, and the requested Stack', () => {
+    const input = { name: 'dev-load', runId: 'run', steps: [uploadStep], results: new Map(), grafanaUrl: '' }
+    const dev = formatDevLoadSummary({ ...input, environment: {} }, 'https://team.example')
+    match(dev, /^DEV campaign `run`/m)
+    match(dev, /var-env=dev/)
+    const local = formatDevLoadSummary({ ...input, environment: { load_target: 'local' } }, 'https://team.example')
+    match(local, /^VM-local campaign `run`/m)
+    match(local, /var-env=local/)
+    match(formatCampaignSummary({ ...input, environment: { stack_sha: 'c'.repeat(40) } }), /- Requested Stack: c{40}\n/)
+    doesNotMatch(formatCampaignSummary({ ...input, environment: {} }), /Requested Stack/)
+  })
 })
 
 describe('formatCampaignSummary', (): void => {

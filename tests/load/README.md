@@ -712,8 +712,9 @@ results directory. The workflow uses `~/load-vm/cozy-stack/tests/load`; the
 repository variable `DEV_LOAD_HARNESS` can override that directory. For local
 runs the harness uses `COMPOSE_FILE` or the existing `~/load-vm/compose.vm.yaml`
 overlay when present. Keep the harness's local fixture settings in its `.env`.
-The runner
-needs the [harness prerequisites](#prerequisites), `curl`, `jq`, `flock`, Python
+Set `DEV_LOCK_FILE` in the runner's environment, not in `dev.env`: the build
+and local runs don't read `dev.env`, and every run must lock the same file. The
+runner needs the [harness prerequisites](#prerequisites), `curl`, `jq`, `flock`, Python
 3.9 or later on Linux 5.3 or later (pidfds). Start the Actions runner in its user's existing
 tmux server. An empty dispatch runs `/bin/true` in a new detached session on
 that server and checks its exit status. It sends no requests to DEV.
@@ -753,9 +754,11 @@ shared-drive ramp, the group fan-out and, locally, the mixed workload's
 capacity search. Locally, one organization fixture, seeded before the ramp and
 removed after the fan-out, gives the ramp its writer and reader members and the
 fan-out its recipients, and a tree fixture is seeded for the mixed search and
-removed after it; `run.log` names both, for `make seed-org-cleanup` or
-`make seed-scale-cleanup SEED_DOMAIN=...` after an interrupted run. Locally,
-the steps keep going after a failure.
+removed after it. An interrupted run still removes the fixtures it seeded;
+`run.log` names both, for `make seed-org-cleanup` or
+`make seed-scale-cleanup SEED_DOMAIN=...` when that cleanup failed. Locally, a
+failed `cozy-prepare` stops the campaign, a failed seed skips the scenarios on
+its fixture, and the other steps keep going.
 A definition is a `campaign()` function calling `upload_capacity`,
 `shared_drive_ramp`, `org_drive_fanout`, `mixed_capacity`, or `run_step`.
 

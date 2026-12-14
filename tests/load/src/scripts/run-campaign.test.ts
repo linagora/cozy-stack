@@ -25,6 +25,7 @@ for arg in "$@"; do
     LOAD_TARGET=*) load_target=\${arg#*=} ;;
   esac
 done
+[[ " $* " != *" seed-domain-suffix "* ]] || exit 0
 case $target in
   upload-capacity | shared-drive-ramp | org-drive-fanout | mixed-capacity) suffix=$target ;;
   *) suffix= ;;
@@ -303,7 +304,7 @@ test('the empty dispatch checks the existing server and starts no scenario', { t
   })
   const missing = check()
   equal(missing.status, 2, missing.stderr)
-  match(missing.stderr, /DEV load launcher:/)
+  match(missing.stderr, /Load launcher:/)
   equal(spawnSync('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d']).status, 0)
   const connected = check()
   equal(connected.status, 0, connected.stderr)
@@ -346,14 +347,18 @@ test('cozy-up requires the running CI image to report the requested revision', t
 echo "$*" >> commands
 case "$*" in *"exec -T cozy-stack cozy-stack -c /cozy-config/cozy.yaml version") echo "$RUNNING_VERSION";; esac
 `, { mode: 0o700 })
-  const start = (version: string) => spawnSync('make', [
-    '-f', join(harness, 'Makefile'), 'cozy-up', 'COZY_STACK_IMAGE=twake-drive-load-cozy-stack:ci-master', `EXPECTED_STACK_SHA=${sha}`,
-  ], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNING_VERSION: version }, encoding: 'utf8' })
+  const start = (version: string, image = ['COZY_STACK_IMAGE=twake-drive-load-cozy-stack:ci-master', `EXPECTED_STACK_SHA=${sha}`]) =>
+    spawnSync('make', ['-f', join(harness, 'Makefile'), 'cozy-up', ...image],
+      { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNING_VERSION: version }, encoding: 'utf8' })
+  // Without the CI image, Compose builds the bundled Stack and nothing checks its version.
+  equal(start(sha, []).status, 0)
+  match(readFileSync(join(dir, 'commands'), 'utf8'), /^compose .*up -d --build --wait[^\n]*\n$/)
+  rmSync(join(dir, 'commands'))
   equal(start(sha).status, 0)
   const mismatch = start('docker-build')
   equal(mismatch.status, 2)
   match(mismatch.stdout, /Could not verify the running Stack revision/)
-  match(readFileSync(join(dir, 'commands'), 'utf8'), /up -d --no-build --pull never --wait/)
+  match(readFileSync(join(dir, 'commands'), 'utf8'), /up -d --no-build --wait/)
 })
 
 test('a local dispatch uses the CI image and only prepares the selected shared-drive scenario', async t => {
@@ -377,6 +382,20 @@ test('a local dispatch uses the CI image and only prepares the selected shared-d
   const failed = await runCampaign(t, '', { 'cozy-prepare': { setupFails: true } }, undefined, { dispatch: 'local', env })
   equal(failed.code, 2, failed.log)
   deepEqual(failed.targets, ['install', 'cozy-prepare'])
+})
+
+test('a local capacity campaign skips the scenarios of a failed seed and still removes interrupted fixtures', async t => {
+  const plays = { 'upload-capacity': { exit: 0, report: upload }, 'mixed-capacity': { exit: 0, report: mixed } }
+  const failed = await runCampaign(t, '', { ...plays, 'seed-org': { setupFails: true } }, undefined, { campaign: 'capacity' })
+  equal(failed.code, 2, failed.log)
+  deepEqual(failed.targets, ['cozy-prepare', 'upload-capacity', 'seed-org', 'seed-org-cleanup', 'seed-scale',
+    'mixed-capacity', 'seed-scale-cleanup'])
+  const interrupted = await runCampaign(t, '', { ...plays, 'shared-drive-ramp': { graceful: true } },
+    { after: 'shared-drive-ramp', delayMs: 1500 }, { campaign: 'capacity' })
+  equal(interrupted.code, 2, interrupted.log)
+  deepEqual(interrupted.targets, ['cozy-prepare', 'upload-capacity', 'seed-org', 'shared-drive-ramp', 'seed-org-cleanup'])
+  equal(interrupted.signals('shared-drive-ramp'), 1)
+  match(interrupted.log, /SKIP org-drive-fanout: campaign interrupted/)
 })
 
 test('losing the Actions shell or tmux pane stops the active producer under the DEV lock', { timeout: 60_000 }, async t => {
@@ -467,7 +486,8 @@ test('DEV dispatch checks the deployed version before starting the selected step
   const refusals: [Record<string, string>, RegExp][] = [
     [{ EXPECTED_STACK_SHA: 'b'.repeat(40) }, /DEV reported a different Stack revision/],
     [{ DEV_LOAD_STEPS: '' }, /Select at least one DEV step/],
-    [{ DEV_LOAD_STEPS: 'unknown' }, /Unknown DEV step: unknown/],
+    [{ DEV_LOAD_STEPS: 'unknown' }, /Unknown step: unknown/],
+    [{ LOAD_TARGET: 'local' }, /The VM-local campaign needs the CI-built Stack image/],
     [{ DEV_INSTANCE: '' }, /DEV fixture hostname is missing or invalid/],
     [{ DEV_LOAD_STEPS: 'shared-drive-ramp mixed-capacity', MIXED_DOMAIN: 'other.example' }, /Could not read the deployed Stack version/],
   ]
