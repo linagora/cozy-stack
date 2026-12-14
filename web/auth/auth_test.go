@@ -1247,13 +1247,8 @@ func TestAuth(t *testing.T) {
 			require.NoError(t, couchdb.ResetDB(testInstance, consts.OAuthAccessCodes))
 		})
 
-		// Any registered client can ask for this page, with its own redirect.
-		for _, redirect := range []string{
-			"https://example.org/oauth/callback",
-			"http://move.example.net/callback/target",
-			"https://move.example.net.evil.example/callback/target",
-		} {
-			e.POST("/auth/authorize/move").
+		postMove := func(redirect string) *httpexpect.Response {
+			return e.POST("/auth/authorize/move").
 				WithFormField("passphrase", "MyPassphrase").
 				WithFormField("csrf_token", csrfToken).
 				WithCookie("__Host-_csrf", csrfToken).
@@ -1261,18 +1256,30 @@ func TestAuth(t *testing.T) {
 				WithFormField("state", "123456").
 				WithFormField("redirect", redirect).
 				WithHost(domain).
-				Expect().Status(400)
+				Expect()
 		}
 
-		e.POST("/auth/authorize/move").
-			WithFormField("passphrase", "MyPassphrase").
-			WithFormField("csrf_token", csrfToken).
-			WithCookie("__Host-_csrf", csrfToken).
-			WithFormField("client_id", clientID).
-			WithFormField("state", "123456").
-			WithFormField("redirect", "https://move.example.net/callback/target").
+		// Any registered client can ask for this page, with its own redirect.
+		e.GET("/auth/authorize/move").
+			WithQuery("state", "123456").
+			WithQuery("client_id", clientID).
+			WithQuery("redirect_uri", "https://example.org/oauth/callback").
 			WithHost(domain).
-			Expect().Status(200).
+			Expect().Status(400)
+
+		require.NoError(t, couchdb.ResetDB(testInstance, consts.OAuthAccessCodes))
+		for _, redirect := range []string{
+			"https://example.org/oauth/callback",
+			"http://move.example.net/callback/target",
+			"https://move.example.net.evil.example/callback/target",
+		} {
+			postMove(redirect).Status(400)
+		}
+		var codes []oauth.AccessCode
+		require.NoError(t, couchdb.GetAllDocs(testInstance, consts.OAuthAccessCodes, &couchdb.AllDocsRequest{}, &codes))
+		require.Empty(t, codes)
+
+		postMove("https://move.example.net/callback/target").Status(200).
 			JSON().Object().Value("redirect").String().
 			HasPrefix("https://move.example.net/callback/target?").Contains("code=")
 	})
