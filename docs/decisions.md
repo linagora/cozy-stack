@@ -620,3 +620,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: proposed by Anton Shepilov in an agent session on 2026-12-04, pending maintainer review.
 - Why: adding a group makes every trusted member answer at once on the same owner document, and each answer sends the member list to all the others.
 - Scope: drive invitations in `model/sharing`, `SendInvitations`, `sendAnswer`, `ProcessAnswer`, and the member list sent to recipients (`UpdateRecipients`). A limit on parallel invitations to other stacks is left out.
+
+## 2026-12-14, [Tech] The actor of a request reads the owner's name when it is needed
+
+- Decision: the actor of a request made with a token of the instance owner gets its display name (the public name of the settings, or the domain) the first time `Actor.Name` is called, not when the permissions are resolved.
+- Decided by: agent (Twake Hotspot finding 13 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: every authenticated request read `io.cozy.settings.instance` for a name that only the trash of a file or a folder writes.
+- Scope: `web/middlewares` (`Actor`), `web/files` (`setTrashCozyMetadata`).

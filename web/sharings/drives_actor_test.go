@@ -231,7 +231,7 @@ func TestSharedDriveProxyKeptMember(t *testing.T) {
 		t.Helper()
 		require.NotNil(t, actor)
 		require.True(t, actor.Person)
-		require.Equal(t, "Betty", actor.DisplayName)
+		require.Equal(t, "Betty", actor.Name())
 		require.NotEqual(t, env.dave.Domain, actor.Domain)
 	}
 
@@ -245,7 +245,7 @@ func TestSharedDriveProxyKeptMember(t *testing.T) {
 			// The request still stands for the person of its original token...
 			require.NotNil(t, got.actor)
 			require.True(t, got.actor.Person)
-			require.Equal(t, "Dave", got.actor.DisplayName)
+			require.Equal(t, "Dave", got.actor.Name())
 			require.Equal(t, env.dave.Domain, got.actor.Domain)
 			require.NotNil(t, got.actor.Instance)
 			require.Equal(t, env.dave.Domain, got.actor.Instance.Domain)
