@@ -613,3 +613,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
 - Why: measured with `whatlanggo` 1.0.1: sentences in French, English, Spanish, German and Italian get a confidence of 1.0, short Latin texts like "Invoice 2026-114" 0.2 to 0.3. Russian sentences get 0.07 to 0.60, and a Russian title is taken for Bulgarian, while Ukrainian and Bulgarian sentences get 1.0. Its last commit is from 2023: the detection is a pure function, kept behind `detectLang`.
 - Scope: `model/search` (`detectLang`), `go.mod`.
+
+## 2026-12-04, [Architecture] Proposed owner-side batch for local drive auto-accepts
+
+- Decision: [ADR 014](adr/014-adr-same-stack-drive-auto-accept.md) proposes that the owner accepts the trusted drive members of its own stack in one batch, one at a time and without HTTP for the invitation and the answer.
+- Decided by: proposed by Anton Shepilov in an agent session on 2026-12-04, pending maintainer review.
+- Why: adding a group makes every trusted member answer at once on the same owner document, and each answer sends the member list to all the others.
+- Scope: drive invitations in `model/sharing`, `SendInvitations`, `sendAnswer`, `ProcessAnswer`, and the member list sent to recipients (`UpdateRecipients`). A limit on parallel invitations to other stacks is left out.
