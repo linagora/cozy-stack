@@ -493,3 +493,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov requested a VM-local CI build on 2026-12-14.
 - Why: a developer can measure master as soon as it lands and compare the selected scenarios with earlier VM runs in Grafana.
 - Scope: the load workflow and bundled Stack in `tests/load`.
+
+## 2026-12-14, [Tech] The id of an app's permission doc is cached
+
+- Decision: `getFromSource`, for the permission doc of a webapp or a konnector, keeps the id of the doc in the cache storage for one hour, per instance, type and source, and reads the doc by key. The doc itself is never served from the cache: when the read fails, or the id no longer names a doc of that source (deleted, recreated), the id is dropped and the Mango query runs again, with its retry. Nothing has to clear the cache when the doc is written. The share previews are not cached: there is one per sharing, and an in-memory cache would keep their keys.
+- Decided by: agent (Twake Hotspot finding 17 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: every request made with the token of an app ran a Mango `_find` on `io.cozy.permissions`, with a 1 s sleep on error. Caching the whole doc, as the finding suggests, would need its cache to be cleared on every write path of the doc (install, update, `ForceWebapp`, the permissions API, uninstall); caching only the id keeps the reads fresh and turns the query into a read by key.
+- Scope: `model/permission` (`getFromSource`).
