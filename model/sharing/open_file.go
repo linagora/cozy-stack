@@ -187,8 +187,8 @@ func (o *FileOpener) isClientOfSharing(pdoc *permission.Permission, sharingID st
 }
 
 // publicName returns the name of the person who opens the file: the member
-// identified by the sharecode, or else the owner of the instance. A drive
-// member opens the files on the instance of the owner.
+// identified by the sharecode, or else the owner of the instance ("" on
+// error). A drive member opens the files on the instance of the owner.
 func (o *FileOpener) publicName() string {
 	if _, m := o.memberByKey(); m != nil {
 		if m.PublicName != "" {
