@@ -190,18 +190,29 @@ func (o *FileOpener) isClientOfSharing(pdoc *permission.Permission, sharingID st
 // identified by the sharecode, or else the owner of the instance. A drive
 // member opens the files on the instance of the owner.
 func (o *FileOpener) publicName() string {
-	if o.MemberKey != "" && o.Sharing != nil {
-		for _, m := range o.Sharing.Members {
-			if m.Instance == o.MemberKey || m.Email == o.MemberKey {
-				if m.PublicName != "" {
-					return m.PublicName
-				}
-				return m.PrimaryName()
-			}
+	if _, m := o.memberByKey(); m != nil {
+		if m.PublicName != "" {
+			return m.PublicName
 		}
+		return m.PrimaryName()
 	}
 	name, _ := settings.PublicName(o.Inst)
 	return name
+}
+
+// memberByKey returns the member identified by MemberKey (email or instance),
+// and its index, or nil. The last match wins.
+func (o *FileOpener) memberByKey() (int, *Member) {
+	if o.MemberKey == "" || o.Sharing == nil {
+		return -1, nil
+	}
+	for i := len(o.Sharing.Members) - 1; i >= 0; i-- {
+		m := &o.Sharing.Members[i]
+		if m.Instance == o.MemberKey || m.Email == o.MemberKey {
+			return i, m
+		}
+	}
+	return -1, nil
 }
 
 // ShouldOpenLocally returns true if the file can be opened in the current
@@ -240,12 +251,7 @@ func (o *FileOpener) GetSharecode(memberIndex int, readOnly bool) (string, error
 		// drive; MemberKey is email or instance, and its lookup finds the
 		// member. memberIndex is reset to the member's position, needed for
 		// getPreviewCode member-index matching.
-		for i, m := range s.Members {
-			if m.Instance == o.MemberKey || m.Email == o.MemberKey {
-				member = &s.Members[i]
-				memberIndex = i
-			}
-		}
+		memberIndex, member = o.memberByKey()
 		if member == nil {
 			return "", ErrMemberNotFound
 		}
