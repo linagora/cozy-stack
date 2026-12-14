@@ -611,7 +611,7 @@ func (s *Sharing) SendDelegated(inst *instance.Instance, api *APIDelegateAddCont
 		return ErrInternalServerError
 	}
 	var states map[string]string
-	if err = json.NewDecoder(res.Body).Decode(&states); err != nil {
+	if err = json.NewDecoder(remoteBody(res)).Decode(&states); err != nil {
 		return err
 	}
 
@@ -804,7 +804,7 @@ func (s *Sharing) DelegateDiscovery(inst *instance.Instance, state, cozyURL, sho
 	}
 	defer res.Body.Close()
 	var success map[string]string
-	if err = json.NewDecoder(res.Body).Decode(&success); err != nil {
+	if err = json.NewDecoder(remoteBody(res)).Decode(&success); err != nil {
 		return "", err
 	}
 	PersistInstanceURL(inst, success["email"], cozyURL)

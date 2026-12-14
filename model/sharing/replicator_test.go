@@ -1,11 +1,17 @@
 package sharing
 
 import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/client/auth"
+	"github.com/cozy/cozy-stack/client/request"
 	"github.com/cozy/cozy-stack/model/instance"
+	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -13,6 +19,7 @@ import (
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/gofrs/uuid/v5"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // Some doctypes for the tests
@@ -830,4 +837,35 @@ func assertNoDoc(t *testing.T, inst *instance.Instance, doctype, id string) {
 	var doc couchdb.JSONDoc
 	err := couchdb.GetDoc(inst, doctype, id, &doc)
 	assert.Error(t, err)
+}
+
+func TestRevsDiffAnswerIsBounded(t *testing.T) {
+	// safehttp blocks loopback addresses outside dev mode.
+	oldBuildMode := build.BuildMode
+	build.BuildMode = build.ModeDev
+	t.Cleanup(func() { build.BuildMode = oldBuildMode })
+
+	// The Cozy of a member answers with a JSON value that never ends.
+	written := 0
+	done := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		_, _ = w.Write([]byte(`{"io.cozy.files/a":{"missing":["`))
+		chunk := bytes.Repeat([]byte("a"), 32*1024)
+		for written < 4*request.MaxJSONBody {
+			n, err := w.Write(chunk)
+			written += n
+			if err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(ts.Close)
+
+	s := &Sharing{SID: "abc"}
+	creds := &Credentials{AccessToken: &auth.AccessToken{AccessToken: "token"}}
+	_, err := s.callRevsDiff(nil, &Member{Instance: ts.URL}, creds, &Changes{Changed: Changed{}})
+	require.Error(t, err)
+	<-done
+	require.Less(t, written, 4*request.MaxJSONBody)
 }

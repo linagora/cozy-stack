@@ -508,7 +508,7 @@ func (s *Sharing) callRevsDiff(inst *instance.Instance, m *Member, creds *Creden
 	defer res.Body.Close()
 
 	missings := make(Missings)
-	if err = json.NewDecoder(res.Body).Decode(&missings); err != nil {
+	if err = json.NewDecoder(remoteBody(res)).Decode(&missings); err != nil {
 		return nil, err
 	}
 	for k, v := range missings {

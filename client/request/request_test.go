@@ -2,6 +2,8 @@ package request
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -27,4 +29,31 @@ func TestErrorBodyIsBounded(t *testing.T) {
 	var reqErr *Error
 	require.ErrorAs(t, err, &reqErr)
 	require.Equal(t, maxErrorBody, len(reqErr.Detail))
+}
+
+// endlessJSON is a JSON string that never ends, and counts what was read.
+type endlessJSON struct{ read int }
+
+var errReadTooFar = errors.New("read past twice the limit")
+
+func (e *endlessJSON) Read(p []byte) (int, error) {
+	if e.read > 2*MaxJSONBody {
+		return 0, errReadTooFar
+	}
+	for i := range p {
+		p[i] = 'a'
+	}
+	if e.read == 0 {
+		p[0] = '"'
+	}
+	e.read += len(p)
+	return len(p), nil
+}
+
+func TestReadJSONIsBounded(t *testing.T) {
+	body := &endlessJSON{}
+	var s string
+	err := ReadJSON(io.NopCloser(body), &s)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.LessOrEqual(t, body.read, MaxJSONBody)
 }

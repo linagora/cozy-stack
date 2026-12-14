@@ -112,7 +112,7 @@ func (o *NoteOpener) openSharedNote(prepared *PreparedRequest) (*apiNoteURL, err
 		return nil, ErrInternalServerError
 	}
 	var doc apiNoteURL
-	if _, err := jsonapi.BindResponse(res.Body, &doc); err != nil {
+	if _, err := jsonapi.BindResponse(remoteBody(res), &doc); err != nil {
 		return nil, err
 	}
 	return &doc, nil

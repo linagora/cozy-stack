@@ -1088,7 +1088,7 @@ func (s *Sharing) getDirDocFromInstance(inst *instance.Instance, m *Member, cred
 	}
 	defer res.Body.Close()
 	var doc *vfs.DirDoc
-	if err = json.NewDecoder(res.Body).Decode(&doc); err != nil {
+	if err = json.NewDecoder(remoteBody(res)).Decode(&doc); err != nil {
 		return nil, err
 	}
 	return doc, nil

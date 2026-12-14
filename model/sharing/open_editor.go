@@ -104,7 +104,7 @@ func (o *EditorOpener) openSharedFile(prepared *PreparedRequest) (*apiEditorURL,
 		return nil, ErrInternalServerError
 	}
 	var doc apiEditorURL
-	if _, err := jsonapi.BindResponse(res.Body, &doc); err != nil {
+	if _, err := jsonapi.BindResponse(remoteBody(res), &doc); err != nil {
 		return nil, err
 	}
 	return &doc, nil

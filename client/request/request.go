@@ -167,6 +167,11 @@ func Req(opts *Options) (*http.Response, error) {
 	return res, nil
 }
 
+// MaxJSONBody is how much of a JSON response from another server is decoded:
+// that server can be any one, like the Cozy a sharing member gives. It is
+// above the 8 MB that CouchDB accepts for a document.
+const MaxJSONBody = 16 << 20
+
 // maxErrorBody is how much of an error response is read: the other side can
 // be any server, and its body is kept in memory.
 const maxErrorBody = 64 * 1024
@@ -262,7 +267,7 @@ func ReadSSE(r io.ReadCloser, ch chan *SSEEvent) {
 
 // ReadJSON reads the content of the specified ReadCloser and closes it.
 func ReadJSON(r io.ReadCloser, data interface{}) error {
-	err := json.NewDecoder(r).Decode(&data)
+	err := json.NewDecoder(io.LimitReader(r, MaxJSONBody)).Decode(&data)
 	if cerr := r.Close(); err == nil && cerr != nil {
 		err = cerr
 	}
