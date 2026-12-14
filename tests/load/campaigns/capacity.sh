@@ -51,26 +51,42 @@ run_dev_steps() {
   done
 }
 
-campaign() {
-  if [ "${SHARED_DEV:-}" = 1 ]; then
-    run_dev_steps upload-capacity shared-drive-ramp org-drive-fanout mixed-capacity
-    return
-  fi
-  # Locally, every step uses the bundled Stack and the instance and token this writes to .env.
+run_local_steps() {
+  local selected=" $* " org tree org_members=2
   run_step cozy-prepare prepare '' cozy-prepare || return
-  upload_capacity upload-capacity FILE_SIZE=100K "${upload[@]}"
-  # One organization fixture: the ramp's writer and reader members, and the fan-out's recipients.
-  local org tree
-  org=$(fixture_domain)
-  echo "Organization fixture: $org (make seed-org-cleanup SEED_DOMAIN=$org removes it)"
-  run_step seed-org prepare '' seed-org SEED_DOMAIN="$org" SEED_USERS="$members"
-  shared_drive_ramp shared-drive-ramp ACTORS_DOMAIN="$org" "${ramp[@]}"
-  org_drive_fanout org-drive-fanout FANOUT_ORG_DOMAIN="$org" "${fanout[@]}"
-  run_step seed-org-cleanup cleanup '' seed-org-cleanup SEED_DOMAIN="$org"
-  # The mixed workload reads and writes its own tree fixture; shared DEV keeps a seeded one.
-  tree=$(fixture_domain)
-  echo "Tree fixture: $tree (make seed-scale-cleanup SEED_DOMAIN=$tree removes it)"
-  run_step seed-tree prepare '' seed-scale SEED_PROFILE=tree SEED_DOMAIN="$tree"
-  mixed_capacity mixed-capacity MIXED_DOMAIN="$tree" "${mixed[@]}"
-  run_step seed-tree-cleanup cleanup '' seed-scale-cleanup SEED_DOMAIN="$tree"
+  if [[ $selected == *' upload-capacity '* ]]; then
+    upload_capacity upload-capacity FILE_SIZE=100K "${upload[@]}"
+  fi
+  # The ramp and fan-out share one organization. The mixed workload needs its own tree.
+  if [[ $selected == *' shared-drive-ramp '* || $selected == *' org-drive-fanout '* ]]; then
+    org=$(fixture_domain)
+    echo "Organization fixture: $org (make seed-org-cleanup SEED_DOMAIN=$org removes it)"
+    if [[ $selected == *' org-drive-fanout '* ]]; then org_members=$members; fi
+    if run_step seed-org prepare '' seed-org SEED_DOMAIN="$org" SEED_USERS="$org_members"; then
+      if [[ $selected == *' shared-drive-ramp '* ]]; then
+        shared_drive_ramp shared-drive-ramp ACTORS_DOMAIN="$org" "${ramp[@]}"
+      fi
+      if [[ $selected == *' org-drive-fanout '* ]]; then
+        org_drive_fanout org-drive-fanout FANOUT_ORG_DOMAIN="$org" "${fanout[@]}"
+      fi
+    fi
+    run_step seed-org-cleanup cleanup '' seed-org-cleanup SEED_DOMAIN="$org"
+  fi
+  if [[ $selected == *' mixed-capacity '* ]]; then
+    tree=$(fixture_domain)
+    echo "Tree fixture: $tree (make seed-scale-cleanup SEED_DOMAIN=$tree removes it)"
+    if run_step seed-tree prepare '' seed-scale SEED_PROFILE=tree SEED_DOMAIN="$tree"; then
+      mixed_capacity mixed-capacity MIXED_DOMAIN="$tree" "${mixed[@]}"
+    fi
+    run_step seed-tree-cleanup cleanup '' seed-scale-cleanup SEED_DOMAIN="$tree"
+  fi
+}
+
+campaign() {
+  local steps=(upload-capacity shared-drive-ramp org-drive-fanout mixed-capacity)
+  if [[ ${SHARED_DEV:-} == 1 ]]; then
+    run_dev_steps "${steps[@]}"
+  else
+    run_local_steps "${steps[@]}"
+  fi
 }

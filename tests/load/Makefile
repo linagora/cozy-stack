@@ -218,7 +218,11 @@ up: observability-up
 	@$(COMPOSE) up -d --remove-orphans mock
 
 cozy-up:
-	@$(COZY_COMPOSE) up -d --build --wait couchdb redis rabbitmq cozy-stack
+	@$(COZY_COMPOSE) up -d $(if $(COZY_STACK_IMAGE),--no-build --pull never,--build) --wait couchdb redis rabbitmq cozy-stack
+ifdef COZY_STACK_IMAGE
+	@version=$$($(COZY_COMPOSE) exec -T cozy-stack cozy-stack -c /cozy-config/cozy.yaml version) && test "$$version" = "$(EXPECTED_STACK_SHA)" || { \
+		echo "Could not verify the running Stack revision against the requested build"; exit 2; }
+endif
 
 cozy-prepare: $(NODE_MODULES_MARKER) cozy-up
 	@COZY_INSTANCE_DOMAIN="$(COZY_INSTANCE_DOMAIN)" COZY_BASE_URL="$(COZY_BASE_URL)" COZY_CLIENT_SOFTWARE_ID="$(COZY_CLIENT_SOFTWARE_ID)" COZY_TOKEN_EXPIRATION="$(COZY_TOKEN_EXPIRATION)" $(NODE_BIN)/tsx src/scripts/prepare-local-cozy-instance.ts

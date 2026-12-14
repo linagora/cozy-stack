@@ -93,7 +93,7 @@ services:
       - load-test
 
   cozy-stack:
-    image: twake-drive-load-cozy-stack:local
+    image: ${COZY_STACK_IMAGE:-twake-drive-load-cozy-stack:local}
     profiles:
       - cozy
     build:

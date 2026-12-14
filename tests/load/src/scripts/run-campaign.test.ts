@@ -32,6 +32,7 @@ esac
 if [[ -n $suffix && -n \${DEV_TEST_SENTINEL:-} ]]; then echo "$DEV_TEST_SENTINEL" >> "$FAKE_STEPS/sentinel"; fi
 echo "$target" >> "$FAKE_STEPS/targets"
 echo "$*" >> "$FAKE_STEPS/commands"
+if [[ $load_target == local && -n \${SEED_CLOUDERY_TOKEN_FILE:-} ]]; then exit 2; fi
 # Runners take the shared DEV lock on DEV, as the Makefile does.
 [ -z "$suffix" ] || [ "$load_target" != dev ] || bash campaigns/lib/shared-dev-lock.sh "$DEV_LOCK_FILE" true || exit 2
 step=\${id#*-}
@@ -64,7 +65,7 @@ type Run = {
 }
 type Interrupt = { after: string, delayMs: number, signal?: NodeJS.Signals | 'close-pane' }
 // campaign runs a real definition instead; during runs once the named step has started.
-type Options = { dispatch?: boolean, campaign?: string, env?: Record<string, string>, during?: { after: string, run: (tmuxSocket: string) => void } }
+type Options = { dispatch?: boolean | 'local', campaign?: string, env?: Record<string, string>, during?: { after: string, run: (tmuxSocket: string) => void } }
 
 async function runCampaign(
   t: TestContext, definition: string, plays: Record<string, Play>, interrupt?: Interrupt, options: Options = {},
@@ -106,13 +107,14 @@ esac
   }
 
   const args = options.dispatch ? ['campaigns/lib/actions-campaign.py'] : ['campaigns/run-campaign.sh', options.campaign ?? 'scenario']
+  if (options.dispatch === 'local') args.push('--local')
   if (options.dispatch) {
     const server = spawnSync('tmux', ['-S', tmuxSocket, '-f', '/dev/null', 'new-session', '-d'], {
       env: { HOME: root, PATH: process.env.PATH }, encoding: 'utf8',
     })
     equal(server.status, 0, server.error?.message ?? server.stderr)
     mkdirSync(join(root, '.config/cozy-load'), { recursive: true })
-    writeFileSync(join(root, '.config/cozy-load/dev.env'), 'DEV_LOAD_STEPS=mixed-capacity\n')
+    writeFileSync(join(root, '.config/cozy-load/dev.env'), 'DEV_LOAD_STEPS=mixed-capacity\nSEED_CLOUDERY_TOKEN_FILE=private-dev-path\n')
   }
   const child = spawn(options.dispatch ? 'python3' : 'bash', args, {
     timeout: options.dispatch ? 35_000 : 0,
@@ -336,6 +338,47 @@ test('the Actions launcher exits with the campaign status', { timeout: 60_000 },
   }
 })
 
+test('cozy-up requires the running CI image to report the requested revision', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-stack-version-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const sha = 'a'.repeat(40)
+  writeFileSync(join(dir, 'docker'), `#!/bin/sh
+echo "$*" >> commands
+case "$*" in *"exec -T cozy-stack cozy-stack -c /cozy-config/cozy.yaml version") echo "$RUNNING_VERSION";; esac
+`, { mode: 0o700 })
+  const start = (version: string) => spawnSync('make', [
+    '-f', join(harness, 'Makefile'), 'cozy-up', 'COZY_STACK_IMAGE=twake-drive-load-cozy-stack:ci-master', `EXPECTED_STACK_SHA=${sha}`,
+  ], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNING_VERSION: version }, encoding: 'utf8' })
+  equal(start(sha).status, 0)
+  const mismatch = start('docker-build')
+  equal(mismatch.status, 2)
+  match(mismatch.stdout, /Could not verify the running Stack revision/)
+  match(readFileSync(join(dir, 'commands'), 'utf8'), /up -d --no-build --pull never --wait/)
+})
+
+test('a local dispatch uses the CI image and only prepares the selected shared-drive scenario', async t => {
+  if (!hasDispatchTools()) return t.skip(dispatchPrerequisites)
+  const dir = mkdtempSync(join(tmpdir(), 'local-dispatch-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const env = {
+    DEV_LOAD_PROFILE: 'capacity', DEV_LOAD_STEPS: 'shared-drive-ramp', DEV_LOCK_FILE: join(dir, 'lock'),
+    COZY_STACK_IMAGE: 'twake-drive-load-cozy-stack:ci-master', EXPECTED_STACK_SHA: 'b'.repeat(40),
+    SEED_CLOUDERY_TOKEN_FILE: 'runner-dev-path', GITHUB_STEP_SUMMARY: join(dir, 'summary'),
+    DEV_LOAD_GRAFANA_URL: 'https://grafana.example',
+  }
+  const run = await runCampaign(t, '', { 'shared-drive-ramp': { report: ramp('lower_bound') } }, undefined,
+    { dispatch: 'local', env })
+  equal(run.code, 0, run.log)
+  deepEqual(run.targets, ['install', 'cozy-prepare', 'seed-org', 'shared-drive-ramp', 'seed-org-cleanup'])
+  match(run.commands[1]!, /COZY_STACK_IMAGE=twake-drive-load-cozy-stack:ci-master/)
+  match(run.commands[2]!, /SEED_USERS=2 /)
+  match(run.commands[3]!, /LOAD_TARGET=local/)
+  match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /var-env=local/)
+  const failed = await runCampaign(t, '', { 'cozy-prepare': { setupFails: true } }, undefined, { dispatch: 'local', env })
+  equal(failed.code, 2, failed.log)
+  deepEqual(failed.targets, ['install', 'cozy-prepare'])
+})
+
 test('losing the Actions shell or tmux pane stops the active producer under the DEV lock', { timeout: 60_000 }, async t => {
   if (!hasDispatchTools()) return t.skip(dispatchPrerequisites)
   const dir = mkdtempSync(join(tmpdir(), 'actions-stop-'))
@@ -557,8 +600,8 @@ test('a shared DEV campaign does not start while another run holds the lock', as
   const run = await runCampaign(t, '', {}, undefined, { campaign: 'dev-load', env: {
     DEV_LOAD_PROFILE: 'smoke', LOAD_TARGET: 'dev', DEV_LOCK_FILE: lock, GITHUB_STEP_SUMMARY: summary,
   } })
-  equal(readFileSync(summary, 'utf8').trim(), 'Shared DEV is busy. Retry when the current run finishes.')
+  equal(readFileSync(summary, 'utf8').trim(), 'Shared load runner is busy. Retry when the current run finishes.')
   equal(run.code, 2, run.log)
-  match(run.log, /Shared DEV is busy/)
+  match(run.log, /Shared load runner is busy/)
   deepEqual(run.targets, [])
 })
