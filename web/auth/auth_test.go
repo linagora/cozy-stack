@@ -1282,6 +1282,10 @@ func TestAuth(t *testing.T) {
 		postMove("https://move.example.net/callback/target").Status(200).
 			JSON().Object().Value("redirect").String().
 			HasPrefix("https://move.example.net/callback/target?").Contains("code=")
+
+		// Without a move service, a relative redirect must not match it.
+		conf.Move.URL = ""
+		postMove("/callback/target").Status(400)
 	})
 
 	t.Run("AuthorizeWithNoState", func(t *testing.T) {

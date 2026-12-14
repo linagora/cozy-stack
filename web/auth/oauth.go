@@ -842,7 +842,8 @@ func (a *AuthorizeHTTPHandler) authorizeMove(c echo.Context) error {
 // alone does not say who gets a move code.
 func isMoveService(inst *instance.Instance, u *url.URL) bool {
 	moveURL, err := url.Parse(inst.MoveURL())
-	return err == nil && u.Scheme == moveURL.Scheme && u.Host == moveURL.Host
+	// An empty move URL must not match a relative redirect.
+	return err == nil && moveURL.Host != "" && u.Scheme == moveURL.Scheme && u.Host == moveURL.Host
 }
 
 func moveSuccessURI(c echo.Context) (string, error) {
