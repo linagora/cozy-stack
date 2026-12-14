@@ -9,6 +9,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -59,6 +60,32 @@ func TestDirSizeCountsEverySubdirectory(t *testing.T) {
 			assert.Equal(t, int64(7), count)
 		})
 	}
+}
+
+func TestTrashUsageCountsNestedDirectories(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	fs := makeAferoFS(t)
+
+	root, err := fs.DirByID(consts.RootDirID)
+	require.NoError(t, err)
+	writeFile(t, fs, root, "kept", 1)
+	dir, err := vfs.Mkdir(fs, "/trashed", nil)
+	require.NoError(t, err)
+	writeFile(t, fs, dir, "file", 2)
+	sub, err := vfs.Mkdir(fs, "/trashed/sub", nil)
+	require.NoError(t, err)
+	writeFile(t, fs, sub, "file", 4)
+	_, err = vfs.TrashDir(fs, dir)
+	require.NoError(t, err)
+
+	size, err := fs.TrashUsage()
+	require.NoError(t, err)
+	assert.Equal(t, int64(6), size)
 }
 
 func writeFile(t *testing.T, fs vfs.VFS, dir *vfs.DirDoc, name string, size int) {

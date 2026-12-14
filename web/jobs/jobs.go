@@ -492,6 +492,15 @@ func (h *HTTPHandler) launchTrigger(c echo.Context) error {
 	if err = middlewares.Allow(c, permission.POST, t); err != nil {
 		return err
 	}
+	permd, err := middlewares.GetPermission(c)
+	if err != nil {
+		return err
+	}
+	if permd.Type != permission.TypeCLI {
+		if err := checkReservedWorker(t.Infos().WorkerType); err != nil {
+			return err
+		}
+	}
 	req := t.Infos().JobRequest()
 	req.Manual = true
 	j, err := job.System().PushJob(instance, req)

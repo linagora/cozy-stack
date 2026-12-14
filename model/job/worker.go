@@ -299,7 +299,9 @@ func (w *Worker) work(workerID string) {
 			//   the new TOS (2FA, password reset, etc.)
 			// - migrations because the old version may be no longer supported
 			//   when the user will sign the TOS
-			if w.Type != "sendmail" && w.Type != "migrations" {
+			// - drive-usage because the files still count in the organization's
+			//   storage
+			if w.Type != "sendmail" && w.Type != "migrations" && w.Type != "drive-usage" {
 				notSigned, deadline := inst.CheckTOSNotSignedAndDeadline()
 				if notSigned && deadline == instance.TOSBlocked {
 					continue
