@@ -10,7 +10,7 @@ import tempfile
 
 SETTING_NAMES = {"PATH", "EXPECTED_STACK_SHA", "GITHUB_STEP_SUMMARY", "GRAFANA_URL", "HTTPS_PROXY", "NO_PROXY"}
 SETTING_PREFIXES = ("DEV_", "SEED_", "MIXED_", "FANOUT_", "CAPACITY_", "COZY_", "COMPOSE_", "DOCKER_", "SSL_CERT_")
-LOCAL_SETTINGS = SETTING_NAMES | {
+LOCAL_SETTING_NAMES = SETTING_NAMES | {
     "COZY_STACK_IMAGE", "COMPOSE_FILE", "DEV_LOAD_PROFILE", "DEV_LOAD_STEPS", "DEV_LOAD_GRAFANA_URL", "DEV_LOCK_FILE",
 }
 
@@ -35,7 +35,7 @@ def dispatch(mode):
         socket.send_fds(control, [b"L"], [sys.stdout.fileno()])
         if not check:
             for name, value in os.environ.items():
-                allowed = name in LOCAL_SETTINGS if mode == "local" else name in SETTING_NAMES or name.startswith(SETTING_PREFIXES)
+                allowed = name in LOCAL_SETTING_NAMES if mode == "local" else (name in SETTING_NAMES or name.startswith(SETTING_PREFIXES))
                 if allowed and name.isascii() and name.isidentifier():
                     control.sendall(os.fsencode(f"{name}={value}") + b"\0")
             control.sendall(b"\0")
@@ -83,5 +83,5 @@ if __name__ == "__main__":
             sys.exit("usage: actions-campaign.py [--check | --local]")
         sys.exit(dispatch(sys.argv[1][2:] if len(sys.argv) > 1 else "dev"))
     except (OSError, subprocess.SubprocessError) as error:
-        print(f"DEV load launcher: {error}", file=sys.stderr)
+        print(f"Load launcher: {error}", file=sys.stderr)
         sys.exit(2)

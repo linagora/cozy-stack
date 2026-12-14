@@ -68,10 +68,17 @@ jobs:
           set -euo pipefail
           [[ $STACK_REF == master ]] || { echo 'Select master for a VM-local build.'; exit 2; }
           image=twake-drive-load-cozy-stack:ci-master
-          flock -n -E 2 "${DEV_LOCK_FILE:-/tmp/cozy-load-shared-dev.lock}" \
-            docker build --load -t "$image" -f scripts/docker/production/Dockerfile \
+          # 75: another run holds the lock.
+          flock -n -E 75 "${DEV_LOCK_FILE:-/tmp/cozy-load-shared-dev.lock}" \
+            docker build --load -t "$image" --label io.cozy.load.ci=1 -f scripts/docker/production/Dockerfile \
               --build-arg COZY_ENV=development --build-arg "VERSION_STRING=$GITHUB_SHA" \
-              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git#$GITHUB_SHA"
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git#$GITHUB_SHA" || {
+            status=$?
+            (( status != 75 )) || echo 'Shared load runner is busy. Retry when the current run finishes.' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit "$status"
+          }
+          # The new build takes the tag; drop the builds it replaced.
+          docker image prune -f --filter label=io.cozy.load.ci=1
           echo "COZY_STACK_IMAGE=$image" >> "$GITHUB_ENV"
 
       - name: Run selected scenarios

@@ -85,7 +85,7 @@ export HOST_GID
 export COZY_STACK_CPUS COZY_STACK_MEMORY COUCHDB_CPUS COUCHDB_MEMORY
 export LOAD_TOPOLOGY GRAFANA_URL
 
-.PHONY: help doctor install typecheck node-checks config pull observability-up up cozy-up cozy-prepare cozy-shared-drive-prepare shared-drive-ramp shared-drive-ramp-run campaign cozy-status cozy-logs cozy-down upload-binaries upload-binary upload-smoke upload upload-capacity upload-regression status logs down dashboard-url
+.PHONY: help doctor install seed-domain-suffix typecheck node-checks config pull observability-up up cozy-up cozy-prepare cozy-shared-drive-prepare shared-drive-ramp shared-drive-ramp-run campaign cozy-status cozy-logs cozy-down upload-binaries upload-binary upload-smoke upload upload-capacity upload-regression status logs down dashboard-url
 
 help:
 	@echo "make install                                 Install the load-harness Node tools"
@@ -218,7 +218,7 @@ up: observability-up
 	@$(COMPOSE) up -d --remove-orphans mock
 
 cozy-up:
-	@$(COZY_COMPOSE) up -d $(if $(COZY_STACK_IMAGE),--no-build --pull never,--build) --wait couchdb redis rabbitmq cozy-stack
+	@$(COZY_COMPOSE) up -d $(if $(COZY_STACK_IMAGE),--no-build,--build) --wait couchdb redis rabbitmq cozy-stack
 ifdef COZY_STACK_IMAGE
 	@version=$$($(COZY_COMPOSE) exec -T cozy-stack cozy-stack -c /cozy-config/cozy.yaml version) && test "$$version" = "$(EXPECTED_STACK_SHA)" || { \
 		echo "Could not verify the running Stack revision against the requested build"; exit 2; }
@@ -354,6 +354,10 @@ shared-drive-ramp: $(NODE_MODULES_MARKER)
 
 campaign: $(NODE_MODULES_MARKER)
 	@LOAD_TARGET="$(LOAD_TARGET)" bash campaigns/run-campaign.sh "$(CAMPAIGN)"
+
+# The local fixture suffix, .env included, for campaigns started outside make.
+seed-domain-suffix:
+	@echo '$(SEED_DOMAIN_SUFFIX)'
 
 cozy-status:
 	@$(COZY_COMPOSE) ps
