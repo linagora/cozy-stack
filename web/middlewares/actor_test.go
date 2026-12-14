@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -32,7 +33,7 @@ func TestResolveRequestActor(t *testing.T) {
 		actor, ok := GetActor(c)
 		require.True(t, ok)
 		require.Equal(t, vfs.TrashedByKindAnonymousShare, actor.Kind)
-		require.Empty(t, actor.DisplayName)
+		require.Empty(t, actor.displayName)
 		require.Empty(t, actor.Domain)
 		require.Nil(t, actor.Instance)
 		require.False(t, actor.Person)
@@ -105,7 +106,7 @@ func TestActorSharePreview(t *testing.T) {
 		require.Equal(t, vfs.TrashedByKindAnonymousShare, actor.Kind, msg...)
 		require.False(t, actor.Person, msg...)
 		require.Nil(t, actor.Instance, msg...)
-		require.Empty(t, actor.DisplayName, msg...)
+		require.Empty(t, actor.displayName, msg...)
 		require.Empty(t, actor.Domain, msg...)
 	}
 
@@ -532,4 +533,24 @@ func TestActorPersonAndInstance(t *testing.T) {
 		require.Nil(t, actor.Instance)
 		require.Nil(t, memberInstance(alice, "ghost.example.net"))
 	})
+}
+
+func TestActorNameIsReadWhenAsked(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	config.UseTestFile(t)
+	named := testutils.NewSetup(t, t.Name()+"-named").GetTestInstance(&lifecycle.Options{PublicName: "Alice"})
+	unnamed := testutils.NewSetup(t, t.Name()+"-unnamed").GetTestInstance()
+
+	for inst, want := range map[*instance.Instance]string{named: "Alice", unnamed: unnamed.Domain} {
+		c := echo.New().NewContext(httptest.NewRequest("GET", "/", nil), httptest.NewRecorder())
+		require.NoError(t, ResolveRequestActor(c, inst, &permission.Permission{Type: permission.TypeCLI}))
+		actor, ok := GetActor(c)
+		require.True(t, ok)
+		require.Empty(t, actor.displayName, "no settings read to resolve the actor")
+		require.Equal(t, want, actor.Name())
+		require.Equal(t, want, actor.Name(), "the name is kept")
+	}
 }
