@@ -588,7 +588,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-12-15, [Product] The text of the files is indexed behind the `search.content.enabled` flag
 
-- Decision: the `search-index` job pushes the `search-index-content` jobs, and these jobs write a text, only for an instance whose `search.content.enabled` feature flag is on, from the instance or its context. The flag is off by default. Once it is on, the text of a file is indexed when the file changes, and `cozy-stack search reset` indexes the text of all the files. Turning it off stops the indexing and keeps the texts already written.
+- Decision: the `search-index` job pushes the `search-index-content` jobs, and these jobs write a text, only for an instance whose `search.content.enabled` feature flag is on, from the instance or its context. The flag is off by default. Once it is on, the text of a file is indexed when the file changes, and `cozy-stack search reset` indexes the text of all the files. Turning it off stops the indexing and keeps the texts already written. Both jobs read the flag with `feature.EnabledStrict`: a source of the flags that cannot be read fails the job, which is retried, and the `search-index` job keeps its checkpoint, so the names wait for that source too.
 - Decided by: Anton Shepilov, in a session with an agent (Claude Code), 2026-12-15.
 - Why: the content search of ADR 015 is rolled out instance by instance, or context by context, and the extraction costs CPU on the stacks.
 - Scope: `model/search` (`Index`, `IndexContent`), the `search-index-content` worker.

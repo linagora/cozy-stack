@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/cozy/cozy-stack/model/feature"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/vfs"
@@ -111,7 +112,12 @@ func Index(ctx context.Context, inst *instance.Instance, log logger.Logger) erro
 	}
 	// av is nil when the text is not indexed: there is no text to clear
 	var av *config.AntivirusContextConfig
-	withContent := ContentEnabled(inst)
+	// A source of the flags that cannot be read fails the job, which keeps its
+	// checkpoint: the content jobs of the batch are not lost.
+	withContent, err := feature.EnabledStrict(inst, contentFlag)
+	if err != nil {
+		return err
+	}
 	if withContent {
 		av = config.GetAntivirusConfig(inst.ContextName)
 	}
