@@ -647,4 +647,4 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decision: the intent that the page of its service inlines (`<script id="cozy-intent">`) keeps the `self` link but not the `permissions` link of the client app. `POST /intents` and `GET /intents/:id` keep both, as `docs/intents.md` documents them.
 - Decided by: agent (Twake Hotspot finding 12 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: the link costs a `_find` on `io.cozy.permissions` at each serialization, and cozy-interapp reads only the attributes of the inlined intent. Dropping it from the REST answers too would save the other `_find`, but it changes a documented API: that is left to the maintainers.
-- Scope: `web/intents` (`NewAPIIntent`), `web/apps` (the intent of a service page).
+- Scope: `web/intents` (`NewInlinedAPIIntent`), `web/apps` (the intent of a service page).

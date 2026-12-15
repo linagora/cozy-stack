@@ -733,7 +733,7 @@ func (s serveParams) IntentData() (template.HTML, error) {
 	if s.intent == nil {
 		return "", nil
 	}
-	api := intents.NewAPIIntent(s.intent, s.instance)
+	api := intents.NewInlinedAPIIntent(s.intent, s.instance)
 	raw, err := jsonapi.MarshalObject(api)
 	if err != nil {
 		return "", err
