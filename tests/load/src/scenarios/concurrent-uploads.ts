@@ -17,6 +17,7 @@ import {
   type TestDirectory,
 } from '../lib/cozy-files.ts'
 import {
+  isRefusedResponse,
   makeByteRange,
   parseUploadedFile,
   type UploadedFile,
@@ -163,7 +164,7 @@ function fetchDownloadedChecksum({
   accessToken,
   baseUrl,
   file,
-}: DownloadChecksumRequest): string {
+}: DownloadChecksumRequest): string | null {
   const hasher = createHash('md5')
   let offset = 0
 
@@ -187,6 +188,9 @@ function fetchDownloadedChecksum({
       timeout: __ENV.UPLOAD_TIMEOUT || '30m',
     })
 
+    if (isRefusedResponse(response.status)) {
+      return null
+    }
     if (response.status !== 206) {
       abortUploadConsistency(
         `download range ${range.header} for ${file.id} returned status ${response.status}, expected 206`,
@@ -244,13 +248,10 @@ export default function runConcurrentUploadsScenario(
   const isUploadSuccessful = check(response, {
     'upload status is 201': (result): boolean => result.status === 201,
   })
-
-  uploadSuccess.add(isUploadSuccessful, {
-    ...makeRunTags(),
-    operation: 'file-upload',
-  })
+  const uploadTags = { ...makeRunTags(), operation: 'file-upload' }
 
   if (!isUploadSuccessful) {
+    uploadSuccess.add(false, uploadTags)
     return null
   }
 
@@ -285,6 +286,11 @@ export default function runConcurrentUploadsScenario(
     file: uploadedFile,
   })
 
+  // A read-back the Stack refused counts against the success rate, like a refused upload.
+  if (downloadedChecksum === null) {
+    uploadSuccess.add(false, uploadTags)
+    return null
+  }
   if (downloadedChecksum !== expectedChecksum) {
     abortUploadConsistency(
       `downloaded checksum ${downloadedChecksum} for ${uploadedFile.id} does not match uploaded checksum ${expectedChecksum}`,
@@ -292,6 +298,7 @@ export default function runConcurrentUploadsScenario(
   }
 
   uploadConsistency.add(true)
+  uploadSuccess.add(true, uploadTags)
   return null
 }
 

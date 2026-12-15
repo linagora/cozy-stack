@@ -2,6 +2,7 @@ import { deepEqual, equal, throws } from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
+  isRefusedResponse,
   makeByteRange,
   parseUploadedFile,
 } from './upload-consistency.ts'
@@ -70,5 +71,12 @@ describe('makeByteRange', (): void => {
     throws((): void => {
       makeByteRange(21, 20, 8)
     }, /cannot exceed/)
+  })
+})
+
+describe('isRefusedResponse', (): void => {
+  it('tells a refused download from a wrong answer', (): void => {
+    deepEqual([0, 429, 500, 503, 504].map(isRefusedResponse), [true, true, true, true, true])
+    deepEqual([200, 206, 404, 416].map(isRefusedResponse), [false, false, false, false])
   })
 })
