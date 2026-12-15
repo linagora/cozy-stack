@@ -986,7 +986,10 @@ The text of the files is indexed only for the instances where the
 `search.content.enabled` feature flag is on, set on the instance or its
 context. Once it is on, the text of a file is indexed when the file changes:
 reset the instance to index the text of all its files. Turning it off stops the
-indexing, and keeps the texts already indexed.
+indexing, and keeps the texts already indexed. A `search-index-content` job that
+fails 3 times, during an OpenSearch outage for example, is not run again: its
+files keep their old text until they change. Reset the instances after a long
+outage.
 
 ### POST /instances/:domain/search/enable
 
