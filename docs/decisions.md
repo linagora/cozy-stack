@@ -431,6 +431,20 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: a container can keep sending requests after its Compose client exits.
 - Scope: dispatched campaigns on shared DEV. Docker outages delay lock release until the supervisor can verify cleanup.
 
+## 2026-12-11, [Architecture] An instance that leaves exceeded asks for the shared files it refused
+
+- Decision: when the Twake Quota states stop refusing the writes of an instance, because its pool or its member leaves `exceeded`, it asks the instances it shares with to send again the files they could not send, as a raised disk quota does; for a pool, each instance of the organization that leaves `exceeded` asks, and no other state asks.
+- Decided by: Montassar Ghanmy, in an agent session on 2026-12-11.
+- Why: the sending instances stop retrying a refused file after a few tries, and asking only on this rare level change keeps the states published each window from calling the sharing peers.
+- Scope: `pkg/rabbitmq` (`QuotaStatesHandler`), `model/sharing` (`AskReupload`).
+
+## 2026-12-11, [Infra] The stack declares the quota exchange
+
+- Decision: the `quota` exchange of `cozy.example.yaml` has `declare_exchange: true`, so the stack declares it (topic, durable) on startup, as a producer of `storage.usage.reported`, instead of waiting for Twake Quota to declare it before binding `stack.quota.states`.
+- Decided by: Khaled FERJANI, in an agent session on 2026-12-11.
+- Why: ADR 076 has `quota` declared by each of its producers, as ADR 002 asks of every producer.
+- Scope: `cozy.example.yaml`, `docs/rabbitmq.md`, the `quota` exchange shared with Twake Quota.
+
 ## 2026-12-13, [Tech] The search-index job sends partial updates
 
 - Decision: the search-index job writes a file with an `update` action, `doc_as_upsert` and `retry_on_conflict` at 3, instead of an `index` action. The fields that can be empty are sent as `null`, so that a value that is gone is cleared.
@@ -493,3 +507,24 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov requested a VM-local CI build on 2026-12-14.
 - Why: a developer can measure master as soon as it lands and compare the selected scenarios with earlier VM runs in Grafana.
 - Scope: the load workflow and bundled Stack in `tests/load`.
+
+## 2026-12-14, [Architecture] The member's personal figures get their own route, and the disk usage stays as it is
+
+- Decision: in a context with `quota_states.enabled`, once the pool has a limit, `GET /settings/personal-usage` returns the member's personal limit and usage across the apps, from their Twake Quota state, as `quota` and `used`, and answers 404 without a member state. It needs a read permission on `io.cozy.settings`, so the visitors of a share do not get it. `GET /settings/disk-usage` is left unchanged.
+- Decided by: Montassar Ghanmy, with the tech lead, on 2026-12-14.
+- Why: `GET /settings/disk-usage` is not to be changed. The attribute names of the disk usage let the clients read both responses the same way.
+- Scope: `web/settings` (`personalUsage`), `docs/settings.md`.
+
+## 2026-12-14, [Architecture] The Twake Quota states rewrite the instance only on a level or limit change
+
+- Decision: the instance document keeps the level, limit and version of the pool and member states, and is written only when the level or the limit changes. The member's usage goes in the `io.cozy.settings.personal-usage` document of their database, read by `GET /settings/personal-usage`. The consumer keeps the highest version handled per pool and member in the cache of the stacks, for 30 days, and drops the older states.
+- Decided by: Montassar Ghanmy, accepting the [PR review](https://github.com/linagora/cozy-stack/pull/5612#discussion_r4888108283) on 2026-12-14.
+- Why: Twake Quota publishes the states at most once per report window while the usage moves, and every instance of the organization rewritten each time makes the updaters that write the instance late fail on a conflict, as the storage migration flip after a full copy. The version in the cache keeps a delayed older state from applying, which storing every newer version did, and a stack that takes over the queue reads it too.
+- Scope: `model/instance` (`SetQuotaState`, `SetPersonalUsage`), `pkg/rabbitmq` (`QuotaStatesHandler`), `web/settings` (`personalUsage`). Without the cache entry, the stored versions are the floor again.
+
+## 2026-12-14, [Infra] The stack consumes the Twake Quota states even when no context follows them
+
+- Decision: the stack declares and consumes `stack.quota.states` whenever the queue is in its RabbitMQ config, and acks the states unread while no context sets `quota_states.enabled`. It replaces the 2026-12-11 choice of this pull request, to neither declare nor consume the queue then.
+- Decided by: Montassar Ghanmy, accepting the [PR review](https://github.com/linagora/cozy-stack/pull/5612#discussion_r4888108324) on 2026-12-14.
+- Why: turning every context off and restarting left a durable queue with no length limit bound to `quota` and no consumer. Acking unread keeps the earlier goal: no CouchDB read without a context that follows the states.
+- Scope: `pkg/rabbitmq` (`BuildExchangeSpecs`, `QuotaStatesHandler`), `cozy.example.yaml`, `docs/rabbitmq.md`. A stack rolled back to a version without the consumer still leaves the queue: delete it then.

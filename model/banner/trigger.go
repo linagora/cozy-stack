@@ -48,6 +48,10 @@ func refreshQuota(domain string, used int64) {
 	}
 }
 
+// RefreshQuota re-evaluates the quota banner of an instance alone, for a
+// change that cannot touch the commanded banners.
+func RefreshQuota(domain string) { refreshQuota(domain, -1) }
+
 func refreshQuotaAt(domain string, used int64) error {
 	inst, err := lifecycle.GetInstance(domain)
 	if err != nil {
@@ -69,16 +73,7 @@ func refreshQuotaAt(domain string, used int64) error {
 	}
 	defer mu.Unlock()
 
-	fs := inst.VFS()
-	if used < 0 {
-		if used, err = fs.DiskUsage(); err != nil {
-			return err
-		}
-	}
-
 	state := QuotaState{
-		Used:        used,
-		Quota:       fs.DiskQuota(),
 		Locale:      inst.Locale,
 		ContextName: inst.ContextName,
 	}
@@ -89,6 +84,18 @@ func refreshQuotaAt(domain string, used int64) error {
 	}
 
 	now := time.Now()
+	fs := inst.VFS()
+	if used < 0 {
+		if used, err = fs.DiskUsage(); err != nil {
+			return err
+		}
+	}
+	state.Used = used
+	state.Quota = fs.DiskQuota()
+	// Once the pool has a limit, the banner follows the Twake Quota states too.
+	if states := inst.FollowedQuotaStates(); states != nil {
+		return Materialize(inst, CategoryQuota, EvaluateQuotaFollowed(states, state, now), now)
+	}
 	return Materialize(inst, CategoryQuota, EvaluateQuota(state, now), now)
 }
 

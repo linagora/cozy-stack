@@ -82,6 +82,8 @@ type Instance struct {
 	PlanOverridden    bool  `json:"plan_overridden,omitempty"`   // The member is on their own plan, not the organization's
 	IndexViewsVersion int   `json:"indexes_version,omitempty"`
 
+	QuotaStates QuotaStates `json:"quota_states,omitzero"` // The latest Twake Quota states
+
 	CommonSettingsVersion int `json:"common_settings_version,omitempty"`
 
 	// Swift layout number:

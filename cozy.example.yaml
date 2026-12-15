@@ -583,6 +583,16 @@ contexts:
       # One report per instance at the end of this window after a change.
       # Every instance of an organization is reported again every day.
       window: 5m
+    # Follow the pool and member states of Twake Quota, read from the
+    # stack.quota.states queue (off by default). Once the pool of an
+    # organization has a limit, the quota banners come from the states, and
+    # GET /settings/personal-usage returns the member's personal limit and
+    # usage.
+    quota_states:
+      enabled: false
+      # Refuse the writes with a 413 while the pool or the member is
+      # exceeded (off by default). Needs enabled.
+      refuse_writes: false
     # Redirect to a specific route of Cozy-Home after the onboarding
     # Format: appslug/#/path/to/route
     onboarded_redirection: home/#/discovery/?intro
@@ -915,6 +925,27 @@ rabbitmq:
           delivery_limit: 5
           bindings:
             - drive.org_drive.ensure
+    # The pool and member states of Twake Quota. The Stack declares the
+    # exchange too, as it publishes the drive usage reports on it (ADR 076).
+    # Only the contexts that set quota_states.enabled store the states; without
+    # any, the queue is still consumed and the states acked unread.
+    - name: quota
+      kind: topic
+      durable: true
+      declare_exchange: true
+      queues:
+        - name: stack.quota.states
+          declare: true
+          declare_dlx: true
+          declare_dlq: true
+          dlx_name: stack.quota.dlx
+          dlq_name: stack.dead.letter.quota.states
+          dl_routing_key: quota.states.dead
+          prefetch: 8
+          delivery_limit: 5
+          bindings:
+            - com.twake.quota.pool.changed.v1
+            - com.twake.quota.member.changed.v1
     - name: rag.index.topic
       kind: topic
       durable: true

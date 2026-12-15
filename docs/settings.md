@@ -46,6 +46,49 @@ Content-Type: application/vnd.api+json
 }
 ```
 
+### GET /settings/personal-usage
+
+In a context with `quota_states.enabled`, once the organization's pool has a
+limit in Twake Quota, says the member's personal limit (`quota`) and usage
+(`used`) across the apps, in bytes, from their
+[Twake Quota state](rabbitmq.md#twake-quota-states). `quota` is omitted when
+the member has no personal limit. The usage is read from the
+`io.cozy.settings.personal-usage` document of the instance. It answers 404
+otherwise, and on an instance with no member state yet, like the organization
+instance. It needs a read
+permission on `io.cozy.settings`, so the visitors of a share do not get it.
+
+`GET /settings/disk-usage` keeps the figures of the instance only.
+
+#### Request
+
+```http
+GET /settings/personal-usage HTTP/1.1
+Host: alice.example.com
+Accept: application/vnd.api+json
+Authorization: Bearer ...
+```
+
+#### Response
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/vnd.api+json
+```
+
+```json
+{
+    "data": {
+        "type": "io.cozy.settings",
+        "id": "io.cozy.settings.personal-usage",
+        "attributes": {
+            "quota": "32212254720",
+            "used": "12345678"
+        }
+    }
+}
+```
+
 ## OAuth clients usage
 
 ### GET /settings/clients-usage

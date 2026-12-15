@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/note"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -855,6 +856,28 @@ func TestNotes(t *testing.T) {
 
 			data.Path("$.links.self").String().NotEmpty()
 		}
+	})
+
+	t.Run("UploadImageWhileWritesAreRefused", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		conf := config.GetConfig()
+		previous := conf.Contexts
+		t.Cleanup(func() { conf.Contexts = previous })
+		conf.Contexts = map[string]interface{}{
+			config.DefaultInstanceContext: map[string]interface{}{
+				"quota_states": map[string]interface{}{"enabled": true, "refuse_writes": true},
+			},
+		}
+		inst.QuotaStates = instance.QuotaStates{Pool: &instance.QuotaState{Level: instance.QuotaLevelExceeded, Limit: 100, Version: 1}}
+		t.Cleanup(func() { inst.QuotaStates = instance.QuotaStates{} })
+
+		e.POST("/notes/"+noteID+"/images").
+			WithQuery("Name", "refused.jpg").
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "image/jpeg").
+			WithBytes([]byte("refused")).
+			Expect().Status(413)
 	})
 
 	t.Run("CopyImage", func(t *testing.T) {

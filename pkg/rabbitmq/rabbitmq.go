@@ -291,6 +291,8 @@ func (s *RabbitMQService) BuildExchangeSpecs(exchangesCfg []config.RabbitExchang
 				handler = NewBannerCommandHandler()
 			case QueueCommonContacts:
 				handler = NewCommonContactsHandler()
+			case QueueQuotaStates:
+				handler = NewQuotaStatesHandler()
 			default:
 				if factory, ok := registeredHandlers[configQueue.Name]; ok {
 					handler = factory(s)

@@ -251,8 +251,10 @@ rabbitmq:
 ### Publishers
 
 The Stack also publishes messages to RabbitMQ. Publishers do not declare any
-queue or exchange on the Stack side: the exchange must already exist on the
-broker, and a queue must be bound by the consuming service. Publishes use the
+queue or exchange when they publish: the exchange must already exist on the
+broker, or be listed in `exchanges` with `declare_exchange: true` so that the
+Stack declares it on startup, and a queue must be bound by the consuming
+service. Publishes use the
 AMQP `mandatory` flag, so a publish to an exchange with no matching binding
 fails with `PublishReturnedError` and the caller is expected to surface the
 failure to the user.
@@ -362,6 +364,7 @@ Queue names are mapped to handlers in the stack. For example:
 - `banner.materialize` and `banner.clear` on the `platform` exchange → materializes or clears a platform banner, see [Banners](banners.md).
 - every message of the `twake:contacts:common` fanout exchange → writes a contact, see below.
 - `drive.org_drive.ensure` on the `drive` exchange → creates or updates a shared drive on an organization instance, see below.
+- `com.twake.quota.pool.changed.v1` and `com.twake.quota.member.changed.v1` on the `quota` exchange → keeps the latest Twake Quota states on the instances, see below.
 
 Message schemas are JSON and validated in the handler. Example payload for `user.password.updated`:
 
@@ -645,6 +648,94 @@ counts the files that members create, update and send to the trash through
 - The window is the context setting `drive_activity.window`, 30 seconds by
   default. The counts are held in Redis, so a Stack without Redis publishes
   no digest.
+
+#### Twake Quota states
+
+Twake Quota ([ADR 076](https://github.com/linagora/twake-adr/pull/8)) sums the
+storage of an organization across the apps, and publishes the state of its
+pool and of each member on the `quota` exchange, as CloudEvents in structured
+JSON mode with the type as routing key. The Stack reads them from
+`stack.quota.states`, bound to `com.twake.quota.pool.changed.v1` and
+`com.twake.quota.member.changed.v1`:
+
+```json
+{
+  "specversion": "1.0",
+  "type": "com.twake.quota.member.changed.v1",
+  "source": "twake://quota",
+  "id": "0b7c2c1e-5f0e-4a5e-9a39-3f1d2b6c7a10",
+  "time": "2026-11-17T10:00:05Z",
+  "twakeorg": "acme123",
+  "datacontenttype": "application/json",
+  "data": {
+    "member": {
+      "organizationId": "acme123",
+      "internalEmail": "alice@acme.com",
+      "workplaceFqdn": "alice.acme.twake.app"
+    },
+    "limitBytes": 32212254720,
+    "usedBytes": 473956352,
+    "usedBytesByApp": { "drive": 461373440, "mail": 12582912 },
+    "level": "ok",
+    "version": 7
+  }
+}
+```
+
+- A pool state goes on every instance whose `org_id` is
+  `data.pool.organizationId`, the organization instance included. A member
+  state goes on the instance of `data.member.workplaceFqdn`; a member without
+  an instance here is ignored, and so is one whose `data.member.organizationId`
+  is not the `org_id` of that instance, with a warning.
+- The instance document keeps the latest levels and limits in
+  `quota_states`, `limit` left out without a limit. The usage is not kept
+  there, since it moves with every report: the member's usage goes in the
+  `io.cozy.settings.personal-usage` document of their `io.cozy.settings`
+  database, and the usage of the pool is not kept.
+
+  ```json
+  "quota_states": {
+    "pool": { "level": "critical", "limit": 966367641600, "version": 42 },
+    "member": { "level": "ok", "limit": 32212254720, "version": 7 }
+  }
+  ```
+
+- A state whose `version` is not above the highest one handled for that
+  pool or member, or the stored one, is dropped. One that changes nothing but
+  the version does not rewrite the instance document. The highest versions
+  handled are kept 30 days in the cache of the stacks: without them, the
+  stored versions are the floor again.
+- A state that is not JSON, with an unknown `level`, without a `version`, or
+  a pool state without `organizationId`, goes to the dead letter queue at
+  once.
+- It is off by default, turned on per context by `quota_states.enabled`: the
+  instances of the other contexts store nothing. Once the pool has a limit,
+  the quota banner follows the states too, `quota.almost-full` while the
+  pool is `critical` and `quota.exceeded` while the pool or the member is
+  `exceeded`, unless the disk quota of the instance gives a higher one (see
+  [Banners](banners.md)), and `GET /settings/personal-usage` returns the
+  member's personal limit and usage across the apps (see
+  [Settings](settings.md#get-settingspersonal-usage)).
+- With `quota_states.refuse_writes` too, also off by default, the writes get
+  the 413 of a full disk quota while the pool or the member is `exceeded`.
+  The disk quota of the instance still applies.
+- The shared files sent to the instance are refused then too. When the
+  instance leaves `exceeded`, it asks the instances it shares with to send
+  them again, as when its disk quota is raised. For a pool, each instance of
+  the organization that leaves `exceeded` asks.
+- A context turned on gets its states from the next ones Twake Quota
+  publishes, or at once with `POST /organizations/:organizationId/states/republish`
+  on Twake Quota. Turning it off brings back the disk quota at once for the
+  writes, makes `GET /settings/personal-usage` answer 404, and brings back the
+  banner of the disk quota at its next evaluation. The states stay on the
+  instances: turned on again, a context follows them until the next ones, so
+  ask for them again then too.
+- The Stack consumes `stack.quota.states` even when no context sets
+  `quota_states.enabled`, and acks the states unread then, so that turning
+  every context off does not leave the queue growing with no consumer.
+- The `quota` exchange is declared by each of its producers (ADR 076), so
+  the Stack declares it on startup, with `declare_exchange: true`, before it
+  binds `stack.quota.states`.
 
 ### Lifecycle
 

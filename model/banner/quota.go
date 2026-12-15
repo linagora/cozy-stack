@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/i18n"
 )
@@ -65,6 +66,32 @@ func EvaluateQuota(state QuotaState, now time.Time) *Banner {
 	default:
 		return nil
 	}
+}
+
+// EvaluateQuotaLevels returns the banner of an instance that follows the
+// Twake Quota levels: full while its pool or member is exceeded, nearly full
+// while its pool is critical, none otherwise. Used and Quota are not read.
+func EvaluateQuotaLevels(levels *instance.QuotaStates, state QuotaState, now time.Time) *Banner {
+	switch {
+	case levels.Exceeded():
+		return buildQuotaBanner(BannerIDQuotaExceeded, SeverityError, 100, textQuotaExceeded, state, now)
+	case levels.Pool.Level == instance.QuotaLevelCritical:
+		return buildQuotaBanner(BannerIDQuotaAlmostFull, SeverityWarning, 50, textQuotaAlmostFull, state, now)
+	default:
+		return nil
+	}
+}
+
+// EvaluateQuotaFollowed returns the banner of an instance that follows the
+// Twake Quota levels: the higher of the banners of the levels and of the disk
+// quota of the instance, which still refuses the writes until the cloudery
+// lifts it (#2704).
+func EvaluateQuotaFollowed(levels *instance.QuotaStates, state QuotaState, now time.Time) *Banner {
+	fromLevels := EvaluateQuotaLevels(levels, state, now)
+	if fromDisk := EvaluateQuota(state, now); fromDisk != nil && (fromLevels == nil || fromDisk.Priority > fromLevels.Priority) {
+		return fromDisk
+	}
+	return fromLevels
 }
 
 func buildQuotaBanner(id, severity string, priority int, msgid string, state QuotaState, now time.Time) *Banner {

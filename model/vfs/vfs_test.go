@@ -33,6 +33,7 @@ import (
 
 var mutex lock.ErrorRWLocker
 var diskQuota int64
+var writesRefused bool
 
 type diskImpl struct{}
 
@@ -100,6 +101,43 @@ func TestAbortFileUpload(t *testing.T) {
 				inconsistent = append(inconsistent, log)
 			}, false))
 			require.Empty(t, inconsistent)
+		})
+	}
+}
+
+func TestQuotaExceededRefusesWrites(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	for _, tt := range []struct {
+		name string
+		make func(*testing.T) vfs.VFS
+	}{{"afero", makeAferoFS}, {"swift", makeSwiftFS}, {"s3", makeS3FS}} {
+		t.Run(tt.name, func(t *testing.T) {
+			fs := tt.make(t)
+			writesRefused = true
+			t.Cleanup(func() { writesRefused = false })
+
+			known, err := vfs.NewFileDoc("known.txt", "", 5, nil, "text/plain", "text", time.Now(), false, false, false, nil)
+			require.NoError(t, err)
+			_, err = fs.CreateFile(known, nil)
+			assert.ErrorIs(t, err, vfs.ErrFileTooBig)
+
+			// A size not known yet is refused at its first byte.
+			unknown, err := vfs.NewFileDoc("unknown.txt", "", -1, nil, "text/plain", "text", time.Now(), false, false, false, nil)
+			require.NoError(t, err)
+			upload, err := fs.CreateFile(unknown, nil)
+			require.NoError(t, err)
+			_, err = io.WriteString(upload, "hello")
+			assert.ErrorIs(t, err, vfs.ErrFileTooBig)
+			assert.ErrorIs(t, upload.Close(), vfs.ErrFileTooBig)
+			_, err = fs.FileByPath("/unknown.txt")
+			assert.Error(t, err)
+
+			err = fs.ImportFileVersion(&vfs.Version{DocID: "fileid/1", ByteSize: 5}, io.NopCloser(strings.NewReader("hello")))
+			assert.ErrorIs(t, err, vfs.ErrFileTooBig)
 		})
 	}
 }
@@ -1098,6 +1136,10 @@ func TestVfs(t *testing.T) {
 
 func (d *diskImpl) DiskQuota() int64 {
 	return diskQuota
+}
+
+func (d *diskImpl) WritesRefused() bool {
+	return writesRefused
 }
 
 func (h H) String() string {

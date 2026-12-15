@@ -344,6 +344,7 @@ func (h *HTTPHandler) DeleteAvatar(c echo.Context) error {
 // Register all the `/settings` routes to the given router.
 func (h *HTTPHandler) Register(router *echo.Group) {
 	router.GET("/disk-usage", h.diskUsage)
+	router.GET("/personal-usage", h.personalUsage)
 	router.GET("/clients-usage", h.clientsUsage)
 
 	router.POST("/email", h.postEmail)

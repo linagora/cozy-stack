@@ -153,7 +153,8 @@ func (im *importer) importZip(zr *zip.Reader) error {
 			// Keep the email, public name and stuff related to the cloudery
 			// from the destination Cozy. Same for the bitwarden settings
 			// derived from the passphrase.
-			if id == consts.InstanceSettingsID || id == consts.BitwardenSettingsID {
+			// The personal usage is the destination member's Twake Quota state.
+			if id == consts.InstanceSettingsID || id == consts.BitwardenSettingsID || id == consts.PersonalUsageID {
 				continue
 			}
 		case consts.Apps, consts.Konnectors:
