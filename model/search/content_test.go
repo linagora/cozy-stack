@@ -132,7 +132,7 @@ func TestIndexContent(t *testing.T) {
 
 	t.Run("a text is not written over a newer change", func(t *testing.T) {
 		key := Key(inst.Domain, file.ID())
-		read, err := loadIndexedContent(ctx, client, []string{key})
+		read, err := loadContentVersions(ctx, client, []string{key})
 		require.NoError(t, err)
 		// No indexed field changes: the doc gets a new version all the same
 		tags := []string{"paid"}

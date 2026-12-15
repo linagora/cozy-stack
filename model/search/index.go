@@ -137,7 +137,7 @@ func Index(ctx context.Context, inst *instance.Instance, log logger.Logger) erro
 		return err
 	}
 	if withContent {
-		if err := pushContent(ctx, client, inst, av, feed.Results, parents); err != nil {
+		if err := pushStaleContentJob(ctx, client, inst, av, feed.Results, parents); err != nil {
 			return err
 		}
 	}
