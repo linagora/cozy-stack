@@ -406,6 +406,17 @@ for 5 seconds. An instance gets this trigger when it is created on a stack where
 search is configured, or with `cozy-stack search enable` (see
 [admin](admin.md#file-search)).
 
+## search-content
+
+This worker is for the internal usage of the stack. It indexes the text of the
+files of an instance for the file search, when the `search.content.enabled`
+feature flag is on for the instance or its context. Its jobs are pushed by the
+`search-index` jobs, with the changed files whose text is not indexed for their
+current version, at most 500. For each file, it extracts the text (PDF with
+Ghostscript, office documents, text files and notes), detects its language, and
+updates its search document. Its concurrency bounds the extractions that run at
+the same time on a stack.
+
 ## clean-clients
 
 This internal worker will delete unused OAuth clients. When an OAuth client is

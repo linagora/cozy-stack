@@ -188,11 +188,16 @@ type bulkItemResult struct {
 // Mget fetches documents of an index by their ids. out receives the raw
 // OpenSearch response ({"docs": [...]}). OpenSearch answers 200 even when some
 // documents cannot be read, so the first one is returned as an error: it must
-// not be taken for a missing document.
-func (c *Client) Mget(ctx context.Context, index string, ids []string, out any) error {
+// not be taken for a missing document. With includes, the _source of the
+// documents only has these fields.
+func (c *Client) Mget(ctx context.Context, index string, ids []string, out any, includes ...string) error {
 	var raw json.RawMessage
 	body := map[string]any{"ids": ids}
-	if err := c.doJSON(ctx, http.MethodPost, "/"+c.IndexName(index)+"/_mget", body, &raw); err != nil {
+	path := "/" + c.IndexName(index) + "/_mget"
+	if len(includes) > 0 {
+		path += "?_source_includes=" + url.QueryEscape(strings.Join(includes, ","))
+	}
+	if err := c.doJSON(ctx, http.MethodPost, path, body, &raw); err != nil {
 		return err
 	}
 	var res struct {

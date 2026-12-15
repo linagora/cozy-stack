@@ -982,6 +982,12 @@ These routes manage the server-side file search of an instance (see the
 `search` section of the configuration). They answer `503 Service Unavailable`
 when search is not configured.
 
+The text of the files is indexed only for the instances where the
+`search.content.enabled` feature flag is on, set on the instance or its
+context. Once it is on, the text of a file is indexed when the file changes:
+reset the instance to index the text of all its files. Turning it off stops the
+indexing, and keeps the texts already indexed.
+
 ### POST /instances/:domain/search/enable
 
 Creates the search indices if they are missing, adds the trigger that indexes

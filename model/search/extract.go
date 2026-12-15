@@ -146,6 +146,13 @@ func ExtractText(ctx context.Context, mime string, content Content, size int64) 
 	return cleanText(raw), nil
 }
 
+// hasText tells if a file of this type can have a text: from ExtractText, or
+// from its metadata for a note.
+func hasText(mime string) bool {
+	return mime == consts.NoteMimeType || mime == "application/pdf" || strings.HasPrefix(mime, "text/") ||
+		slices.Contains(textMimes, mime) || officeParts[mime] != nil
+}
+
 // skipPDFPreamble leaves Ghostscript positioned at the PDF signature.
 func skipPDFPreamble(r *bufio.Reader) (bool, error) {
 	header, err := r.Peek(1024)
