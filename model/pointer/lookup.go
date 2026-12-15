@@ -13,6 +13,53 @@ import (
 
 const lookupPageSize = 100
 
+// FindByItem returns live candidates and their lookup scope for a checked
+// item on this instance. An exact file reports its current scope, or no scope
+// on a miss. Neither the scope nor a match authorizes a write. In particular,
+// drive candidates may belong to different drives. A fileId bypasses other
+// hints: writers must check the actual scope against Scope and MemberHost.
+func (r *ScopeResolver) FindByItem(mime string, item *BatchItem) ([]*vfs.FileDoc, string, error) {
+	switch item.Op {
+	case OpEnsure, OpRemove, OpTrash, OpRestore:
+	default:
+		return nil, "", errors.New("pointer lookup requires a single-document operation")
+	}
+	if item.FileID != "" {
+		file, scope, err := r.FindByFileID(mime, item.DocExternalID, item.FileID)
+		if err != nil || file == nil {
+			return nil, "", err
+		}
+		return []*vfs.FileDoc{file}, scope, nil
+	}
+
+	scope, err := r.lookupScope(item)
+	if err != nil {
+		return nil, "", err
+	}
+	files, err := r.FindByExternalID(mime, item.DocExternalID, scope)
+	if err != nil {
+		return nil, "", err
+	}
+	return files, scope, nil
+}
+
+func (r *ScopeResolver) lookupScope(item *BatchItem) (string, error) {
+	switch {
+	case item.Scope != "":
+		return item.Scope, nil
+	case item.MemberHost != "":
+		return ScopeDrive, nil
+	case item.Op != OpEnsure || item.DirID == "":
+		return ScopePersonal, nil
+	}
+	// A missing or trashed destination is not evidence of personal placement.
+	scope, err := r.dirScope(item.DirID)
+	if err != nil {
+		return "", fmt.Errorf("pointer destination %q: %w", item.DirID, err)
+	}
+	return scope, nil
+}
+
 // FindByFileID returns the named live candidate and its current scope, not
 // authorization to change it. A missing or ineligible file returns nil and
 // an empty scope. This does not prove removal: the file may be in the trash.

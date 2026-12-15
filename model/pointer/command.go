@@ -49,10 +49,10 @@ const (
 // instance, outside the shared drives it owns.
 const ScopePersonal = "personal"
 
-// ScopeDrive, on an item that is not a sync, looks for its pointer in the
-// trees of the shared drives the instance owns only. Without it, an item
-// looks among the personal pointers, unless it has a member or a dirId in
-// such a tree.
+// ScopeDrive limits document lookup to shared drives owned by the instance.
+// A fileId selects the exact file instead. Otherwise an explicit scope wins,
+// then a member implies drive scope, then an ensure uses its dirId if present.
+// All other single-document lookups default to personal space.
 const ScopeDrive = "drive"
 
 // MaxWanted is the largest wanted state of a sync.
@@ -153,6 +153,7 @@ func (it *BatchItem) check(b *Batch) error {
 	it.Instance = strings.TrimSpace(it.Instance)
 	it.DocExternalID = strings.TrimSpace(it.DocExternalID)
 	it.FileID = strings.TrimSpace(it.FileID)
+	it.DirID = strings.TrimSpace(it.DirID)
 	it.Name = strings.TrimSpace(it.Name)
 	switch {
 	case it.Instance == "":
@@ -161,6 +162,8 @@ func (it *BatchItem) check(b *Batch) error {
 		return fmt.Errorf("missing externalId")
 	case strings.HasPrefix(it.FileID, "_"):
 		return fmt.Errorf("invalid fileId")
+	case strings.HasPrefix(it.DirID, "_"):
+		return fmt.Errorf("invalid dirId")
 	case it.AsOf.IsZero():
 		return fmt.Errorf("missing asOf")
 	case it.AsOf.UTC().Year() < 1 || it.AsOf.UTC().Year() > 9999:

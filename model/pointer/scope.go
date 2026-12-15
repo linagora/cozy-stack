@@ -33,15 +33,23 @@ func (r *ScopeResolver) FileScope(file *vfs.FileDoc) (scope string, ok bool, err
 	if file.Trashed || file.RestorePath != "" || r.roots.IsFileDriveRoot(file.ID()) {
 		return "", false, nil
 	}
-	driveIDs, err := r.roots.DriveIDsContaining(file.DirID)
+	scope, err = r.dirScope(file.DirID)
 	if errors.Is(err, sharing.ErrTrashedFile) {
 		return "", false, nil
 	}
 	if err != nil {
 		return "", false, err
 	}
-	if len(driveIDs) > 0 {
-		return ScopeDrive, true, nil
+	return scope, true, nil
+}
+
+func (r *ScopeResolver) dirScope(dirID string) (string, error) {
+	driveIDs, err := r.roots.DriveIDsContaining(dirID)
+	if err != nil {
+		return "", err
 	}
-	return ScopePersonal, true, nil
+	if len(driveIDs) > 0 {
+		return ScopeDrive, nil
+	}
+	return ScopePersonal, nil
 }
