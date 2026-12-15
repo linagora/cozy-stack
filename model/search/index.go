@@ -110,18 +110,14 @@ func Index(ctx context.Context, inst *instance.Instance, log logger.Logger) erro
 	if err != nil {
 		return err
 	}
-	// av is nil when the text is not indexed: there is no text to clear
-	var av *config.AntivirusContextConfig
 	// A source of the flags that cannot be read fails the job, which keeps its
 	// checkpoint: the content jobs of the batch are not lost.
 	withContent, err := feature.EnabledStrict(inst, contentFlag)
 	if err != nil {
 		return err
 	}
-	if withContent {
-		av = config.GetAntivirusConfig(inst.ContextName)
-	}
-	if ndjson := bulkActions(inst.Domain, inst.ID(), av, feed.Results, parents); len(ndjson) > 0 {
+	av := config.GetAntivirusConfig(inst.ContextName)
+	if ndjson := bulkActions(inst.Domain, inst.ID(), av, withContent, feed.Results, parents); len(ndjson) > 0 {
 		err := client.Bulk(ctx, FilesIndex, ndjson)
 		var osErr *opensearch.Error
 		if errors.As(err, &osErr) && osErr.DocID != "" && slices.Contains(refusedDocErrors, osErr.Type) {
@@ -167,15 +163,16 @@ func Index(ctx context.Context, inst *instance.Instance, log logger.Logger) erro
 // bulkActions turns the changes into the NDJSON body of a _bulk request: the
 // changed docs are upserted, the deleted ones, those in a skipped tree and the
 // shortcuts of the sharings are removed. parents are the parent folders of the
-// changed files, ownerUID the id of the instance. av is nil when the text of
-// the files is not indexed; otherwise, the text of a file that it does not let
-// preview is cleared, until its content is clean.
+// changed files, ownerUID the id of the instance. The text of a file that the
+// antivirus policy av does not let preview is cleared, until its content is
+// clean, even with the flag off: the texts stay when the flag is turned off.
+// withContent tells if the text of the files is indexed.
 //
 // shortcut: a folder renamed or moved into or out of a skipped tree gives no
 // change for the files in it, as a file doc has no path: into it, its files
 // stay indexed; out of it, they stay out until they change. Reindex the files
 // of the folder if that matters.
-func bulkActions(domain, ownerUID string, av *config.AntivirusContextConfig, changes []couchdb.Change, parents map[string]*vfs.DirDoc) []byte {
+func bulkActions(domain, ownerUID string, av *config.AntivirusContextConfig, withContent bool, changes []couchdb.Change, parents map[string]*vfs.DirDoc) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	for _, change := range changes {
@@ -192,7 +189,7 @@ func bulkActions(domain, ownerUID string, av *config.AntivirusContextConfig, cha
 		doc.OwnerUID = ownerUID
 		_ = enc.Encode(map[string]any{"update": map[string]any{"_id": doc.ResourceKey, "retry_on_conflict": retryOnConflict}})
 		body := map[string]any{"doc": partialDoc(doc), "doc_as_upsert": true}
-		if av != nil && doc.Type == consts.FileType {
+		if withContent && doc.Type == consts.FileType {
 			// An update that changes no field keeps the version of the doc:
 			// a content job that read it before would write an old text.
 			body["detect_noop"] = false
