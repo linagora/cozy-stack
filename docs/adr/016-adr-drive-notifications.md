@@ -22,7 +22,7 @@ A Drive user wants an email when someone acts on what they share ([linagora/twak
 
 The email comes as it happens, as a daily digest or as a weekly digest. Drive shows the settings in a "Notification preferences" dialog, saves each switch when it changes, and keeps the per-link activity report of the share modal alongside.
 
-The stack already captures some Drive activity in three places, for three consumers. We want one internal component for the activity of Drive, which this feature, the shared drive digest and the Drive events can share. Its settings can stay in the stack in this version, but they must be able to move to the common notifications service of [ADR 077](https://github.com/linagora/twake-adr/pull/11) later.
+The stack already captures some Drive activity in three places, for three consumers. We want one internal component for the activity of Drive, which this feature, the shared drive digest and the Drive events can share: [ADR 019](019-adr-drive-activity-events.md) decides it, and this feature is one of its consumers. Its settings can stay in the stack in this version, but they must be able to move to the common notifications service of [ADR 077](https://github.com/linagora/twake-adr/pull/11) later.
 
 ### What exists
 
@@ -64,9 +64,12 @@ A temporary link (`POST /downloads`, then `GET /downloads/:secret/:name`) is cou
 
 A read counts when it has no `Range` header or starts at `bytes=0-`, and does not come from the document server (`DocumentServer=1`), as in `saveOpenOfficeSession` (`web/files/files.go`). `Dl=1` is a hint of the client: the same bytes can be read without it, so "downloaded" means that the person asked Drive for a download.
 
-`Record` is called next to `RecordActivity` and `recordEdit` where the recents already have a hook, rather than from a new one. The table names the points known today. The capture PR starts from the list of the routes that write or read a file (`web/files`, `web/notes`, `web/office`, `web/editor`, `web/shortcuts`, `web/sharings/drives.go`) and says for each one whether it is captured, versions and shortcuts included.
+The capture is the one of [ADR 019](019-adr-drive-activity-events.md). The table says what it must see for this feature:
 
-Everything is captured in the request handlers, the Office callback or the replication, never in the VFS, as for the Drive events of #5362: the VFS also writes for metadata, moves of instances and the replication itself, and does not know who acts.
+- The writes (uploaded, subfolder created, modified by an upload, replicated changes) come from its hook under the VFS. The request handlers and the replicator only mark who acts and through which sharing or link, so no route has to be listed for them. The VFS alone would not do: it also writes for metadata, moves of instances and the replication itself, and does not know who acts.
+- The reads (accessed, downloaded), the note changes (`PatchNote`) and the Office saves come from `Record`, called next to `RecordActivity` and `recordEdit` where the recents already have a hook, rather than from a new one. A note and an Office document are saved by a job and by the document server, not by the person, so the hook skips these two saves.
+
+The table names the points known today. The capture PR starts from the list of the routes that read a file (`web/files`, `web/notes`, `web/office`, `web/editor`, `web/shortcuts`, `web/sharings/drives.go`) and says for each one whether it is captured, versions and shortcuts included.
 
 The hard point is access and download in a synchronized share: the recipient reads its own copy.
 
@@ -94,7 +97,7 @@ B does not cover the whole need: the issue applies the settings to all the files
 
 The mails that replace `sharing-file-changed` (point 9) follow this rule. That mail does not: it keeps telling the owner about their own uploads until the flag is on.
 
-### 4. One capture component, a journal on the owner's instance
+### 4. A journal on the owner's instance, fed by the shared capture
 
 ```mermaid
 sequenceDiagram
@@ -119,10 +122,10 @@ sequenceDiagram
   M->>M: mail the owner
 ```
 
-- One function captures an action, `Record(inst, actor, action, item)`, called at each point of the table above. Its package imports neither `model/sharing` nor `model/office`, as `model/driveevent` in #5362, so that the Office callback can call it: `model/driveactivity` imports `model/sharing`, which imports `model/office`. The existing shared drive digest (ADR 010) and the Drive events (#5362) become two consumers of it, next to the notifications. They keep their own events and settings. The rule of point 3 applies to the notifications only, after the capture: the Drive events also report what the owner does.
-- The window is `drive_activity.window`, one per sharing or link, as for ADR 010. Per action, the cost is a few single-key Redis commands. As in ADR 010 too, there is no capture for the notifications without Redis, and a Redis error drops the count: a read never turns into a CouchDB write.
+- The notifications are one consumer of the capture of [ADR 019](019-adr-drive-activity-events.md), next to the shared drive digest (ADR 010) and the Drive events (#5362), which keep their own events and settings. An event names the actor, the action, the item and the sharing or link it went through. The capture package imports neither `model/sharing` nor `model/office`, as `model/driveevent` in #5362, so that the Office callback can call it: `model/driveactivity` imports `model/sharing`, which imports `model/office`. The rule of point 3 applies to the notifications only, after the capture: the Drive events also report what the owner does.
+- The window is the one of the capture: `drive_activity.window`, one per sharing or link, as for ADR 010. Per action, the cost is a few single-key Redis commands. As in ADR 010 too, there is no capture for the notifications without Redis, and a Redis error drops the count: a read never turns into a CouchDB write.
 - New doctype `io.cozy.sharings.activity`, on the owner's instance: the queue of what is to be mailed, not a log of every event. One document per sharing or link and per window holds the shared item (the file or folder at the root of the sharing or link: id, type, name), the window's start and the rows. A row holds the actor (kind, name, email, domain), the item (id, type, name, parent id), the action, the count, and the names of the first files for created files (5 at most, kept in the window with the count, as `samples` in `model/driveactivity/store.go`). Only the actions whose switch is on are written: the names and emails of the others are not kept, and turning a switch on does not mail what happened before.
-- A document has 500 rows at most. Beyond them, the counts are added to one row per actor and action, without item or name, so that a visitor who opens thousands of files does not decide the size of the document.
+- A document has 500 rows at most, as the window that feeds it has 500 entries at most (ADR 019, point 3). Beyond them, the capture adds the counts to one entry per actor and action, without item or name, so that a visitor who opens thousands of files decides neither the size of the window in Redis nor that of the document.
 - The document's id derives from the sharing or link and the window, and a `409 Conflict` counts as written: a flush that runs again, as that of ADR 010 does (`MaxExecCount: 5`), writes nothing twice.
 - The name is outside `io.cozy.files.*`, which Drive can fully read and write. The doctype is closed where `io.cozy.public_links.events` is: `model/permission/doctype.go` (data API), `web/realtime/realtime.go` (subscriptions), `model/job/scheduler.go` and `model/job/trigger_event.go` (event triggers), each with its test, as `WSPrivatePublicLinkEvents` for the realtime.
 - Retention 15 days: 7 for the weekly digest, and 8 more during which its statistics file (point 8) can still be opened. A purge job per instance deletes the older documents: a document schedules it when none is pending, and it schedules itself again while documents remain.
@@ -130,7 +133,7 @@ sequenceDiagram
 
 ### 5. A bulk action is one event
 
-- An action on a folder is one row for that folder: downloading a folder of 200,000 files is one event, not 200,000. A person who opens the files one by one makes one row per file. Moves and deletions have no switch, so they are not captured for the notifications; if one is added later, moving a folder is one event too.
+- An action on a folder is one row for that folder: downloading a folder of 200,000 files is one event, not 200,000. A person who opens the files one by one makes one row per file, up to the limit of the window (point 4). Moves and deletions have no switch, so the notifications ignore them. The capture sees them, as one event for a folder whatever it holds (ADR 019, point 3): a switch added later needs no new capture.
 - Files created in the same folder by the same person in the same window are one row, whose item is that folder, with a count and the names of the first files ("Added 3 files", then their names).
 - The mails group the rows as the mockups do: per shared item, then per person and action, with the counts summed ("Opened folder 2 times") and the names of the first files or subfolders concerned, 5 at most, then "and 4,980 more".
 - A mail has 50 lines at most, then the number of the others, and its job reads the journal by pages, as `publiclink.ForEachEvent` does: what an outsider does through a link cannot make a mail too big to be sent.
@@ -190,14 +193,14 @@ The "Files uploaded to my folders" and "Subfolders created" switches replace it.
 ### 10. Rollout
 
 - Behind the flag `drive.sharing_activity.enabled`, off by default. Its name differs from the context setting `sharing_notifications.enabled`, which point 9 reads. Drive shows the gear only with the flag. Without it, the stack counts nothing in Redis for the notifications, writes no journal and sends none of these mails. The shared drive digest and the Drive events do not depend on it: they keep their own settings.
-- The capture and the journal come first, then the preferences route, then the mails with the statistics file, then Drive.
+- The capture of ADR 019 and the journal come first, then the preferences route, then the mails with the statistics file, then Drive.
 
 ## Consequences
 
 - An owner learns who opened, downloaded, changed or added what they share, in a shared drive or through a public link, by mail, as it happens or in a digest.
 - In a synchronized share, the owner is told about changes and additions, not about reads.
 - Every action captured in a shared drive or through a public link costs a few single-key Redis commands. CouchDB is written per window with activity on a sharing or link, whatever the number of files read: the trigger and the job of the flush, one journal document, its mark and its deletion, then the trigger and the job of the mail when none is pending.
-- The shared drive digest and the Drive events share the capture with the notifications, instead of three hooks per route.
+- The shared drive digest and the Drive events share the capture of ADR 019 with the notifications, instead of one hook per feature in each route. The public link events and the recents keep their own hooks for now.
 - Public link events are purged when the link is deleted, or 30 days after it expired.
 - The per-link report and the mails can count the preview of a file differently (point 4).
 - The preferences live in the stack until the common notifications service can serve Drive.
