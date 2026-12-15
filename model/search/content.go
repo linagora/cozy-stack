@@ -57,21 +57,6 @@ var pushContentJob = func(inst *instance.Instance, ids []string) error {
 	return err
 }
 
-// ContentEnabled tells if the text of the files of the instance is indexed.
-//
-// shortcut: GetFlags drops a source that it cannot read, so a flag from the
-// manager or the defaults can be off for one job, and the files of its batch
-// are pushed at their next change. The flags of the instance and its context
-// are read without I/O; return the errors of the sources to use the others.
-func ContentEnabled(inst *instance.Instance) bool {
-	flags, err := feature.GetFlags(inst)
-	if err != nil {
-		return false
-	}
-	enabled, _ := flags.M[contentFlag].(bool)
-	return enabled
-}
-
 // pushStaleContentJob pushes a search-index-content job with the changed
 // files whose indexed text is not the one of their current version. A file of
 // a type with no text is left out, unless it still has the text of a previous
@@ -127,8 +112,13 @@ func pushStaleContentJob(ctx context.Context, client *opensearch.Client, inst *i
 // returned once the other files are done.
 func IndexContent(ctx context.Context, inst *instance.Instance, ids []string, log logger.Logger) (err error) {
 	client := config.GetConfig().Search
-	if client == nil || len(ids) == 0 || !ContentEnabled(inst) {
+	if client == nil || len(ids) == 0 {
 		return nil
+	}
+	// A source of the flags that cannot be read fails the job, which is
+	// retried: its files would keep a stale text otherwise.
+	if enabled, err := feature.EnabledStrict(inst, contentFlag); err != nil || !enabled {
+		return err
 	}
 	keys := make([]string, len(ids))
 	for i, id := range ids {
