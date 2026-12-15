@@ -2,6 +2,7 @@ package pointer
 
 import (
 	"errors"
+	"net/url"
 	"slices"
 
 	"github.com/cozy/cozy-stack/model/instance"
@@ -27,16 +28,19 @@ func NewScopeResolver(inst *instance.Instance) (*ScopeResolver, error) {
 	return &ScopeResolver{inst: inst, roots: roots}, nil
 }
 
-// FileScope returns ScopePersonal or ScopeDrive for a live file. An empty
-// scope belongs to neither: received copies and trashed files must not be
-// reconciled against the owner's personal list. Errors invalidate the result.
-func (r *ScopeResolver) FileScope(file *vfs.FileDoc) (string, error) {
+// FileScope returns ScopePersonal or ScopeDrive when ok is true. Replicas,
+// single-file drive roots and trash belong to neither scope. Errors invalidate
+// the result. An omitted command scope is not a match for an excluded file.
+func (r *ScopeResolver) FileScope(file *vfs.FileDoc) (scope string, ok bool, err error) {
+	if r.roots.IsFileDriveRoot(file.ID()) {
+		return "", false, nil
+	}
 	drives, refs, err := r.roots.LiveFileRoots(file)
 	if errors.Is(err, sharing.ErrTrashedFile) {
-		return "", nil
+		return "", false, nil
 	}
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
 	// A replica can outlive a move out of its shared folder. Check replication
@@ -44,7 +48,7 @@ func (r *ScopeResolver) FileScope(file *vfs.FileDoc) (string, error) {
 	var shared sharing.SharedRef
 	err = couchdb.GetDoc(r.inst, consts.Shared, consts.Files+"/"+file.ID(), &shared)
 	if err != nil && !couchdb.IsNotFoundError(err) {
-		return "", err
+		return "", false, err
 	}
 	for id, info := range shared.Infos {
 		// Removed also marks a move outside the rule, not a change of owner.
@@ -57,35 +61,30 @@ func (r *ScopeResolver) FileScope(file *vfs.FileDoc) (string, error) {
 		refs = slices.Compact(refs)
 		shares, err := sharing.FindSharings(r.inst, refs)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		if len(shares) != len(refs) {
-			return "", errors.New("incomplete sharing lookup")
+			return "", false, errors.New("incomplete sharing lookup")
 		}
-		excluded := false
 		for _, s := range shares {
-			if s == nil {
-				return "", errors.New("missing sharing")
-			}
-			if !s.Active {
+			if s == nil || !s.Active {
 				continue
 			}
 			if !s.Owner {
-				excluded = true
-			} else if s.Drive && s.HasFileDriveRoot() {
-				root, err := s.DriveRootID()
-				if err != nil {
-					return "", err
-				}
-				excluded = excluded || root == file.ID()
+				return "", false, nil
 			}
-		}
-		if excluded {
-			return "", nil
+			// A recipient can create a file in an ordinary two-way sharing.
+			// Owning that sharing does not make this instance the file's origin.
+			if !s.Drive && file.CozyMetadata != nil {
+				origin, err := url.Parse(file.CozyMetadata.CreatedOn)
+				if err == nil && origin.Host != "" && !r.inst.HasDomain(origin.Host) {
+					return "", false, nil
+				}
+			}
 		}
 	}
 	if len(drives) > 0 {
-		return ScopeDrive, nil
+		return ScopeDrive, true, nil
 	}
-	return ScopePersonal, nil
+	return ScopePersonal, true, nil
 }

@@ -545,7 +545,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-12-14, [Tech] Classify live pointer candidates before reconciliation
 
-- Decision: Distinguish files in owned directory drives from personal originals. Exclude active received replicas even after moving out of the shared folder, referenced single-file drive roots and trash from both live scopes. Propagate incomplete ancestry or unresolved sharing references.
+- Decision: Distinguish files in owned directory drives from personal originals. Return an explicit eligibility flag: an excluded file must not match an omitted command scope. Exclude active received replicas even after moving out of the shared folder, files created on another instance in an active ordinary sharing owned here, single-file drive roots identified by rule even without a reference, and trash. Ignore missing sharing documents, but propagate lookup failures, incomplete responses and incomplete ancestry.
 - Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
 - Why: A personal document list cannot account for another owner's replicas or drive contents. An original shared by its owner is still that owner's document.
 - Scope: `model/pointer` placement only. Neither scope grants access. Restore location and write-time revalidation are separate concerns.

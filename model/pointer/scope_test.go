@@ -45,7 +45,7 @@ func TestFileScope(t *testing.T) {
 	inactive := &sharing.Sharing{}
 	require.NoError(t, couchdb.CreateDoc(inst, inactive))
 	fileDrive := &sharing.Sharing{Active: true, Owner: true, Drive: true, DriveRootType: sharing.DriveRootTypeFile,
-		Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{"candidate"}}}}
+		Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{"single-file"}}}}
 	require.NoError(t, couchdb.CreateDoc(inst, fileDrive))
 
 	r, err := NewScopeResolver(inst)
@@ -67,23 +67,66 @@ func TestFileScope(t *testing.T) {
 		{"received folder", child, nil, ""},
 		{"received file", root, received, ""},
 		{"received inside drive", sub, received, ""},
-		{"single file drive", root, fileDrive, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := &vfs.FileDoc{DocID: "candidate", DirID: tc.parent.ID()}
+			f := &vfs.FileDoc{DocID: tc.name, DirID: tc.parent.ID()}
 			if tc.ref != nil {
 				f.AddReferencedBy(tc.ref.DocReference())
 			}
-			got, err := r.FileScope(f)
+			got, ok, err := r.FileScope(f)
 			require.NoError(t, err)
+			require.Equal(t, tc.want != "", ok)
 			require.Equal(t, tc.want, got)
 		})
 	}
+	t.Run("single file drive with or without reference", func(t *testing.T) {
+		f := &vfs.FileDoc{DocID: "single-file", DirID: root.ID()}
+		got, ok, err := r.FileScope(f)
+		require.NoError(t, err)
+		require.False(t, ok)
+		require.Empty(t, got)
+
+		f.AddReferencedBy(fileDrive.DocReference())
+		got, ok, err = r.FileScope(f)
+		require.NoError(t, err)
+		require.False(t, ok)
+		require.Empty(t, got)
+	})
+	t.Run("origin in owned two-way sharing", func(t *testing.T) {
+		f := &vfs.FileDoc{DocID: "two-way", DirID: root.ID()}
+		f.CozyMetadata = &vfs.FilesCozyMetadata{CreatedOn: "https://bob.example.net/"}
+		f.AddReferencedBy(own.DocReference())
+		got, ok, err := r.FileScope(f)
+		require.NoError(t, err)
+		require.False(t, ok)
+		require.Empty(t, got)
+
+		f.CozyMetadata.CreatedOn = "https://" + inst.Domain + "/"
+		got, ok, err = r.FileScope(f)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, ScopePersonal, got)
+	})
+	t.Run("recipient creation tracked outside the shared folder", func(t *testing.T) {
+		f := &vfs.FileDoc{DocID: "replicated", DirID: root.ID()}
+		f.CozyMetadata = &vfs.FilesCozyMetadata{CreatedOn: "https://bob.example.net/"}
+		ref := &sharing.SharedRef{
+			SID:       consts.Files + "/" + f.ID(),
+			Revisions: &sharing.RevsTree{Rev: "1-abc"},
+			Infos:     map[string]sharing.SharedInfo{own.ID(): {Removed: true}},
+		}
+		require.NoError(t, couchdb.CreateNamedDocWithDB(inst, ref))
+		got, ok, err := r.FileScope(f)
+		require.NoError(t, err)
+		require.False(t, ok)
+		require.Empty(t, got)
+	})
 	t.Run("unrelated file drive reference", func(t *testing.T) {
 		f := &vfs.FileDoc{DocID: "other", DirID: root.ID()}
 		f.AddReferencedBy(fileDrive.DocReference())
-		got, err := r.FileScope(f)
+		got, ok, err := r.FileScope(f)
 		require.NoError(t, err)
+		require.True(t, ok)
 		require.Equal(t, ScopePersonal, got)
 	})
 	t.Run("replica outside received folder", func(t *testing.T) {
@@ -106,31 +149,42 @@ func TestFileScope(t *testing.T) {
 		var tracked sharing.SharedRef
 		require.NoError(t, couchdb.GetDoc(inst, consts.Shared, ref.SID, &tracked))
 		require.True(t, tracked.Infos[received.ID()].Removed)
-		got, err := r.FileScope(f)
+		got, ok, err := r.FileScope(f)
 		require.NoError(t, err)
+		require.False(t, ok)
 		require.Empty(t, got)
 	})
 	t.Run("trash", func(t *testing.T) {
 		f := &vfs.FileDoc{DocID: "trash", DirID: sub.ID(), Trashed: true}
-		got, err := r.FileScope(f)
+		got, ok, err := r.FileScope(f)
 		require.NoError(t, err)
+		require.False(t, ok)
 		require.Empty(t, got)
 		inbox.RestorePath = "/inbox"
 		require.NoError(t, couchdb.UpdateDoc(inst, inbox))
 		_, _, err = r.roots.LiveFileRoots(&vfs.FileDoc{DirID: child.ID()})
 		require.ErrorIs(t, err, sharing.ErrTrashedFile)
 	})
-	t.Run("unknown sharing", func(t *testing.T) {
-		f := &vfs.FileDoc{DocID: "unknown", DirID: root.ID()}
+	t.Run("unknown sharing on ancestor", func(t *testing.T) {
+		parent := dir("stale", root)
+		parent.AddReferencedBy(couchdb.DocReference{Type: consts.Sharings, ID: "missing"})
+		require.NoError(t, couchdb.UpdateDoc(inst, parent))
+		f := &vfs.FileDoc{DocID: "unknown", DirID: parent.ID()}
+		got, ok, err := r.FileScope(f)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, ScopePersonal, got)
+
 		f.AddReferencedBy(received.DocReference())
-		f.AddReferencedBy(couchdb.DocReference{Type: consts.Sharings, ID: "missing"})
-		got, err := r.FileScope(f)
-		require.Error(t, err)
+		got, ok, err = r.FileScope(f)
+		require.NoError(t, err)
+		require.False(t, ok)
 		require.Empty(t, got)
 	})
 	t.Run("missing parent", func(t *testing.T) {
-		got, err := r.FileScope(&vfs.FileDoc{DocID: "orphan", DirID: "missing"})
+		got, ok, err := r.FileScope(&vfs.FileDoc{DocID: "orphan", DirID: "missing"})
 		require.ErrorIs(t, err, os.ErrNotExist)
+		require.False(t, ok)
 		require.Empty(t, got)
 	})
 }

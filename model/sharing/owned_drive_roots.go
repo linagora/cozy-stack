@@ -19,15 +19,16 @@ var ErrTrashedFile = errors.New("file or ancestor in trash")
 // ErrMalformedDrive means an owned drive has no valid directory root rule or type.
 var ErrMalformedDrive = errors.New("malformed owned drive")
 
-// OwnedDriveRoots indexes active directory drives by their root folder ID.
+// OwnedDriveRoots indexes active owned drives by their root folder or file ID.
 // It describes placement, not access: a folder outside these drives can
 // still be shared. Use it from one goroutine for one batch, then discard it.
 // Cached ancestry does not track concurrent changes; load a fresh resolver
 // to recheck placement before mutating, and discard it after a mutation.
 type OwnedDriveRoots struct {
-	index    vfs.Indexer
-	byRoot   map[string][]string
-	ancestry map[string]*ownedDriveChain
+	index     vfs.Indexer
+	byRoot    map[string][]string
+	fileRoots map[string]bool
+	ancestry  map[string]*ownedDriveChain
 }
 
 // Each link represents one drive root. Descendants share their ancestors'
@@ -52,9 +53,10 @@ func LoadOwnedDriveRoots(inst *instance.Instance) (*OwnedDriveRoots, error) {
 		Limit:  100,
 	}
 	roots := &OwnedDriveRoots{
-		index:    vfs.NewCouchdbIndexer(inst),
-		byRoot:   make(map[string][]string),
-		ancestry: make(map[string]*ownedDriveChain),
+		index:     vfs.NewCouchdbIndexer(inst),
+		byRoot:    make(map[string][]string),
+		fileRoots: make(map[string]bool),
+		ancestry:  make(map[string]*ownedDriveChain),
 	}
 	for {
 		var page []Sharing
@@ -63,10 +65,13 @@ func LoadOwnedDriveRoots(inst *instance.Instance) (*OwnedDriveRoots, error) {
 			return nil, err
 		}
 		for _, s := range page {
+			id, err := s.DriveRootID()
 			if s.HasFileDriveRoot() {
+				if err == nil && id != "" {
+					roots.fileRoots[id] = true
+				}
 				continue
 			}
-			id, err := s.DriveRootID()
 			if err != nil || id == "" || !s.HasDirectoryDriveRoot() {
 				return nil, fmt.Errorf("%w: %q", ErrMalformedDrive, s.SID)
 			}
@@ -80,6 +85,11 @@ func LoadOwnedDriveRoots(inst *instance.Instance) (*OwnedDriveRoots, error) {
 		}
 		req.Bookmark = res.Bookmark
 	}
+}
+
+// IsFileDriveRoot reports whether a single-file drive names this file in its rule.
+func (roots *OwnedDriveRoots) IsFileDriveRoot(fileID string) bool {
+	return roots.fileRoots[fileID]
 }
 
 // DriveIDsContaining returns the sorted IDs of all indexed drives containing
