@@ -543,9 +543,9 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: Removing the root reference can hide the drive from consumers of the referenced-by view while leaving its sharing rule intact. This check prevents client removal; it does not repair missing references.
 - Scope: `web/files` relationship deletion only, not creation, internal cleanup, rename, move, trash, or the access resolver.
 
-## 2026-12-14, [Tech] Classify live pointer candidates before reconciliation
+## 2026-12-15, [Tech] Classify pointers by drive placement only
 
-- Decision: Distinguish files in owned directory drives from personal originals. Return an explicit eligibility flag: an excluded file must not match an omitted command scope. Exclude active received replicas even after moving out of the shared folder, files created on another instance in an active ordinary sharing owned here, single-file drive roots identified by rule even without a reference, and trash. Ignore missing sharing documents, but propagate lookup failures, incomplete responses and incomplete ancestry.
-- Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
-- Why: A personal document list cannot account for another owner's replicas or drive contents. An original shared by its owner is still that owner's document, even after a move when `CreatedOn` still names the instance's `OldDomain`.
-- Scope: `model/pointer` placement only. Neither scope grants access. Reuse verified folder chains including sharing references and cache each sharing’s role only within one read batch. Read replication state per file and recheck with a fresh resolver before writing. Restore location is a separate concern.
+- Decision: Distinguish personal space from owned directory drives by ancestry. Exclude trash and single-file drive roots. Do not support pointers in legacy Cozy-to-Cozy replication.
+- Decided by: the project owner in the 2026-12-15 discussion following Anton Shepilov's feedback.
+- Why: A legacy sharing does not change the placement of a local pointer. Its sharing references and replication history are not needed to determine its scope.
+- Scope: `model/pointer` placement only, not ownership or authorization. Before enabling pointer writes, exclude pointers from initial and incremental Cozy-to-Cozy replication. This does not disable Docs synchronization or Shared Drives.

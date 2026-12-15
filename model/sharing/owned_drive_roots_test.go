@@ -86,35 +86,6 @@ func TestOwnedDriveRoots(t *testing.T) {
 		require.Equal(t, []string{outer.ID()}, ids)
 	})
 
-	t.Run("FileAndFolderShareVerifiedAncestors", func(t *testing.T) {
-		parent := createTree(t, fs, H{"shared/": H{"child/": H{}}}, nested.ID())
-		child, err := fs.DirByPath("/team/nested/shared/child")
-		require.NoError(t, err)
-		parent.AddReferencedBy(classic.DocReference())
-		require.NoError(t, couchdb.UpdateDoc(inst, parent))
-		batch, err := LoadOwnedDriveRoots(inst)
-		require.NoError(t, err)
-		index := &recordingOwnedDriveIndexer{Indexer: batch.index}
-		batch.index = index
-		_, err = batch.DriveIDsContaining(parent.ID())
-		require.NoError(t, err)
-		index.reads = nil
-		f := &vfs.FileDoc{DirID: child.ID()}
-		ids, sharingIDs, err := batch.FileSharingIDs(f)
-		require.NoError(t, err)
-		require.Equal(t, both, ids)
-		require.Contains(t, sharingIDs, classic.ID())
-		require.Equal(t, []string{child.ID()}, index.reads)
-		sharingIDs[slices.Index(sharingIDs, classic.ID())] = "changed by caller"
-
-		index.reads = nil
-		ids, sharingIDs, err = batch.FileSharingIDs(&vfs.FileDoc{DirID: child.ID()})
-		require.NoError(t, err)
-		require.Equal(t, both, ids)
-		require.Contains(t, sharingIDs, classic.ID())
-		require.Empty(t, index.reads)
-	})
-
 	t.Run("CacheAndMove", func(t *testing.T) {
 		sibling := createTree(t, fs, H{"sibling/": H{}}, nested.ID())
 		batch, err := LoadOwnedDriveRoots(inst)
