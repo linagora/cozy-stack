@@ -807,7 +807,7 @@ func (t *validableFile) Fetch(field string) []string {
 	return prefixes
 }
 
-func TestGetForWebappReadsTheCachedIDFresh(t *testing.T) {
+func TestGetForWebappReadsTheDocByItsCachedID(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
 	}
@@ -818,8 +818,9 @@ func TestGetForWebappReadsTheCachedIDFresh(t *testing.T) {
 	for _, index := range couchdb.IndexesByDoctype(consts.Permissions) {
 		require.NoError(t, couchdb.DefineIndex(db, index))
 	}
-	key := sourceIDCacheKey(db, TypeWebapp, consts.Apps+"/memo")
-	t.Cleanup(func() { config.GetConfig().CacheStorage.Clear(key) })
+	cache := config.GetConfig().CacheStorage
+	key := permIDCacheKey(db, TypeWebapp, consts.Apps+"/memo")
+	t.Cleanup(func() { cache.Clear(key) })
 
 	read := Set{Rule{Type: consts.Files, Verbs: Verbs(GET)}}
 	created, err := CreateWebappSet(db, "memo", read, "1.0.0")
@@ -827,9 +828,18 @@ func TestGetForWebappReadsTheCachedIDFresh(t *testing.T) {
 	got, err := GetForWebapp(db, "memo")
 	require.NoError(t, err)
 	assert.Equal(t, created.ID(), got.ID())
-	id, ok := config.GetConfig().CacheStorage.Get(key)
+	id, ok := cache.Get(key)
 	require.True(t, ok, "the id of the doc is cached")
 	assert.Equal(t, created.ID(), string(id))
+
+	// The query returns the lowest id: this doc is only found by its id.
+	other := &Permission{PID: "zzzz-memo", Type: TypeWebapp, SourceID: consts.Apps + "/memo", Permissions: read}
+	require.NoError(t, couchdb.CreateNamedDocWithDB(db, other))
+	cache.Set(key, []byte(other.ID()), permIDCacheTTL)
+	got, err = GetForWebapp(db, "memo")
+	require.NoError(t, err)
+	assert.Equal(t, other.ID(), got.ID(), "the doc is read by its cached id")
+	require.NoError(t, couchdb.DeleteDoc(db, other))
 
 	write := Set{Rule{Type: consts.Files, Verbs: ALL}}
 	_, err = UpdateWebappSet(db, "memo", write)
@@ -844,8 +854,12 @@ func TestGetForWebappReadsTheCachedIDFresh(t *testing.T) {
 
 	again, err := CreateWebappSet(db, "memo", read, "1.0.0")
 	require.NoError(t, err)
+	cache.Set(key, []byte(created.ID()), permIDCacheTTL)
 	got, err = GetForWebapp(db, "memo")
 	require.NoError(t, err)
-	assert.Equal(t, again.ID(), got.ID(), "a new doc is found again")
+	assert.Equal(t, again.ID(), got.ID(), "a stale id is dropped and the new doc found")
+	id, ok = cache.Get(key)
+	require.True(t, ok)
+	assert.Equal(t, again.ID(), string(id))
 	assert.False(t, got.Permissions.AllowWholeType(POST, consts.Files))
 }
