@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -159,6 +160,15 @@ func TestIndexContent(t *testing.T) {
 		got := indexed(t, client, inst.Domain, file.ID())[file.ID()]
 		assert.Nil(t, got["content"].(map[string]any)["fr"])
 		assert.Nil(t, got["content_md5"])
+	})
+
+	t.Run("a job stopped with the stack pushes its files again", func(t *testing.T) {
+		pushed = nil
+		stopped, cancel := context.WithCancel(ctx)
+		cancel()
+		err := IndexContent(stopped, inst, []string{file.ID(), image.ID()}, log)
+		assert.Equal(t, job.ErrAbort, err, "not run again by the worker")
+		assert.Equal(t, [][]string{{file.ID(), image.ID()}}, pushed)
 	})
 
 	t.Run("the text of a destroyed instance is cleared", func(t *testing.T) {

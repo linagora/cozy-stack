@@ -120,14 +120,32 @@ func IndexContent(ctx context.Context, inst *instance.Instance, ids []string, lo
 	if enabled, err := feature.EnabledStrict(inst, contentFlag); err != nil || !enabled {
 		return err
 	}
+	next := 0 // The files from ids[next] are not done yet, nor those in failed
+	var failed []string
+	defer func() {
+		// A job stopped with the stack is not run again, and it is the only
+		// record that the texts of its files are stale.
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			return
+		}
+		left := append(failed, ids[next:]...)
+		if perr := pushContentJob(inst, left); perr != nil {
+			err = errors.Join(err, perr)
+			return
+		}
+		log.Infof("stopped with the stack: %d file(s) pushed in a new job", len(left))
+		err = job.ErrAbort
+	}()
+
 	keys := make([]string, len(ids))
 	for i, id := range ids {
 		keys[i] = Key(inst.Domain, id)
 	}
-	if gone, err := destroyed(inst); err != nil || gone {
-		if err != nil {
-			return err
-		}
+	gone, err := destroyed(inst)
+	if err != nil {
+		return err
+	}
+	if gone {
 		// A previous run of this job may have written them
 		return clearContent(ctx, client, keys)
 	}
@@ -153,6 +171,7 @@ func IndexContent(ctx context.Context, inst *instance.Instance, ids []string, lo
 	av := config.GetAntivirusConfig(inst.ContextName)
 	var retry error
 	for i, id := range ids {
+		next = i
 		if err := ctx.Err(); err != nil {
 			return errors.Join(retry, err)
 		}
@@ -164,7 +183,7 @@ func IndexContent(ctx context.Context, inst *instance.Instance, ids []string, lo
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {
-			retry = err
+			retry, failed = err, append(failed, id)
 			continue
 		}
 		md5 := extractorVersion + base64.StdEncoding.EncodeToString(file.MD5Sum)
@@ -174,14 +193,16 @@ func IndexContent(ctx context.Context, inst *instance.Instance, ids []string, lo
 		text, err := fileText(ctx, inst, file)
 		if err != nil {
 			log.Infof("the text of %s is not extracted: %s", id, err)
-			retry = err
+			retry, failed = err, append(failed, id)
 			continue
 		}
+		// Before the write: one that OpenSearch applied with no answer is
+		// cleared too
+		written = append(written, keys[i])
 		err = writeContent(ctx, client, keys[i], ic, contentDoc(text, md5))
 		var osErr *opensearch.Error
 		switch {
 		case err == nil:
-			written = append(written, keys[i])
 		case errors.As(err, &osErr) && osErr.DocID != "" &&
 			(osErr.Status == http.StatusConflict || osErr.Status == http.StatusNotFound):
 			// Changed or deleted since it was read
@@ -191,6 +212,7 @@ func IndexContent(ctx context.Context, inst *instance.Instance, ids []string, lo
 			return errors.Join(retry, err)
 		}
 	}
+	next = len(ids)
 	return retry
 }
 
