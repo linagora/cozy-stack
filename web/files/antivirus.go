@@ -2,7 +2,6 @@ package files
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/vfs"
@@ -31,7 +30,7 @@ func CheckAntivirusAction(inst *instance.Instance, file *vfs.FileDoc, action str
 		return nil
 	}
 	status := getFileAntivirusStatus(file)
-	if isActionAllowed(avConfig, status, action) {
+	if avConfig.Allows(status, action) {
 		return nil
 	}
 	return newAntivirusBlockedError(file, action, status)
@@ -79,7 +78,7 @@ func FilterAntivirusBlockedDocs(inst *instance.Instance, clientID string, change
 		return
 	}
 
-	pendingBlocked := !isActionAllowed(avConfig, vfs.AVStatusPending, ActionDownload)
+	pendingBlocked := !avConfig.Allows(vfs.AVStatusPending, ActionDownload)
 	results := make([]couchdb.Change, 0, len(changes.Results))
 	for _, change := range changes.Results {
 		if change.Doc.M["type"] != consts.FileType {
@@ -87,7 +86,7 @@ func FilterAntivirusBlockedDocs(inst *instance.Instance, clientID string, change
 			continue
 		}
 		status := getChangeAntivirusStatus(change.Doc)
-		if isActionAllowed(avConfig, status, ActionDownload) {
+		if avConfig.Allows(status, ActionDownload) {
 			results = append(results, change)
 			continue
 		}
@@ -126,7 +125,7 @@ func filterAntivirusBlockedFiles(inst *instance.Instance, clientID string, resul
 	for _, dof := range results {
 		_, file := dof.Refine()
 		if file != nil && !file.Trashed &&
-			!isActionAllowed(avConfig, getFileAntivirusStatus(file), ActionDownload) &&
+			!avConfig.Allows(getFileAntivirusStatus(file), ActionDownload) &&
 			(clientID == "" || getFileUploaderClientID(file) != clientID) {
 			continue
 		}
@@ -226,27 +225,6 @@ func getFileAntivirusStatus(file *vfs.FileDoc) string {
 		return vfs.AVStatusClean
 	}
 	return file.AntivirusScan.Status
-}
-
-// isActionAllowed checks if the given action is in the list of allowed actions
-// for the given antivirus status.
-func isActionAllowed(cfg *config.AntivirusContextConfig, status, action string) bool {
-	if cfg == nil || cfg.Actions == nil {
-		return true
-	}
-
-	allowedActions, ok := cfg.Actions[status]
-	if !ok {
-		// Status not configured - default to allow for safety
-		return true
-	}
-
-	for _, allowed := range allowedActions {
-		if strings.EqualFold(allowed, action) {
-			return true
-		}
-	}
-	return false
 }
 
 // newAntivirusBlockedError creates a jsonapi.Error with status 451
