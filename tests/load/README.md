@@ -263,9 +263,10 @@ the whole binary. The base binary on disk remains unchanged.
 Before uploading, the scenario calculates the binary MD5 and sends it as
 `Content-MD5`. After every `201` response, it validates the returned file ID,
 name, size, and MD5, then immediately downloads the complete file and compares
-its MD5 with the original upload. Any response, size, range, or checksum
-inconsistency aborts the whole k6 run; teardown still removes the test
-directory.
+its MD5 with the original upload. A download the Stack refuses (no response,
+429 or 5xx) counts as a failed upload; any other response, size, range, or
+checksum inconsistency aborts the whole k6 run; teardown still removes the
+test directory.
 
 k6's HTTP API accepts and returns complete buffers rather than JavaScript
 streams. To avoid allocating a second full-file buffer, consistency downloads
@@ -278,9 +279,9 @@ $ make upload FILE_SIZE=1G VUS=2 CONSISTENCY_CHUNK_SIZE_BYTES=4194304
 ```
 
 Consistency downloads use the `file-consistency-download` operation tag, so
-the upload p95 and upload success thresholds still measure only the upload
-requests. The downloads remain part of the workload and may overlap with
-slower uploads, as they would in an immediate read-after-write check.
+the upload p95 threshold still measures only the upload requests. The
+downloads remain part of the workload and may overlap with slower uploads, as
+they would in an immediate read-after-write check.
 
 ### Shared-drive load testing
 

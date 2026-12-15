@@ -116,3 +116,8 @@ export function makeByteRange(
     start,
   }
 }
+
+// The server refused or dropped the request, under load, rather than answering it wrongly.
+export function isRefusedResponse(status: number): boolean {
+  return status === 0 || status === 429 || status >= 500
+}
