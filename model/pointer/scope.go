@@ -8,11 +8,12 @@ import (
 	"github.com/cozy/cozy-stack/model/vfs"
 )
 
-// ScopeResolver classifies live pointer candidates for one instance and batch.
+// ScopeResolver finds and classifies live pointer candidates for one instance and batch.
 // Use it from one goroutine. Recheck with a fresh resolver before writing
 // and discard it after a mutation.
 // Placement neither identifies a pointer nor grants permission to change it.
 type ScopeResolver struct {
+	inst  *instance.Instance
 	roots *sharing.OwnedDriveRoots
 }
 
@@ -22,7 +23,7 @@ func NewScopeResolver(inst *instance.Instance) (*ScopeResolver, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ScopeResolver{roots: roots}, nil
+	return &ScopeResolver{inst: inst, roots: roots}, nil
 }
 
 // FileScope distinguishes owned directory drives from personal space.

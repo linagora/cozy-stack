@@ -549,3 +549,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: the project owner in the 2026-12-15 discussion following Anton Shepilov's feedback.
 - Why: A legacy sharing does not change the placement of a local pointer. Its sharing references and replication history are not needed to determine its scope.
 - Scope: `model/pointer` placement only, not ownership or authorization. Before enabling pointer writes, exclude pointers from initial and incremental Cozy-to-Cozy replication. This does not disable Docs synchronization or Shared Drives.
+
+## 2026-12-15, [Tech] Find live pointer candidates by external document ID
+
+- Decision: Reserve the files index on `metadata.externalId` and `_id` against client changes even before creation. Query first; on `no_usable_index`, define it and retry the page immediately. If Mango still reports `no_usable_index`, wait 100 ms for index visibility and retry the page one last time. Page after the last file ID so deleting that row cannot skip the next one. Return all live matches for the exact document ID, MIME type and explicit personal or drive scope. Skip copies marked `externalCopyOf`. Discard partial results on error and identify the file if its ancestry cannot be resolved.
+- Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
+- Why: A document can appear in several drives. Neither the first match nor the first page necessarily contains the file a command targets.
+- Scope: `model/pointer` lookup only. Metadata is not trusted proof of identity. A writer must also check the specific drive, restore candidates and authorization before acting.
