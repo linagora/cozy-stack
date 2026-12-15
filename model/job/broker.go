@@ -457,8 +457,8 @@ func FilterByWorkerAndState(jobs []*Job, workerType string, state State, limit i
 func GetLastsJobs(jobs []*Job, workerType string) ([]*Job, error) {
 	var result []*Job
 
-	// Ordering by QueuedAt before filtering jobs
-	sort.Slice(jobs, func(i, j int) bool { return jobs[i].QueuedAt.Before(jobs[j].QueuedAt) })
+	// Ordering by QueuedAt, the newest first, before filtering jobs
+	sort.Slice(jobs, func(i, j int) bool { return jobs[i].QueuedAt.After(jobs[j].QueuedAt) })
 
 	for _, state := range []State{Queued, Running, Done, Errored} {
 		limit := defaultMaxLimits[state]

@@ -5,7 +5,8 @@
 ## Create an index for some documents
 
 The body should contain a `index` JSON field containing a `fields` which is an
-ordered array of fields to index.
+ordered array of fields to index. A `ddoc` that names an index of the stack is
+refused with a 403.
 
 ### Request
 

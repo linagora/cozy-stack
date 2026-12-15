@@ -316,4 +316,12 @@ func TestDropForeignEncrypted(t *testing.T) {
 	created := map[string]interface{}{"auth": map[string]interface{}{"credentials_encrypted": "foreign"}}
 	DropForeignEncrypted(created, nil)
 	assert.Empty(t, created["auth"])
+	// encoding/json fills the Account struct whatever the case of the keys.
+	variants := map[string]interface{}{
+		"Auth": map[string]interface{}{"Credentials_Encrypted": "foreign"},
+		"DATA": map[string]interface{}{"auth": map[string]interface{}{"secret_ENCRYPTED": "foreign"}},
+	}
+	DropForeignEncrypted(variants, nil)
+	assert.Empty(t, variants["Auth"])
+	assert.Empty(t, variants["DATA"].(map[string]interface{})["auth"])
 }

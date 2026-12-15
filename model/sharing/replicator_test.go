@@ -702,6 +702,29 @@ func TestReplicator(t *testing.T) {
 		assert.Equal(t, "1-111", doc.Rev())
 		assert.Equal(t, "zero", doc.Get("number"))
 	})
+
+	t.Run("ApplyBulkDocsSkipsAccounts", func(t *testing.T) {
+		s := Sharing{
+			SID:   uuidv7(),
+			Rules: []Rule{{Title: "accounts", DocType: consts.Accounts, Selector: "hello", Values: []string{"world"}}},
+		}
+		id := uuidv7()
+		payload := DocsByDoctype{
+			consts.Accounts: DocsList{{
+				"_id":  id,
+				"_rev": "1-abc",
+				"_revisions": map[string]interface{}{
+					"start": float64(1),
+					"ids":   []interface{}{"abc"},
+				},
+				"hello": "world",
+				"auth":  map[string]interface{}{"login": "me", "credentials_encrypted": "box from another instance"},
+			}},
+		}
+		assert.NoError(t, s.ApplyBulkDocs(inst, payload))
+
+		assertNoDoc(t, inst, consts.Accounts, id)
+	})
 }
 
 func uuidv7() string {

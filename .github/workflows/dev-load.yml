@@ -1,9 +1,14 @@
-name: Run load tests on DEV
+name: Run load tests
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: Stack to test
+        type: choice
+        options: [dev, local]
+        default: dev
       stack_ref:
-        description: 'Stack branch, commit or #PR already deployed on DEV'
+        description: 'local builds master. For shared DEV, enter the deployed branch, commit or #PR.'
         type: string
         default: master
         required: true
@@ -55,10 +60,32 @@ jobs:
           if ! git diff --quiet HEAD -- .; then harness_sha+=" (local changes)"; fi
           printf 'Connected to the load VM. Harness commit %s.\n' "$harness_sha" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Build master on the load VM
+        if: inputs.target == 'local' && (inputs.upload || inputs.shared_drive || inputs.fanout || inputs.mixed)
+        env:
+          STACK_REF: ${{ inputs.stack_ref }}
+        run: |
+          set -euo pipefail
+          [[ $STACK_REF == master ]] || { echo 'Select master for a VM-local build.'; exit 2; }
+          image=twake-drive-load-cozy-stack:ci-master
+          # 75: another run holds the lock.
+          flock -n -E 75 "${DEV_LOCK_FILE:-/tmp/cozy-load-shared-dev.lock}" \
+            docker build --load -t "$image" --label io.cozy.load.ci=1 -f scripts/docker/production/Dockerfile \
+              --build-arg COZY_ENV=development --build-arg "VERSION_STRING=$GITHUB_SHA" \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git#$GITHUB_SHA" || {
+            status=$?
+            (( status != 75 )) || echo 'Shared load runner is busy. Retry when the current run finishes.' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit "$status"
+          }
+          # The new build takes the tag; drop the builds it replaced.
+          docker image prune -f --filter label=io.cozy.load.ci=1
+          echo "COZY_STACK_IMAGE=$image" >> "$GITHUB_ENV"
+
       - name: Run selected scenarios
         if: inputs.upload || inputs.shared_drive || inputs.fanout || inputs.mixed
         env:
           STACK_REF: ${{ inputs.stack_ref }}
+          LOAD_TARGET: ${{ inputs.target }}
           API_TOKEN: ${{ github.token }}
           DEV_LOAD_PROFILE: ${{ inputs.profile }}
           UPLOAD: ${{ inputs.upload }}
@@ -69,14 +96,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ $STACK_REF =~ ^#([0-9]+)$ ]]; then
-            endpoint="pulls/${BASH_REMATCH[1]}"
+          launcher_args=()
+          if [[ $LOAD_TARGET == local ]]; then
+            EXPECTED_STACK_SHA=$GITHUB_SHA
+            launcher_args+=(--local)
           else
-            endpoint="commits/$(jq -rn --arg ref "$STACK_REF" '$ref | @uri')"
+            if [[ $STACK_REF =~ ^#([0-9]+)$ ]]; then
+              endpoint="pulls/${BASH_REMATCH[1]}"
+            else
+              endpoint="commits/$(jq -rn --arg ref "$STACK_REF" '$ref | @uri')"
+            fi
+            response=$(curl -fsS --max-time 30 -H @- "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$endpoint" \
+              <<< "Authorization: Bearer $API_TOKEN")
+            EXPECTED_STACK_SHA=$(jq -er '(.head.sha // .sha) | select(test("^[0-9a-f]{40}$"))' <<< "$response")
           fi
-          response=$(curl -fsS --max-time 30 -H @- "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$endpoint" \
-            <<< "Authorization: Bearer $API_TOKEN")
-          EXPECTED_STACK_SHA=$(jq -er '(.head.sha // .sha) | select(test("^[0-9a-f]{40}$"))' <<< "$response")
           export EXPECTED_STACK_SHA
           unset API_TOKEN response
           steps=()
@@ -90,8 +123,8 @@ jobs:
           logs="$HOME/.local/state/cozy-load"
           mkdir -p "$logs"
           log="$logs/actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log"
-          printf 'Requested Stack commit %s with the %s profile.\n' "$EXPECTED_STACK_SHA" "$DEV_LOAD_PROFILE" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Testing %s at Stack commit %s with the %s profile.\n' "$LOAD_TARGET" "$EXPECTED_STACK_SHA" "$DEV_LOAD_PROFILE" >> "$GITHUB_STEP_SUMMARY"
           # Campaign diagnostics can identify private fixtures. Only the classified summary goes to GitHub.
           export DEV_LOAD_STEPS="${steps[*]}"
           echo "Private campaign log on the VM: actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log"
-          exec python3 campaigns/lib/actions-campaign.py > "$log" 2>&1
+          exec python3 campaigns/lib/actions-campaign.py "${launcher_args[@]}" > "$log" 2>&1

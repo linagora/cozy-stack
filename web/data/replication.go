@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/cozy/cozy-stack/model/account"
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -91,7 +93,13 @@ func bulkDocs(c echo.Context) error {
 	if err := couchdb.EnsureDBExist(instance, doctype); err != nil {
 		return err
 	}
-	p, req, err := couchdb.ProxyBulkDocs(instance, doctype, c.Request())
+	var check func([]couchdb.JSONDoc) error
+	if doctype == consts.Accounts {
+		check = func(docs []couchdb.JSONDoc) error {
+			return dropForeignEncryptedInBulk(instance, docs)
+		}
+	}
+	p, req, err := couchdb.ProxyBulkDocs(instance, doctype, c.Request(), check)
 	if err != nil {
 		var code int
 		if errHTTP, ok := err.(*echo.HTTPError); ok {
@@ -105,6 +113,32 @@ func bulkDocs(c echo.Context) error {
 	}
 
 	p.ServeHTTP(c.Response(), req)
+	return nil
+}
+
+// dropForeignEncryptedInBulk applies account.DropForeignEncrypted to a batch,
+// as the routes that write one account do.
+func dropForeignEncryptedInBulk(inst *instance.Instance, docs []couchdb.JSONDoc) error {
+	var ids []string
+	for _, doc := range docs {
+		if id := doc.ID(); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	olds := make(map[string]map[string]interface{}, len(ids))
+	if len(ids) > 0 {
+		var stored []couchdb.JSONDoc
+		req := &couchdb.AllDocsRequest{Keys: ids}
+		if err := couchdb.GetAllDocs(inst, consts.Accounts, req, &stored); err != nil {
+			return err
+		}
+		for _, old := range stored {
+			olds[old.ID()] = old.M
+		}
+	}
+	for _, doc := range docs {
+		account.DropForeignEncrypted(doc.M, olds[doc.ID()])
+	}
 	return nil
 }
 

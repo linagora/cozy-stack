@@ -217,7 +217,7 @@ func cleanText(raw []byte) string {
 	return text
 }
 
-// htmlText returns the text of an HTML page, without its scripts and styles.
+// htmlText returns the text of an HTML page, without scripts, styles, or hidden fallbacks.
 func htmlText(r io.Reader) []byte {
 	var buf bytes.Buffer
 	z := html.NewTokenizer(r)
@@ -238,6 +238,9 @@ func htmlText(r io.Reader) []byte {
 			switch atom.Lookup(name) {
 			case atom.Script, atom.Style:
 				skipped = tt == html.StartTagToken
+			case atom.Noscript, atom.Iframe, atom.Noembed, atom.Noframes:
+				// The tokenizer can still read raw text after a self-closing tag.
+				skipped = tt != html.EndTagToken
 			case atom.A, atom.B, atom.I, atom.U, atom.Em, atom.Strong, atom.Span, atom.Sub, atom.Sup,
 				atom.Small, atom.Code, atom.Font, atom.Mark:
 				// An inline element can be inside a word

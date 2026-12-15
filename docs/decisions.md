@@ -452,6 +452,62 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: the content job of ADR 015 writes `content`, `lang` and `content_md5` in the same documents; an `index` action replaces the whole document, so a rename would drop the text. An update reads and writes the whole document again: about 2 ms for a file with 16 KB of text, 130 ms for 1 MB (ADR 015 notes). A job sends up to 500 changes in one `_bulk` request and the client times out after 10 s, so the content step must bound the text per request or raise that timeout.
 - Scope: `model/search` (`bulkActions`), the `files_v1` index.
 
+## 2026-12-08, [Tech] Pointer items use the VFS filename syntax
+
+- Decision: Check `ensure` and `sync.wanted` names against the VFS rule after trimming. Every wanted entry is still checked before deduplication. Keep the extra folder checks and the item-level rejection contract. Trim the fallback instance without requiring it before use. Check the existing UTC year range before checking clock skew, so an unrepresentable `asOf` is reported as such.
+- Decided by: agent, to be confirmed by the cozy-stack maintainers during review of [#5528](https://github.com/linagora/cozy-stack/pull/5528).
+- Why: The parser should reject names the writer cannot use and distinguish an invalid UTC year from a valid timestamp too far ahead. Neither requires rejecting a whole batch or requiring an unused fallback instance.
+- Scope: `model/pointer` item validation; the VFS syntax rule itself is unchanged.
+
+## 2026-12-08, [Architecture] Bound the encoded pointer command batch
+
+- Decision: Reject a `drive.pointer.batch` JSON body larger than 16 MiB before decoding. The 200-item and 10,000-wanted-per-sync limits still apply. Keep the first occurrence of each wanted ID and emit one count-only duplicate warning per valid sync item.
+- Decided by: agent, to be confirmed by the cozy-stack maintainers.
+- Why: Item counts do not bound decode cost, and duplicate IDs should not multiply or populate log entries. Verify producer payloads before enabling the preview in production.
+- Scope: `model/pointer` batch validation.
+
+## 2026-12-11, [Tech] Name the source document ID in pointer commands
+
+- Decision: Name the Go field `DocExternalID` in `BatchItem` and `Wanted`; keep the JSON key `externalId`.
+- Decided by: the PR author after [review of #5528](https://github.com/linagora/cozy-stack/pull/5528#discussion_r4885994207).
+- Why: This is the source service's document ID, not the Cozy pointer's `fileId`. The Go name can distinguish them without changing producer payloads.
+- Scope: `model/pointer` command types.
+
+## 2026-12-11, [Tech] Name the pointer fallback destination explicitly
+
+- Decision: Name the Go field and type `FallbackDestination`; keep the JSON key `fallback`.
+- Decided by: the PR author after [review of #5528](https://github.com/linagora/cozy-stack/pull/5528#discussion_r4885935820).
+- Why: The fallback identifies both an instance and a folder, not a folder alone. This clarifies the Go types without changing producer payloads or deciding how a future writer chooses the destination.
+- Scope: `model/pointer` command types; no writer behavior change.
+
+## 2026-12-11, [Tech] Give pointer operations a Go type
+
+- Decision: Use a string-backed `Operation` type for `BatchItem.Op` and the existing operation constants.
+- Decided by: the PR author after [review of #5528](https://github.com/linagora/cozy-stack/pull/5528#discussion_r4885898385).
+- Why: This makes the operation vocabulary explicit in Go without changing the JSON strings or rejecting unknown operations at the batch level.
+- Scope: `model/pointer` command types and validation tests.
+
+## 2026-12-09, [Tech] `_bulk_docs` sends CouchDB the documents the stack checked
+
+- Decision: `POST /data/:doctype/_bulk_docs` forwards a body rebuilt from the `docs` and `new_edits` the stack decoded, not the body of the client; any other top-level key is dropped.
+- Decided by: agent (GHSA-gmqv-cxjp-j56p), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: Go matches JSON keys whatever their case and CouchDB does not, so a body with `docs` and `Docs` passed the checks on one list while CouchDB wrote the other: a design document went through, and the events read past the end of the list.
+- Scope: `pkg/couchdb` (`ProxyBulkDocs`), every client that writes with `_bulk_docs`; numbers go through the Go JSON decoder, as on the other data routes.
+
+## 2026-12-13, [Product] Accounts are not shared, and a move does not import them
+
+- Decision: a sharing rule on `io.cozy.accounts` (or `io.cozy.accounts.soft_deleted`) is invalid, on the sharer and on the recipient. The import of a move or of an export skips the documents of these two doctypes; it reads the name of each folder of the archive as CouchDB names the database (any case, `-` or `:` for `.`), so an alias of a doctype cannot miss its special case. A sharing created before keeps its rule, with no migration, but the replication no longer writes the accounts it receives, and a new member cannot join it. The routes that write an account drop a foreign `*_encrypted` field whatever the case of its keys, since the `Account` struct decodes `Auth` or `Credentials_Encrypted` too.
+- Decided by: Anton Shepilov, in a session with an agent (Claude Code), 2026-12-13.
+- Why: the stack seals the credentials of an account with vault keys shared by every instance, so it would decrypt a box taken from another instance, sent by a sharing member or planted in an archive.
+- Scope: `model/sharing` (`ValidateRules`, `ApplyBulkDocs`), `model/move` (`importZip`), `model/account` (`DropForeignEncrypted`). After a move, the user creates the konnector accounts again; the imported konnector triggers are deleted at their first run, as their account is missing.
+
+## 2026-12-14, [Infra] Build master on the load VM for local load tests
+
+- Decision: add a local target to the manual load workflow. Build the dispatched master SHA on the VM, start it with the existing Compose volumes and verify its version before sending load. Shared DEV keeps its existing deployment process.
+- Decided by: Anton Shepilov requested a VM-local CI build on 2026-12-14.
+- Why: a developer can measure master as soon as it lands and compare the selected scenarios with earlier VM runs in Grafana.
+- Scope: the load workflow and bundled Stack in `tests/load`.
+
 ## 2026-12-14, [Architecture] The member's personal figures get their own route, and the disk usage stays as it is
 
 - Decision: in a context with `quota_states.enabled`, once the pool has a limit, `GET /settings/personal-usage` returns the member's personal limit and usage across the apps, from their Twake Quota state, as `quota` and `used`, and answers 404 without a member state. It needs a read permission on `io.cozy.settings`, so the visitors of a share do not get it. `GET /settings/disk-usage` is left unchanged.

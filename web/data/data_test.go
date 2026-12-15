@@ -12,6 +12,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
+	"github.com/cozy/cozy-stack/pkg/realtime"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,6 +40,15 @@ func TestData(t *testing.T) {
 	_, token := setup.GetTestClient(scope)
 	ts := setup.GetTestServer("/data", Routes)
 	t.Cleanup(ts.Close)
+
+	stackDesignDocRev := func(t *testing.T, name string) string {
+		return testutils.CreateTestClient(t, ts.URL).
+			GET("/data/io.cozy.files/_design/"+name).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200).
+			JSON().Object().
+			Value("_rev").String().NotEmpty().Raw()
+	}
 
 	_ = couchdb.ResetDB(testInstance, Type)
 	_ = couchdb.CreateNamedDoc(testInstance, &couchdb.JSONDoc{
@@ -107,6 +117,58 @@ func TestData(t *testing.T) {
 			WithJSON(M{"auth": M{"credentials_encrypted": "foreign"}}).
 			Expect().Status(200)
 		assert.NotContains(t, authOf("new-account-with-box"), "credentials_encrypted")
+	})
+
+	t.Run("BulkDocsDropForeignEncryptedFields", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		_, token := setup.GetTestClient(consts.Accounts)
+		authOf := func(id string) map[string]interface{} {
+			var doc couchdb.JSONDoc
+			require.NoError(t, couchdb.GetDoc(testInstance, consts.Accounts, id, &doc))
+			auth, _ := doc.M["auth"].(map[string]interface{})
+			return auth
+		}
+
+		require.NoError(t, couchdb.EnsureDBExist(testInstance, consts.Accounts))
+		stored := couchdb.JSONDoc{Type: consts.Accounts, M: map[string]interface{}{
+			"_id":  "bulk-account-with-box",
+			"auth": map[string]interface{}{"credentials_encrypted": "stored"},
+		}}
+		require.NoError(t, couchdb.CreateNamedDoc(testInstance, &stored))
+		rows := e.POST("/data/"+consts.Accounts+"/_bulk_docs").
+			WithHeader("Authorization", "Bearer "+token).
+			WithJSON(M{"docs": S{
+				M{
+					"_id":  stored.ID(),
+					"_rev": stored.Rev(),
+					"auth": M{"credentials_encrypted": "stored", "secret_encrypted": "foreign"},
+				},
+				M{"_id": "bulk-new-account-with-box", "auth": M{"credentials_encrypted": "foreign"}},
+				M{"auth": M{"credentials_encrypted": "foreign"}},
+			}}).
+			Expect().Status(201).
+			JSON().Array()
+		// _bulk_docs answers 201 even when a row fails.
+		rows.Length().Equal(3)
+		for _, row := range rows.Iter() {
+			row.Object().ValueEqual("ok", true)
+		}
+
+		auth := authOf(stored.ID())
+		assert.Equal(t, "stored", auth["credentials_encrypted"])
+		assert.NotContains(t, auth, "secret_encrypted")
+		assert.NotContains(t, authOf("bulk-new-account-with-box"), "credentials_encrypted")
+		assert.NotContains(t, authOf(rows.Element(2).Object().Value("id").String().Raw()), "credentials_encrypted")
+	})
+
+	t.Run("AccountDeletionHookWithoutOldDoc", func(t *testing.T) {
+		// _bulk_docs has no old document to give to the hooks.
+		doc := couchdb.JSONDoc{Type: consts.Accounts, M: map[string]interface{}{
+			"_id": "account-deleted-in-bulk", "_rev": "2-abc", "_deleted": true,
+		}}
+		require.NotPanics(t, func() {
+			couchdb.RTEvent(testInstance, realtime.EventDelete, &doc, nil)
+		})
 	})
 
 	t.Run("SuccessGet", func(t *testing.T) {
@@ -1173,6 +1235,14 @@ func TestData(t *testing.T) {
 			WithQuery("rev", viewRev).
 			WithHeader("Authorization", "Bearer "+token).
 			Expect().Status(403)
+
+		// The name is decoded once by the stack, then once more by CouchDB.
+		_, readToken := setup.GetTestClient(consts.Files + ":GET")
+		e.DELETE("/data/io.cozy.files/_design/%2564ir-by-path").
+			WithQuery("rev", indexRev).
+			WithHeader("Authorization", "Bearer "+readToken).
+			Expect().Status(403)
+		assert.Equal(t, indexRev, stackDesignDocRev(t, "dir-by-path"))
 	})
 
 	t.Run("BulkDocsRejectsDesignDocs", func(t *testing.T) {
@@ -1192,6 +1262,40 @@ func TestData(t *testing.T) {
 		e.GET("/data/"+Type+"/bulk-normal-doc").
 			WithHeader("Authorization", "Bearer "+token).
 			Expect().Status(404)
+	})
+
+	t.Run("BulkDocsSendsOnlyTheCheckedDocs", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		// Go reads the last key that matches "docs" whatever its case, when
+		// CouchDB only reads "docs".
+		e.POST("/data/"+Type+"/_bulk_docs").
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "application/json").
+			WithBytes([]byte(`{"docs":[{"_id":"_design/bulk-folded","views":{}}],"Docs":[{"_id":"bulk-folded-doc"}]}`)).
+			Expect().Status(201)
+
+		e.GET("/data/"+Type+"/_design/bulk-folded").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(404)
+		e.GET("/data/"+Type+"/bulk-folded-doc").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200)
+	})
+
+	t.Run("BulkDocsKeepsReplicatedRevs", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		// PouchDB replication sends the revisions it already has.
+		e.POST("/data/"+Type+"/_bulk_docs").
+			WithHeader("Authorization", "Bearer "+token).
+			WithJSON(M{"new_edits": false, "docs": S{M{"_id": "bulk-replicated", "_rev": "1-abc"}}}).
+			Expect().Status(201)
+
+		e.GET("/data/"+Type+"/bulk-replicated").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(200).
+			JSON().Object().ValueEqual("_rev", "1-abc")
 	})
 
 	t.Run("CopyDesignDoc", func(t *testing.T) {
@@ -1217,6 +1321,72 @@ func TestData(t *testing.T) {
 			JSON().Object().
 			ValueEqual("id", targetID).
 			ValueEqual("rev", rev)
+	})
+
+	t.Run("CopyDesignDocOnlyToANewDesignDoc", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		srcDdoc := "indextocopyagain"
+		def := M{"index": M{"fields": S{"foo"}}, "ddoc": srcDdoc}
+		_, err := couchdb.DefineIndexRaw(testInstance, Type, &def)
+		require.NoError(t, err)
+		victim := couchdb.JSONDoc{Type: Type, M: map[string]interface{}{"_id": "copy-victim", "test": "kept"}}
+		require.NoError(t, couchdb.CreateNamedDoc(testInstance, &victim))
+
+		// The route only asks for the right to read the doctype.
+		_, readToken := setup.GetTestClient(Type + ":GET")
+		for _, destination := range []string{
+			"copy-new-doc",
+			victim.ID() + "?rev=" + victim.Rev(),
+		} {
+			e.POST("/data/"+Type+"/_design/"+srcDdoc+"/copy").
+				WithHeader("Authorization", "Bearer "+readToken).
+				WithHeader("Destination", destination).
+				Expect().Status(400)
+		}
+
+		var stored couchdb.JSONDoc
+		require.NoError(t, couchdb.GetDoc(testInstance, Type, victim.ID(), &stored))
+		assert.Equal(t, "kept", stored.M["test"])
+		e.GET("/data/"+Type+"/copy-new-doc").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(404)
+
+		// cozy-client puts the values of a partial filter in the index name.
+		withSlash := "_design/by_path_filter_($not_path_$regex_^/.cozy_trash)"
+		e.POST("/data/"+Type+"/_design/"+srcDdoc+"/copy").
+			WithHeader("Authorization", "Bearer "+readToken).
+			WithHeader("Destination", withSlash).
+			Expect().Status(201).
+			JSON().Object().
+			ValueEqual("id", withSlash)
+
+		// The views and indexes of the stack, even URL-encoded, which CouchDB decodes.
+		viewRev := stackDesignDocRev(t, "by-parent-type-name")
+		for _, destination := range []string{
+			"_design/by-parent-type-name?rev=" + viewRev,
+			"_design/dir-by-path",
+			"_design/%64ir-by-path",
+		} {
+			e.POST("/data/io.cozy.files/_design/dir-by-path/copy").
+				WithHeader("Authorization", "Bearer "+token).
+				WithHeader("Destination", destination).
+				Expect().Status(400)
+		}
+		assert.Equal(t, viewRev, stackDesignDocRev(t, "by-parent-type-name"))
+	})
+
+	t.Run("CannotRedefineStackIndex", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		indexRev := stackDesignDocRev(t, "dir-by-path")
+		for _, ddoc := range []string{"dir-by-path", "_design/dir-by-path"} {
+			e.POST("/data/io.cozy.files/_index").
+				WithHeader("Authorization", "Bearer "+token).
+				WithJSON(M{"ddoc": ddoc, "index": M{"fields": S{"foo"}}}).
+				Expect().Status(403)
+		}
+		assert.Equal(t, indexRev, stackDesignDocRev(t, "dir-by-path"))
 	})
 
 	t.Run("DeleteDatabase", func(t *testing.T) {

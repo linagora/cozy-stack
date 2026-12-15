@@ -68,6 +68,50 @@ func TestImportSkipsRecents(t *testing.T) {
 		"the other documents of the archive are imported")
 }
 
+func TestImportSkipsAccounts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	config.UseTestFile(t)
+	setup := testutils.NewSetup(t, t.Name())
+	inst := setup.GetTestInstance()
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	entries := map[string]string{
+		consts.Accounts:            "account",
+		"io-cozy-accounts":         "alias",
+		"IO.COZY.ACCOUNTS":         "upper",
+		consts.SoftDeletedAccounts: "soft-deleted",
+	}
+	for doctype, id := range entries {
+		w, err := zw.Create(ExportDataDir + "/" + doctype + "/" + id + ".json")
+		require.NoError(t, err)
+		_, err = w.Write([]byte(`{"_id": "` + id + `", "_rev": "1-abc", "auth": {"credentials_encrypted": "box"}}`))
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+
+	im := &importer{
+		inst:            inst,
+		fs:              inst.VFS(),
+		servicesInError: make(map[string]bool),
+		options:         ImportOptions{MoveFrom: &FromOptions{URL: "https://source.example"}},
+	}
+	require.NoError(t, im.importZip(zr))
+
+	for _, id := range entries {
+		var doc couchdb.JSONDoc
+		for _, doctype := range []string{consts.Accounts, consts.SoftDeletedAccounts} {
+			err = couchdb.GetDoc(inst, doctype, id, &doc)
+			assert.True(t, couchdb.IsNotFoundError(err), "%s/%s must not be imported, got %v", doctype, id, err)
+		}
+	}
+}
+
 func TestImportResetsOAuthClientTrust(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")

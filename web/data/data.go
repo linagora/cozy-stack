@@ -463,6 +463,13 @@ func defineIndex(c echo.Context) error {
 	if err := middlewares.AllowWholeType(c, permission.GET, doctype); err != nil {
 		return err
 	}
+	// The route only asks for the right to read: it must not replace an index of the stack.
+	if ddoc, ok := definitionRequest["ddoc"].(string); ok &&
+		!couchdb.CheckDesignDocCanBeDeleted(doctype, strings.TrimPrefix(ddoc, "_design/")) {
+		return c.JSON(http.StatusForbidden, echo.Map{
+			"error": "This design doc is used by the stack",
+		})
+	}
 
 	result, err := couchdb.DefineIndexRaw(instance, doctype, &definitionRequest)
 	if err != nil {
@@ -627,6 +634,16 @@ func copyDesignDoc(c echo.Context) error {
 	if destination == "" {
 		return c.JSON(http.StatusBadRequest, "You must set a Destination header")
 	}
+	// The route only asks for the right to read: the copy must be a new
+	// design doc, not a document or a design doc that already exists (?rev=),
+	// nor an index or a view of the stack. CouchDB URL-decodes the id, so a
+	// '%' could spell the name of one of them ('+' turns into a space, which
+	// no stack name has).
+	name, isDesign := strings.CutPrefix(destination, "_design/")
+	if !isDesign || name == "" || strings.ContainsAny(name, "?%") ||
+		!couchdb.CheckDesignDocCanBeDeleted(doctype, name) {
+		return c.JSON(http.StatusBadRequest, "The destination must be a new design doc")
+	}
 	if err := permission.CheckReadable(doctype); err != nil {
 		return err
 	}
@@ -656,7 +673,8 @@ func deleteDesignDoc(c echo.Context) error {
 			"error": "You must pass a rev param",
 		})
 	}
-	if !couchdb.CheckDesignDocCanBeDeleted(doctype, ddoc) {
+	// CouchDB decodes the name once more: a '%' could spell a stack name.
+	if strings.Contains(ddoc, "%") || !couchdb.CheckDesignDocCanBeDeleted(doctype, ddoc) {
 		return c.JSON(http.StatusForbidden, echo.Map{
 			"error": "This design doc cannot be deleted",
 		})

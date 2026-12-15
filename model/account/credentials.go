@@ -238,18 +238,25 @@ func Decrypt(doc couchdb.JSONDoc) bool {
 // that are not already stored in old (nil for a new account). Encrypt keeps
 // them as they are and Decrypt opens any box, so the stack would otherwise
 // decrypt a box taken from another instance.
+// The keys are matched whatever their case, as encoding/json fills the Account
+// struct.
 func DropForeignEncrypted(doc, old map[string]interface{}) {
-	auth, _ := doc["auth"].(map[string]interface{})
-	oldAuth, _ := old["auth"].(map[string]interface{})
-	for k, v := range auth {
-		// Decrypt skips non-string values, and comparing maps would panic.
-		if s, ok := v.(string); ok && strings.HasSuffix(k, "_encrypted") && oldAuth[k] != s {
-			delete(auth, k)
+	for name, v := range doc {
+		sub, ok := v.(map[string]interface{})
+		if !ok {
+			continue
 		}
-	}
-	if data, ok := doc["data"].(map[string]interface{}); ok {
-		oldData, _ := old["data"].(map[string]interface{})
-		DropForeignEncrypted(data, oldData)
+		oldSub, _ := old[name].(map[string]interface{})
+		if strings.EqualFold(name, "data") {
+			DropForeignEncrypted(sub, oldSub)
+		} else if strings.EqualFold(name, "auth") {
+			for k, v := range sub {
+				// Decrypt skips non-string values, and comparing maps would panic.
+				if s, ok := v.(string); ok && strings.HasSuffix(strings.ToLower(k), "_encrypted") && oldSub[k] != s {
+					delete(sub, k)
+				}
+			}
+		}
 	}
 }
 

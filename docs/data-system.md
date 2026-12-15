@@ -627,6 +627,9 @@ Content-Type: application/json
 
 ## Delete a design document
 
+The indexes and views of the stack, and a name with a `%`, are refused with a
+403.
+
 ### Request
 
 ```http
@@ -655,6 +658,10 @@ Content-Type: application/json
 ## Copy a design document
 
 This is useful to duplicate a view or Mango index definition, without having to recompute the whole B-Tree. The original and the copy will both use the same index on disk. 
+
+The `Destination` must be a design document (`_design/<name>`, without a `rev`
+nor a `%`), and not an index or a view of the stack: anything else is refused
+with a 400. A design document that already exists gets the 409 of CouchDB.
 
 
 ### Request

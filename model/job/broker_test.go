@@ -162,3 +162,22 @@ func TestBroker(t *testing.T) {
 		assert.Equal(t, job.Errored, j[len(j)-1].State)
 	})
 }
+
+func TestGetLastsJobsKeepsTheNewest(t *testing.T) {
+	start := time.Now()
+	var jobs []*job.Job
+	for i := 0; i < 60; i++ {
+		jobs = append(jobs, &job.Job{
+			WorkerType: "sendmail",
+			State:      job.Done,
+			QueuedAt:   start.Add(time.Duration(i) * time.Hour),
+		})
+	}
+
+	lasts, err := job.GetLastsJobs(jobs, "sendmail")
+	assert.NoError(t, err)
+	assert.Len(t, lasts, 50)
+	for _, j := range lasts {
+		assert.False(t, j.QueuedAt.Before(start.Add(10*time.Hour)), "an old job is kept: %s", j.QueuedAt)
+	}
+}

@@ -98,6 +98,9 @@ func (s *Sharing) ValidateRules() error {
 			}
 		} else if permission.CheckWritable(rule.DocType) != nil {
 			return ErrInvalidRule
+		} else if rule.DocType == consts.Accounts {
+			// The stack would decrypt a credentials box sealed by another instance.
+			return ErrInvalidRule
 		}
 		if rule.Add == "" {
 			s.Rules[i].Add = ActionRuleNone

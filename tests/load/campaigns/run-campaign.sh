@@ -20,9 +20,9 @@ lock_dev() {
     exec 9>> "$DEV_LOCK_FILE" || exit 2
   fi
   if ! flock -n 9; then
-    echo "Shared DEV is busy: another run holds $DEV_LOCK_FILE" >&2
+    echo "Shared load runner is busy: another run holds $DEV_LOCK_FILE" >&2
     if [ "$CAMPAIGN" = dev-load ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-      echo 'Shared DEV is busy. Retry when the current run finishes.' >> "$GITHUB_STEP_SUMMARY"
+      echo 'Shared load runner is busy. Retry when the current run finishes.' >> "$GITHUB_STEP_SUMMARY"
     fi
     exit 2
   fi
@@ -30,7 +30,7 @@ lock_dev() {
 }
 
 if [[ ${2:-} == --watch-dispatch ]]; then
-  if [[ -f "$HOME/.config/cozy-load/dev.env" ]]; then
+  if [[ ${3:-dev} == dev && -f "$HOME/.config/cozy-load/dev.env" ]]; then
     set -a
     # shellcheck source=/dev/null
     source "$HOME/.config/cozy-load/dev.env" < /dev/null || exit 2
@@ -43,7 +43,10 @@ if [[ ${2:-} == --watch-dispatch ]]; then
     [[ -n $setting ]] || break
     declare -x -- "$setting"
   done
-  export LOAD_TARGET=dev
+  export LOAD_TARGET=${3:-dev}
+  if [[ $LOAD_TARGET == local && -z ${COMPOSE_FILE:-} && -f "$HOME/load-vm/compose.vm.yaml" ]]; then
+    export COMPOSE_FILE="compose.yaml:$HOME/load-vm/compose.vm.yaml"
+  fi
   lock_dev "$@"
   exec python3 "$HARNESS_DIR/campaigns/lib/supervise-campaign.py"
 fi
@@ -111,7 +114,8 @@ on_exit() {
 trap on_exit EXIT
 
 # A signal stops the running step's whole process group and skips the
-# remaining steps; the summary still runs and reports the run inconclusive.
+# remaining steps but the fixture cleanups, which run to their end within the
+# dispatch's grace; the summary still runs and reports the run inconclusive.
 INTERRUPTED=
 trap 'INTERRUPTED=INT' INT
 trap 'INTERRUPTED=TERM' TERM
@@ -125,15 +129,15 @@ trap 'INTERRUPTED=TERM' TERM
   echo "configured_limits=COZY_STACK_CPUS=${COZY_STACK_CPUS:-} COZY_STACK_MEMORY=${COZY_STACK_MEMORY:-} COUCHDB_CPUS=${COUCHDB_CPUS:-} COUCHDB_MEMORY=${COUCHDB_MEMORY:-}"
 } > "$RUN_DIR/environment.txt"
 
-# Local steps keep going after a failure. On shared DEV, a step that did not
-# complete skips the rest, so a failing target takes no more load. Each step is
-# recorded in steps.tsv for the summary, with make's exit and the producer's
-# own exit (empty when the producer never ran).
+# Locally, a failed step skips only the steps that need it (capacity.sh). On
+# shared DEV, a step that did not complete skips the rest, so a failing target
+# takes no more load. Each step is recorded in steps.tsv for the summary, with
+# make's exit and the producer's own exit (empty when the producer never ran).
 STOPPED_BY=
 run_step() {
   local name=$1 kind=$2 id=$3 started pid status= code signalled= producer exit_file
   shift 3
-  if [ -n "$INTERRUPTED" ]; then
+  if [ -n "$INTERRUPTED" ] && [ "$kind" != cleanup ]; then
     echo "=== $(now) SKIP $name: campaign interrupted"
     return 2
   fi
@@ -153,11 +157,16 @@ run_step() {
     # alive until the last producer closes its output, including during cleanup.
     set +m
     trap ':' INT TERM
+    if [[ $CAMPAIGN == dev-load && $LOAD_TARGET == local ]]; then
+      set -- "$@" SEED_CLOUDERY_TOKEN_FILE= "COZY_STACK_IMAGE=$COZY_STACK_IMAGE" "EXPECTED_STACK_SHA=$EXPECTED_STACK_SHA"
+    fi
     make "$@" LOAD_TARGET="$LOAD_TARGET" RECORD_EXIT="bash campaigns/lib/record-exit.sh $exit_file" 2>&1 |
       (trap '' INT TERM; exec cat)
   ) < /dev/null &
   pid=$!
   set +m
+  # A stopped cleanup would leave its fixture behind.
+  [ "$kind" != cleanup ] || signalled=1
   # wait also returns when a trapped signal arrives.
   until [ -n "$status" ]; do
     if [ -n "$INTERRUPTED" ] && [ -z "$signalled" ]; then

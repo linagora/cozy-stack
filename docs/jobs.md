@@ -1101,6 +1101,8 @@ Some parameters can be given to this route:
   - "2M" will keep jobs up to 2 months
 * `workers` is a comma-separated list of workers to apply the purge job.
 
+The 50 newest jobs of each state are kept for each worker.
+
 #### Request
 
 ```http

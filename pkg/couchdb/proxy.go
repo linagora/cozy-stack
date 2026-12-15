@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"runtime/debug"
 	"strings"
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/cozy/cozy-stack/pkg/realtime"
 	"github.com/labstack/echo/v4"
@@ -45,8 +47,9 @@ func Proxy(db prefixer.Prefixer, doctype, path string) *httputil.ReverseProxy {
 // ProxyBulkDocs generates a httputil.ReverseProxy to forward the couchdb
 // request on the _bulk_docs endpoint. This endpoint is specific since it will
 // mutate many document in database, the stack has to read the response from
-// couch to emit the correct realtime events.
-func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request) (*httputil.ReverseProxy, *http.Request, error) {
+// couch to emit the correct realtime events. A non-nil check can refuse or
+// change the documents before they are sent.
+func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request, check func([]JSONDoc) error) (*httputil.ReverseProxy, *http.Request, error) {
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
 		return nil, nil, err
@@ -54,7 +57,7 @@ func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request) (*ht
 
 	var reqValue struct {
 		Docs     []JSONDoc `json:"docs"`
-		NewEdits *bool     `json:"new_edits"`
+		NewEdits *bool     `json:"new_edits,omitempty"`
 	}
 
 	if err = json.Unmarshal(body, &reqValue); err != nil {
@@ -63,6 +66,10 @@ func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request) (*ht
 	}
 
 	var docs []JSONDoc
+	// [] and not null, as CouchDB refuses {"docs": null}.
+	if reqValue.Docs != nil {
+		docs = make([]JSONDoc, 0, len(reqValue.Docs))
+	}
 	for _, doc := range reqValue.Docs {
 		if strings.HasPrefix(doc.ID(), "_design/") {
 			return nil, nil, echo.NewHTTPError(http.StatusBadRequest,
@@ -72,13 +79,33 @@ func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request) (*ht
 		docs = append(docs, doc)
 	}
 
-	// reset body to proxy
+	if check != nil {
+		if err = check(docs); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	// CouchDB does not read the JSON keys as Go does (case, duplicates): it
+	// gets the documents that were checked, not the body of the client.
+	// JSONDoc drops _type from each document, where CouchDB used to refuse the batch.
+	reqValue.Docs = docs
+	if body, err = json.Marshal(reqValue); err != nil {
+		return nil, nil, err
+	}
 	req.Body = io.NopCloser(bytes.NewReader(body))
+	req.ContentLength = int64(len(body))
 
 	p := Proxy(db, doctype, "_bulk_docs")
 	p.Transport = &bulkTransport{
 		RoundTripper: p.Transport,
 		OnResponseRead: func(data []byte) {
+			// The response is already sent: a panic in a hook would stop the whole stack.
+			defer func() {
+				if r := recover(); r != nil {
+					logger.WithDomain(db.DomainName()).WithNamespace("couchdb").
+						Errorf("[panic] after _bulk_docs: %v: %s", r, debug.Stack())
+				}
+			}()
 			type respValue struct {
 				ID    string `json:"id"`
 				Rev   string `json:"rev"`
@@ -107,6 +134,9 @@ func ProxyBulkDocs(db prefixer.Prefixer, doctype string, req *http.Request) (*ht
 				}
 
 				for i, r := range respValues {
+					if i >= len(docs) {
+						break
+					}
 					if r.Error != "" || !r.OK {
 						continue
 					}

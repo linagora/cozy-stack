@@ -9,6 +9,7 @@ import (
 	"github.com/cozy/cozy-stack/client/request"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
+	"github.com/cozy/cozy-stack/model/settings"
 	"github.com/cozy/cozy-stack/model/vfs"
 	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -185,6 +186,35 @@ func (o *FileOpener) isClientOfSharing(pdoc *permission.Permission, sharingID st
 	return err == nil
 }
 
+// publicName returns the name of the person who opens the file: the member
+// identified by the sharecode, or else the owner of the instance ("" on
+// error). A drive member opens the files on the instance of the owner.
+func (o *FileOpener) publicName() string {
+	if _, m := o.memberByKey(); m != nil {
+		if m.PublicName != "" {
+			return m.PublicName
+		}
+		return m.PrimaryName()
+	}
+	name, _ := settings.PublicName(o.Inst)
+	return name
+}
+
+// memberByKey returns the member identified by MemberKey (email or instance),
+// and its index, or nil. The last match wins.
+func (o *FileOpener) memberByKey() (int, *Member) {
+	if o.MemberKey == "" || o.Sharing == nil {
+		return -1, nil
+	}
+	for i := len(o.Sharing.Members) - 1; i >= 0; i-- {
+		m := &o.Sharing.Members[i]
+		if m.Instance == o.MemberKey || m.Email == o.MemberKey {
+			return i, m
+		}
+	}
+	return -1, nil
+}
+
 // ShouldOpenLocally returns true if the file can be opened in the current
 // instance, and false if it is a shared file created on another instance.
 func (o *FileOpener) ShouldOpenLocally() bool {
@@ -221,12 +251,7 @@ func (o *FileOpener) GetSharecode(memberIndex int, readOnly bool) (string, error
 		// drive; MemberKey is email or instance, and its lookup finds the
 		// member. memberIndex is reset to the member's position, needed for
 		// getPreviewCode member-index matching.
-		for i, m := range s.Members {
-			if m.Instance == o.MemberKey || m.Email == o.MemberKey {
-				member = &s.Members[i]
-				memberIndex = i
-			}
-		}
+		memberIndex, member = o.memberByKey()
 		if member == nil {
 			return "", ErrMemberNotFound
 		}

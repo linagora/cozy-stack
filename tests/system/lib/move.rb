@@ -45,7 +45,7 @@ class Move
       state: state,
       client_id: @target_client_id,
       csrf_token: csrf_token,
-      redirect_uri: redirect_uri,
+      redirect: redirect_uri,
       passphrase: @target.hashed_passphrase
     }
     opts[:cookies] = res.cookies
