@@ -151,7 +151,7 @@ func TestPublicLinkOnASharedDriveFolder(t *testing.T) {
 		ws := e.GET("/sharings/drives/" + sharingID + "/realtime").
 			WithWebsocketUpgrade().Expect().Status(http.StatusSwitchingProtocols).Websocket()
 		defer ws.Disconnect()
-		authRealtime(t, ws, twoRoots)
+		authDriveRealtime(t, ws, twoRoots)
 		patchDirName(t, e, acmeToken, notesID, "Reports")
 
 		msg := ws.Expect().TextMessage().JSON().Object()
