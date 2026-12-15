@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"time"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -20,6 +21,24 @@ type AntivirusContextConfig struct {
 	OnInfected    string                       `json:"on_infected,omitempty" mapstructure:"on_infected"`
 	Notifications AntivirusNotificationsConfig `json:"notifications,omitempty" mapstructure:"notifications"`
 	Actions       map[string][]string          `json:"actions,omitempty" mapstructure:"actions"`
+}
+
+// Allows tells if the action is in the list of the allowed actions for the
+// antivirus status. A status with no list allows every action.
+func (c *AntivirusContextConfig) Allows(status, action string) bool {
+	if c == nil || c.Actions == nil {
+		return true
+	}
+	allowedActions, ok := c.Actions[status]
+	if !ok {
+		return true
+	}
+	for _, allowed := range allowedActions {
+		if strings.EqualFold(allowed, action) {
+			return true
+		}
+	}
+	return false
 }
 
 // AntivirusNotificationsConfig contains notification settings for antivirus.
