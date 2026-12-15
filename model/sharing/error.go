@@ -94,4 +94,7 @@ var (
 	// ErrProvisionedDrive is used when trying to delete, move or rename a drive
 	// that another app manages through drive.org_drive.ensure.
 	ErrProvisionedDrive = errors.New("This drive is managed by another app")
+	// ErrDriveRootReference is used when a client tries to remove an active
+	// owned drive's reference from its root.
+	ErrDriveRootReference = errors.New("Cannot remove the sharing reference from a drive root")
 )

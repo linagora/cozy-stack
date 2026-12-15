@@ -2552,7 +2552,7 @@ func wrapVfsError(err error) *jsonapi.Error {
 	switch err {
 	case ErrDocTypeInvalid:
 		return jsonapi.InvalidAttribute("type", err)
-	case sharing.ErrProvisionedDrive:
+	case sharing.ErrProvisionedDrive, sharing.ErrDriveRootReference:
 		return jsonapi.Forbidden(err)
 	case os.ErrExist:
 		return jsonapi.Conflict(err)
