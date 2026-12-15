@@ -493,9 +493,12 @@ func TestDriveRealtimeWhileTheRootMoves(t *testing.T) {
 	}
 	ds := &realtime.Subscriber{Channel: make(realtime.EventsChan, 3)}
 	w := &driveWatcher{ch: make(chan *wsResponse), done: make(chan struct{})}
+	// A watcher left running would block the realtime tests that come after
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	go func() {
 		defer close(w.done)
-		filterMapEvents(context.Background(), ds, w.ch, inst, s)
+		filterMapEvents(ctx, ds, w.ch, inst, s)
 	}()
 	for _, doc := range []*vfs.DirDoc{draft, meetings, root} {
 		moved := doc.Clone().(*vfs.DirDoc)
