@@ -37,7 +37,8 @@ func TestDetectLang(t *testing.T) {
 	assert.Equal(t, "und", detectLang("Invoice 2026-114"), "too short to tell")
 	assert.Equal(t, "und", detectLang("As faturas da escola chegaram esta manhã, e temos de pagá-las antes do fim do mês."),
 		"Portuguese has no stemmed field")
-	assert.Equal(t, "fr", detectLang(strings.Repeat(frenchText+" ", 1000)), "only the start is read")
+	assert.Equal(t, "fr", detectLang(strings.Repeat(frenchText+" ", 200)+strings.Repeat(englishText+" ", 2000)),
+		"only the start is read")
 }
 
 func TestBulkActionsClearBlockedText(t *testing.T) {
@@ -172,14 +173,47 @@ func TestIndexContent(t *testing.T) {
 	})
 
 	t.Run("the text of a destroyed instance is cleared", func(t *testing.T) {
+		require.NoError(t, IndexContent(ctx, inst, []string{file.ID()}, log))
+		require.Equal(t, "fr", indexed(t, client, inst.Domain, file.ID())[file.ID()]["lang"])
+
+		// The text is up to date: only the clear at the start of the job removes it
 		inst.Deleting = true
 		require.NoError(t, instance.Update(inst))
 		t.Cleanup(func() { inst.Deleting = false; _ = instance.Update(inst) })
 		require.NoError(t, IndexContent(ctx, inst, []string{file.ID(), image.ID()}, log))
 		got := indexed(t, client, inst.Domain, file.ID(), image.ID())
-		assert.Nil(t, got[file.ID()]["content"].(map[string]any)["en"])
+		assert.Nil(t, got[file.ID()]["content"].(map[string]any)["fr"])
 		assert.Nil(t, got[file.ID()]["content_md5"])
 		assert.Contains(t, got, image.ID(), "a doc is not deleted")
+	})
+
+	t.Run("a file that the antivirus blocks gets no text", func(t *testing.T) {
+		inst.Deleting = false
+		require.NoError(t, instance.Update(inst))
+		conf := config.GetConfig()
+		previous, hadPrevious := conf.Contexts[config.DefaultInstanceContext]
+		conf.Contexts[config.DefaultInstanceContext] = map[string]any{
+			"antivirus": map[string]any{"enabled": true, "actions": map[string]any{"pending": []any{}}},
+		}
+		t.Cleanup(func() {
+			if hadPrevious {
+				conf.Contexts[config.DefaultInstanceContext] = previous
+			} else {
+				delete(conf.Contexts, config.DefaultInstanceContext)
+			}
+		})
+		// Pending until its scan, which does not run here
+		virus := createFile(t, inst, "virus.txt", "text/plain", frenchText, nil)
+		require.Equal(t, vfs.AVStatusPending, virus.AntivirusScan.Status)
+
+		pushed = nil
+		require.NoError(t, Index(ctx, inst, log))
+		assert.Empty(t, pushed)
+		// As if it was pushed before its status changed
+		require.NoError(t, IndexContent(ctx, inst, []string{virus.ID()}, log))
+		got := indexed(t, client, inst.Domain, virus.ID())[virus.ID()]
+		assert.Nil(t, got["content"].(map[string]any)["fr"])
+		assert.Nil(t, got["content_md5"])
 	})
 }
 
