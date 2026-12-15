@@ -1,6 +1,7 @@
 package sharing
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/cozy/cozy-stack/model/vfs"
@@ -43,24 +44,13 @@ func CheckProvisionedRoot(db prefixer.Prefixer, dir *vfs.DirDoc) error {
 	if dir == nil {
 		return nil
 	}
-	return checkProvisioned(db, dir.ReferencedBy, "")
+	return CheckProvisionedReferences(db, dir.ReferencedBy...)
 }
 
-// CheckProvisionedReferences returns ErrProvisionedDrive when one of the
-// references is the one that makes dir the root of a provisioned drive. With
-// no dir, any reference to a provisioned drive is refused.
-func CheckProvisionedReferences(db prefixer.Prefixer, dir *vfs.DirDoc, refs ...couchdb.DocReference) error {
-	rootID := ""
-	if dir != nil {
-		rootID = dir.ID()
-	}
-	return checkProvisioned(db, refs, rootID)
-}
-
-func checkProvisioned(db prefixer.Prefixer, refs []couchdb.DocReference, rootID string) error {
+// CheckProvisionedReferences refuses any reference to a provisioned drive.
+func CheckProvisionedReferences(db prefixer.Prefixer, refs ...couchdb.DocReference) error {
 	for _, ref := range refs {
-		// An older version could store an invalid ID
-		if ref.Type != consts.Sharings || ref.ID == "" || strings.HasPrefix(ref.ID, "_") {
+		if !isSharingReference(ref) {
 			continue
 		}
 		s, err := FindSharing(db, ref.ID)
@@ -70,13 +60,51 @@ func checkProvisioned(db prefixer.Prefixer, refs []couchdb.DocReference, rootID 
 		if err != nil {
 			return err
 		}
-		if !s.Owner || !s.Provisioned() {
+		if s.Owner && s.Provisioned() {
+			return ErrProvisionedDrive
+		}
+	}
+	return nil
+}
+
+func isSharingReference(ref couchdb.DocReference) bool {
+	// An older version could store an invalid ID.
+	return ref.Type == consts.Sharings && ref.ID != "" && !strings.HasPrefix(ref.ID, "_")
+}
+
+// CheckReferenceRemoval refuses removal of a stored reference protected by a
+// provisioned drive or by an active owned drive's root rule.
+func CheckReferenceRemoval(db prefixer.Prefixer, dir *vfs.DirDoc, file *vfs.FileDoc, refs ...couchdb.DocReference) error {
+	var id string
+	var stored []couchdb.DocReference
+	if dir != nil {
+		id, stored = dir.ID(), dir.ReferencedBy
+	} else {
+		id, stored = file.ID(), file.ReferencedBy
+	}
+
+	for _, ref := range refs {
+		if !isSharingReference(ref) || !slices.Contains(stored, ref) {
 			continue
 		}
-		if driveRoot, err := s.DriveRootID(); rootID != "" && err == nil && driveRoot != rootID {
+		s, err := FindSharing(db, ref.ID)
+		if couchdb.IsNotFoundError(err) {
 			continue
 		}
-		return ErrProvisionedDrive
+		if err != nil {
+			return err
+		}
+		if !s.Owner {
+			continue
+		}
+
+		root, err := s.DriveRootID()
+		if s.Provisioned() && (dir == nil || err != nil || root == id) {
+			return ErrProvisionedDrive
+		}
+		if s.Active && s.Drive && err == nil && root == id {
+			return ErrDriveRootReference
+		}
 	}
 	return nil
 }

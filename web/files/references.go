@@ -219,7 +219,7 @@ func AddReferencesHandler(c echo.Context) error {
 			return err
 		}
 	}
-	if err := sharing.CheckProvisionedReferences(instance, nil, docRef); err != nil {
+	if err := sharing.CheckProvisionedReferences(instance, docRef); err != nil {
 		return WrapVfsError(err)
 	}
 	if err := validateClientReferences(docRef); err != nil {
@@ -284,12 +284,12 @@ func RemoveReferencesHandler(c echo.Context) error {
 	// XXX References with an ID that contains a / could have it encoded as %2F
 	// (legacy). We delete the references for both versions to preserve
 	// compatibility.
-	var altRef *couchdb.DocReference
+	refsToRemove := []couchdb.DocReference{docRef}
 	if strings.Contains(id, "/") {
-		altRef = &couchdb.DocReference{
+		refsToRemove = append(refsToRemove, couchdb.DocReference{
 			Type: doctype,
 			ID:   c.Param("docid"),
-		}
+		})
 	}
 
 	if err := middlewares.AllowTypeAndID(c, permission.DELETE, doctype, id); err != nil {
@@ -309,24 +309,18 @@ func RemoveReferencesHandler(c echo.Context) error {
 		if err := checkPerm(c, permission.PATCH, dir, file); err != nil {
 			return err
 		}
-		if err := sharing.CheckProvisionedReferences(instance, dir, docRef); err != nil {
+		if err := sharing.CheckReferenceRemoval(instance, dir, file, refsToRemove...); err != nil {
 			return WrapVfsError(err)
 		}
 		if dir != nil {
 			oldDir := dir.Clone()
-			dir.RemoveReferencedBy(docRef)
-			if altRef != nil {
-				dir.RemoveReferencedBy(*altRef)
-			}
+			dir.RemoveReferencedBy(refsToRemove...)
 			UpdateDirCozyMetadata(c, dir)
 			docs[i] = dir
 			oldDocs[i] = oldDir
 		} else {
 			oldFile := file.Clone().(*vfs.FileDoc)
-			file.RemoveReferencedBy(docRef)
-			if altRef != nil {
-				file.RemoveReferencedBy(*altRef)
-			}
+			file.RemoveReferencedBy(refsToRemove...)
 			UpdateFileCozyMetadata(c, file, false)
 			_, _ = file.Path(fs)    // Ensure the fullpath is filled to realtime
 			_, _ = oldFile.Path(fs) // Ensure the fullpath is filled to realtime

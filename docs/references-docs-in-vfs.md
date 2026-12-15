@@ -132,7 +132,12 @@ Content-Type: application/vnd.api+json
 
 ### DELETE /files/:file-id/relationships/referenced_by
 
-Remove one or more references to documents on a file
+Remove one or more references to documents on a file.
+
+The stack returns `403 Forbidden` if you try to remove an active drive's sharing
+reference from its root file or folder on the owner's instance. For a provisioned
+drive, this protection also applies to files other than the root and remains
+in effect even when the drive is inactive.
 
 #### Request
 
@@ -271,6 +276,10 @@ Content-Type: application/vnd.api+json
 
 This bulk deletion of references on many files can be useful when an album or
 playlist is deleted.
+
+If any target has a protected [sharing reference](#delete-filesfile-idrelationshipsreferenced_by),
+the stack returns `403 Forbidden` without removing the reference from any target.
+Omit protected targets from the request.
 
 #### Request
 

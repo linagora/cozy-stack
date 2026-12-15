@@ -535,3 +535,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
 - Why: A replacement folder at the same path is not the previous root. A truncated drive list, trash, or a failed lookup must not classify a folder as outside all drives. Reusing verified ancestry avoids repeated reads of common parent folders, but the batch cache does not track concurrent changes.
 - Scope: `model/sharing` folder placement only, not membership permissions or the access resolver.
+
+## 2026-12-15, [Tech] Clients cannot remove an owned drive's root reference
+
+- Decision: Both relationship DELETE routes reject removal of a stored sharing reference from the directory or file named as the root of an active drive owned by the instance. Check both ID variants when the reverse route removes both. Keep the existing provisioned-drive protection for stored references, including inactive provisioned roots, and do not look up sharings for absent references.
+- Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
+- Why: Removing the root reference can hide the drive from consumers of the referenced-by view while leaving its sharing rule intact. This check prevents client removal; it does not repair missing references.
+- Scope: `web/files` relationship deletion only, not creation, internal cleanup, rename, move, trash, or the access resolver.

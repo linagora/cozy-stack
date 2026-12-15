@@ -53,7 +53,7 @@ func AddReferencedHandler(c echo.Context) error {
 		return WrapVfsError(err)
 	}
 	// Only the stack puts the reference of a provisioned drive
-	if err := sharing.CheckProvisionedReferences(instance, nil, references...); err != nil {
+	if err := sharing.CheckProvisionedReferences(instance, references...); err != nil {
 		return WrapVfsError(err)
 	}
 	if err := validateClientReferences(references...); err != nil {
@@ -118,8 +118,7 @@ func RemoveReferencedHandler(c echo.Context) error {
 		return WrapVfsError(err)
 	}
 
-	// The reference to its sharing locks the root of a provisioned drive
-	if err := sharing.CheckProvisionedReferences(instance, dir, references...); err != nil {
+	if err := sharing.CheckReferenceRemoval(instance, dir, file, references...); err != nil {
 		return WrapVfsError(err)
 	}
 
