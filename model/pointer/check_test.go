@@ -221,6 +221,7 @@ func TestItemCheckRejectsInvalidCommands(t *testing.T) {
 		{"missing instance", "missing instance", func(_ *Batch, it *BatchItem) { it.Instance = " \t" }},
 		{"missing ID", "missing externalId", func(_ *Batch, it *BatchItem) { it.DocExternalID = " " }},
 		{"reserved file ID", "invalid fileId", func(_ *Batch, it *BatchItem) { it.FileID = " \t_design/x " }},
+		{"reserved directory ID", "invalid dirId", func(_ *Batch, it *BatchItem) { it.DirID = " \t_design/x " }},
 		{"missing time", "missing asOf", func(_ *Batch, it *BatchItem) { it.AsOf = time.Time{} }},
 		{"unknown op", "unknown op", func(_ *Batch, it *BatchItem) { it.Op = "unexpected" }},
 		{"unknown scope", "unknown scope", func(_ *Batch, it *BatchItem) { it.Scope = "unexpected" }},
@@ -245,8 +246,9 @@ func TestItemCheckRejectsInvalidCommands(t *testing.T) {
 }
 
 func TestEnsureWithDirIDDoesNotRequireBatchFolder(t *testing.T) {
-	it := BatchItem{Op: OpEnsure, Instance: "fixture.example.net", DocExternalID: "doc", Name: "Note.docs-note", DirID: "folder-id", AsOf: time.Now().UTC()}
+	it := BatchItem{Op: OpEnsure, Instance: "fixture.example.net", DocExternalID: "doc", Name: "Note.docs-note", DirID: " folder-id ", AsOf: time.Now().UTC()}
 	require.NoError(t, it.check(&Batch{}))
+	require.Equal(t, "folder-id", it.DirID)
 }
 
 // The batch is shared by the instances applied in parallel: check never writes it

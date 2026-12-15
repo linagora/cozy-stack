@@ -27,10 +27,14 @@ func TestPointerLookup(t *testing.T) {
 		return &vfs.FileDoc{DocID: id, Type: consts.FileType, DocName: id, DirID: parent,
 			Mime: mime, Metadata: vfs.Metadata{"externalId": "doc"}}
 	}
+	var teamID string
 	for _, name := range []string{"team", "project"} {
 		dir, err := vfs.NewDirDocWithPath(name, consts.RootDirID, "/", nil)
 		require.NoError(t, err)
 		require.NoError(t, couchdb.CreateDoc(inst, dir))
+		if name == "team" {
+			teamID = dir.ID()
+		}
 		drive := &sharing.Sharing{Owner: true, Active: true, Drive: true,
 			Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{dir.ID()}}}}
 		require.NoError(t, couchdb.CreateDoc(inst, drive))
@@ -79,6 +83,52 @@ func TestPointerLookup(t *testing.T) {
 	require.Empty(t, matches)
 	_, err = r.FindByExternalID(mime, "doc", "")
 	require.Error(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		item  BatchItem
+		scope string
+		ids   []string
+	}{
+		{"default personal", BatchItem{Op: OpRemove}, ScopePersonal, []string{"personal"}},
+		{"remove ignores destination", BatchItem{Op: OpRemove, DirID: teamID}, ScopePersonal, []string{"personal"}},
+		{"ensure in batch folder", BatchItem{Op: OpEnsure}, ScopePersonal, []string{"personal"}},
+		{"explicit scope before destination", BatchItem{Op: OpEnsure, Scope: ScopePersonal, DirID: teamID}, ScopePersonal, []string{"personal"}},
+		{"member skips missing destination", BatchItem{Op: OpEnsure, MemberHost: "alice.example.net", DirID: "missing"}, ScopeDrive, []string{"team", "project"}},
+		{"personal destination", BatchItem{Op: OpEnsure, DirID: consts.RootDirID}, ScopePersonal, []string{"personal"}},
+		{"drive destination", BatchItem{Op: OpEnsure, DirID: teamID}, ScopeDrive, []string{"team", "project"}},
+		{"member before destination", BatchItem{Op: OpEnsure, MemberHost: "alice.example.net", DirID: consts.RootDirID}, ScopeDrive, []string{"team", "project"}},
+		{"member", BatchItem{Op: OpTrash, MemberHost: "alice.example.net"}, ScopeDrive, []string{"team", "project"}},
+		{"explicit scope before member", BatchItem{Op: OpRestore, Scope: ScopePersonal, MemberHost: "alice.example.net"}, ScopePersonal, []string{"personal"}},
+		{"exact before scope", BatchItem{Op: OpRemove, FileID: "team", Scope: ScopePersonal}, ScopeDrive, []string{"team"}},
+		{"no substitution", BatchItem{Op: OpRemove, FileID: "missing"}, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.item.DocExternalID = "doc"
+			files, scope, err := r.FindByItem(mime, &tc.item)
+			require.NoError(t, err)
+			require.Equal(t, tc.scope, scope)
+			var ids []string
+			for _, f := range files {
+				ids = append(ids, f.ID())
+			}
+			require.ElementsMatch(t, tc.ids, ids)
+		})
+	}
+	for dirID, want := range map[string]error{"missing": os.ErrNotExist, consts.TrashDirID: sharing.ErrTrashedFile} {
+		item := BatchItem{Op: OpEnsure, DirID: dirID, DocExternalID: "doc"}
+		files, scope, err := r.FindByItem(mime, &item)
+		require.ErrorIs(t, err, want, item)
+		require.ErrorContains(t, err, fmt.Sprintf("pointer destination %q", dirID))
+		require.Empty(t, scope)
+		require.Empty(t, files)
+	}
+	t.Run("sync is not a single document lookup", func(t *testing.T) {
+		files, scope, err := r.FindByItem(mime, &BatchItem{Op: OpSync, FileID: "personal", DocExternalID: "doc"})
+		require.Error(t, err)
+		require.Empty(t, scope)
+		require.Empty(t, files)
+	})
 
 	t.Run("by file ID", func(t *testing.T) {
 		for id, wantScope := range map[string]string{
