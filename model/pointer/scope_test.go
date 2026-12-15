@@ -36,6 +36,8 @@ func TestFileScope(t *testing.T) {
 	drive := &sharing.Sharing{Owner: true, Active: true, Drive: true,
 		Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{team.ID()}}}}
 	require.NoError(t, couchdb.CreateDoc(inst, drive))
+	team.AddReferencedBy(drive.DocReference())
+	require.NoError(t, couchdb.UpdateDoc(inst, team))
 	received := &sharing.Sharing{Active: true, Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{inbox.ID()}}}}
 	require.NoError(t, couchdb.CreateDoc(inst, received))
 	inbox.AddReferencedBy(received.DocReference())
@@ -164,7 +166,7 @@ func TestFileScope(t *testing.T) {
 		require.NoError(t, couchdb.UpdateDoc(inst, inbox))
 		fresh, err := NewScopeResolver(inst)
 		require.NoError(t, err)
-		_, _, err = fresh.roots.LiveFileRoots(&vfs.FileDoc{DirID: child.ID()})
+		_, _, err = fresh.roots.FileSharingIDs(&vfs.FileDoc{DirID: child.ID()})
 		require.ErrorIs(t, err, sharing.ErrTrashedFile)
 	})
 	t.Run("unknown sharing on ancestor", func(t *testing.T) {

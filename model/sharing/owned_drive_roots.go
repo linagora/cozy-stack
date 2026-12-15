@@ -103,17 +103,17 @@ func (roots *OwnedDriveRoots) DriveIDsContaining(dirID string) ([]string, error)
 	return ids, err
 }
 
-// LiveFileRoots returns enclosing drive IDs and sharing references from a
+// FileSharingIDs returns enclosing drive IDs and sharing IDs referenced by a
 // file and its parents. References alone do not prove active membership.
-func (roots *OwnedDriveRoots) LiveFileRoots(file *vfs.FileDoc) ([]string, []string, error) {
+func (roots *OwnedDriveRoots) FileSharingIDs(file *vfs.FileDoc) (driveIDs, referencedSharingIDs []string, err error) {
 	if file.Trashed || file.RestorePath != "" {
 		return nil, nil, ErrTrashedFile
 	}
-	ids, refs, err := roots.walk(file.DirID)
+	driveIDs, referencedSharingIDs, err = roots.walk(file.DirID)
 	if err != nil {
 		return nil, nil, err
 	}
-	return ids, appendSharingRefs(refs, file.ReferencedBy), nil
+	return driveIDs, appendSharingRefs(referencedSharingIDs, file.ReferencedBy), nil
 }
 
 func appendSharingRefs(ids []string, refs []couchdb.DocReference) []string {

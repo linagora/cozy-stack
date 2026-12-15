@@ -100,18 +100,18 @@ func TestOwnedDriveRoots(t *testing.T) {
 		require.NoError(t, err)
 		index.reads = nil
 		f := &vfs.FileDoc{DirID: child.ID()}
-		ids, refs, err := batch.LiveFileRoots(f)
+		ids, sharingIDs, err := batch.FileSharingIDs(f)
 		require.NoError(t, err)
 		require.Equal(t, both, ids)
-		require.Contains(t, refs, classic.ID())
+		require.Contains(t, sharingIDs, classic.ID())
 		require.Equal(t, []string{child.ID()}, index.reads)
-		refs[slices.Index(refs, classic.ID())] = "changed by caller"
+		sharingIDs[slices.Index(sharingIDs, classic.ID())] = "changed by caller"
 
 		index.reads = nil
-		ids, refs, err = batch.LiveFileRoots(&vfs.FileDoc{DirID: child.ID()})
+		ids, sharingIDs, err = batch.FileSharingIDs(&vfs.FileDoc{DirID: child.ID()})
 		require.NoError(t, err)
 		require.Equal(t, both, ids)
-		require.Contains(t, refs, classic.ID())
+		require.Contains(t, sharingIDs, classic.ID())
 		require.Empty(t, index.reads)
 	})
 
