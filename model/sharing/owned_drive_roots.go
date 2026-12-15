@@ -31,10 +31,11 @@ type OwnedDriveRoots struct {
 	ancestry  map[string]*ownedDriveChain
 }
 
-// Each link represents one drive root. Descendants share their ancestors'
-// links instead of storing a copy of the drive IDs for every folder.
+// Keep one link per drive root or folder with sharing references.
+// Descendants share the verified suffix instead of copying it.
 type ownedDriveChain struct {
 	ids    []string
+	refs   []string
 	parent *ownedDriveChain
 }
 
@@ -98,7 +99,8 @@ func (roots *OwnedDriveRoots) IsFileDriveRoot(fileID string) bool {
 // A missing dirID returns os.ErrNotExist, a missing ancestor returns
 // vfs.ErrParentDoesNotExist, and a trashed folder or ancestor returns ErrTrashedFile.
 func (roots *OwnedDriveRoots) DriveIDsContaining(dirID string) ([]string, error) {
-	return roots.walk(dirID, nil)
+	ids, _, err := roots.walk(dirID)
+	return ids, err
 }
 
 // LiveFileRoots returns enclosing drive IDs and sharing references from a
@@ -107,55 +109,49 @@ func (roots *OwnedDriveRoots) LiveFileRoots(file *vfs.FileDoc) ([]string, []stri
 	if file.Trashed || file.RestorePath != "" {
 		return nil, nil, ErrTrashedFile
 	}
-	var refs []string
-	collect := func(references []couchdb.DocReference) {
-		for _, ref := range references {
-			if ref.Type == consts.Sharings {
-				refs = append(refs, ref.ID)
-			}
-		}
-	}
-	collect(file.ReferencedBy)
-	ids, err := roots.walk(file.DirID, func(dir *vfs.DirDoc) {
-		collect(dir.ReferencedBy)
-	})
+	ids, refs, err := roots.walk(file.DirID)
 	if err != nil {
 		return nil, nil, err
 	}
-	return ids, refs, nil
+	return ids, appendSharingRefs(refs, file.ReferencedBy), nil
 }
 
-func (roots *OwnedDriveRoots) walk(dirID string, visit func(*vfs.DirDoc)) ([]string, error) {
+func appendSharingRefs(ids []string, refs []couchdb.DocReference) []string {
+	for _, ref := range refs {
+		if ref.Type == consts.Sharings {
+			ids = append(ids, ref.ID)
+		}
+	}
+	return ids
+}
+
+func (roots *OwnedDriveRoots) walk(dirID string) ([]string, []string, error) {
 	var chain *ownedDriveChain
-	var path []string
+	var path []*vfs.DirDoc
 	seen := make(map[string]bool)
 	for id := dirID; ; {
 		if id == consts.TrashDirID {
-			return nil, ErrTrashedFile
+			return nil, nil, ErrTrashedFile
 		}
-		// Cached drive IDs do not include sharing references on ancestors.
-		if cached, ok := roots.ancestry[id]; visit == nil && ok {
+		if cached, ok := roots.ancestry[id]; ok {
 			chain = cached
 			break
 		}
 		if seen[id] {
-			return nil, vfs.ErrIllegalPath
+			return nil, nil, vfs.ErrIllegalPath
 		}
 		seen[id] = true
 		dir, err := roots.index.DirByID(id)
 		if err != nil {
 			if id != dirID && errors.Is(err, os.ErrNotExist) {
-				return nil, vfs.ErrParentDoesNotExist
+				return nil, nil, vfs.ErrParentDoesNotExist
 			}
-			return nil, err
+			return nil, nil, err
 		}
 		if dir.RestorePath != "" {
-			return nil, ErrTrashedFile
+			return nil, nil, ErrTrashedFile
 		}
-		if visit != nil {
-			visit(dir)
-		}
-		path = append(path, id)
+		path = append(path, dir)
 		if id == consts.RootDirID {
 			break
 		}
@@ -164,18 +160,19 @@ func (roots *OwnedDriveRoots) walk(dirID string, visit func(*vfs.DirDoc)) ([]str
 
 	// Cache only paths with a verified suffix all the way to the root.
 	for i := len(path) - 1; i >= 0; i-- {
-		id := path[i]
-		if ids := roots.byRoot[id]; len(ids) != 0 {
-			chain = &ownedDriveChain{ids: ids, parent: chain}
+		dir := path[i]
+		ids := roots.byRoot[dir.ID()]
+		refs := appendSharingRefs(nil, dir.ReferencedBy)
+		if len(ids) != 0 || len(refs) != 0 {
+			chain = &ownedDriveChain{ids: ids, refs: refs, parent: chain}
 		}
-		if visit == nil {
-			roots.ancestry[id] = chain
-		}
+		roots.ancestry[dir.ID()] = chain
 	}
-	var ids []string
+	var ids, refs []string
 	for ; chain != nil; chain = chain.parent {
 		ids = append(ids, chain.ids...)
+		refs = append(refs, chain.refs...)
 	}
 	slices.Sort(ids)
-	return ids, nil
+	return ids, refs, nil
 }
