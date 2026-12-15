@@ -17,7 +17,7 @@ const contextRequestActor = "request_actor"
 // Actor describes the authenticated actor associated with the current request.
 type Actor struct {
 	Kind string
-	// displayName is the name shown for the actor, given by Name: for the
+	// displayName is the name shown for the actor, given by DisplayName: for the
 	// owner of the instance, it is only read from the settings when needed.
 	displayName string
 	Domain      string
@@ -43,19 +43,19 @@ type Actor struct {
 	// false for every other actor.
 	Flagship bool
 
-	// nameOf is the instance whose public name is the displayName, read by
-	// Name the first time it is asked.
-	nameOf *instance.Instance
+	// unreadNameOf is the instance whose public name is the displayName, read
+	// by DisplayName the first time it is asked.
+	unreadNameOf *instance.Instance
 }
 
-// Name returns the display name of the actor. For the owner of the instance,
+// DisplayName returns the display name of the actor. For the owner of the instance,
 // it reads the public name of the settings once: few requests need it (a
 // trash), and reading it for each request cost a CouchDB GET. Like the echo
 // context that holds the actor, it is for the goroutine of the request only.
-func (a *Actor) Name() string {
-	if a.nameOf != nil {
-		inst := a.nameOf
-		a.nameOf = nil
+func (a *Actor) DisplayName() string {
+	if a.unreadNameOf != nil {
+		inst := a.unreadNameOf
+		a.unreadNameOf = nil
 		displayName, err := inst.SettingsPublicName()
 		if err != nil || displayName == "" {
 			displayName = inst.Domain
@@ -133,10 +133,10 @@ func ResolveRequestActor(c echo.Context, inst *instance.Instance, pdoc *permissi
 
 func actorFromInstance(inst *instance.Instance) *Actor {
 	return &Actor{
-		Kind:     vfs.TrashedByKindMember,
-		Domain:   inst.Domain,
-		Instance: inst,
-		nameOf:   inst,
+		Kind:         vfs.TrashedByKindMember,
+		Domain:       inst.Domain,
+		Instance:     inst,
+		unreadNameOf: inst,
 	}
 }
 
