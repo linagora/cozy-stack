@@ -24,9 +24,10 @@ type AntivirusContextConfig struct {
 }
 
 // Allows tells if the action is in the list of the allowed actions for the
-// antivirus status. A status with no list allows every action.
+// antivirus status. Without antivirus, or for a status with no list, every
+// action is allowed.
 func (c *AntivirusContextConfig) Allows(status, action string) bool {
-	if c == nil || c.Actions == nil {
+	if c == nil || !c.Enabled || c.Actions == nil {
 		return true
 	}
 	allowedActions, ok := c.Actions[status]

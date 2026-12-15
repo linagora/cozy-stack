@@ -326,11 +326,8 @@ var destroyed = func(inst *instance.Instance) (bool, error) {
 }
 
 // previewAllowed tells if the antivirus policy lets the content of a file be
-// shown, as files.CheckAntivirusAction for a preview. A nil policy allows it.
+// shown, as files.CheckAntivirusAction for a preview.
 func previewAllowed(av *config.AntivirusContextConfig, status string) bool {
-	if av == nil || !av.Enabled {
-		return true
-	}
 	if status == "" {
 		status = vfs.AVStatusClean
 	}
