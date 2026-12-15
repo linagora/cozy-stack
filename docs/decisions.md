@@ -623,7 +623,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-12-14, [Tech] The actor of a request reads the owner's name when it is needed
 
-- Decision: the actor of a request made with a token of the instance owner gets its display name (the public name of the settings, or the domain) the first time `Actor.Name` is called, not when the permissions are resolved.
+- Decision: the actor of a request made with a token of the instance owner gets its display name (the public name of the settings, or the domain) the first time `Actor.DisplayName` is called, not when the permissions are resolved.
 - Decided by: agent (Twake Hotspot finding 13 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
-- Why: every authenticated request read `io.cozy.settings.instance` for a name that only the trash of a file or a folder writes.
+- Why: every request made with a token of the instance owner read `io.cozy.settings.instance` for a name that only the trash of a file or a folder writes.
 - Scope: `web/middlewares` (`Actor`), `web/files` (`setTrashCozyMetadata`).

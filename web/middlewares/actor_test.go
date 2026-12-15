@@ -550,7 +550,8 @@ func TestActorNameIsReadWhenAsked(t *testing.T) {
 		actor, ok := GetActor(c)
 		require.True(t, ok)
 		require.Empty(t, actor.displayName, "no settings read to resolve the actor")
-		require.Equal(t, want, actor.Name())
-		require.Equal(t, want, actor.Name(), "the name is kept")
+		require.Equal(t, want, actor.DisplayName())
+		require.Nil(t, actor.unreadNameOf, "the name is kept")
+		require.Equal(t, want, actor.DisplayName())
 	}
 }
