@@ -46,7 +46,7 @@ func TestBulkActionsClearBlockedText(t *testing.T) {
 			"antivirus_scan": map[string]any{"status": "infected"}}}},
 		{DocID: "f2", Doc: couchdb.JSONDoc{M: map[string]any{"_id": "f2", "type": "file", "name": "b.pdf", "dir_id": "d1"}}},
 	}
-	lines := strings.Split(strings.TrimSpace(string(bulkActions(domain, "alice-uid", av, changes, nil))), "\n")
+	lines := strings.Split(strings.TrimSpace(string(bulkActions(domain, "alice-uid", av, true, changes, nil))), "\n")
 	require.Len(t, lines, 6)
 	assert.Equal(t, `{"update":{"_id":"alice.example.net:f1","retry_on_conflict":3}}`, lines[2])
 	assert.Contains(t, lines[1], `"detect_noop":false`)
@@ -54,9 +54,11 @@ func TestBulkActionsClearBlockedText(t *testing.T) {
 		`"content_md5":null,"lang":null}}`, lines[3])
 	assert.Contains(t, lines[4], `"alice.example.net:f2"`, "a clean file keeps its text")
 
-	without := string(bulkActions(domain, "alice-uid", nil, changes, nil))
-	assert.Len(t, strings.Split(strings.TrimSpace(without), "\n"), 4, "no policy when the text is not indexed")
-	assert.NotContains(t, without, "detect_noop")
+	// The texts stay when the flag is turned off: a blocked file still loses its text
+	off := strings.Split(strings.TrimSpace(string(bulkActions(domain, "alice-uid", av, false, changes, nil))), "\n")
+	require.Len(t, off, 6)
+	assert.NotContains(t, off[1], "detect_noop")
+	assert.Equal(t, lines[3], off[3])
 }
 
 func TestIndexContent(t *testing.T) {
