@@ -82,7 +82,8 @@ func (r *ScopeResolver) FileScope(file *vfs.FileDoc) (scope string, ok bool, err
 				// Owning a two-way sharing does not imply creating every file.
 				if file.CozyMetadata != nil {
 					origin, err := url.Parse(file.CozyMetadata.CreatedOn)
-					if err == nil && origin.Host != "" && !r.inst.HasDomain(origin.Host) {
+					if err == nil && origin.Host != "" &&
+						!r.inst.HasDomain(origin.Host) && origin.Host != r.inst.OldDomain {
 						return "", false, nil
 					}
 				}

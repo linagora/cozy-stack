@@ -103,6 +103,14 @@ func TestFileScope(t *testing.T) {
 		require.False(t, ok)
 		require.Empty(t, got)
 
+		oldDomain := inst.OldDomain
+		defer func() { inst.OldDomain = oldDomain }()
+		inst.OldDomain = "bob.example.net"
+		got, ok, err = r.FileScope(f)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, ScopePersonal, got)
+
 		f.CozyMetadata.CreatedOn = "https://" + inst.Domain + "/"
 		got, ok, err = r.FileScope(f)
 		require.NoError(t, err)
