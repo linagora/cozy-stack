@@ -405,9 +405,20 @@ func (c *FilesClient) RestoreByPath(name string) error {
 // PermanentDeleteByID is used to delete a file or directory specified by its
 // ID, not just putting it in the trash
 func (c *FilesClient) PermanentDeleteByID(id string) error {
+	return c.PermanentDeleteByIDWithRev(id, "")
+}
+
+// PermanentDeleteByIDWithRev is used to permanently delete a file or directory
+// specified by its ID only if its current revision matches rev (when non-empty).
+func (c *FilesClient) PermanentDeleteByIDWithRev(id, rev string) error {
+	var headers request.Headers
+	if rev != "" {
+		headers = request.Headers{"If-Match": rev}
+	}
 	_, err := c.Req(&request.Options{
 		Method:     "PATCH",
 		Path:       c.filesPath("/" + url.PathEscape(id)),
+		Headers:    headers,
 		Body:       strings.NewReader(`{"data": {"attributes": {"permanent_delete": true}}}`),
 		NoResponse: true,
 	})
