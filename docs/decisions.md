@@ -48,7 +48,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-11-25, [Product] Search folds only the common two-letter letters before the n-grams
 
-- Decision: `filename_fold` expands `ß æ œ þ` before the names are cut in n-grams; rarer letters that `asciifolding` expands to two letters (`ﬁ`, `ĳ`, `ǆ`…) are folded after, so they match a whole word or its start but not a search starting inside the word.
+- Decision: `filename_fold` expands `ÃŸ Ã¦ Å“ Ã¾` before the names are cut in n-grams; rarer letters that `asciifolding` expands to two letters (`ï¬`, `Ä³`, `Ç†`â€¦) are folded after, so they match a whole word or its start but not a search starting inside the word.
 - Decided by: Anton Shepilov (author), [review comment](https://github.com/linagora/cozy-stack/pull/5273#discussion_r4681187921)
 - Why: these letters are rare in file names and still match whole words through `name.prefix`.
 - Scope: `model/search`, the `cozy_files_v1` index.
@@ -111,7 +111,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-11-27, [Product] Search indexes the content of vendor folders
 
-- Decision: the indexer skips the content of `node_modules`, `.git`, `.venv`, `__pycache__` and `.next`, but not of `vendor`, unlike the first list of ADR 008 §4.
+- Decision: the indexer skips the content of `node_modules`, `.git`, `.venv`, `__pycache__` and `.next`, but not of `vendor`, unlike the first list of ADR 008 Â§4.
 - Decided by: Anton Shepilov (author), [review comment](https://github.com/linagora/cozy-stack/pull/5270#discussion_r4721974195)
 - Why: people also name a folder `vendor` for their own documents, such as those of their suppliers, and its content would be missing from search with nothing to tell them; the libraries of a code project in a `vendor` folder cost only index space and some noise.
 - Scope: `model/search`, ADR 008 (#5262).
@@ -419,7 +419,7 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-12-11, [Infra] The load VM runs dispatched campaigns in tmux
 
-- Decision: the runner user's existing tmux server supervises each dispatched DEV campaign. This replaces the systemd user manager in the cancellation rule of “GitHub dispatches shared DEV load tests to the load VM” (2026-12-10).
+- Decision: the runner user's existing tmux server supervises each dispatched DEV campaign. This replaces the systemd user manager in the cancellation rule of â€œGitHub dispatches shared DEV load tests to the load VMâ€ (2026-12-10).
 - Decided by: Anton Shepilov, in a private discussion on 2026-12-11.
 - Why: the VM's PAM configuration prevents the user manager from starting. The runner already runs in tmux, which can keep the campaign alive while it stops k6 and cleans up under the shared DEV lock.
 - Scope: the manual DEV load workflow and the load VM.
@@ -493,3 +493,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov requested a VM-local CI build on 2026-12-14.
 - Why: a developer can measure master as soon as it lands and compare the selected scenarios with earlier VM runs in Grafana.
 - Scope: the load workflow and bundled Stack in `tests/load`.
+
+## 2026-12-11, [Tech] Trigger state timestamps use UTC
+
+- Decision: serialize trigger-state timestamps in UTC at the API boundary, including the state embedded in a trigger response. Keep the stored offsets in individual job responses.
+- Decided by: agent ([#5606](https://github.com/linagora/cozy-stack/pull/5606)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: both trigger serializers need to normalize existing state, including state returned by PATCH without recomputing it. Existing job consumers keep the original representation.
+- Scope: `web/jobs` trigger endpoints and the jobs API documentation.
