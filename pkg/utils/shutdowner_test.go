@@ -3,8 +3,8 @@ package utils
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/mock"
@@ -58,25 +58,19 @@ func TestShutdowner_return_errors(t *testing.T) {
 }
 
 func TestShutdowner_are_run_in_parallel(t *testing.T) {
-	var started sync.WaitGroup
-	started.Add(3)
-	allStarted := make(chan struct{})
-	go func() { started.Wait(); close(allStarted) }()
+	synctest.Test(t, func(t *testing.T) {
+		s1 := newAppStub(t)
+		s2 := newAppStub(t)
+		s3 := newAppStub(t)
 
-	stubs := make([]Shutdowner, 3)
-	for i := range stubs {
-		s := newAppStub(t)
-		// Each call waits for the others: sequential calls would time out
-		s.On("Shutdown").Return(nil).Once().Run(func(mock.Arguments) {
-			started.Done()
-			select {
-			case <-allStarted:
-			case <-time.After(5 * time.Second):
-				t.Error("the Shutdown calls are not run in parallel")
-			}
-		})
-		stubs[i] = s
-	}
+		s1.On("Shutdown").Return(nil).Once().After(5 * time.Millisecond)
+		s2.On("Shutdown").Return(nil).Once().After(5 * time.Millisecond)
+		s3.On("Shutdown").Return(nil).Once().After(5 * time.Millisecond)
 
-	require.NoError(t, NewGroupShutdown(stubs...).Shutdown(context.Background()))
+		group := NewGroupShutdown(s1, s2, s3)
+
+		start := time.Now()
+		require.NoError(t, group.Shutdown(context.Background()))
+		require.Equal(t, 5*time.Millisecond, time.Since(start))
+	})
 }
