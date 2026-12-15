@@ -1,0 +1,114 @@
+package pointer
+
+import (
+	"fmt"
+	"os"
+	"testing"
+
+	"github.com/cozy/cozy-stack/model/sharing"
+	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/tests/testutils"
+	"github.com/stretchr/testify/require"
+)
+
+func TestFindByExternalID(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+	const mime = "application/vnd.twake.docs"
+	file := func(id, parent string) *vfs.FileDoc {
+		return &vfs.FileDoc{DocID: id, Type: consts.FileType, DocName: id, DirID: parent,
+			Mime: mime, Metadata: vfs.Metadata{"externalId": "doc"}}
+	}
+	for _, name := range []string{"team", "project"} {
+		dir, err := vfs.NewDirDocWithPath(name, consts.RootDirID, "/", nil)
+		require.NoError(t, err)
+		require.NoError(t, couchdb.CreateDoc(inst, dir))
+		drive := &sharing.Sharing{Owner: true, Active: true, Drive: true,
+			Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{dir.ID()}}}}
+		require.NoError(t, couchdb.CreateDoc(inst, drive))
+		require.NoError(t, couchdb.CreateNamedDoc(inst, file(name, dir.ID())))
+	}
+	// The personal original sorts after a full page of pending copies.
+	for i := range 100 {
+		copyFile := file(fmt.Sprintf("copy-%03d", i), consts.RootDirID)
+		copyFile.Metadata["externalCopyOf"] = "personal"
+		require.NoError(t, couchdb.CreateNamedDoc(inst, copyFile))
+	}
+	require.NoError(t, couchdb.CreateNamedDoc(inst, file("personal", consts.RootDirID)))
+	other := file("other", consts.RootDirID)
+	other.Metadata["externalId"] = "different"
+	require.NoError(t, couchdb.CreateNamedDoc(inst, other))
+	otherApp := file("other-app", consts.RootDirID)
+	otherApp.Mime = "text/plain"
+	require.NoError(t, couchdb.CreateNamedDoc(inst, otherApp))
+	trashed := file("trashed", consts.TrashDirID)
+	trashed.Trashed = true
+	require.NoError(t, couchdb.CreateNamedDoc(inst, trashed))
+	single := &sharing.Sharing{Owner: true, Active: true, Drive: true, DriveRootType: sharing.DriveRootTypeFile,
+		Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{"single-file"}}}}
+	require.NoError(t, couchdb.CreateDoc(inst, single))
+	require.NoError(t, couchdb.CreateNamedDoc(inst, file("single-file", consts.RootDirID)))
+
+	r, err := NewScopeResolver(inst)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		scope string
+		want  []string
+	}{
+		{ScopePersonal, []string{"personal"}},
+		{ScopeDrive, []string{"team", "project"}},
+	} {
+		matches, err := r.FindByExternalID(mime, "doc", tc.scope)
+		require.NoError(t, err)
+		var ids []string
+		for _, match := range matches {
+			ids = append(ids, match.ID())
+		}
+		require.ElementsMatch(t, tc.want, ids)
+	}
+	matches, err := r.FindByExternalID(mime, "absent", ScopePersonal)
+	require.NoError(t, err)
+	require.Empty(t, matches)
+	_, err = r.FindByExternalID(mime, "doc", "")
+	require.Error(t, err)
+
+	page, err := r.documentPage(mime, "doc", "")
+	require.NoError(t, err)
+	require.Len(t, page, 100)
+	last := page[len(page)-1]
+	require.Equal(t, "copy-099", last.ID())
+	require.NoError(t, couchdb.DeleteDoc(inst, last))
+	next, err := r.documentPage(mime, "doc", last.ID())
+	require.NoError(t, err)
+	require.NotEmpty(t, next)
+	require.Equal(t, "personal", next[0].ID())
+
+	t.Run("exact bytes after CouchDB collation", func(t *testing.T) {
+		f := file("collation", consts.RootDirID)
+		f.Metadata["externalId"] = "i\u200bd"
+		require.NoError(t, couchdb.CreateNamedDoc(inst, f))
+		page, err := r.documentPage(mime, "id", "")
+		require.NoError(t, err)
+		require.Len(t, page, 1)
+		require.Equal(t, f.ID(), page[0].ID())
+		matches, err := r.FindByExternalID(mime, "id", ScopePersonal)
+		require.NoError(t, err)
+		require.Empty(t, matches)
+	})
+
+	// A later failure must not turn a partial result into a successful lookup.
+	require.NoError(t, couchdb.CreateNamedDoc(inst, file("zz-orphan", "missing")))
+	r, err = NewScopeResolver(inst)
+	require.NoError(t, err)
+	matches, err = r.FindByExternalID(mime, "doc", ScopePersonal)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorContains(t, err, "zz-orphan")
+	require.Empty(t, matches)
+}

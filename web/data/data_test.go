@@ -1376,6 +1376,26 @@ func TestData(t *testing.T) {
 		assert.Equal(t, viewRev, stackDesignDocRev(t, "by-parent-type-name"))
 	})
 
+	t.Run("ProtectLazyPointerIndex", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		index := couchdb.PointerFilesIndex
+		name := index.Request.DDoc
+		path := "/data/io.cozy.files/_design/" + name
+		e.GET(path).WithHeader("Authorization", "Bearer "+token).Expect().Status(404)
+		for _, ddoc := range []string{name, "_design/" + name} {
+			e.POST("/data/io.cozy.files/_index").
+				WithHeader("Authorization", "Bearer "+token).
+				WithJSON(M{"ddoc": ddoc, "index": M{"fields": S{"foo"}}}).
+				Expect().Status(403)
+		}
+		require.NoError(t, couchdb.DefineIndex(testInstance, index))
+		rev := stackDesignDocRev(t, name)
+		e.DELETE(path).WithQuery("rev", rev).
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(403)
+		assert.Equal(t, rev, stackDesignDocRev(t, name))
+	})
+
 	t.Run("CannotRedefineStackIndex", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 

@@ -476,9 +476,17 @@ func InitGlobalDB(ctx context.Context) error {
 	return g.Wait()
 }
 
+// PointerFilesIndex is reserved like the stack indexes but built only on
+// instances that look up pointers, not during instance initialization.
+var PointerFilesIndex = mango.MakeIndex(consts.Files, "by-external-id-and-file-id",
+	mango.IndexDef{Fields: []string{"metadata.externalId", "_id"}})
+
 // CheckDesignDocCanBeDeleted will return false for an index or view used by
 // the stack.
 func CheckDesignDocCanBeDeleted(doctype, name string) bool {
+	if doctype == PointerFilesIndex.Doctype && name == PointerFilesIndex.Request.DDoc {
+		return false
+	}
 	for _, index := range Indexes {
 		if doctype == index.Doctype && name == index.Request.DDoc {
 			return false
