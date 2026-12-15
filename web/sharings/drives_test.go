@@ -6933,6 +6933,8 @@ func TestSharedDriveGroupDynamicMembership(t *testing.T) {
 	// Step 2: Create Alice as a contact in that group on owner's instance (with Cozy URL for auto-accept)
 	aliceContact := createContactInGroupWithCozy(t, ownerInstance, teamGroup, "Alice", "alice@example.com", tsAlice.URL)
 	require.NotNil(t, aliceContact)
+	// A late job would invite Alice a second time once the drive is shared.
+	waitForShareGroupJobs(t, ownerInstance, aliceContact.ID())
 
 	// Step 3: Create a directory for the shared drive
 	sharedDirID := createRootDirectory(t, eOwner, "Team Drive", ownerAppToken)
