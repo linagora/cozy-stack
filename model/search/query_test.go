@@ -238,7 +238,7 @@ func TestSearchWithOpenSearch(t *testing.T) {
 	// A doc left by a destroyed instance that had the domain of the caller
 	leftover := couchdb.Change{DocID: "leftover", Doc: couchdb.JSONDoc{M: map[string]any{
 		"_id": "leftover", "type": "file", "name": "leftover report.txt", "dir_id": consts.RootDirID}}}
-	require.NoError(t, client.Bulk(ctx, FilesIndex, bulkActions(caller.Domain, "previous-instance", []couchdb.Change{leftover}, nil)))
+	require.NoError(t, client.Bulk(ctx, FilesIndex, bulkActions(caller.Domain, "previous-instance", nil, []couchdb.Change{leftover}, nil)))
 	require.Eventually(t, func() bool {
 		var res struct {
 			Hits struct {

@@ -59,8 +59,8 @@ func TestBulkActions(t *testing.T) {
 			`{"update":{"_id":"alice.example.net:nm","retry_on_conflict":3}}`+"\n"+
 			`{"doc":{"resource_key":"alice.example.net:nm","owner_instance_id":"alice.example.net","doc_id":"nm","dir_id":"code",`+
 			`"scoped_dir_key":"alice.example.net:nm","type":"directory","name":"node_modules","trashed":false,"owner_uid":"alice-uid",`+nulls+`},"doc_as_upsert":true}`+"\n",
-		string(bulkActions(domain, "alice-uid", changes, parents)))
-	assert.Empty(t, bulkActions(domain, "alice-uid", nil, nil))
+		string(bulkActions(domain, "alice-uid", nil, changes, parents)))
+	assert.Empty(t, bulkActions(domain, "alice-uid", nil, nil, nil))
 }
 
 func TestSharingShortcutsAreNotIndexed(t *testing.T) {
@@ -80,7 +80,7 @@ func TestSharingShortcutsAreNotIndexed(t *testing.T) {
 		{DocID: "renamed", Doc: couchdb.JSONDoc{M: map[string]any{"_id": "renamed", "type": "file", "name": "Drive",
 			"dir_id": consts.RootDirID, "class": "files", "metadata": map[string]any{"sharing": map[string]any{"status": "seen"}}}}},
 	}
-	ndjson := string(bulkActions(domain, "alice-uid", changes, nil))
+	ndjson := string(bulkActions(domain, "alice-uid", nil, changes, nil))
 	assert.Contains(t, ndjson, `{"delete":{"_id":"alice.example.net:drive"}}`)
 	assert.Contains(t, ndjson, `{"delete":{"_id":"alice.example.net:pending"}}`)
 	assert.Contains(t, ndjson, `{"delete":{"_id":"alice.example.net:renamed"}}`)

@@ -169,6 +169,8 @@ jobs:
   #   - "rag-index":         send data to the RAG server for being indexed
   #   - "rag-query":         send a query to the RAG server
   #   - "recents-sync":      updating the personal recents rows of changed items
+  #   - "search-index":      indexing the files for the file search
+  #   - "search-content":    indexing the text of the files for the file search
   #   - "push":              sending push notifications
   #   - "sms":               sending SMS notifications
   #   - "sendmail":          sending mails

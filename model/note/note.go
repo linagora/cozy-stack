@@ -595,6 +595,16 @@ func versionFromMetadata(file *vfs.FileDoc) (int64, error) {
 	return 0, ErrInvalidFile
 }
 
+// TextFromMetadata returns the plain text of a note, from the metadata of its
+// file.
+func TextFromMetadata(file *vfs.FileDoc) (string, error) {
+	doc, err := fromMetadata(file)
+	if err != nil {
+		return "", err
+	}
+	return doc.Text()
+}
+
 func fromMetadata(file *vfs.FileDoc) (*Document, error) {
 	version, err := versionFromMetadata(file)
 	if err != nil {
