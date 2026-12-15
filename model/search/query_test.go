@@ -32,6 +32,7 @@ func TestBuildQuery(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{
 		"size": 20,
+		"_source": {"excludes": ["content", "content_md5", "lang"]},
 		"query": {"bool": {
 			"must": [{"bool": {"should": [
 				{"match": {"name": {"query": "report", "minimum_should_match": "75%"}}},

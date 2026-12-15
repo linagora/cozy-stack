@@ -212,6 +212,8 @@ func buildQuery(ownerUID, q string, dirKeys, fileKeys []string, limit int, after
 	}
 	body := map[string]any{
 		"size": limit,
+		// The text of a file can be up to 1 MB: a hit does not need it
+		"_source": map[string]any{"excludes": []string{"content", "content_md5", "lang"}},
 		"query": map[string]any{"bool": map[string]any{
 			"must": []any{map[string]any{"bool": map[string]any{
 				"should": []any{
