@@ -159,6 +159,8 @@ func (it *BatchItem) check(b *Batch) error {
 		return fmt.Errorf("missing instance")
 	case it.DocExternalID == "" && it.Op != OpSync:
 		return fmt.Errorf("missing externalId")
+	case strings.HasPrefix(it.FileID, "_"):
+		return fmt.Errorf("invalid fileId")
 	case it.AsOf.IsZero():
 		return fmt.Errorf("missing asOf")
 	case it.AsOf.UTC().Year() < 1 || it.AsOf.UTC().Year() > 9999:

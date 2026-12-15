@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -14,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFindByExternalID(t *testing.T) {
+func TestPointerLookup(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires CouchDB")
 	}
@@ -79,6 +80,37 @@ func TestFindByExternalID(t *testing.T) {
 	_, err = r.FindByExternalID(mime, "doc", "")
 	require.Error(t, err)
 
+	t.Run("by file ID", func(t *testing.T) {
+		for id, wantScope := range map[string]string{
+			"personal": ScopePersonal, "team": ScopeDrive, "project": ScopeDrive,
+		} {
+			match, scope, err := r.FindByFileID(mime, "doc", id)
+			require.NoError(t, err)
+			require.NotNil(t, match)
+			require.Equal(t, id, match.ID())
+			require.Equal(t, wantScope, scope)
+		}
+		removed := file("removed", consts.RootDirID)
+		require.NoError(t, couchdb.CreateNamedDoc(inst, removed))
+		require.NoError(t, couchdb.DeleteDoc(inst, removed))
+		for _, id := range []string{"missing", "removed", "other", "other-app", "copy-000", "trashed", "single-file", consts.RootDirID} {
+			match, scope, err := r.FindByFileID(mime, "doc", id)
+			require.NoError(t, err, id)
+			require.Nil(t, match, id)
+			require.Empty(t, scope, id)
+		}
+		_, _, err := r.FindByFileID(mime, "doc", "")
+		require.Error(t, err)
+	})
+
+	t.Run("missing files database", func(t *testing.T) {
+		missing := &ScopeResolver{inst: &instance.Instance{Domain: "missing-" + inst.DBPrefix()}}
+		match, scope, err := missing.FindByFileID(mime, "doc", "personal")
+		require.True(t, couchdb.IsNoDatabaseError(err), "got %v", err)
+		require.Nil(t, match)
+		require.Empty(t, scope)
+	})
+
 	page, err := r.documentPage(mime, "doc", "")
 	require.NoError(t, err)
 	require.Len(t, page, 100)
@@ -107,6 +139,10 @@ func TestFindByExternalID(t *testing.T) {
 	require.NoError(t, couchdb.CreateNamedDoc(inst, file("zz-orphan", "missing")))
 	r, err = NewScopeResolver(inst)
 	require.NoError(t, err)
+	match, scope, err := r.FindByFileID(mime, "doc", "zz-orphan")
+	require.Error(t, err)
+	require.Nil(t, match)
+	require.Empty(t, scope)
 	matches, err = r.FindByExternalID(mime, "doc", ScopePersonal)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.ErrorContains(t, err, "zz-orphan")

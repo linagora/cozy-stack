@@ -220,6 +220,7 @@ func TestItemCheckRejectsInvalidCommands(t *testing.T) {
 	}{
 		{"missing instance", "missing instance", func(_ *Batch, it *BatchItem) { it.Instance = " \t" }},
 		{"missing ID", "missing externalId", func(_ *Batch, it *BatchItem) { it.DocExternalID = " " }},
+		{"reserved file ID", "invalid fileId", func(_ *Batch, it *BatchItem) { it.FileID = " \t_design/x " }},
 		{"missing time", "missing asOf", func(_ *Batch, it *BatchItem) { it.AsOf = time.Time{} }},
 		{"unknown op", "unknown op", func(_ *Batch, it *BatchItem) { it.Op = "unexpected" }},
 		{"unknown scope", "unknown scope", func(_ *Batch, it *BatchItem) { it.Scope = "unexpected" }},

@@ -13,6 +13,38 @@ import (
 
 const lookupPageSize = 100
 
+// FindByFileID returns the named live candidate and its current scope, not
+// authorization to change it. A missing or ineligible file returns nil and
+// an empty scope. This does not prove removal: the file may be in the trash.
+// Never substitute another file of the same document.
+func (r *ScopeResolver) FindByFileID(mime, docExternalID, fileID string) (*vfs.FileDoc, string, error) {
+	if mime == "" || docExternalID == "" || fileID == "" {
+		return nil, "", errors.New("pointer lookup requires a MIME type, document ID and file ID")
+	}
+	// VFS.FileByID also reports a missing database as a missing file.
+	file := &vfs.FileDoc{}
+	err := couchdb.GetDoc(r.inst, consts.Files, fileID, file)
+	if couchdb.IsNotFoundError(err) && !couchdb.IsNoDatabaseError(err) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if file.Type != consts.FileType || !matchesDocument(file, mime, docExternalID) {
+		return nil, "", nil
+	}
+	scope, ok, err := r.FileScope(file)
+	if err != nil || !ok {
+		return nil, "", err
+	}
+	return file, scope, nil
+}
+
+func matchesDocument(file *vfs.FileDoc, mime, docExternalID string) bool {
+	_, copyPending := file.Metadata["externalCopyOf"]
+	return !copyPending && file.Metadata["externalId"] == docExternalID && file.Mime == mime
+}
+
 // FindByExternalID returns all live candidates for a document in an explicit
 // scope. ScopeDrive can include several drives. A metadata match is neither
 // proof of origin nor permission to write. An empty result says nothing about
@@ -28,11 +60,8 @@ func (r *ScopeResolver) FindByExternalID(mime, docExternalID, scope string) ([]*
 			return nil, err
 		}
 		for _, file := range files {
-			if _, copyPending := file.Metadata["externalCopyOf"]; copyPending {
-				continue
-			}
 			// CouchDB string collation need not imply byte equality.
-			if file.Metadata["externalId"] != docExternalID || file.Mime != mime {
+			if !matchesDocument(file, mime, docExternalID) {
 				continue
 			}
 			placement, ok, err := r.FileScope(file)
