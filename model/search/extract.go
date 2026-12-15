@@ -17,6 +17,7 @@ import (
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/pdf"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 	"golang.org/x/text/encoding/unicode"
@@ -95,8 +96,9 @@ type Content interface {
 // ExtractText returns the plain text of a file for the content search (ADR
 // 015): composed (NFC), with single spaces, and cut at maxTextBytes. A type
 // with no extractor, a file over maxFileSize and a file that cannot be parsed
-// have no text. An error means that the file could not be read, or not in
-// time: the extraction can be tried again.
+// have no text, as a PDF that Ghostscript cannot read in its time. An error
+// means that the file could not be read, or that ctx is done: the extraction
+// can be tried again.
 //
 // A note is not read here: its text comes from its metadata.
 func ExtractText(ctx context.Context, mime string, content Content, size int64) (string, error) {
@@ -128,8 +130,10 @@ func ExtractText(ctx context.Context, mime string, content Content, size int64) 
 		}
 		raw, err = config.PDF().ExtractText(ctx, input, maxRawBytes)
 		var exit *exec.ExitError
-		if errors.As(err, &exit) && !pdfInterrupted(exit) {
-			err = nil // Ghostscript cannot read this PDF
+		if errors.As(err, &exit) && !pdfInterrupted(exit) || errors.Is(err, pdf.ErrTextTimeout) {
+			// Ghostscript cannot read this PDF, or not in its time: a retry,
+			// at each change of the file, would not do better
+			err = nil
 		}
 	case officeParts[mime] != nil:
 		raw = zipText(ctx, c, size, officeParts[mime])

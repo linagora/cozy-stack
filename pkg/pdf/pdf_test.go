@@ -97,6 +97,7 @@ func Test_Extract_Text_Cleans_Temporary_Files(t *testing.T) {
 	}{
 		{"output limit", 9, 0, "more text", nil},
 		{"deadline", 100, time.Second, "", context.DeadlineExceeded},
+		{"its own timeout", 100, 0, "", ErrTextTimeout},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			record := filepath.Join(t.TempDir(), "tmpdir")
@@ -106,6 +107,10 @@ func Test_Extract_Text_Cleans_Temporary_Files(t *testing.T) {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, tt.timeout)
 				defer cancel()
+			}
+			if tt.err == ErrTextTimeout {
+				textTimeout = time.Second
+				t.Cleanup(func() { textTimeout = 30 * time.Second })
 			}
 			text, err := NewService(script).ExtractText(ctx, strings.NewReader(""), tt.max)
 			require.ErrorIs(t, err, tt.err)
