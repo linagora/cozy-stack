@@ -406,7 +406,7 @@ for 5 seconds. An instance gets this trigger when it is created on a stack where
 search is configured, or with `cozy-stack search enable` (see
 [admin](admin.md#file-search)).
 
-## search-content
+## search-index-content
 
 This worker is for the internal usage of the stack. It indexes the text of the
 files of an instance for the file search, when the `search.content.enabled`

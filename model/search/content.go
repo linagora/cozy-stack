@@ -28,7 +28,7 @@ import (
 const (
 	// ContentWorkerType is the type of the jobs that index the text of the
 	// files (ADR 015).
-	ContentWorkerType = "search-content"
+	ContentWorkerType = "search-index-content"
 	// contentFlag is the feature flag that turns on the indexing of the text
 	// of the files, for an instance or a context.
 	contentFlag = "search.content.enabled"
@@ -42,12 +42,12 @@ const (
 	previewAction = "preview"
 )
 
-// ContentMessage is the message of a search-content job.
+// ContentMessage is the message of a search-index-content job.
 type ContentMessage struct {
 	IDs []string `json:"ids"`
 }
 
-// pushContentJob pushes a search-content job (a variable for the tests).
+// pushContentJob pushes a search-index-content job (a variable for the tests).
 var pushContentJob = func(inst *instance.Instance, ids []string) error {
 	msg, err := job.NewMessage(ContentMessage{IDs: ids})
 	if err != nil {
@@ -72,10 +72,11 @@ func ContentEnabled(inst *instance.Instance) bool {
 	return enabled
 }
 
-// pushContent pushes a search-content job with the changed files whose
-// indexed text is not the one of their current version. A file of a type with
-// no text is left out, unless it still has the text of a previous version.
-func pushContent(ctx context.Context, client *opensearch.Client, inst *instance.Instance,
+// pushStaleContentJob pushes a search-index-content job with the changed
+// files whose indexed text is not the one of their current version. A file of
+// a type with no text is left out, unless it still has the text of a previous
+// version.
+func pushStaleContentJob(ctx context.Context, client *opensearch.Client, inst *instance.Instance,
 	av *config.AntivirusContextConfig, changes []couchdb.Change, parents map[string]*vfs.DirDoc) error {
 	type candidate struct {
 		id, key, md5 string
@@ -99,7 +100,7 @@ func pushContent(ctx context.Context, client *opensearch.Client, inst *instance.
 	if len(keys) == 0 {
 		return nil
 	}
-	indexed, err := loadIndexedContent(ctx, client, keys)
+	indexed, err := loadContentVersions(ctx, client, keys)
 	if err != nil {
 		return err
 	}
@@ -140,7 +141,7 @@ func IndexContent(ctx context.Context, inst *instance.Instance, ids []string, lo
 		// A previous run of this job may have written them
 		return clearContent(ctx, client, keys)
 	}
-	indexed, err := loadIndexedContent(ctx, client, keys)
+	indexed, err := loadContentVersions(ctx, client, keys)
 	if err != nil {
 		return err
 	}
@@ -203,16 +204,16 @@ func IndexContent(ctx context.Context, inst *instance.Instance, ids []string, lo
 	return retry
 }
 
-// indexedContent is what the files index has of the text of a file.
-type indexedContent struct {
+// contentVersion is what the files index has of the text of a file.
+type contentVersion struct {
 	md5         string
 	seqNo       int64
 	primaryTerm int64
 }
 
-// loadIndexedContent reads the content_md5 of the docs, without their text,
+// loadContentVersions reads the content_md5 of the docs, without their text,
 // with their versions, by key. A missing doc is not in the result.
-func loadIndexedContent(ctx context.Context, client *opensearch.Client, keys []string) (map[string]indexedContent, error) {
+func loadContentVersions(ctx context.Context, client *opensearch.Client, keys []string) (map[string]contentVersion, error) {
 	var res struct {
 		Docs []struct {
 			ID          string `json:"_id"`
@@ -227,10 +228,10 @@ func loadIndexedContent(ctx context.Context, client *opensearch.Client, keys []s
 	if err := client.Mget(ctx, FilesIndex, keys, &res, "content_md5"); err != nil {
 		return nil, err
 	}
-	indexed := make(map[string]indexedContent, len(res.Docs))
+	indexed := make(map[string]contentVersion, len(res.Docs))
 	for _, doc := range res.Docs {
 		if doc.Found {
-			indexed[doc.ID] = indexedContent{doc.Source.ContentMD5, doc.SeqNo, doc.PrimaryTerm}
+			indexed[doc.ID] = contentVersion{doc.Source.ContentMD5, doc.SeqNo, doc.PrimaryTerm}
 		}
 	}
 	return indexed, nil
@@ -238,7 +239,7 @@ func loadIndexedContent(ctx context.Context, client *opensearch.Client, keys []s
 
 // writeContent updates the text of a doc, only if the doc is still at the
 // version that was read: a 409 tells that it has changed.
-func writeContent(ctx context.Context, client *opensearch.Client, key string, ic indexedContent, doc map[string]any) error {
+func writeContent(ctx context.Context, client *opensearch.Client, key string, ic contentVersion, doc map[string]any) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	_ = enc.Encode(map[string]any{"update": map[string]any{"_id": key, "if_seq_no": ic.seqNo, "if_primary_term": ic.primaryTerm}})

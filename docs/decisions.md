@@ -567,21 +567,21 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 ## 2026-12-15, [Product] The text of the files is indexed behind the `search.content.enabled` flag
 
-- Decision: the `search-index` job pushes the `search-content` jobs, and these jobs write a text, only for an instance whose `search.content.enabled` feature flag is on, from the instance or its context. The flag is off by default. Once it is on, the text of a file is indexed when the file changes, and `cozy-stack search reset` indexes the text of all the files. Turning it off stops the indexing and keeps the texts already written.
+- Decision: the `search-index` job pushes the `search-index-content` jobs, and these jobs write a text, only for an instance whose `search.content.enabled` feature flag is on, from the instance or its context. The flag is off by default. Once it is on, the text of a file is indexed when the file changes, and `cozy-stack search reset` indexes the text of all the files. Turning it off stops the indexing and keeps the texts already written.
 - Decided by: Anton Shepilov, in a session with an agent (Claude Code), 2026-12-15.
 - Why: the content search of ADR 015 is rolled out instance by instance, or context by context, and the extraction costs CPU on the stacks.
-- Scope: `model/search` (`Index`, `IndexContent`), the `search-content` worker.
+- Scope: `model/search` (`Index`, `IndexContent`), the `search-index-content` worker.
 
 ## 2026-12-15, [Tech] The content jobs run without a lock and write over the version of the doc they read
 
-- Decision: the `search-content` jobs of an instance run in parallel, with no lock. A job reads the `content_md5` of its files with their `_seq_no` and `_primary_term` in one `_mget`, and writes each text with `if_seq_no` and `if_primary_term`. A conflict drops the text: the `search-index` job that changed the doc has pushed another content job if the text is stale. With the flag on, the `search-index` job sends its file updates with `detect_noop: false`, so that every change of a file gives its doc a new version, even when no indexed field changes (a new version with the same `updated_at`, a tag, an antivirus status). This replaces the lock per instance of the ADR 015 notes.
+- Decision: the `search-index-content` jobs of an instance run in parallel, with no lock. A job reads the `content_md5` of its files with their `_seq_no` and `_primary_term` in one `_mget`, and writes each text with `if_seq_no` and `if_primary_term`. A conflict drops the text: the `search-index` job that changed the doc has pushed another content job if the text is stale. With the flag on, the `search-index` job sends its file updates with `detect_noop: false`, so that every change of a file gives its doc a new version, even when no indexed field changes (a new version with the same `updated_at`, a tag, an antivirus status). This replaces the lock per instance of the ADR 015 notes.
 - Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
 - Why: a long-operation lock waits 20 s, then fails. A backfill pushes one content job per 500 files, which would wait on the lock of their instance, fail 3 times, and be dropped. Without a lock, an old text is still never written last.
-- Scope: `model/search` (`bulkActions`, `IndexContent`). The jobs of a large backfill can take all the workers of a stack (`jobs.workers.search-content.concurrency`). A change of a file that touches no indexed field now rewrites its doc, text included (130 ms for 1 MB of text).
+- Scope: `model/search` (`bulkActions`, `IndexContent`). The jobs of a large backfill can take all the workers of a stack (`jobs.workers.search-index-content.concurrency`). A change of a file that touches no indexed field now rewrites its doc, text included (130 ms for 1 MB of text).
 
 ## 2026-12-15, [Tech] A content job clears the texts it wrote for an instance being destroyed
 
-- Decision: before it starts, and after its writes, a `search-content` job reads the instance. If the instance is being destroyed, is gone, or has another id, the job clears the text of its files (an update with `null`, without upsert).
+- Decision: before it starts, and after its writes, a `search-index-content` job reads the instance. If the instance is being destroyed, is gone, or has another id, the job clears the text of its files (an update with `null`, without upsert).
 - Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
 - Why: the purge of a destroyed instance (`_delete_by_query` with `conflicts=proceed`) skips the docs updated while it runs, and the text of a deleted user must not stay. Names left behind were already tolerated. This replaces the second purge planned by the ADR 015 notes.
 - Scope: `model/search` (`IndexContent`); a destroy that fails and is retried leaves the texts written meanwhile cleared, until the files change or the instance is reset.
