@@ -47,7 +47,7 @@ func (r *ScopeResolver) FileScope(file *vfs.FileDoc) (scope string, ok bool, err
 	if r.roots.IsFileDriveRoot(file.ID()) {
 		return "", false, nil
 	}
-	drives, refs, err := r.roots.LiveFileRoots(file)
+	driveIDs, sharingIDs, err := r.roots.FileSharingIDs(file)
 	if errors.Is(err, sharing.ErrTrashedFile) {
 		return "", false, nil
 	}
@@ -65,16 +65,16 @@ func (r *ScopeResolver) FileScope(file *vfs.FileDoc) (scope string, ok bool, err
 	for id, info := range shared.Infos {
 		// Removed also marks a move outside the rule, not a change of owner.
 		if !info.Dissociated {
-			refs = append(refs, id)
+			sharingIDs = append(sharingIDs, id)
 		}
 	}
-	if len(refs) > 0 {
-		slices.Sort(refs)
-		refs = slices.Compact(refs)
-		if err := r.loadRoles(refs); err != nil {
+	if len(sharingIDs) > 0 {
+		slices.Sort(sharingIDs)
+		sharingIDs = slices.Compact(sharingIDs)
+		if err := r.loadRoles(sharingIDs); err != nil {
 			return "", false, err
 		}
-		for _, id := range refs {
+		for _, id := range sharingIDs {
 			switch r.roles[id] {
 			case receivedShare:
 				return "", false, nil
@@ -89,7 +89,7 @@ func (r *ScopeResolver) FileScope(file *vfs.FileDoc) (scope string, ok bool, err
 			}
 		}
 	}
-	if len(drives) > 0 {
+	if len(driveIDs) > 0 {
 		return ScopeDrive, true, nil
 	}
 	return ScopePersonal, true, nil
@@ -105,14 +105,14 @@ func (r *ScopeResolver) loadRoles(ids []string) error {
 	if len(missing) == 0 {
 		return nil
 	}
-	shares, err := sharing.FindSharings(r.inst, missing)
+	sharings, err := sharing.FindSharings(r.inst, missing)
 	if err != nil {
 		return err
 	}
-	if len(shares) != len(missing) {
+	if len(sharings) != len(missing) {
 		return errors.New("incomplete sharing lookup")
 	}
-	for i, s := range shares {
+	for i, s := range sharings {
 		id := missing[i]
 		switch {
 		case s == nil || !s.Active || (s.Owner && s.Drive):
