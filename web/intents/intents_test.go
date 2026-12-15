@@ -244,11 +244,11 @@ func TestIntents(t *testing.T) {
 		require.Equal(t, href, stored.Services[0].Href)
 	})
 
-	t.Run("NewAPIIntentIsInlinedWithoutPermissionsLink", func(t *testing.T) {
+	t.Run("NewInlinedAPIIntentHasNoPermissionsLink", func(t *testing.T) {
 		doc := &intent.Intent{}
 		require.NoError(t, couchdb.GetDoc(ins, consts.Intents, intentID, doc))
 
-		api := NewAPIIntent(doc, ins)
+		api := NewInlinedAPIIntent(doc, ins)
 		raw, err := jsonapi.MarshalObject(api)
 		require.NoError(t, err)
 

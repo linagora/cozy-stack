@@ -229,9 +229,8 @@ func wrapIntentsError(err error) error {
 	return jsonapi.InternalServerError(err)
 }
 
-// NewAPIIntent is the intent that the page of its service inlines: without
-// the link to the permissions of the client.
-func NewAPIIntent(doc *intent.Intent, ins *instance.Instance) *apiIntent {
+// NewInlinedAPIIntent is the intent inlined in the page of its service.
+func NewInlinedAPIIntent(doc *intent.Intent, ins *instance.Instance) *apiIntent {
 	return &apiIntent{doc: doc, ins: ins, inlined: true}
 }
 
