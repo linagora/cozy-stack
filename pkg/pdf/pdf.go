@@ -4,6 +4,7 @@ package pdf
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -52,14 +53,19 @@ func (s *Service) ExtractPage(stdin io.Reader, page int) (*bytes.Buffer, error) 
 	return &stdout, nil
 }
 
-// textTimeout is the time given to Ghostscript to extract the text of a PDF.
-const textTimeout = 30 * time.Second
+// textTimeout is the time given to Ghostscript to extract the text of a PDF
+// (a variable for the tests).
+var textTimeout = 30 * time.Second
+
+// ErrTextTimeout is returned when Ghostscript has not extracted the text of a
+// PDF in textTimeout, while the context of the caller is still alive.
+var ErrTextTimeout = errors.New("ghostscript has not extracted the text in time")
 
 // ExtractText returns the text of a PDF in UTF-8, cut after max bytes. The
 // error is an *exec.ExitError when Ghostscript cannot read the document, and
-// the error of the context after the timeout.
-func (s *Service) ExtractText(ctx context.Context, stdin io.Reader, max int64) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, textTimeout)
+// ErrTextTimeout after textTimeout, or the error of the context.
+func (s *Service) ExtractText(parent context.Context, stdin io.Reader, max int64) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(parent, textTimeout)
 	defer cancel()
 	args := []string{
 		"-q",
@@ -107,6 +113,9 @@ func (s *Service) ExtractText(ctx context.Context, stdin io.Reader, max int64) (
 		err = werr
 	}
 	if ctx.Err() != nil {
+		if parent.Err() == nil {
+			return nil, ErrTextTimeout
+		}
 		return nil, ctx.Err()
 	}
 	if err != nil {
