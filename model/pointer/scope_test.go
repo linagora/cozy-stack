@@ -50,7 +50,7 @@ func TestFileScope(t *testing.T) {
 
 	r, err := NewScopeResolver(inst)
 	require.NoError(t, err)
-	// A folder lookup caches drive IDs, not the received share on its parent.
+	// Warming the folder cache must preserve the received share on its parent.
 	ids, err := r.roots.DriveIDsContaining(child.ID())
 	require.NoError(t, err)
 	require.Empty(t, ids)
@@ -162,7 +162,9 @@ func TestFileScope(t *testing.T) {
 		require.Empty(t, got)
 		inbox.RestorePath = "/inbox"
 		require.NoError(t, couchdb.UpdateDoc(inst, inbox))
-		_, _, err = r.roots.LiveFileRoots(&vfs.FileDoc{DirID: child.ID()})
+		fresh, err := NewScopeResolver(inst)
+		require.NoError(t, err)
+		_, _, err = fresh.roots.LiveFileRoots(&vfs.FileDoc{DirID: child.ID()})
 		require.ErrorIs(t, err, sharing.ErrTrashedFile)
 	})
 	t.Run("unknown sharing on ancestor", func(t *testing.T) {
@@ -180,6 +182,30 @@ func TestFileScope(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, ok)
 		require.Empty(t, got)
+	})
+	t.Run("sharing role lasts one batch", func(t *testing.T) {
+		s := &sharing.Sharing{Active: true}
+		require.NoError(t, couchdb.CreateDoc(inst, s))
+		f := &vfs.FileDoc{DocID: "first", DirID: root.ID()}
+		f.AddReferencedBy(s.DocReference())
+		_, ok, err := r.FileScope(f)
+		require.NoError(t, err)
+		require.False(t, ok)
+
+		// Simulate a concurrent change after the batch read the sharing.
+		s.Active = false
+		require.NoError(t, couchdb.UpdateDoc(inst, s))
+		f.DocID = "second"
+		_, ok, err = r.FileScope(f)
+		require.NoError(t, err)
+		require.False(t, ok)
+
+		fresh, err := NewScopeResolver(inst)
+		require.NoError(t, err)
+		got, ok, err := fresh.FileScope(f)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, ScopePersonal, got)
 	})
 	t.Run("missing parent", func(t *testing.T) {
 		got, ok, err := r.FileScope(&vfs.FileDoc{DocID: "orphan", DirID: "missing"})
