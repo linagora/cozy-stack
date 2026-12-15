@@ -1205,17 +1205,18 @@ func TestApps(t *testing.T) {
 
 	// installDrive saves the drive manifest without the apps registry, which
 	// may time out: uninstalling only removes the document.
-	installDrive := func(t *testing.T) {
+	installDrive := func(t *testing.T) *apps.WebappManifest {
 		var man apps.WebappManifest
 		require.NoError(t, json.Unmarshal([]byte(
 			`{"slug":"drive","source":"registry://drive","state":"ready","version":"1.0.0"}`), &man))
 		require.NoError(t, man.Create(testInstance))
+		return &man
 	}
 
 	t.Run("UninstallAppWithLinkedClient", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
-		installDrive(t)
+		man := installDrive(t)
 
 		// Link an OAuthClient to drive
 		oauthClient := &oauth.Client{
@@ -1241,18 +1242,7 @@ func TestApps(t *testing.T) {
 			Body().Contains("linked OAuth client exists")
 
 		// Cleaning
-		uninstaller, err := apps.NewInstaller(testInstance, apps.Copier(consts.WebappType, testInstance),
-			&apps.InstallerOptions{
-				Operation:  apps.Delete,
-				Type:       consts.WebappType,
-				Slug:       "drive",
-				SourceURL:  "registry://drive",
-				Registries: testInstance.Registries(),
-			},
-		)
-		assert.NoError(t, err)
-		_, err = uninstaller.RunSync()
-		assert.NoError(t, err)
+		assert.NoError(t, man.Delete(testInstance))
 		errc := oauthClient.Delete(testInstance)
 		assert.Nil(t, errc)
 	})
