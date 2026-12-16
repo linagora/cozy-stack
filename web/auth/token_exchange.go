@@ -462,10 +462,8 @@ func bindTokenExchangeOIDCSession(inst *instance.Instance, client *oauth.Client,
 	sessionID, _ := tokenExchangeClaimString(claims, "sid")
 	// A reused client already has its session and is not pending: the single
 	// write of the exchange is then the one of buildTokenExchangeResponse.
-	if client.Pending || (sessionID != "" && client.OIDCSessionID != sessionID) {
-		if sessionID != "" {
-			client.OIDCSessionID = sessionID
-		}
+	if client.Pending || client.OIDCSessionID != sessionID {
+		client.OIDCSessionID = sessionID
 		client.Pending = false
 		client.ClientID = ""
 		if err := couchdb.UpdateDoc(inst, client); err != nil {
