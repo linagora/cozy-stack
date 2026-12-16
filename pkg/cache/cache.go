@@ -18,7 +18,7 @@ type Cache interface {
 	Keys(prefix string) []string
 	Clear(key string)
 	Set(key string, data []byte, expiration time.Duration)
-	SetNX(key string, data []byte, expiration time.Duration)
+	SetNX(key string, data []byte, expiration time.Duration) (bool, error)
 	GetCompressed(key string) (io.Reader, bool)
 	SetCompressed(key string, data []byte, expiration time.Duration)
 	RefreshTTL(key string, expiration time.Duration)
