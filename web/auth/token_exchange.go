@@ -516,6 +516,11 @@ func buildTokenExchangeResponse(inst *instance.Instance, client *oauth.Client, s
 	client.LastRefreshedAt = time.Now()
 	if err := couchdb.UpdateDoc(inst, client); err != nil {
 		inst.Logger().WithNamespace("oidc").Warnf("Cannot update LastRefreshedAt for client %s: %s", client.CouchID, err)
+		// Every other writer holds the client lock: a conflict means a
+		// back-channel logout deleted the client, so its tokens are useless.
+		if couchdb.IsConflictError(err) {
+			return nil, err
+		}
 	}
 
 	return out, nil
