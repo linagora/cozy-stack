@@ -62,6 +62,27 @@ func TestBulkActions(t *testing.T) {
 	assert.Empty(t, bulkActions(domain, "alice-uid", nil, nil))
 }
 
+func TestSharingShortcutsAreNotIndexed(t *testing.T) {
+	shortcut := func(id, dirID string, metadata map[string]any) couchdb.Change {
+		return couchdb.Change{DocID: id, Doc: couchdb.JSONDoc{M: map[string]any{
+			"_id": id, "type": "file", "name": id + ".url", "dir_id": dirID, "class": "shortcut",
+			"mime": consts.ShortcutMimeType, "metadata": metadata,
+		}}}
+	}
+	changes := []couchdb.Change{
+		shortcut("drive", consts.RootDirID, map[string]any{"sharing": map[string]any{"status": "seen"},
+			"target": map[string]any{"_type": consts.Files, "drive_root_type": "directory"}}),
+		shortcut("pending", consts.SharedWithMeDirID, map[string]any{"sharing": map[string]any{"status": "new"},
+			"target": map[string]any{"_type": consts.Files}}),
+		shortcut("link", consts.RootDirID, nil),
+	}
+	ndjson := string(bulkActions(domain, "alice-uid", changes, nil))
+	assert.Contains(t, ndjson, `{"delete":{"_id":"alice.example.net:drive"}}`)
+	assert.Contains(t, ndjson, `{"delete":{"_id":"alice.example.net:pending"}}`)
+	assert.Contains(t, ndjson, `{"update":{"_id":"alice.example.net:link","retry_on_conflict":3}}`,
+		"a shortcut made by the user is found")
+}
+
 func TestSkippedFolders(t *testing.T) {
 	assert.False(t, contentSkipped("/"))
 	assert.False(t, contentSkipped("/code/src"))
