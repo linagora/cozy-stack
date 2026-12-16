@@ -1,4 +1,4 @@
-# ADR: Open a Docs document from Drive without copying it into Cozy
+# ADR: Open external documents from Drive without copying them into Cozy
 
 **Status:** Proposed
 
@@ -6,11 +6,13 @@
 
 ## Summary
 
-**Problem:** People write documents in Docs but look for their work in Drive. They should find those documents in Drive without remembering which ones live in Docs, without keeping two copies, and without giving Docs administrator access to Cozy Stack.
+**Problem:** Alice writes a report in Docs and keeps its figures in Grist. She wants to file both documents in the same Drive folder without keeping two copies or giving either app administrator access to Cozy Stack.
 
-**Proposal:** Drive shows a native Drive file that refers to the document in Docs. We call this file a *pointer*. Opening it opens the document in Docs. Stack stores the pointer, not the document content. Docs keeps the document and decides who can read or edit it.
+**Proposal:** Drive shows a native file called a *pointer* for each external document. Stack stores the entry, not the content. Opening the report takes Alice to Docs; opening the figures would take her to Grist. Each app decides whether she can read or edit its document.
 
 **Decision requested:** Should Cozy Stack adopt, for external apps, the approach of the Docs–Drive lab: one set of commands and events, with the rules below, for both personal and shared drives?
+
+Docs is the first integration. Grist illustrates the test for the design: adding a second app should require configuration and an adapter for that app, not new app-specific code in Drive or Stack. Drive offers the same actions for both. The adapter translates them into the app's own operations and permission checks. The examples below use Docs.
 
 Accepting this ADR does **not** activate the integration.
 
@@ -20,18 +22,18 @@ Accepting this ADR does **not** activate the integration.
 
 - **Docs**: the external app. It stores the document and decides who can read or edit it.
 - **Stack**: Cozy Stack. It stores the Drive entry and decides who can see it.
-- **Pointer**: a Drive entry that refers to a Docs document by the ID Docs assigned to it.
+- **Pointer**: a Drive entry that identifies the external app and the document ID assigned by that app.
 - **`twake-docs-side-service`**: the service that translates changes in Docs into requests to Stack and vice versa.
 - **Provisional move**: a move shown in Drive while Docs has not yet confirmed the access change it requires.
 
 ## Who controls what
 
-| | Stack | Docs |
+| | Stack | External app (e.g. Docs) |
 | --- | :---: | :---: |
 | Stores the entry identifier, display label and placement in Drive | ✓ | |
 | Decides who can see the entry in Drive | ✓ | |
 | Controls the document title and content | | ✓ |
-| Place of the document in the Docs hierarchy | | ✓ |
+| Place of the document in the app's hierarchy | | ✓ |
 | Rights on the document | | ✓ |
 
 Consequences:
@@ -67,9 +69,13 @@ flowchart LR
 
 Alice can read *Team budget* in Docs. In the pilot, she finds an entry named *Team budget* in her personal Drive. Opening it takes her to the document in Docs, not to a file download from Stack.
 
-If Alice creates a document from a Drive folder, its pointer goes in that folder. If no Drive folder is specified, Stack must place the new personal pointer in the Docs [magic folder](../files.md#magic-folders), `/Docs` by default. Stack finds or creates this folder on demand. Only the pointer goes there, not the document itself.
+Alice's explicit choice of folder takes precedence. If she has not chosen a destination for a new personal pointer, Stack finds or creates the app's [magic folder](../files.md#magic-folders) on demand. For example, Docs defaults to `/Docs` and Grist could default to `/Grist`. Only the pointer goes there. The default is not a reason to move an existing pointer out of Alice's chosen folder.
 
-The lab currently uses a configurable folder name instead. The magic folder is part of this proposal.
+The app declares its magic folder in its manifest, with a default name and optional translations in `locales`. Stack uses the personal drive owner's language when creating the folder, falling back to the default name if no translation is available. Only Stack manages the reference that identifies the folder for that app. Changing language does not rename the folder or create another one.
+
+Automatic placement must not make the pointer visible to other people or grant them access to the document. A matching name is not enough to identify the folder. For example, if Alice already shares a folder named `/Docs` with Bob, Stack must not put her new personal pointers there by default. The same rule applies if Alice later shares the magic folder itself.
+
+The lab uses a configurable folder name instead. The manifest declaration and localized magic folder are part of this proposal.
 
 Docs checks Alice's current rights on every open. If her access was revoked a minute ago, Docs refuses to open the document, even if Drive still lists the title.
 
