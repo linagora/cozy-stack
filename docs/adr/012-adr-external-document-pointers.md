@@ -62,7 +62,7 @@ flowchart LR
 
 - **From Docs to Drive.** When someone creates, renames or shares a document, the service reads the current state from Docs and asks Stack to create, update or remove the corresponding pointers.
 - **From Drive to Docs.** Stack reports what happened to a pointer and who acted. The service determines whether to request a change in Docs on that person's behalf. For example, copying a pointer requires a new document in Docs. An event is not permission to make that change, nor proof that a command succeeded.
-- **Shared drives.** When membership changes, the service asks Docs to update access based on that drive's membership. Docs decides which rights each person retains.
+- **Shared drives.** When a pointer enters a shared drive, Stack includes the destination drive's members and their roles in the move event. The service uses this list to request access in Docs if it is complete and recent enough. Otherwise it asks the drive owner for current membership. It does not change who belongs to the drive. When membership changes, the service asks Docs to update access based on that drive's membership. Docs decides which rights each person retains.
 - **Periodic checks.** The service refreshes membership-based access and asks Stack to rebuild personal listings from current Docs permissions. This does not depend on receiving every event in order. Personal repair leaves shared-drive entries, replicas received from others and copies awaiting a new document alone.
 
 ## In a personal drive
@@ -80,6 +80,14 @@ The lab uses a configurable folder name instead. The manifest declaration and lo
 Docs checks Alice's current rights on every open. If her access was revoked a minute ago, Docs refuses to open the document, even if Drive still lists the title.
 
 **Seeing the title does not grant access.** Like other native files, a pointer and its title are visible to people who can see that entry under normal Drive permissions, including existing Drive sharing. The proposal accepts that they may see the title even if Docs denies them access to the document.
+
+### Sharing with people from a personal drive
+
+Alice can share the pointer directly with Bob or move it into a personal folder she already shares with him. In both cases, Stack checks Alice's permissions in Drive. The service must ask Docs, on Alice's behalf, to give Bob the access corresponding to his role. Docs decides whether Alice may grant it. Seeing the title alone is never a reason to grant access.
+
+If Bob's role changes, the service must update the corresponding grant. If Alice stops sharing the pointer or moves it out of the shared folder, the service must remove only the access that came from that share. Bob may still have access through another folder, a direct share or Docs itself.
+
+These are proposed requirements, not verified pilot behavior. They concern named recipients, not public links.
 
 ## In a shared drive
 
@@ -118,12 +126,11 @@ A scoped HTTP API on Stack would let us authenticate each request and return a r
 2. **Restricted events.** Agree who may receive events and which fields they need. Restrict routing, retention and logging of titles, member identities, evidence of who acted, and recovery data.
 3. **Explicit activation and measurement.** Enable commands and events explicitly for known participants before exposing the UI. Measure missed writes, retries, queue delay, differences found during repair, and stale titles. Test actual access and revocation in Docs separately.
 4. **No early success.** Drive can report which files or folders Stack moved. That does not mean Docs accepted the access changes. For each pointer that needs a change in Docs, Drive must wait for both systems to confirm their part before showing that change as complete. Verify recovery from an interruption before enabling the action; the current implementation does not guarantee it.
-5. **Access changes from Drive.** Before enabling an action, verify who may request the change and who may authorize it in Docs under the lab's rules, including across organizations if applicable. Stack must verify who made the change, not just that someone could write to the folder. Set the size and age of membership list the workflow accepts.
+5. **Access changes from Drive.** Before enabling an action, verify who may request the change and who may authorize it in Docs under the lab's rules, including across organizations if applicable. Stack must identify who actually performed the action. If it cannot, the service must not request a change to Docs permissions on the strength of that action.
 
 ## Open questions
 
 - What should Drive show when an action that needs Docs cannot finish?
-- The lab identifies the writer on supported member requests and uses timestamped membership lists. Which write paths can we rely on to identify the writer, and what size and age limits should apply to membership lists?
 - What delays and scan sizes are acceptable, and who assists when recovery cannot finish automatically?
 
 ## Out of scope
@@ -169,12 +176,9 @@ A correction changes stored state, not just what the initiating user sees:
 
 ### Verifying shared-drive membership
 
-Two options:
+The pilot uses the timestamped member list in the move event rather than asking the owner on every move. This saves a lookup and helps avoid removing then restoring access for someone in both drives. It also exposes more identities to event recipients, so restrict distribution and check the list's age and completeness before using it.
 
-- **Members in the move event.** Saves a lookup and helps avoid removing then restoring access for someone who is in both drives.
-- **Ask the owner each time.** Discloses fewer identities in events.
-
-In both cases, a missing field or a missing reply does not mean the drive is empty or deleted.
+If the list is missing, incomplete or too old, the service requests current membership from the drive owner via `drive.sharing.describe`. It can also use this request during reconciliation. Until it has a valid list, the service must not change access based on that list. A missing list or reply means membership is unknown, not that the drive is empty or deleted. The implementation sets the size and age limits.
 
 ## Appendix B: Implementation reference and checks
 
