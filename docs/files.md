@@ -807,6 +807,13 @@ those of the shared drives the user is a member of. The search is case and
 accent insensitive, matches parts of words, and the results are sorted by
 relevance. Trashed files are not returned.
 
+When the `search.content.enabled` flag is on for the instance, it also searches
+the text of the files (ADR 015): all the words of the query in any of their
+forms ("receipt" finds "receipts"), with the last word as a prefix when it has 3
+characters or more. Unlike the names, the text does not match inside words, and
+only the first 32 words of the query are searched in it. A match on the name
+usually comes first. A page then has at most 20 results.
+
 It needs the server-side file search to be configured (the `search` section of
 the configuration), and a permission on the whole `io.cozy.files` doctype.
 
@@ -832,6 +839,11 @@ owner is not on this stack cluster are left out.
 The shortcuts of the sharings are not returned: a drive is found itself, and the
 sharings not accepted yet are not found. A drive whose owner has no search, on
 another stack cluster or with search not enabled, is not found by its name.
+
+A result found by its text has, in its `meta`, a snippet of about 150
+characters of the text (300 at most), as plain text. `ranges` are the matched words, each as
+`[start, length]` in UTF-16 code units, as JavaScript counts them. A result
+found by its name only has no `highlights`.
 
 #### Request
 
@@ -884,7 +896,15 @@ Content-Type: application/vnd.api+json
         "path": "/Team/Reports/Team report.odt",
         "driveId": "aae62886e79611e8a81dbb9c4d0d0cd0"
       },
-      "meta": {}
+      "meta": {
+        "highlights": [
+          {
+            "field": "content",
+            "text": "The quarterly report of the team lists the sales and purchases.",
+            "ranges": [[14, 6]]
+          }
+        ]
+      }
     }
   ],
   "links": {

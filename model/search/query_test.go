@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -27,7 +29,7 @@ import (
 )
 
 func TestBuildQuery(t *testing.T) {
-	body := buildQuery("bob-uid", "report", []string{"alice.example.net:d1"}, nil, 20, nil)
+	body := buildQuery("bob-uid", "report", false, []string{"alice.example.net:d1"}, nil, 20, nil)
 	data, err := json.Marshal(body)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{
@@ -52,7 +54,7 @@ func TestBuildQuery(t *testing.T) {
 	t.Run("folder keys are sent in chunks", func(t *testing.T) {
 		termsChunkSize = 2
 		t.Cleanup(func() { termsChunkSize = 65536 })
-		body := buildQuery("bob-uid", "x", []string{"k1", "k2", "k3"}, nil, 20, nil)
+		body := buildQuery("bob-uid", "x", false, []string{"k1", "k2", "k3"}, nil, 20, nil)
 		filter := body["query"].(map[string]any)["bool"].(map[string]any)["filter"].([]any)
 		visible := filter[0].(map[string]any)["bool"].(map[string]any)["should"].([]any)
 		require.Len(t, visible, 3)
@@ -61,7 +63,7 @@ func TestBuildQuery(t *testing.T) {
 	})
 
 	t.Run("files of single-file drives", func(t *testing.T) {
-		body := buildQuery("bob-uid", "x", nil, []string{"alice.example.net:f1"}, 20, nil)
+		body := buildQuery("bob-uid", "x", false, nil, []string{"alice.example.net:f1"}, 20, nil)
 		filter := body["query"].(map[string]any)["bool"].(map[string]any)["filter"].([]any)
 		visible := filter[0].(map[string]any)["bool"].(map[string]any)["should"].([]any)
 		require.Len(t, visible, 2)
@@ -69,19 +71,102 @@ func TestBuildQuery(t *testing.T) {
 	})
 
 	t.Run("only own files without drives", func(t *testing.T) {
-		body := buildQuery("bob-uid", "x", nil, nil, 20, nil)
+		body := buildQuery("bob-uid", "x", false, nil, nil, 20, nil)
 		filter := body["query"].(map[string]any)["bool"].(map[string]any)["filter"].([]any)
 		assert.Len(t, filter[0].(map[string]any)["bool"].(map[string]any)["should"], 1)
 	})
 
 	t.Run("next page", func(t *testing.T) {
-		body := buildQuery("bob-uid", "x", nil, nil, 20, []any{1.5, "bob.example.net:f1"})
+		body := buildQuery("bob-uid", "x", false, nil, nil, 20, []any{1.5, "bob.example.net:f1"})
 		assert.Equal(t, []any{1.5, "bob.example.net:f1"}, body["search_after"])
 	})
 }
 
+func TestBuildQueryWithContent(t *testing.T) {
+	clauses := func(body map[string]any) []any {
+		must := body["query"].(map[string]any)["bool"].(map[string]any)["must"].([]any)
+		return must[0].(map[string]any)["bool"].(map[string]any)["should"].([]any)
+	}
+	body := buildQuery("bob-uid", "sales rep", true, nil, nil, 20, nil)
+	data, err := json.Marshal(clauses(body)[3:])
+	require.NoError(t, err)
+	stemmed := `["content.en", "content.fr", "content.es", "content.de", "content.it", "content.ru", "content.und"]`
+	exact := `["content.en.exact", "content.fr.exact", "content.es.exact", "content.de.exact", "content.it.exact", "content.ru.exact", "content.und"]`
+	assert.JSONEq(t, `[
+		{"multi_match": {"query": "sales rep", "operator": "and", "fields": `+stemmed+`, "_name": "content"}},
+		{"multi_match": {"query": "sales rep", "type": "phrase", "boost": 2, "fields": `+stemmed+`, "_name": "content"}},
+		{"multi_match": {"query": "sales rep", "operator": "and", "type": "bool_prefix", "fields": `+exact+`, "_name": "content"}}
+	]`, string(data))
+	data, err = json.Marshal(body["highlight"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"pre_tags": ["\ue000"], "post_tags": ["\ue001"], "number_of_fragments": 1,
+		"fragment_size": 150, "max_analyzer_offset": 999999, "fields": {"content.*": {}}}`, string(data))
+
+	// The analyzers cut l'a, 2024-1 and R&D: their last terms are short
+	for _, q := range []string{"sales re", "l'a", "facture d'a", "2024-1", "R&D", "東京"} {
+		assert.Len(t, clauses(buildQuery("bob-uid", q, true, nil, nil, 20, nil)), 5, "no prefix clause for %q", q)
+	}
+	assert.Len(t, clauses(buildQuery("bob-uid", "l'atelier", true, nil, nil, 20, nil)), 6)
+	off := buildQuery("bob-uid", "sales rep", false, nil, nil, 20, nil)
+	assert.Len(t, clauses(off), 3)
+	assert.NotContains(t, off, "highlight")
+}
+
+func TestContentTerms(t *testing.T) {
+	kept, last := contentTerms("Sales, re")
+	assert.Equal(t, "Sales, re", kept)
+	assert.Equal(t, "re", last)
+	_, last = contentTerms("abc東")
+	assert.Equal(t, "東", last, "an ideograph is a term alone")
+
+	words := make([]string, 40)
+	for i := range words {
+		words[i] = fmt.Sprintf("w%d", i)
+	}
+	kept, last = contentTerms(strings.Join(words, " "))
+	assert.Equal(t, strings.Join(words[:maxContentTerms], " "), kept)
+	assert.Equal(t, words[maxContentTerms-1], last)
+	kept, _ = contentTerms(strings.Repeat("東", 40))
+	assert.Equal(t, strings.Repeat("東", maxContentTerms), kept)
+}
+
+func TestNewHighlight(t *testing.T) {
+	h := newHighlight("Sales \ue000and\ue001 😀 \ue000purchases\ue001.")
+	assert.Equal(t, Highlight{Field: "content", Text: "Sales and 😀 purchases.", Ranges: [][2]int{{6, 3}, {13, 9}}}, h,
+		"the emoji counts 2 UTF-16 units")
+	assert.Equal(t, "élan", newHighlight("\ue000élan").Text, "an unclosed mark is dropped")
+	assert.Empty(t, newHighlight("\ue000élan").Ranges)
+
+	assert.Nil(t, contentHighlights(nil))
+	got := contentHighlights(map[string][]string{
+		"content.und":      {"\ue000raw\ue001"},
+		"content.fr.exact": {"\ue000exact\ue001"},
+		"content.fr":       {"\ue000stem\ue001", "second"},
+	})
+	assert.Equal(t, []Highlight{{Field: "content", Text: "stem", Ranges: [][2]int{{0, 4}}}}, got, "the stemmed one on a tie")
+	got = contentHighlights(map[string][]string{
+		"content.en":       {"\ue000invoices\ue001 and purchases"},
+		"content.en.exact": {"\ue000invoices\ue001 and \ue000purchases\ue001"},
+	})
+	assert.Equal(t, [][2]int{{0, 8}, {13, 9}}, got[0].Ranges, "the one that marks the most words")
+
+	t.Run("a long run without a word boundary is clipped", func(t *testing.T) {
+		run := strings.Repeat("x", 20_000)
+		h := newHighlight(run + " \ue000receipts\ue001 " + run)
+		assert.Len(t, h.Text, maxSnippetUnits)
+		require.Len(t, h.Ranges, 1)
+		assert.Equal(t, "receipts", h.Text[h.Ranges[0][0]:h.Ranges[0][0]+h.Ranges[0][1]])
+		assert.Equal(t, snippetSize/2, h.Ranges[0][0], "the match is near the start")
+
+		h = newHighlight(strings.Repeat("😀", 200) + "\ue000a\ue001")
+		assert.Equal(t, maxSnippetUnits-1, len(utf16.Encode([]rune(h.Text))), "a pair is not cut")
+		assert.NotContains(t, h.Text, "\ufffd")
+		assert.Equal(t, [][2]int{{maxSnippetUnits - 2, 1}}, h.Ranges)
+	})
+}
+
 func TestCursor(t *testing.T) {
-	binding := cursorBinding("bob.example.net", "report")
+	binding := cursorBinding("bob.example.net", "report", false)
 	cursor, err := encodeCursor([]any{2.25, "alice.example.net:f1"}, binding)
 	require.NoError(t, err)
 	after, err := decodeCursor(cursor, binding)
@@ -92,7 +177,7 @@ func TestCursor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, after)
 
-	for _, other := range []string{cursorBinding("bob.example.net", "budget"), cursorBinding("carol.example.net", "report")} {
+	for _, other := range []string{cursorBinding("bob.example.net", "budget", false), cursorBinding("carol.example.net", "report", false), cursorBinding("bob.example.net", "report", true)} {
 		_, err := decodeCursor(cursor, other)
 		assert.ErrorIs(t, err, ErrInvalidCursor, "a cursor is for the same caller and query")
 	}
@@ -223,7 +308,7 @@ func TestSearchWithOpenSearch(t *testing.T) {
 	require.NoError(t, err)
 	inSub := createTextFile(t, owner, sub.ID(), "agenda.txt")
 	other := createDrive(t, owner, caller, "drive-stranger", "/Other", stranger)
-	createTextFile(t, owner, other.ID(), "secret report.txt")
+	secret := createTextFile(t, owner, other.ID(), "secret report.txt")
 	// The owner lists the caller, but the caller does not hold the drive: a
 	// member took the address of the caller
 	claimed := createDrive(t, owner, caller, "drive-claimed", "/Claimed", member)
@@ -231,7 +316,7 @@ func TestSearchWithOpenSearch(t *testing.T) {
 	claimedCopy, err := sharing.FindSharing(caller, "drive-claimed")
 	require.NoError(t, err)
 	require.NoError(t, couchdb.DeleteDoc(caller, claimedCopy))
-	createTextFile(t, owner, consts.RootDirID, "private report.txt")
+	private := createTextFile(t, owner, consts.RootDirID, "private report.txt")
 
 	log := logger.WithNamespace("search-test")
 	require.NoError(t, Index(ctx, owner, log))
@@ -276,6 +361,47 @@ func TestSearchWithOpenSearch(t *testing.T) {
 	assert.Empty(t, res.Cursor, "a single page")
 	assert.Contains(t, res.Drives, "drive-member")
 	assert.NotContains(t, res.Drives, "drive-stranger")
+
+	t.Run("the text of the files", func(t *testing.T) {
+		const text = "Sales and purchases usually have invoices or receipts."
+		// As the content job writes it, also on files that the caller cannot see
+		var update strings.Builder
+		for _, key := range []string{Key(caller.Domain, own.ID()), Key(owner.Domain, secret.ID()), Key(owner.Domain, private.ID())} {
+			fmt.Fprintf(&update, `{"update":{"_id":%q}}`+"\n"+`{"doc":{"lang":"en","content":{"en":%q}}}`+"\n", key, text)
+		}
+		require.NoError(t, client.Bulk(ctx, FilesIndex, []byte(update.String())))
+		caller.FeatureFlags = map[string]any{contentFlag: true}
+		t.Cleanup(func() { caller.FeatureFlags = nil })
+		search := func(q string) []SearchHit {
+			res, err := Search(ctx, client, caller, q, 0, "")
+			require.NoError(t, err)
+			return res.Hits
+		}
+		require.Eventually(t, func() bool { return len(search("receipt")) > 0 }, 5*time.Second, 200*time.Millisecond)
+
+		hits := search("receipt")
+		require.Len(t, hits, 1, "the plural matches the singular, and the other files are not visible")
+		assert.Equal(t, own.ID(), hits[0].DocID)
+		assert.Equal(t, []Highlight{{Field: "content", Text: text, Ranges: [][2]int{{45, 8}}}}, hits[0].Highlights)
+
+		hits = search("invoices purch")
+		require.Len(t, hits, 1, "the word being typed")
+		assert.Equal(t, [][2]int{{10, 9}, {33, 8}}, hits[0].Highlights[0].Ranges)
+
+		hits = search("budget invoices")
+		require.Len(t, hits, 1)
+		assert.Empty(t, hits[0].Highlights, "a match on the name only has no snippet")
+
+		// A query of 255 characters, with as many clauses as one can have
+		words := make([]string, 64)
+		for i := range words {
+			words[i] = fmt.Sprintf("w%02d", i)
+		}
+		search(strings.Join(words, " "))
+
+		caller.FeatureFlags = nil
+		assert.Empty(t, search("receipt"), "the flag is off")
+	})
 
 	t.Run("pages", func(t *testing.T) {
 		first, err := Search(ctx, client, caller, "report", 1, "")

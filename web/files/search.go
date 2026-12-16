@@ -36,6 +36,8 @@ type apiSearchHit struct {
 	DirID     string `json:"dir_id"`
 	Path      string `json:"path"`
 	DriveID   string `json:"driveId,omitempty"`
+	// highlights go in the meta of the hit, not in its attributes
+	highlights []search.Highlight
 }
 
 func (h *apiSearchHit) ID() string                             { return h.DocID }
@@ -48,10 +50,23 @@ func (h *apiSearchHit) Relationships() jsonapi.RelationshipMap { return nil }
 func (h *apiSearchHit) Included() []jsonapi.Object             { return nil }
 func (h *apiSearchHit) Links() *jsonapi.LinksList              { return nil }
 
-var _ jsonapi.Object = (*apiSearchHit)(nil)
+// Highlights returns the snippet of the text where the hit matched, nil when
+// it matched by its name only.
+func (h *apiSearchHit) Highlights() any {
+	if len(h.highlights) == 0 {
+		return nil // A nil slice in an interface would be sent as null
+	}
+	return h.highlights
+}
+
+var (
+	_ jsonapi.Object      = (*apiSearchHit)(nil)
+	_ jsonapi.Highlighted = (*apiSearchHit)(nil)
+)
 
 // SearchFiles searches the files and folders of the user, and those of the
-// shared drives they are a member of, by their name.
+// shared drives they are a member of, by their name, and by their text when
+// the search.content.enabled flag is on.
 func SearchFiles(c echo.Context) error {
 	if err := middlewares.AllowWholeType(c, permission.GET, consts.Files); err != nil {
 		return err
@@ -101,6 +116,7 @@ func SearchFiles(c echo.Context) error {
 		objs = append(objs, &apiSearchHit{
 			DocID: h.DocID, Name: h.Name, Type: h.Type, Mime: h.Mime, Class: h.Class,
 			UpdatedAt: h.UpdatedAt, DirID: h.DirID, Path: path.Join("/", paths[i].Path, h.Name), DriveID: h.DriveID,
+			highlights: h.Highlights,
 		})
 	}
 

@@ -30,7 +30,8 @@ const (
 	// files (ADR 015).
 	ContentWorkerType = "search-index-content"
 	// contentFlag is the feature flag that turns on the indexing of the text
-	// of the files, for an instance or a context.
+	// of the files, for an instance or a context, and the search in the texts
+	// for the caller.
 	contentFlag = "search.content.enabled"
 	// extractorVersion starts content_md5: raising it makes search.Reset
 	// extract every file again.

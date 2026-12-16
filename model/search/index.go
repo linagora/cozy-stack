@@ -163,10 +163,11 @@ func Index(ctx context.Context, inst *instance.Instance, log logger.Logger) erro
 // bulkActions turns the changes into the NDJSON body of a _bulk request: the
 // changed docs are upserted, the deleted ones, those in a skipped tree and the
 // shortcuts of the sharings are removed. parents are the parent folders of the
-// changed files, ownerUID the id of the instance. The text of a file that the
-// antivirus policy av does not let preview is cleared, until its content is
-// clean, even with the flag off: the texts stay when the flag is turned off.
-// withContent tells if the text of the files is indexed.
+// changed files, ownerUID the id of the instance. withContent tells if the
+// text of the files is indexed: then the text of a file that the antivirus
+// policy av does not let preview is cleared, until its content is clean.
+// Without it, the text of a changed file is cleared, as no content job updates
+// it, and the texts of the other files stay.
 //
 // shortcut: a folder renamed or moved into or out of a skipped tree gives no
 // change for the files in it, as a file doc has no path: into it, its files
@@ -188,14 +189,14 @@ func bulkActions(domain, ownerUID string, av *config.AntivirusContextConfig, wit
 		}
 		doc.OwnerUID = ownerUID
 		_ = enc.Encode(map[string]any{"update": map[string]any{"_id": doc.ResourceKey, "retry_on_conflict": retryOnConflict}})
-		body := map[string]any{"doc": partialDoc(doc), "doc_as_upsert": true}
+		body := map[string]any{"doc": partialDoc(doc, !withContent && doc.Type == consts.FileType), "doc_as_upsert": true}
 		if withContent && doc.Type == consts.FileType {
 			// An update that changes no field keeps the version of the doc:
 			// a content job that read it before would write an old text.
 			body["detect_noop"] = false
 		}
 		_ = enc.Encode(body)
-		if doc.Type == consts.FileType && !previewAllowed(av, changeAVStatus(change.Doc)) {
+		if withContent && doc.Type == consts.FileType && !previewAllowed(av, changeAVStatus(change.Doc)) {
 			_ = enc.Encode(map[string]any{"update": map[string]any{"_id": doc.ResourceKey, "retry_on_conflict": retryOnConflict}})
 			_ = enc.Encode(map[string]any{"doc": contentDoc("", nil), "detect_noop": false})
 		}
@@ -208,14 +209,18 @@ func bulkActions(domain, ownerUID string, av *config.AntivirusContextConfig, wit
 const retryOnConflict = 3
 
 // partialDoc is the doc of an update, which keeps the fields that it does not
-// send, like the content of ADR 015. The fields that can be empty are sent as
-// null, so that a value that is gone is cleared.
-func partialDoc(doc *FileDocument) any {
+// send, like the content of ADR 015, unless clearText. The fields that can be
+// empty are sent as null, so that a value that is gone is cleared.
+func partialDoc(doc *FileDocument, clearText bool) any {
 	nilIfEmpty := func(s string) any {
 		if s == "" {
 			return nil
 		}
 		return s
+	}
+	var cleared *clearedText
+	if clearText {
+		cleared = &clearedText{Content: contentDoc("", nil)["content"]}
 	}
 	return struct {
 		*FileDocument
@@ -223,7 +228,16 @@ func partialDoc(doc *FileDocument) any {
 		Mime        any `json:"mime"`
 		Class       any `json:"class"`
 		UpdatedAt   any `json:"updated_at"`
-	}{doc, nilIfEmpty(doc.DisplayName), nilIfEmpty(doc.Mime), nilIfEmpty(doc.Class), nilIfEmpty(doc.UpdatedAt)}
+		*clearedText
+	}{doc, nilIfEmpty(doc.DisplayName), nilIfEmpty(doc.Mime), nilIfEmpty(doc.Class), nilIfEmpty(doc.UpdatedAt), cleared}
+}
+
+// clearedText are the fields of contentDoc for no text. Its fields are not
+// sent when it is nil.
+type clearedText struct {
+	Content    any `json:"content"`
+	Lang       any `json:"lang"`
+	ContentMD5 any `json:"content_md5"`
 }
 
 // docSkipped returns true if the file or folder is under a skipped folder. A
