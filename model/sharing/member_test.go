@@ -1253,3 +1253,35 @@ func TestPublishCollectedContacts(t *testing.T) {
 	require.NoError(t, PublishCollectedContacts(ctx, noEmail, silent, CollectedContactsMsg{Emails: []string{"erin@unknown.example"}}))
 	assert.Empty(t, silent.requests)
 }
+
+// A member who answers while another member is added: the answer must not
+// make the stack lose the added member, whose own answer would then get a 404.
+func TestAddContactsKeepsAConcurrentAnswer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+
+	s := createDriveSharingForGroupTest(t, inst, "Concurrent answer")
+	bob := createContactInGroups(t, inst, "ConcurrentBob", nil)
+	carol := createContactInGroups(t, inst, "ConcurrentCarol", nil)
+	require.NoError(t, s.AddGroupsAndContacts(inst, nil, []string{bob.ID()}, nil, false))
+
+	// Bob answers while s is still the revision before his answer
+	answered := &Sharing{}
+	require.NoError(t, couchdb.GetDoc(inst, consts.Sharings, s.SID, answered))
+	answered.Members[1].Status = MemberStatusReady
+	require.NoError(t, couchdb.UpdateDoc(inst, answered))
+
+	require.NoError(t, s.AddGroupsAndContacts(inst, nil, []string{carol.ID()}, nil, false))
+
+	stored := &Sharing{}
+	require.NoError(t, couchdb.GetDoc(inst, consts.Sharings, s.SID, stored))
+	require.Len(t, stored.Members, 3)
+	assert.Equal(t, MemberStatusReady, stored.Members[1].Status)
+	assert.Equal(t, "concurrentcarol@cozy.tools", stored.Members[2].Email)
+	require.Len(t, stored.Credentials, 2)
+	assert.Equal(t, s.Credentials[1].State, stored.Credentials[1].State, "the state sent to Carol")
+}

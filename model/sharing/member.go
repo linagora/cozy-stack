@@ -158,41 +158,45 @@ func (s *Sharing) AddGroupsAndContacts(inst *instance.Instance, groupIDs, contac
 	var collected []string
 	defer func() { EnqueueCollectedContacts(inst, collected) }()
 
-	for _, id := range contactIDs {
-		if err := s.AddContact(inst, id, readOnly); err != nil {
-			return err
+	return s.inviteAddedMembers(inst, func() error {
+		for _, id := range contactIDs {
+			if err := s.AddContact(inst, id, readOnly); err != nil {
+				return err
+			}
 		}
-	}
-	for _, email := range emails {
-		created, err := s.AddEmail(inst, email, readOnly)
-		if err != nil {
-			return err
+		for _, email := range emails {
+			created, err := s.AddEmail(inst, email, readOnly)
+			if err != nil {
+				return err
+			}
+			if created != "" {
+				collected = append(collected, created)
+			}
 		}
-		if created != "" {
-			collected = append(collected, created)
+		for _, id := range groupIDs {
+			if err := s.AddGroup(inst, id, readOnly); err != nil {
+				return err
+			}
 		}
-	}
-	for _, id := range groupIDs {
-		if err := s.AddGroup(inst, id, readOnly); err != nil {
-			return err
-		}
-	}
-	return s.inviteAddedMembers(inst)
+		return nil
+	})
 }
 
 // AddMembers adds members already resolved from contacts on another instance and invites them.
 func (s *Sharing) AddMembers(inst *instance.Instance, members []Member) error {
-	for _, m := range members {
-		if m.Email == "" && m.Instance == "" {
-			return contact.ErrNoMailAddress
+	return s.inviteAddedMembers(inst, func() error {
+		for _, m := range members {
+			if m.Email == "" && m.Instance == "" {
+				return contact.ErrNoMailAddress
+			}
+			// Only keep the identity fields: the members come from a request body
+			m = Member{Status: MemberStatusMailNotSent, Name: m.Name, Email: m.Email, Instance: m.Instance, ReadOnly: m.ReadOnly}
+			if _, _, err := s.addMember(inst, m); err != nil {
+				return err
+			}
 		}
-		// Only keep the identity fields: the members come from a request body
-		m = Member{Status: MemberStatusMailNotSent, Name: m.Name, Email: m.Email, Instance: m.Instance, ReadOnly: m.ReadOnly}
-		if _, _, err := s.addMember(inst, m); err != nil {
-			return err
-		}
-	}
-	return s.inviteAddedMembers(inst)
+		return nil
+	})
 }
 
 // MembersFromContacts resolves the contacts and the groups (expanded to their contacts) to members.
@@ -240,16 +244,37 @@ func MembersFromEmails(inst *instance.Instance, emails []string, readOnly bool) 
 	return members, created, nil
 }
 
-func (s *Sharing) inviteAddedMembers(inst *instance.Instance) error {
-	var err error
+// inviteAddedMembers applies add to the sharing, saves it and invites the
+// added members. When another change is saved meanwhile, such as the answer of
+// a member, add is applied again to the latest revision: the invitations must
+// carry the states that are saved, or the answers would not find them.
+func (s *Sharing) inviteAddedMembers(inst *instance.Instance, add func() error) error {
+	const retries = 3
 	var perms *permission.Permission
-	if s.PreviewPath != "" {
-		if perms, err = s.CreatePreviewPermissions(inst); err != nil {
+	for attempt := 0; ; attempt++ {
+		if err := add(); err != nil {
 			return err
 		}
+		var err error
+		if s.PreviewPath != "" {
+			if perms, err = s.CreatePreviewPermissions(inst); err != nil {
+				return err
+			}
+		}
+		err = couchdb.UpdateDoc(inst, s)
+		if err == nil {
+			break
+		}
+		if !couchdb.IsConflictError(err) || attempt >= retries {
+			return err
+		}
+		latest, err := FindSharing(inst, s.SID)
+		if err != nil {
+			return err
+		}
+		*s = *latest
 	}
-	_ = couchdb.UpdateDoc(inst, s)
-	if err = s.SendInvitations(inst, perms); err != nil {
+	if err := s.SendInvitations(inst, perms); err != nil {
 		return err
 	}
 	s.NotifyRecipients(inst)
