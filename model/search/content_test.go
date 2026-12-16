@@ -56,11 +56,13 @@ func TestBulkActionsClearBlockedText(t *testing.T) {
 		`"content_md5":null,"lang":null}}`, lines[3])
 	assert.Contains(t, lines[4], `"alice.example.net:f2"`, "a clean file keeps its text")
 
-	// The texts stay when the flag is turned off: a blocked file still loses its text
+	// Without the flag, the text of every changed file is cleared in its update
 	off := strings.Split(strings.TrimSpace(string(bulkActions(domain, "alice-uid", av, false, changes, nil))), "\n")
-	require.Len(t, off, 6)
-	assert.NotContains(t, off[1], "detect_noop")
-	assert.Equal(t, lines[3], off[3])
+	require.Len(t, off, 4)
+	for _, doc := range []string{off[1], off[3]} {
+		assert.NotContains(t, doc, "detect_noop")
+		assert.Contains(t, doc, `"content":{"de":null,"en":null,"es":null,"fr":null,"it":null,"ru":null,"und":null},"lang":null,"content_md5":null}`)
+	}
 }
 
 func TestIndexContent(t *testing.T) {
@@ -94,7 +96,11 @@ func TestIndexContent(t *testing.T) {
 		require.NoError(t, Index(ctx, inst, log))
 		assert.Empty(t, pushed)
 		require.NoError(t, IndexContent(ctx, inst, []string{file.ID()}, log))
-		assert.Nil(t, indexed(t, client, inst.Domain, file.ID())[file.ID()]["content"])
+		got := indexed(t, client, inst.Domain, file.ID())[file.ID()]
+		assert.Nil(t, got["lang"])
+		for lang, text := range got["content"].(map[string]any) {
+			assert.Nil(t, text, lang)
+		}
 	})
 
 	inst.FeatureFlags = map[string]any{contentFlag: true}

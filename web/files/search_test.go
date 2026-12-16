@@ -155,6 +155,40 @@ func TestSearchFiles(t *testing.T) {
 		post(t, tok, "/files/search?page[cursor]=nope", map[string]any{"q": "report"}).Status(400)
 	})
 
+	t.Run("the text of a file, with its snippet in the meta", func(t *testing.T) {
+		notes := createFile(inst, dir.ID(), "notes.txt", "text/plain", "text")
+		require.NoError(t, search.Index(ctx, inst, logger.WithNamespace("search-test")))
+		// As the content job writes it
+		update := fmt.Sprintf(`{"update":{"_id":%q}}`+"\n"+`{"doc":{"lang":"en","content":{"en":%q}}}`+"\n",
+			search.Key(inst.Domain, notes.ID()), "The café keeps the receipts in a box.")
+		require.NoError(t, client.Bulk(ctx, search.FilesIndex, []byte(update)))
+		inst.FeatureFlags = map[string]any{"search.content.enabled": true}
+		require.NoError(t, instance.Update(inst))
+		t.Cleanup(func() {
+			inst.FeatureFlags = nil
+			require.NoError(t, instance.Update(inst))
+		})
+
+		var data *httpexpect.Array
+		require.Eventually(t, func() bool {
+			data = post(t, tok, "/files/search", map[string]any{"q": "receipt"}).
+				Status(200).JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).Object().
+				Value("data").Array()
+			return len(data.Iter()) == 1
+		}, 5*time.Second, 200*time.Millisecond)
+		hit := data.Value(0).Object()
+		hit.HasValue("id", notes.ID())
+		hit.Value("attributes").Object().NotContainsKey("highlights")
+		hit.Value("meta").Object().Value("highlights").IsEqual([]any{map[string]any{
+			"field": "content", "text": "The café keeps the receipts in a box.", "ranges": []any{[]any{19, 8}},
+		}})
+
+		// A match on the name has no snippet
+		obj := post(t, tok, "/files/search", map[string]any{"q": "quarterly"}).
+			Status(200).JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).Object()
+		obj.Value("data").Array().Value(0).Object().Value("meta").Object().NotContainsKey("highlights")
+	})
+
 	t.Run("a file whose folder was trashed after indexing is left out", func(t *testing.T) {
 		gone, err := vfs.MkdirAll(inst.VFS(), "/Gone")
 		require.NoError(t, err)

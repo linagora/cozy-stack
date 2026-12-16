@@ -22,6 +22,13 @@ type Meta struct {
 	Count          *int                    `json:"count,omitempty"`
 	FileID         string                  `json:"file_id,omitempty"`
 	ExecutionStats *couchdb.ExecutionStats `json:"execution_stats,omitempty"`
+	Highlights     any                     `json:"highlights,omitempty"`
+}
+
+// Highlighted is an Object found by a search, which gives in its meta the
+// parts of it that match the query (nil for none).
+type Highlighted interface {
+	Highlights() any
 }
 
 // LinksList is the common links used in JSON-API for the top-level or a
@@ -135,11 +142,15 @@ func newObjectMarshalling(o Object) (*ObjectMarshalling, error) {
 		return nil, err
 	}
 
+	meta := Meta{Rev: rev}
+	if h, ok := o.(Highlighted); ok {
+		meta.Highlights = h.Highlights()
+	}
 	return &ObjectMarshalling{
 		Type:          o.DocType(),
 		ID:            id,
 		Attributes:    (*json.RawMessage)(&b),
-		Meta:          Meta{Rev: rev},
+		Meta:          meta,
 		Links:         links,
 		Relationships: rels,
 	}, nil

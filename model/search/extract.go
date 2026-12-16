@@ -84,7 +84,7 @@ var xmlBreaks = []string{"p", "h", "si", "tc", "table-cell", "br", "line-break",
 
 // markers removes the two private-use characters that mark the matches in the
 // snippets of a search: icon fonts put them in PDF and HTML files.
-var markers = strings.NewReplacer(string(rune(0xE000)), "", string(rune(0xE001)), "")
+var markers = strings.NewReplacer(string(markStart), "", string(markEnd), "")
 
 // Content is the content of a file, read in sequence or, for the zip formats,
 // at random places.

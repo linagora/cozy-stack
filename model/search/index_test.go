@@ -45,14 +45,16 @@ func TestBulkActions(t *testing.T) {
 	}
 	// The fields that can be empty are sent as null, to clear an old value
 	const nulls = `"display_name":null,"mime":null,"class":null,"updated_at":null`
+	// Without the flag, no content job updates the text of a changed file
+	const noText = `,"content":{"de":null,"en":null,"es":null,"fr":null,"it":null,"ru":null,"und":null},"lang":null,"content_md5":null`
 	assert.Equal(t,
 		`{"update":{"_id":"alice.example.net:f1","retry_on_conflict":3}}`+"\n"+
 			`{"doc":{"resource_key":"alice.example.net:f1","owner_instance_id":"alice.example.net","doc_id":"f1","dir_id":"d1",`+
 			`"scoped_dir_key":"alice.example.net:d1","type":"file","name":"`+norm.NFC.String(stored)+`","trashed":false,"owner_uid":"alice-uid",`+
-			`"display_name":"`+stored+`","mime":"text/plain","class":null,"updated_at":null},"doc_as_upsert":true}`+"\n"+
+			`"display_name":"`+stored+`","mime":"text/plain","class":null,"updated_at":null`+noText+`},"doc_as_upsert":true}`+"\n"+
 			`{"update":{"_id":"alice.example.net:f4","retry_on_conflict":3}}`+"\n"+
 			`{"doc":{"resource_key":"alice.example.net:f4","owner_instance_id":"alice.example.net","doc_id":"f4","dir_id":"gone",`+
-			`"scoped_dir_key":"alice.example.net:gone","type":"file","name":"b.txt","trashed":false,"owner_uid":"alice-uid",`+nulls+`},"doc_as_upsert":true}`+"\n"+
+			`"scoped_dir_key":"alice.example.net:gone","type":"file","name":"b.txt","trashed":false,"owner_uid":"alice-uid",`+nulls+noText+`},"doc_as_upsert":true}`+"\n"+
 			`{"delete":{"_id":"alice.example.net:f2"}}`+"\n"+
 			`{"delete":{"_id":"alice.example.net:f3"}}`+"\n"+
 			`{"delete":{"_id":"alice.example.net:d2"}}`+"\n"+
@@ -162,6 +164,10 @@ func TestIndex(t *testing.T) {
 	})
 
 	t.Run("a change of the metadata keeps the content", func(t *testing.T) {
+		// Without the flag, the text of a changed file is cleared
+		inst.FeatureFlags = map[string]any{contentFlag: true}
+		pushContentJob = func(*instance.Instance, []string) error { return nil }
+		t.Cleanup(func() { inst.FeatureFlags, pushContentJob = nil, defaultPushContentJob })
 		name := "Café.txt" // the file is renamed to its composed form
 		doc := createTextFile(t, inst, dir.ID(), norm.NFD.String(name))
 		require.NoError(t, Index(ctx, inst, log))
