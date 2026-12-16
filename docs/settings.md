@@ -1361,6 +1361,148 @@ Content-Disposition: attachment; filename="app-account.mobileconfig"
 Cache-Control: no-store
 ```
 
+## Notification preferences
+
+The notification preferences hold the events, on what the user shares, that the
+user wants a mail for, and how often. They are saved in the
+`io.cozy.settings.notifications` document, which can only be written with
+`PUT /settings/notifications`: the [data API](data-system.md) refuses to update
+or delete it.
+
+The `drive.item.opened` and `drive.item.downloaded` events are a best effort,
+not an audit trail: the stack relies on what the client of the reader declares.
+
+### GET /settings/notifications
+
+Returns the preferences of the user. When they have never been saved, the
+response has the default values, shown below, and no revision.
+
+#### Request
+
+```http
+GET /settings/notifications HTTP/1.1
+Host: alice.example.com
+Accept: application/vnd.api+json
+Authorization: Bearer app-token
+```
+
+#### Response
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/vnd.api+json
+```
+
+```json
+{
+    "data": {
+        "type": "io.cozy.settings",
+        "id": "io.cozy.settings.notifications",
+        "meta": {},
+        "attributes": {
+            "mail": {
+                "frequency": "instant",
+                "events": {
+                    "drive.item.opened": true,
+                    "drive.item.downloaded": true,
+                    "drive.file.updated": false,
+                    "drive.file.created": false,
+                    "drive.folder.created": false
+                }
+            }
+        },
+        "links": {
+            "self": "/settings/notifications"
+        }
+    }
+}
+```
+
+#### Permissions
+
+To use this endpoint, an application needs a permission on the type
+`io.cozy.settings` for the verb `GET`. It can be restricted to the
+`io.cozy.settings.notifications` document.
+
+### PUT /settings/notifications
+
+Saves the preferences of the user. The attributes are the whole document: the
+`frequency` (`instant`, `daily` or `weekly`) and the five events, each one
+`true` or `false`. The `rev` is the one of the last response, and is left out
+for the first save.
+
+The attributes have the `mail` key only: another one, such as the `_id` of a
+document normalized by cozy-client, gets a `422`. A client that writes the
+settings documents with the data API, as `save` does in cozy-client for all but
+the instance one, has to call this route itself.
+
+#### Request
+
+```http
+PUT /settings/notifications HTTP/1.1
+Host: alice.example.com
+Accept: application/vnd.api+json
+Content-Type: application/vnd.api+json
+Authorization: Bearer app-token
+```
+
+```json
+{
+    "data": {
+        "type": "io.cozy.settings",
+        "id": "io.cozy.settings.notifications",
+        "meta": {
+            "rev": "1-56521545485448482"
+        },
+        "attributes": {
+            "mail": {
+                "frequency": "daily",
+                "events": {
+                    "drive.item.opened": true,
+                    "drive.item.downloaded": false,
+                    "drive.file.updated": true,
+                    "drive.file.created": false,
+                    "drive.folder.created": false
+                }
+            }
+        }
+    }
+}
+```
+
+#### Response
+
+The response is the saved document, with its new revision, in the same format as
+for `GET /settings/notifications`.
+
+#### Status codes
+
+- `200 OK`, when the preferences have been saved, the first time included
+- `400 Bad Request`, when the body is not a JSON:API document with attributes
+- `403 Forbidden`, when the permission below is missing
+- `409 Conflict`, when the revision is not the last one, or is missing while
+  the document exists
+- `422 Unprocessable Entity`, when the frequency or an event is missing, unknown
+  or of the wrong type
+
+#### Permissions
+
+To use this endpoint, an application needs a permission on the type
+`io.cozy.settings` for the verb `PUT`. It can be restricted to the
+`io.cozy.settings.notifications` document:
+
+```json
+{
+    "permissions": {
+        "notifications": {
+            "type": "io.cozy.settings",
+            "verbs": ["PUT"],
+            "values": ["io.cozy.settings.notifications"]
+        }
+    }
+}
+```
+
 ## Avatar
 
 ### PUT /settings/avatar

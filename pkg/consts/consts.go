@@ -40,6 +40,9 @@ const (
 	PersonalUsageID = "io.cozy.settings.personal-usage"
 	// InstanceSettingsID is the id of settings document for the instance
 	InstanceSettingsID = "io.cozy.settings.instance"
+	// NotificationsSettingsID is the id of the settings document with the
+	// notification preferences of the user.
+	NotificationsSettingsID = "io.cozy.settings.notifications"
 	// CapabilitiesSettingsID is the id of the settings document with the
 	// capabilities for a given instance
 	CapabilitiesSettingsID = "io.cozy.settings.capabilities"
