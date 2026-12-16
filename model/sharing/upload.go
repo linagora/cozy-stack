@@ -426,6 +426,15 @@ type FileDocWithRevisions struct {
 	Revisions RevsStruct `json:"_revisions"`
 }
 
+// UnmarshalJSON ignores the sender's local pointer identity regardless of its format.
+func (f *FileDocWithRevisions) UnmarshalJSON(data []byte) error {
+	type payload FileDocWithRevisions
+	return json.Unmarshal(data, &struct {
+		*payload
+		Ignored json.RawMessage `json:"docs_pointer"`
+	}{payload: (*payload)(f)})
+}
+
 // Clone is part of the couchdb.Doc interface
 func (f *FileDocWithRevisions) Clone() couchdb.Doc {
 	panic("FileDocWithRevisions must not be cloned")
