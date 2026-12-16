@@ -116,6 +116,7 @@ func (s *Sharing) SortFilesToSent(files []map[string]interface{}) {
 //
 // ruleIndexes is a map of "doctype-docid" -> rule index
 func (s *Sharing) TransformFileToSent(doc map[string]interface{}, xorKey []byte, ruleIndex int) {
+	delete(doc, "docs_pointer")
 	if doc["type"] == consts.DirType {
 		delete(doc, "path")
 		delete(doc, "not_synchronized_on")
