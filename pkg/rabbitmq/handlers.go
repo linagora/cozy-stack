@@ -621,8 +621,16 @@ func (h *DomainSubscriptionChangedHandler) Handle(ctx context.Context, d amqp.De
 
 	updated := 0
 	for _, inst := range list {
+		diskQuota := msg.Features.Stack.DiskQuota
+		// The organization instance holds the organization drives: the
+		// Cloudery gives it the size of the organization's pool, not the quota of a seat.
+		// A zero quota leaves it unchanged in Patch, while -1 (no quota) still
+		// applies to it.
+		if diskQuota > 0 && inst.IsOrganizationInstance() {
+			diskQuota = 0
+		}
 		err := lifecycle.Patch(inst, &lifecycle.Options{
-			DiskQuota:    msg.Features.Stack.DiskQuota,
+			DiskQuota:    diskQuota,
 			FeatureSets:  msg.Features.Stack.FeatureSets,
 			FromOrgPlan:  true,
 			FromCloudery: true, // XXX: do not update the instance on the Cloudery as the message comes from the Cloudery

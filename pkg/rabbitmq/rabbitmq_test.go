@@ -903,6 +903,62 @@ func TestHandlers(t *testing.T) {
 		require.Equal(t, int64(50000000000), updated.DiskQuota())
 	})
 
+	t.Run("ChangeOrganizationSubscriptionKeepsOrganizationInstanceQuota", func(t *testing.T) {
+		orgID, orgDomain := "poolorg", "pool.example.com"
+		for _, domain := range []string{orgID + ".local", "member.local"} {
+			_, err := lifecycle.Create(&lifecycle.Options{
+				Domain:      domain,
+				OrgID:       orgID,
+				OrgDomain:   orgDomain,
+				FeatureSets: []string{"previous-plan"},
+				DiskQuota:   5000000000000,
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = lifecycle.Destroy(domain) })
+		}
+
+		body, err := json.Marshal(rabbitmq.DomainSubscriptionChangedMessage{
+			Domain: orgDomain,
+			Features: rabbitmq.SubscriptionFeatures{
+				Stack: rabbitmq.SubscriptionStackFeatures{
+					FeatureSets: []string{"organization-plan"},
+					DiskQuota:   500000000000,
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.NoError(t, rabbitmq.NewDomainSubscriptionChangedHandler().Handle(testCtx(t), amqp.Delivery{Body: body}))
+
+		org, err := lifecycle.GetInstance(orgID + ".local")
+		require.NoError(t, err)
+		require.True(t, org.IsOrganizationInstance())
+		require.Equal(t, []string{"organization-plan"}, org.FeatureSets)
+		require.Equal(t, int64(5000000000000), org.DiskQuota())
+
+		member, err := lifecycle.GetInstance("member.local")
+		require.NoError(t, err)
+		require.Equal(t, []string{"organization-plan"}, member.FeatureSets)
+		require.Equal(t, int64(500000000000), member.DiskQuota())
+
+		body, err = json.Marshal(rabbitmq.DomainSubscriptionChangedMessage{
+			Domain: orgDomain,
+			Features: rabbitmq.SubscriptionFeatures{
+				Stack: rabbitmq.SubscriptionStackFeatures{
+					FeatureSets: []string{"organization-plan"},
+					DiskQuota:   -1,
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.NoError(t, rabbitmq.NewDomainSubscriptionChangedHandler().Handle(testCtx(t), amqp.Delivery{Body: body}))
+
+		for _, domain := range []string{orgID + ".local", "member.local"} {
+			inst, err := lifecycle.GetInstance(domain)
+			require.NoError(t, err)
+			require.Equal(t, int64(0), inst.DiskQuota(), domain)
+		}
+	})
+
 	t.Run("InstallApp", func(t *testing.T) {
 		// Configure RabbitMQ before starting the stack so it is initialized by the stack
 		setup := setUpRabbitMQConfig(t, MQ, "InstallApp")
