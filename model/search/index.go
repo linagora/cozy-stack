@@ -148,9 +148,9 @@ func Index(ctx context.Context, inst *instance.Instance, log logger.Logger) erro
 }
 
 // bulkActions turns the changes into the NDJSON body of a _bulk request: the
-// changed docs are upserted, the deleted ones and those in a skipped tree are
-// removed. parents are the parent folders of the changed files, ownerUID the
-// id of the instance.
+// changed docs are upserted, the deleted ones, those in a skipped tree and the
+// shortcuts of the sharings are removed. parents are the parent folders of the
+// changed files, ownerUID the id of the instance.
 //
 // shortcut: a folder renamed or moved into or out of a skipped tree gives no
 // change for the files in it, as a file doc has no path: into it, its files
@@ -160,7 +160,7 @@ func bulkActions(domain, ownerUID string, changes []couchdb.Change, parents map[
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	for _, change := range changes {
-		if change.Deleted || docSkipped(change.Doc, parents) {
+		if change.Deleted || docSkipped(change.Doc, parents) || sharingShortcut(change.Doc) {
 			if !strings.HasPrefix(change.DocID, "_design/") {
 				_ = enc.Encode(map[string]any{"delete": map[string]string{"_id": Key(domain, change.DocID)}})
 			}
@@ -210,6 +210,18 @@ func docSkipped(doc couchdb.JSONDoc, parents map[string]*vfs.DirDoc) bool {
 	dirID, _ := doc.M["dir_id"].(string)
 	parent := parents[dirID]
 	return parent != nil && contentSkipped(parent.Fullpath)
+}
+
+// sharingShortcut returns true for the shortcut of a sharing, as
+// isSharingShortcut of cozy-client does: the search finds an accepted drive
+// itself, and Drive lists the sharings not accepted yet in its own view.
+func sharingShortcut(doc couchdb.JSONDoc) bool {
+	if doc.M["class"] != "shortcut" {
+		return false
+	}
+	metadata, _ := doc.M["metadata"].(map[string]any)
+	sharing, _ := metadata["sharing"].(map[string]any)
+	return sharing["status"] != nil
 }
 
 // loadParents returns the parent folders of the changed files, as the file

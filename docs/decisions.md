@@ -556,3 +556,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
 - Why: A document can appear in several drives. Neither the first match nor the first page necessarily contains the file a command targets.
 - Scope: `model/pointer` lookup only. Metadata is not trusted proof of identity. A writer must also check the specific drive, restore candidates and authorization before acting.
+
+## 2026-12-16, [Product] Search does not show the shortcuts of the sharings
+
+- Decision: the search index leaves out the shortcuts of the sharings, those with `metadata.sharing.status` (`isSharingShortcut` of cozy-client): the shortcut of an accepted drive and that of a sharing not accepted yet. A shortcut made by the user stays.
+- Decided by: Anton Shepilov (author)
+- Why: the search finds an accepted drive itself, its folder or its file, which opens in the drive, so its shortcut was a second hit. The shortcut of a sharing not accepted yet left Drive for the preview page of the sharer's instance; Drive lists these sharings in its sharings view, and already hides their shortcuts from the recents and the folder picker. The shortcuts already indexed leave the index at the next `cozy-stack search reset` of their instance.
+- Scope: `model/search` (`bulkActions`), `POST /files/search`.
