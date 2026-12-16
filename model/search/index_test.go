@@ -75,10 +75,14 @@ func TestSharingShortcutsAreNotIndexed(t *testing.T) {
 		shortcut("pending", consts.SharedWithMeDirID, map[string]any{"sharing": map[string]any{"status": "new"},
 			"target": map[string]any{"_type": consts.Files}}),
 		shortcut("link", consts.RootDirID, nil),
+		// Renamed without its extension: a new class, the same metadata
+		{DocID: "renamed", Doc: couchdb.JSONDoc{M: map[string]any{"_id": "renamed", "type": "file", "name": "Drive",
+			"dir_id": consts.RootDirID, "class": "files", "metadata": map[string]any{"sharing": map[string]any{"status": "seen"}}}}},
 	}
 	ndjson := string(bulkActions(domain, "alice-uid", changes, nil))
 	assert.Contains(t, ndjson, `{"delete":{"_id":"alice.example.net:drive"}}`)
 	assert.Contains(t, ndjson, `{"delete":{"_id":"alice.example.net:pending"}}`)
+	assert.Contains(t, ndjson, `{"delete":{"_id":"alice.example.net:renamed"}}`)
 	assert.Contains(t, ndjson, `{"update":{"_id":"alice.example.net:link","retry_on_conflict":3}}`,
 		"a shortcut made by the user is found")
 }
