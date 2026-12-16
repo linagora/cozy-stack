@@ -626,7 +626,7 @@ func (s *Sharing) DelegateAddInvitation(inst *instance.Instance, memberIndex int
 		return ErrInternalServerError
 	}
 	var states map[string]string
-	if err = json.NewDecoder(remoteBody(res)).Decode(&states); err != nil {
+	if err = json.NewDecoder(res.Body).Decode(&states); err != nil {
 		return err
 	}
 

@@ -130,6 +130,8 @@ func (c *Client) Req(opts *request.Options) (*http.Response, error) {
 	opts.Client = c.Client
 	opts.UserAgent = c.UserAgent
 	opts.ParseError = parseJSONAPIError
+	// Listings for the CLI and file contents can be bigger than MaxJSONBody.
+	opts.NoBodyLimit = true
 	return request.Req(opts)
 }
 

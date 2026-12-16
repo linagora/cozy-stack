@@ -339,7 +339,7 @@ func (s *Sharing) uploadFile(inst *instance.Instance, m *Member, file map[string
 		return nil
 	}
 	var resBody KeyToUpload
-	if err = json.NewDecoder(remoteBody(res)).Decode(&resBody); err != nil {
+	if err = json.NewDecoder(res.Body).Decode(&resBody); err != nil {
 		return err
 	}
 

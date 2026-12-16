@@ -1155,7 +1155,7 @@ func (s *Sharing) GetPreviewURL(inst *instance.Instance, state string) (string, 
 	defer res.Body.Close()
 
 	var data map[string]interface{}
-	if err = json.NewDecoder(remoteBody(res)).Decode(&data); err != nil {
+	if err = json.NewDecoder(res.Body).Decode(&data); err != nil {
 		return "", ErrRequestFailed
 	}
 
@@ -1479,15 +1479,9 @@ func (s *Sharing) sendPublicKeyToOwner(inst *instance.Instance, publicKey string
 	if err != nil {
 		return err
 	}
-	_, _ = io.Copy(io.Discard, remoteBody(res))
+	_, _ = io.Copy(io.Discard, res.Body)
 	res.Body.Close()
 	return nil
-}
-
-// remoteBody bounds what is read of a response from another Cozy: a member
-// can give any server, which could answer with a body that never ends.
-func remoteBody(res *http.Response) io.Reader {
-	return io.LimitReader(res.Body, request.MaxJSONBody)
 }
 
 // CheckSharings will scan all the io.cozy.sharings documents and check their

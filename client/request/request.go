@@ -48,6 +48,9 @@ type (
 		Client        *http.Client
 		UserAgent     string
 		ParseError    func(res *http.Response, b []byte) error
+		// NoBodyLimit lets the response body go past MaxJSONBody, for a trusted
+		// server or a file content.
+		NoBodyLimit bool
 	}
 
 	// Error is the typical JSON-API error returned by the API
@@ -157,6 +160,11 @@ func Req(opts *Options) (*http.Response, error) {
 		return res, parseError(opts, res)
 	}
 
+	if !opts.NoBodyLimit {
+		// An error past the bound, where a LimitReader would end a file short.
+		res.Body = http.MaxBytesReader(nil, res.Body, MaxJSONBody)
+	}
+
 	if opts.NoResponse {
 		err = res.Body.Close()
 		if err != nil {
@@ -167,9 +175,9 @@ func Req(opts *Options) (*http.Response, error) {
 	return res, nil
 }
 
-// MaxJSONBody is how much of a JSON response from another server is decoded:
-// that server can be any one, like the Cozy a sharing member gives. It is
-// above the 8 MB that CouchDB accepts for a document.
+// MaxJSONBody is how much of a successful response Req lets be read: the
+// server can be any one, like the Cozy a sharing member gives. It is above the
+// 8 MB that CouchDB accepts for a document.
 const MaxJSONBody = 16 << 20
 
 // maxErrorBody is how much of an error response is read: the other side can
@@ -267,7 +275,7 @@ func ReadSSE(r io.ReadCloser, ch chan *SSEEvent) {
 
 // ReadJSON reads the content of the specified ReadCloser and closes it.
 func ReadJSON(r io.ReadCloser, data interface{}) error {
-	err := json.NewDecoder(io.LimitReader(r, MaxJSONBody)).Decode(&data)
+	err := json.NewDecoder(r).Decode(&data)
 	if cerr := r.Close(); err == nil && cerr != nil {
 		err = cerr
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -531,7 +532,7 @@ func (s *Sharing) sendAnswer(inst *instance.Instance, state string) error {
 	}
 
 	var creds Credentials
-	if _, err = jsonapi.BindResponse(remoteBody(res), &creds); err != nil {
+	if _, err = jsonapi.BindResponse(res.Body, &creds); err != nil {
 		return ErrRequestFailed
 	}
 	s.Credentials[0].XorKey = creds.XorKey
@@ -973,7 +974,8 @@ func TryTokenForMovedSharing(i *instance.Instance, c *oauth.Client, token string
 		return "", claims, false
 	}
 	body := &auth.AccessToken{}
-	if err = json.NewDecoder(remoteBody(res)).Decode(&body); err != nil || body.AccessToken == "" {
+	// This call skips request.Req and its bound on the body.
+	if err = json.NewDecoder(io.LimitReader(res.Body, request.MaxJSONBody)).Decode(&body); err != nil || body.AccessToken == "" {
 		return "", claims, false
 	}
 	other := permission.Claims{}
