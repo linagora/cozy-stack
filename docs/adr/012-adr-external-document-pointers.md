@@ -100,7 +100,7 @@ Use the lab's rules as the starting point for access changes requested from Driv
 
 ### What if Docs refuses the move?
 
-If Bob's move requires an access change in Docs, Stack marks the pointer `pending` and publishes the move event. Drive may show Bob the provisional move but must not reveal the entry or its title to anyone not already allowed to see them.
+If Bob's move requires an access change in Docs, Stack sets `pending` in the pointer's metadata and publishes the move event. This flag is the only status Drive needs from Stack. How Drive presents it is a separate frontend decision. Drive must not reveal the entry or its title to anyone not already allowed to see them.
 
 `twake-docs-side-service` asks Docs to change access for Finance members.
 
@@ -112,26 +112,23 @@ If Bob's move requires an access change in Docs, Stack marks the pointer `pendin
 
 ## How the first rollout works
 
-The first rollout covers Docs pointers in both personal and shared drives. Shared-drive changes are in scope, but each action must meet the conditions for enabling it below.
+**Proof of concept.** The Docs pilot can run without `pending` in a development environment. A successful demonstration does not prove that Drive and Docs stay consistent after a refusal or a timeout.
+
+**First production rollout.** Docs pointers are in scope for both personal and shared drives. Before enabling an action that requires a change in Docs, including a move into a shared drive that changes access, Stack must track the provisional entry with `pending`. Drive may show the move to the person who made it, but must not expose the title to new viewers or report success before confirmation. Actions that only change Drive need no confirmation from Docs.
 
 **Why use RabbitMQ for Stack?** The proposal keeps the lab's message-based interface for Stack.
 
 A scoped HTTP API on Stack would let us authenticate each request and return a result for each item. It would also require a new cross-instance API, credentials, and a reachable Stack for each request. With RabbitMQ, we must limit the service's privileges and verify what actually changed.
 
-**Unreliable delivery.** Messages can arrive twice, out of order, or not at all. For the pilot: run one worker, ignore duplicate deliveries, and reread the current state to repair personal entries. This favors a listing that can be corrected over an ordered history of every action. It never justifies delaying a revocation in Docs.
+**Unreliable delivery.** Messages can arrive twice, out of order, or not at all. The pilot runs several replicas of the service. Docs and Stack use timestamps to reject older updates, but these checks do not order every user action. Each replica must tolerate duplicate deliveries. Run the nightly reconciliation once as a scheduled job, not once per replica. It rereads current state to repair personal entries. The nightly schedule does not guarantee a maximum synchronization delay. The implementation determines how much to scan per run and how to batch the work. It never justifies delaying a revocation in Docs.
 
-## Conditions for enabling it
+## Conditions for enabling actions in production
 
 1. **Restricted service account.** Give `twake-docs-side-service` its own broker credentials, and limit what it can send and receive to the intended deployment. On a shared deployment, Stack enforces which apps, pointer file types and instances the service may act on. An app name in a message does not authenticate its sender.
 2. **Restricted events.** Agree who may receive events and which fields they need. Restrict routing, retention and logging of titles, member identities, evidence of who acted, and recovery data.
 3. **Explicit activation and measurement.** Enable commands and events explicitly for known participants before exposing the UI. Measure missed writes, retries, queue delay, differences found during repair, and stale titles. Test actual access and revocation in Docs separately.
 4. **No early success.** Drive can report which files or folders Stack moved. That does not mean Docs accepted the access changes. For each pointer that needs a change in Docs, Drive must wait for both systems to confirm their part before showing that change as complete. Verify recovery from an interruption before enabling the action; the current implementation does not guarantee it.
 5. **Access changes from Drive.** Before enabling an action, verify who may request the change and who may authorize it in Docs under the lab's rules, including across organizations if applicable. Stack must identify who actually performed the action. If it cannot, the service must not request a change to Docs permissions on the strength of that action.
-
-## Open questions
-
-- What should Drive show when an action that needs Docs cannot finish?
-- What delays and scan sizes are acceptable, and who assists when recovery cannot finish automatically?
 
 ## Out of scope
 
@@ -156,23 +153,35 @@ The service retries transient failures. If retries run out, RabbitMQ keeps the f
 
 **For the first rollout, we consider retries and DLQ replay sufficient for rollback. We do not propose a separate rollback service in Stack.** This assumes the failed message reached the queue. Replay cannot recover an event Stack never published or a command Stack discarded after delivery (see Appendix B).
 
+When automatic recovery fails, the operations team investigates using existing logs and replays queued messages where appropriate. The first rollout adds no dedicated administration interface.
+
 ### Applying a correction safely
 
 - **Unknown result.** Keep `pending` until a reply or a check with Docs establishes the outcome of that attempt. Never retry an uncertain create or copy as a new action.
-- **Newer changes.** Each system must check at write time that the operation is still current. Otherwise use current state, not an old snapshot. Never restore revoked rights or remove unrelated grants.
-- **Original folder unavailable.** Remove the rejected placement if the move is still current. Return the pointer only if current permissions allow it without widening visibility. Stack may recreate a confirmed deleted folder under its original parent only under the same conditions and with permission to create it. A failed check or lost access is not proof of deletion. If no safe return is possible, keep the pointer out of unapproved listings, retain the details needed for assisted repair and notify an authorized user.
+- **Newer changes.** Each system must check at write time that the operation is still current. Otherwise use current state, not an old snapshot. Never restore revoked rights or remove unrelated grants. This applies to routine synchronization too, not just rollback.
+- **Original folder unavailable.** Remove the rejected placement if the move is still current. Return the pointer only if current permissions allow it without widening visibility. Stack may recreate a confirmed deleted folder under its original parent only under the same conditions and with permission to create it. A failed check or lost access is not proof of deletion. If no safe return is possible, keep the pointer out of unapproved listings and retain the details needed for assisted repair.
 
 ### When only some documents move
 
 Suppose Bob moves a folder into Finance. Docs accepts the access change for eight documents and refuses it for two. `twake-docs-side-service` handles each document independently and asks Stack to correct only the two rejected placements. The other eight stay in Finance.
 
-Drive shows each correction through real-time updates. The first rollout does not require a separate summary of the asynchronous results from Docs.
+Stack publishes each correction as a real-time update. Drive does not need a separate summary of the results from Docs.
 
 A correction changes stored state, not just what the initiating user sees:
 
 - When connected, Drive must refresh both affected listings.
-- On reconnect or reload, Drive must reread the current permitted listings and any outstanding result from Stack, even if every update was missed.
+- On reconnect or reload, Drive must reread the current permitted listings, including each pointer's `pending` flag, even if every update was missed.
 - Once Drive learns that access to a folder is gone, it must stop showing the folder's cached contents.
+
+### When a command arrives after a user move
+
+While Alice's document is in a shared drive, the service reads Docs and sends `remove` for the redundant personal pointer. Before Stack applies it, Alice moves the document into her personal `/Budget` folder. Deleting that entry and later recreating it in `/Docs` would recover the link but lose Alice's choice.
+
+We assume the clocks of Stack, Docs and the service are synchronized. The service sends the time it read the source state (`asOf`), not the time it sent or retried the command. Before a direct `remove`, an `ensure` that specifies a folder, or a `sync` changes the placement, Stack checks for file changes after `asOf`, including moves by a person. If the file changes between this check and the write, Stack must check again against the new revision.
+
+Stack skips and logs a stale change, then continues with the other items. A stale item alone does not trigger a retry or send the batch to the DLQ. For routine synchronization, the service relies on subsequent events and reconciliation, not a per-item reply. Reconciliation must preserve Alice's chosen folder while current permissions still justify the entry. This does not delay revocation in Docs or count as confirmation of a `pending` operation.
+
+The candidate compares `asOf` with the source read time of the last applied command. A person's edit does not advance that timestamp. Removals within `sync` also check for later file changes; a direct `remove` lacks that check. The service gets no per-item result. It cannot infer from delivery whether Stack skipped the change.
 
 ### Verifying shared-drive membership
 
