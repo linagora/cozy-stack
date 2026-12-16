@@ -76,7 +76,7 @@ describe('makeByteRange', (): void => {
 
 describe('isRefusedResponse', (): void => {
   it('tells a refused download from a wrong answer', (): void => {
-    deepEqual([0, 429, 500, 503, 504].map(isRefusedResponse), [true, true, true, true, true])
-    deepEqual([200, 206, 404, 416].map(isRefusedResponse), [false, false, false, false])
+    deepEqual([0, 429, 502, 503, 504].map(isRefusedResponse), [true, true, true, true, true])
+    deepEqual([200, 206, 404, 416, 500, 505].map(isRefusedResponse), [false, false, false, false, false, false])
   })
 })

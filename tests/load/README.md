@@ -264,9 +264,10 @@ Before uploading, the scenario calculates the binary MD5 and sends it as
 `Content-MD5`. After every `201` response, it validates the returned file ID,
 name, size, and MD5, then immediately downloads the complete file and compares
 its MD5 with the original upload. A download the Stack refuses (no response,
-429 or 5xx) counts as a failed upload; any other response, size, range, or
-checksum inconsistency aborts the whole k6 run; teardown still removes the
-test directory.
+429, 502, 503 or 504) counts as a failed upload, and in
+`upload_readback_refused`; any other response, size, range, or checksum
+inconsistency aborts the whole k6 run; teardown still removes the test
+directory.
 
 k6's HTTP API accepts and returns complete buffers rather than JavaScript
 streams. To avoid allocating a second full-file buffer, consistency downloads

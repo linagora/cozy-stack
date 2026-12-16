@@ -117,7 +117,8 @@ export function makeByteRange(
   }
 }
 
-// The server refused or dropped the request, under load, rather than answering it wrongly.
+// The request got no answer or was refused under load. A 500 is a wrong answer: a stored file
+// that can't be read comes back as one.
 export function isRefusedResponse(status: number): boolean {
-  return status === 0 || status === 429 || status >= 500
+  return status === 0 || status === 429 || (status >= 502 && status <= 504)
 }
