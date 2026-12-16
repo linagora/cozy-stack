@@ -6,8 +6,7 @@ import (
 	"github.com/gofrs/uuid/v5"
 )
 
-// CloudEvent is the envelope of the events the stack publishes on the
-// activity exchange.
+// CloudEvent is the envelope of events published by the stack.
 type CloudEvent struct {
 	SpecVersion string    `json:"specversion"`
 	ID          string    `json:"id"`

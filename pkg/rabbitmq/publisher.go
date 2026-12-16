@@ -179,7 +179,10 @@ func (m *RabbitMQManager) Publish(ctx context.Context, req PublishRequest) error
 	if err != nil {
 		return err
 	}
+	return m.publish(ctx, req, body)
+}
 
+func (m *RabbitMQManager) publish(ctx context.Context, req PublishRequest, body []byte) error {
 	conn, err := m.connection.Connect(ctx, 3)
 	if err != nil {
 		return fmt.Errorf("rabbitmq publish: connect: %w", err)
