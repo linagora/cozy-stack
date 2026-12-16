@@ -712,3 +712,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
 - Why: the next request refreshes the token again, and a revoked member never gets credentials back, as nothing is saved. Reloading would add a path that only the round uses.
 - Scope: `model/sharing` (`SendMembers`).
+
+## 2026-12-16, [Architecture] ADR 015, the search in the content of files, is accepted
+
+- Decision: ADR 015 moves from Proposed to Accepted. Its question on the highlights is answered in its decision, as built in #5670; the other questions stay open.
+- Decided by: Anton Shepilov, on 2026-12-16.
+- Why: the first iteration is on master: the text extraction and its jobs (#5580, #5641), the query with its snippets (#5670) and the purge of a destroyed instance (#5669). The open questions on the limits, the pace of the first indexing and the PDF extraction need measures on real files, in a DEV trial.
+- Scope: `docs/adr/015-adr-file-content-search.md`.
