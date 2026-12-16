@@ -939,6 +939,24 @@ func TestHandlers(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{"organization-plan"}, member.FeatureSets)
 		require.Equal(t, int64(500000000000), member.DiskQuota())
+
+		body, err = json.Marshal(rabbitmq.DomainSubscriptionChangedMessage{
+			Domain: orgDomain,
+			Features: rabbitmq.SubscriptionFeatures{
+				Stack: rabbitmq.SubscriptionStackFeatures{
+					FeatureSets: []string{"organization-plan"},
+					DiskQuota:   -1,
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.NoError(t, rabbitmq.NewDomainSubscriptionChangedHandler().Handle(testCtx(t), amqp.Delivery{Body: body}))
+
+		for _, domain := range []string{orgID + ".local", "member.local"} {
+			inst, err := lifecycle.GetInstance(domain)
+			require.NoError(t, err)
+			require.Equal(t, int64(0), inst.DiskQuota(), domain)
+		}
 	})
 
 	t.Run("InstallApp", func(t *testing.T) {
