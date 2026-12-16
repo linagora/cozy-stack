@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Date
 
@@ -28,6 +28,7 @@ The measures behind the choices below, the mapping and the query are in the [imp
 - The files index, `files_v1`, is created again with the content fields and a number of shards read from the configuration.
 - The text is indexed in a field of its language, with a stemmer. The stack detects the language.
 - `POST /files/search` matches the names and the content in one ranked list. A match on the name is boosted.
+- A result found by its text gets a snippet of it, as plain text with the ranges of the matched words.
 
 ### Flow
 
@@ -87,6 +88,37 @@ The name clauses are boosted, so a file found by its name usually comes first. I
 
 The content does not match inside words ("port" does not find "report"), unlike the names. See the alternatives and the open questions.
 
+### Highlights
+
+A result found by its text gets one snippet in its JSON:API `meta`, as plain text with the ranges to mark:
+
+```json
+{
+  "type": "io.cozy.files",
+  "id": "9152d568-7e7c-11e6-a377-37cbfb190b4b",
+  "attributes": { "name": "Bookkeeping.pdf", "...": "..." },
+  "meta": {
+    "highlights": [
+      {
+        "field": "content",
+        "text": "Sales and purchases usually have invoices or receipts.",
+        "ranges": [[33, 8]]
+      }
+    ]
+  }
+}
+```
+
+- The text is plain, never HTML: the UI marks the ranges itself, so no HTML built from a user file leaves the stack.
+- A range is `[start, length]` in UTF-16 code units, as JavaScript strings count.
+- One snippet per file, of about 150 characters and 300 UTF-16 code units at most.
+- A page with the text has at most 20 results.
+- Only the text has highlights. Drive already marks the matches in the name on its side.
+- A result has `highlights` only when its text matched, so the UI can say "found in the content" with no other field.
+- The text is searched for every client when `search.content.enabled` is on for the instance of the caller. No client asks for the names only for now.
+
+The details are in the [decisions](../decisions.md) of 2026-12-16.
+
 ### The files index is created again
 
 - The stemmers are new analyzers, and an analyzer cannot be added to an open index. Closing `files_v1` to add them would stop the search and the indexing of every instance.
@@ -124,43 +156,9 @@ The content does not match inside words ("port" does not find "report"), unlike 
 
 ## Open questions
 
-### How does the API return the highlights?
-
-The UI needs to show where a file matched: a snippet of the text, with the matched words marked. The [first version of ADR 008](008-adr-server-side-file-search.md) already asks for "highlight positions, not untrusted HTML".
-
-Proposal: each result gets its snippet in the JSON:API `meta`, which is empty today, as plain text with the ranges to mark:
-
-```json
-{
-  "type": "io.cozy.files",
-  "id": "9152d568-7e7c-11e6-a377-37cbfb190b4b",
-  "attributes": { "name": "Bookkeeping.pdf", "...": "..." },
-  "meta": {
-    "highlights": [
-      {
-        "field": "content",
-        "text": "Sales and purchases usually have invoices or receipts.",
-        "ranges": [[33, 8]]
-      }
-    ]
-  }
-}
-```
-
-To settle with the front teams:
-
-- Ranges on plain text, as above, or text with `<em>` tags? Tags are simpler to produce, but the UI must then render HTML that comes from a user file.
-- The unit of a range: UTF-16 code units, as JavaScript strings count, or code points?
-- How many snippets per file, and how long? The proposal is one snippet of about 150 characters.
-- Do the matches in the name come the same way (`"field": "name"`)?
-- Is the content searched for every client, or only when the request asks for it? A file picker or an autocomplete may want the names only.
-- Is `highlights` enough for the UI to say "found in the content", or does it need an explicit field?
-
-### Other questions
-
 - Do we want matches inside words in the content? Trigrams with positions cost 50% more disk and 1.5 times the indexing time.
 - Which limits: the largest file we read, the time given to Ghostscript for one PDF?
-- Is 1 MB of text per file the right cap? It sets the size of the index, the cost of a metadata update (about 130 ms for a text of 1 MB) and the time of a highlight (3 to 8 s for a page of 100 hits of 1 MB each). With a cap of 100,000 characters, the end of a long document is not searched.
+- Is 1 MB of text per file the right cap? It sets the size of the index, the cost of a metadata update (about 130 ms for a text of 1 MB) and the time of a highlight (1 to 1.8 s for a page of 20 hits of 1 MB each, the most a page with the text holds). With a cap of 100,000 characters, the end of a long document is not searched.
 - How fast may the first indexing read the files of the existing instances, and is content search enabled per instance or per context first?
 - Is it fine for every context to store the text of the files in OpenSearch (on-premise, encryption at rest)?
 - Legacy Office files and scanned documents are not searched. Do we accept that, or plan the OnlyOffice conversion API or Tika?
