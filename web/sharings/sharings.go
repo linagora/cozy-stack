@@ -65,29 +65,8 @@ func CreateSharing(c echo.Context) error {
 	// Created contacts are kept on failure, so always publish them.
 	var collected []string
 	defer func() { sharing.EnqueueCollectedContacts(inst, collected) }()
-
-	for _, rel := range []string{"recipients", "read_only_recipients"} {
-		readOnly := rel == "read_only_recipients"
-		groupIDs, contactIDs, emails := extractRecipients(obj, rel)
-		for _, id := range contactIDs {
-			if err = s.AddContact(inst, id, readOnly); err != nil {
-				return err
-			}
-		}
-		for _, email := range emails {
-			var created string
-			if created, err = s.AddEmail(inst, email, readOnly); err != nil {
-				return wrapErrors(err)
-			}
-			if created != "" {
-				collected = append(collected, created)
-			}
-		}
-		for _, id := range groupIDs {
-			if err = s.AddGroup(inst, id, readOnly); err != nil {
-				return err
-			}
-		}
+	if err = addRecipients(inst, &s, obj, &collected); err != nil {
+		return err
 	}
 
 	perms, err := s.Create(inst)
@@ -103,6 +82,35 @@ func CreateSharing(c echo.Context) error {
 		SharedDocs:  nil,
 	}
 	return jsonapi.Data(c, http.StatusCreated, as, nil)
+}
+
+// addRecipients adds the recipients and the read-only recipients of a request
+// to a sharing that is not saved yet, and lists the contacts it creates.
+func addRecipients(inst *instance.Instance, s *sharing.Sharing, obj *jsonapi.ObjectMarshalling, collected *[]string) error {
+	for _, rel := range []string{"recipients", "read_only_recipients"} {
+		readOnly := rel == "read_only_recipients"
+		groupIDs, contactIDs, emails := extractRecipients(obj, rel)
+		for _, id := range contactIDs {
+			if err := s.AddContact(inst, id, readOnly); err != nil {
+				return err
+			}
+		}
+		for _, email := range emails {
+			created, err := s.AddEmail(inst, email, readOnly)
+			if err != nil {
+				return wrapErrors(err)
+			}
+			if created != "" {
+				*collected = append(*collected, created)
+			}
+		}
+		for _, id := range groupIDs {
+			if err := s.AddGroup(inst, id, readOnly); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // PutSharing creates a sharing request (on the recipient's cozy)
