@@ -339,13 +339,20 @@ func (s *redisScheduler) PollScheduler(now int64) error {
 		case *AtTrigger:
 			job := t.Infos().JobRequest()
 			_, err = s.broker.PushJob(t, job)
-			if err != nil && !errors.Is(err, ErrUnknownWorker) {
+			if errors.Is(err, ErrUnknownWorker) {
+				// A stack of a newer version may know the worker: luaPoll has
+				// put the trigger back for one of them. A rollback leaves it,
+				// so it is dropped once too late.
+				if time.Since(t.at) < maxPastTriggerTime {
+					continue
+				}
+				s.log.Warnf("trigger %s: dropped, its worker %s is unknown", t.ID(), job.WorkerType)
+			} else if err != nil {
 				if limits.IsLimitReachedOrExceeded(err) {
 					s.client.ZRem(s.ctx, SchedKey, results[0])
 				}
 				return err
 			}
-			// A worker unknown to this version (e.g. after a rollback) must not block the poll
 			if err = s.deleteTrigger(t); err != nil {
 				return err
 			}

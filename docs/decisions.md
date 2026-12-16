@@ -648,3 +648,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent (Twake Hotspot finding 12 of the scenario `intent-session`), to be confirmed by the cozy-stack maintainer who reviews the PR.
 - Why: the link costs a `_find` on `io.cozy.permissions` at each serialization, and cozy-interapp reads only the attributes of the inlined intent. Dropping it from the REST answers too would save the other `_find`, but it changes a documented API: that is left to the maintainers.
 - Scope: `web/intents` (`NewInlinedAPIIntent`), `web/apps` (the intent of a service page).
+
+## 2026-12-16, [Tech] The Redis scheduler skips the @in triggers of an unknown worker for a day
+
+- Decision: a one-shot trigger whose worker the stack does not know is skipped and stays in Redis, so that another stack takes it 10 seconds later. It is dropped, with a warning, once it is more than a day late (`maxPastTriggerTime`). [ADR 018](adr/018-adr-sharing-member-list-batch.md) is updated.
+- Decided by: Anton Shepilov (author), from a [review comment](https://github.com/linagora/cozy-stack/pull/5657).
+- Why: the stacks of a cluster share the scheduler keys. While a release with a new worker rolls out, a stack not upgraded yet would delete the triggers that the new stacks make, and lose their jobs. Skipping alone would keep what a rollback leaves forever.
+- Scope: `model/job` (`redisScheduler.PollScheduler`).

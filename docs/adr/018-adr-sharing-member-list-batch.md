@@ -51,7 +51,7 @@ Every change to the members asks for a member list round. The rounds of a sharin
 ### Failures
 
 - The `@in` trigger is a CouchDB document, so destroying the instance removes it (`removeTriggers`). The window key expires by itself.
-- The scheduler drops an `@in` trigger whose worker is unknown, as it already does for cron triggers. Today it returns on this error, so such a trigger stops the poll every 10 seconds. This ships one release before the first `share-members` trigger, so a rollback cannot block the poll.
+- The scheduler skips an `@in` trigger whose worker is unknown: during a rolling upgrade, a stack of the new version takes it 10 seconds later. It drops it once it is a day late, which clears what a rollback leaves. Today it returns on this error, so such a trigger stops the poll every 10 seconds. This ships one release before the first `share-members` trigger, so neither an upgrade nor a rollback can block the poll.
 - If Redis fails when setting the key, the error is logged. Jobs go through Redis too, so a normal job would fail the same way. The next change sends the list again.
 - The stack logs, for each round, how late it ran and how many recipients failed.
 
