@@ -335,7 +335,7 @@ in the config file, via the `fs.auto_clean_trashed_after` parameter.
 
 ## share workers
 
-The stack have 6 workers to power the sharings (internal usage only):
+The stack have 7 workers to power the sharings (internal usage only):
 
 1. `share-group`, to add/remove members to a sharing
 2. `share-track`, to update the `io.cozy.shared` database
@@ -343,6 +343,7 @@ The stack have 6 workers to power the sharings (internal usage only):
 4. `share-upload`, to upload files
 5. `share-autoaccept`, to automatically accept a sharing for trusted members
 6. `share-collected-contacts`, to publish the contacts created by a sharing
+7. `share-members`, to send the member list to the recipients
 
 ### Share-group
 
@@ -369,6 +370,15 @@ recipient. When the job runs on the recipient Cozy it calls the owner's
 sharing credentials payload in
 [PUT /sharings/:sharing-id](sharing.md#put-sharingssharing-id)) to perform the
 acceptance flow without user interaction.
+
+### Share-members
+
+A change to the members of a sharing opens a window of 3 seconds, and only the
+first change of the window schedules the job, with an `@in` trigger. The job
+sends the current member list to the active recipients, a few at a time. Its
+message is the sharing ID. When a recipient fails, it pushes a job with the
+index of this member, which sends the current list to this member only, and
+is retried by the job system.
 
 ### Share-collected-contacts
 

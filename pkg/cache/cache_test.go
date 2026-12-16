@@ -72,16 +72,16 @@ func TestRedisCache(t *testing.T) {
 			t.Run("SETNX", func(t *testing.T) {
 				key := "setnx"
 				c.Clear(key)
-				ok, err := c.SetNX(key, []byte("1"), 10*time.Millisecond)
+				ok, err := c.SetNX(key, []byte("1"), 200*time.Millisecond)
 				require.NoError(t, err)
 				assert.True(t, ok)
-				ok, err = c.SetNX(key, []byte("2"), 10*time.Millisecond)
+				ok, err = c.SetNX(key, []byte("2"), 200*time.Millisecond)
 				require.NoError(t, err)
 				assert.False(t, ok)
 
 				// An expired key can be set again
-				time.Sleep(11 * time.Millisecond)
-				ok, err = c.SetNX(key, []byte("3"), 10*time.Millisecond)
+				time.Sleep(250 * time.Millisecond)
+				ok, err = c.SetNX(key, []byte("3"), time.Minute)
 				require.NoError(t, err)
 				assert.True(t, ok)
 				actual, _ := c.Get(key)

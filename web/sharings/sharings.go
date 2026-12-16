@@ -119,6 +119,7 @@ func PutSharing(c echo.Context) error {
 	s.Reference = nil
 	s.ShortcutID = ""
 	s.MovedFrom = ""
+	s.MembersRevision = 0
 
 	if err := s.CreateRequest(inst); err != nil {
 		return wrapErrors(err)
@@ -563,8 +564,7 @@ func AddRecipientsDelegated(c echo.Context) error {
 		}
 	}
 
-	cloned := s.Clone().(*sharing.Sharing)
-	go cloned.NotifyRecipients(inst, nil)
+	s.NotifyRecipients(inst)
 	return c.JSON(http.StatusOK, states)
 }
 
@@ -631,8 +631,7 @@ func AddInvitationDelegated(c echo.Context) error {
 	if err := couchdb.UpdateDoc(inst, s); err != nil {
 		return wrapErrors(err)
 	}
-	cloned := s.Clone().(*sharing.Sharing)
-	go cloned.NotifyRecipients(inst, nil)
+	s.NotifyRecipients(inst)
 	return c.JSON(http.StatusOK, states)
 }
 

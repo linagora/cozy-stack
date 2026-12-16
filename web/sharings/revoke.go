@@ -57,7 +57,7 @@ func RevokeRecipient(c echo.Context) error {
 		if err = s.RevokeRecipient(inst, index); err != nil {
 			return wrapErrors(err)
 		}
-		go s.NotifyRecipients(inst, nil)
+		s.NotifyRecipients(inst)
 		return c.NoContent(http.StatusNoContent)
 	}
 	if owner := LocalInstanceFromURL(s.Members[0].Instance); owner != nil && owner.Domain != inst.Domain {
@@ -140,7 +140,7 @@ func RevokeGroup(c echo.Context) error {
 	if err = s.RevokeGroup(inst, index); err != nil {
 		return wrapErrors(err)
 	}
-	go s.NotifyRecipients(inst, nil)
+	s.NotifyRecipients(inst)
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -212,7 +212,7 @@ func RevocationOwnerNotif(c echo.Context) error {
 	if err = s.RevokeRecipientByNotification(inst, member); err != nil {
 		return wrapErrors(err)
 	}
-	go s.NotifyRecipients(inst, nil)
+	s.NotifyRecipients(inst)
 	return c.NoContent(http.StatusNoContent)
 }
 
