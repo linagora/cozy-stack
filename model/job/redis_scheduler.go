@@ -342,8 +342,9 @@ func (s *redisScheduler) PollScheduler(now int64) error {
 			if errors.Is(err, ErrUnknownWorker) {
 				// A stack of a newer version may know the worker: luaPoll has
 				// put the trigger back for one of them. A rollback leaves it,
-				// so it is dropped once too late.
-				if time.Since(t.at) < maxPastTriggerTime {
+				// so it is dropped once a day old. Not from t.at, which an @in
+				// trigger computes again at each load.
+				if md := t.Infos().Metadata; md != nil && time.Since(md.CreatedAt) < maxPastTriggerTime {
 					continue
 				}
 				s.log.Warnf("trigger %s: dropped, its worker %s is unknown", t.ID(), job.WorkerType)

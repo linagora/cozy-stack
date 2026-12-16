@@ -527,10 +527,9 @@ func TestRedisScheduler(t *testing.T) {
 		unknown, err := job.NewTrigger(testInstance, job.TriggerInfos{Type: "@in", WorkerType: "unknown", Arguments: "1s"}, nil)
 		require.NoError(t, err)
 		require.NoError(t, sch.AddTrigger(unknown))
-		stale, err := job.NewTrigger(testInstance, job.TriggerInfos{
-			Type: "@at", WorkerType: "unknown", Arguments: time.Now().Add(-25 * time.Hour).Format(time.RFC3339),
-		}, nil)
+		stale, err := job.NewTrigger(testInstance, job.TriggerInfos{Type: "@in", WorkerType: "unknown", Arguments: "1s"}, nil)
 		require.NoError(t, err)
+		stale.Infos().Metadata.CreatedAt = time.Now().Add(-25 * time.Hour)
 		require.NoError(t, sch.AddTrigger(stale))
 		known, err := job.NewTrigger(testInstance, job.TriggerInfos{Type: "@in", WorkerType: "known", Arguments: "2s"}, nil)
 		require.NoError(t, err)
