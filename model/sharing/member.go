@@ -158,7 +158,7 @@ func (s *Sharing) AddGroupsAndContacts(inst *instance.Instance, groupIDs, contac
 	var collected []string
 	defer func() { EnqueueCollectedContacts(inst, collected) }()
 
-	return s.inviteAddedMembers(inst, func() error {
+	return s.addAndInviteMembers(inst, func() error {
 		for _, id := range contactIDs {
 			if err := s.AddContact(inst, id, readOnly); err != nil {
 				return err
@@ -184,7 +184,7 @@ func (s *Sharing) AddGroupsAndContacts(inst *instance.Instance, groupIDs, contac
 
 // AddMembers adds members already resolved from contacts on another instance and invites them.
 func (s *Sharing) AddMembers(inst *instance.Instance, members []Member) error {
-	return s.inviteAddedMembers(inst, func() error {
+	return s.addAndInviteMembers(inst, func() error {
 		for _, m := range members {
 			if m.Email == "" && m.Instance == "" {
 				return contact.ErrNoMailAddress
@@ -244,24 +244,17 @@ func MembersFromEmails(inst *instance.Instance, emails []string, readOnly bool) 
 	return members, created, nil
 }
 
-// inviteAddedMembers applies add to the sharing, saves it and invites the
+// addAndInviteMembers applies add to the sharing, saves it and invites the
 // added members. When another change is saved meanwhile, such as the answer of
 // a member, add is applied again to the latest revision: the invitations must
 // carry the states that are saved, or the answers would not find them.
-func (s *Sharing) inviteAddedMembers(inst *instance.Instance, add func() error) error {
+func (s *Sharing) addAndInviteMembers(inst *instance.Instance, add func() error) error {
 	const retries = 3
-	var perms *permission.Permission
 	for attempt := 0; ; attempt++ {
 		if err := add(); err != nil {
 			return err
 		}
-		var err error
-		if s.PreviewPath != "" {
-			if perms, err = s.CreatePreviewPermissions(inst); err != nil {
-				return err
-			}
-		}
-		err = couchdb.UpdateDoc(inst, s)
+		err := couchdb.UpdateDoc(inst, s)
 		if err == nil {
 			break
 		}
@@ -273,6 +266,13 @@ func (s *Sharing) inviteAddedMembers(inst *instance.Instance, add func() error) 
 			return err
 		}
 		*s = *latest
+	}
+	var perms *permission.Permission
+	if s.PreviewPath != "" {
+		var err error
+		if perms, err = s.CreatePreviewPermissions(inst); err != nil {
+			return err
+		}
 	}
 	if err := s.SendInvitations(inst, perms); err != nil {
 		return err
