@@ -339,22 +339,13 @@ var remoteStatusTextCodes = map[string]int{
 	"Forbidden":            http.StatusForbidden,
 	"Not Found":            http.StatusNotFound,
 	"Conflict":             http.StatusConflict,
+	"Precondition Failed":  http.StatusPreconditionFailed,
 	"Unprocessable Entity": http.StatusUnprocessableEntity,
 	"Bad Gateway":          http.StatusBadGateway,
 	"Service Unavailable":  http.StatusServiceUnavailable,
 	"Gateway Timeout":      http.StatusGatewayTimeout,
 }
 
-// wrapRemoteErr converts a remote client error into a jsonapi error that
-// preserves the remote status code, and logs the raw error for the server
-// side. request.Error carries the status only as a string: the numeric form
-// ("403") for structured jsonapi errors, the English status text as a last
-// resort. A remote 401 is mapped to 502: it means the member token was
-// rejected by the remote stack, not that the caller's credentials are bad.
-// Errors that cannot be classified (remote stack failure,
-// network-level error) yield a generic 500: the raw error may carry internal
-// URLs, it stays in the logs. `what` describes the failing remote operation
-// for the error detail.
 func remoteErrStatusCode(err error) (int, bool) {
 	var reqErr *request.Error
 	if !errors.As(err, &reqErr) {
@@ -374,7 +365,7 @@ func isRemoteNotFound(err error) bool {
 	return ok && code == http.StatusNotFound
 }
 
-func isRemoteConflictOrNotFound(err error) bool {
+func isRemoteGoneOrChanged(err error) bool {
 	code, ok := remoteErrStatusCode(err)
 	return ok && (code == http.StatusNotFound || code == http.StatusConflict || code == http.StatusPreconditionFailed)
 }
@@ -400,20 +391,25 @@ func isLocalConflictOrNotFound(err error) bool {
 	return false
 }
 
+// wrapRemoteErr converts a remote client error into a jsonapi error that
+// preserves the remote status code, and logs the raw error for the server
+// side. request.Error carries the status only as a string: the numeric form
+// ("403") for structured jsonapi errors, the English status text as a last
+// resort. A remote 401 is mapped to 502: it means the member token was
+// rejected by the remote stack, not that the caller's credentials are bad.
+// Errors that cannot be classified (remote stack failure,
+// network-level error) yield a generic 500: the raw error may carry internal
+// URLs, it stays in the logs. `what` describes the failing remote operation
+// for the error detail.
 func wrapRemoteErr(inst *instance.Instance, err error, what string) error {
 	inst.Logger().WithNamespace("move").Warnf("%s: %v", what, err)
 	var reqErr *request.Error
 	if !errors.As(err, &reqErr) {
 		return jsonapi.Errorf(http.StatusInternalServerError, "%s", what)
 	}
-	code := http.StatusInternalServerError
-	numeric := false
-	if c, cerr := strconv.Atoi(reqErr.Status); cerr == nil {
-		code = c
-		numeric = true
-	} else if c, ok := remoteStatusTextCodes[reqErr.Status]; ok {
-		code = c
-	}
+	code, _ := remoteErrStatusCode(err)
+	_, numericErr := strconv.Atoi(reqErr.Status)
+	numeric := numericErr == nil
 	// A remote 401 means the member token was rejected by the remote stack
 	// (expired/revoked credentials), not that the caller's own credentials
 	// are bad: echoing 401 back could trigger a token refresh against the
@@ -512,7 +508,7 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 		if err != nil {
 			return err
 		}
-		if deleted && newFileDoc != nil {
+		if deleted {
 			moved = append(moved, job.RecentsMovePair{OldID: f.DocID, NewID: newFileDoc.DocID})
 		}
 	}
@@ -593,6 +589,7 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 	if deleteSource {
 		if err := deleteSourceFile(srcInst.VFS(), srcFile); err != nil {
 			if dirMove && isLocalConflictOrNotFound(err) {
+				srcInst.Logger().WithNamespace("move").Infof("keeping modified or deleted source file %s (%s) after copy", srcFile.DocID, srcFile.DocName)
 				return newFileDoc, false, nil
 			}
 			return nil, false, err
@@ -648,7 +645,7 @@ func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *ins
 func moveFileFromSharedDrive(c echo.Context, inst *instance.Instance, sourceInstanceURL string, fileID string,
 	dirID string, s *sharing.Sharing, copy bool) error {
 	deleteSource := !copy
-	newFileDoc, _, err := moveFileFromSharedDriveCore(inst, sourceInstanceURL, fileID, dirID, s, deleteSource, false)
+	newFileDoc, err := moveFileFromSharedDriveCore(inst, sourceInstanceURL, fileID, dirID, s, deleteSource, false)
 	if err != nil {
 		return err
 	}
@@ -657,43 +654,42 @@ func moveFileFromSharedDrive(c echo.Context, inst *instance.Instance, sourceInst
 }
 
 // moveFileFromSharedDriveCore performs the actual file move from a remote shared drive
-// to the local instance. It returns the created destination file document and whether
-// the source file was deleted.
+// to the local instance.
 func moveFileFromSharedDriveCore(inst *instance.Instance, sourceInstanceURL string, fileID string,
-	dirID string, s *sharing.Sharing, delete, dirMove bool) (*vfs.FileDoc, bool, error) {
+	dirID string, s *sharing.Sharing, delete, dirMove bool) (*vfs.FileDoc, error) {
 	destDir, err := inst.VFS().DirByID(dirID)
 	if err != nil {
-		return nil, false, files.WrapVfsError(err)
+		return nil, files.WrapVfsError(err)
 	}
 	u, err := url.Parse(sourceInstanceURL)
 	if err != nil {
-		return nil, false, files.WrapVfsError(err)
+		return nil, files.WrapVfsError(err)
 	}
 
 	bearer, err := extractBearerToken(s)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	srcClient := client.NewFilesClient(NewRemoteClient(u, bearer), s.ID())
 
 	srcFile, err := srcClient.GetFileByID(fileID)
 	if err != nil {
 		if dirMove && isRemoteNotFound(err) {
-			return nil, false, nil
+			return nil, nil
 		}
-		return nil, false, wrapRemoteErr(inst, err, "could not read source file on the remote stack")
+		return nil, wrapRemoteErr(inst, err, "could not read source file on the remote stack")
 	}
 
 	newFileDoc, err := createFileDocFromRemoteFile(srcFile, destDir.DocID)
 	if err != nil {
-		return nil, false, files.WrapVfsError(err)
+		return nil, files.WrapVfsError(err)
 	}
 
 	// Check for name conflicts and resolve automatically
 	oldName := newFileDoc.DocName
 	uniqueName, err := ensureUniqueName(inst.VFS(), dirID, oldName, true)
 	if err != nil {
-		return nil, false, files.WrapVfsError(err)
+		return nil, files.WrapVfsError(err)
 	}
 	if uniqueName != oldName {
 		newFileDoc.DocName = uniqueName
@@ -703,9 +699,9 @@ func moveFileFromSharedDriveCore(inst *instance.Instance, sourceInstanceURL stri
 	rc, err := srcClient.DownloadByID(fileID)
 	if err != nil {
 		if dirMove && isRemoteNotFound(err) {
-			return nil, false, nil
+			return nil, nil
 		}
-		return nil, false, wrapRemoteErr(inst, err, "could not download source file on the remote stack")
+		return nil, wrapRemoteErr(inst, err, "could not download source file on the remote stack")
 	}
 	defer rc.Close()
 
@@ -714,34 +710,35 @@ func moveFileFromSharedDriveCore(inst *instance.Instance, sourceInstanceURL stri
 		// bytes has no note metadata and does not open.
 		newFileDoc.CozyMetadata = vfs.NewCozyMetadata(inst.PageURL("/", nil))
 		if err := note.ImportFile(inst, newFileDoc, nil, rc); err != nil {
-			return nil, false, files.WrapVfsError(err)
+			return nil, files.WrapVfsError(err)
 		}
 	} else {
 		fd, err := inst.VFS().CreateFile(newFileDoc, nil)
 		if err != nil {
-			return nil, false, files.WrapVfsError(err)
+			return nil, files.WrapVfsError(err)
 		}
 		if _, err := io.Copy(fd, rc); err != nil {
 			// Best-effort close to avoid leaking descriptors on error paths
 			_ = fd.Close()
-			return nil, false, files.WrapVfsError(err)
+			return nil, files.WrapVfsError(err)
 		}
 		if err := fd.Close(); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 	}
 	if delete {
 		// fail-after-copy: the destination copy is already in place, so a
 		// failed source delete reports an error but leaves the copy (a retry
 		// creates a suffixed duplicate).
-		if err := srcClient.PermanentDeleteByIDWithRev(fileID, srcFile.Rev); err != nil {
-			if dirMove && isRemoteConflictOrNotFound(err) {
-				return newFileDoc, false, nil
+		if err := srcClient.PermanentDeleteByIDWithRev(fileID, srcFile.Meta.Rev); err != nil {
+			if dirMove && isRemoteGoneOrChanged(err) {
+				inst.Logger().WithNamespace("move").Infof("keeping modified or deleted remote source file %s after copy", fileID)
+				return newFileDoc, nil
 			}
-			return nil, false, wrapRemoteErr(inst, err, "could not delete source file on the remote stack")
+			return nil, wrapRemoteErr(inst, err, "could not delete source file on the remote stack")
 		}
 	}
-	return newFileDoc, delete, nil
+	return newFileDoc, nil
 }
 
 func moveDirFromSharedDrive(c echo.Context, inst *instance.Instance, sourceInstanceURL string, sourceDirID string,
@@ -805,7 +802,7 @@ func moveDirFromSharedDrive(c echo.Context, inst *instance.Instance, sourceInsta
 			return files.WrapVfsError(errors.New("destination parent directory not found while moving file"))
 		}
 		// Reuse single-file move core to handle copy + conflicts + deletion
-		if _, _, err := moveFileFromSharedDriveCore(inst, sourceInstanceURL, f.ID, destParentID, s, !copy, true); err != nil {
+		if _, err := moveFileFromSharedDriveCore(inst, sourceInstanceURL, f.ID, destParentID, s, !copy, true); err != nil {
 			return err
 		}
 	}
@@ -876,7 +873,7 @@ func moveDirToSharedDrive(c echo.Context, srcInst *instance.Instance,
 		if !ok {
 			return files.WrapVfsError(errors.New("destination parent directory not found while moving file"))
 		}
-		if _, _, err := moveFileToSharedDriveCore(srcInst, destParentID, f.DocID, s, !copy, true); err != nil {
+		if _, err := moveFileToSharedDriveCore(srcInst, destParentID, f.DocID, s, !copy, true); err != nil {
 			return err
 		}
 	}
@@ -903,7 +900,7 @@ func moveDirToSharedDrive(c echo.Context, srcInst *instance.Instance,
 func moveFileToSharedDrive(c echo.Context, inst *instance.Instance,
 	targetDirID string, sourceFileID string, s *sharing.Sharing, copy bool) error {
 	deleteSource := !copy
-	uploaded, _, err := moveFileToSharedDriveCore(inst, targetDirID, sourceFileID, s, deleteSource, false)
+	uploaded, err := moveFileToSharedDriveCore(inst, targetDirID, sourceFileID, s, deleteSource, false)
 	if err != nil {
 		return err
 	}
@@ -911,48 +908,49 @@ func moveFileToSharedDrive(c echo.Context, inst *instance.Instance,
 }
 
 func moveFileToSharedDriveCore(inst *instance.Instance,
-	targetDirID string, sourceFileID string, s *sharing.Sharing, delete, dirMove bool) (*client.File, bool, error) {
+	targetDirID string, sourceFileID string, s *sharing.Sharing, delete, dirMove bool) (*client.File, error) {
 	localSrcFile, err := inst.VFS().FileByID(sourceFileID)
 	if err != nil {
 		if dirMove && isLocalNotFound(err) {
-			return nil, false, nil
+			return nil, nil
 		}
-		return nil, false, files.WrapVfsError(err)
+		return nil, files.WrapVfsError(err)
 	}
 	dstClient, err := NewSharedDriveClient(s)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 
 	srcHandle, err := inst.VFS().OpenFile(localSrcFile)
 	if err != nil {
 		if dirMove && isLocalNotFound(err) {
-			return nil, false, nil
+			return nil, nil
 		}
-		return nil, false, files.WrapVfsError(err)
+		return nil, files.WrapVfsError(err)
 	}
 	defer srcHandle.Close()
 
 	// Optimistic upload with conflict retry
 	dstParent, err := dstClient.GetDirByID(targetDirID)
 	if err != nil {
-		return nil, false, wrapRemoteErr(inst, err, "could not read destination directory on the remote stack")
+		return nil, wrapRemoteErr(inst, err, "could not read destination directory on the remote stack")
 	}
 	uploaded, err := uploadWithConflictRetry(dstClient, dstParent.Attrs.Fullpath, targetDirID, localSrcFile.DocName, localSrcFile.MD5Sum, srcHandle, localSrcFile.Mime, localSrcFile.ByteSize)
 	if err != nil {
-		return nil, false, wrapRemoteErr(inst, err, "could not upload file to the remote stack")
+		return nil, wrapRemoteErr(inst, err, "could not upload file to the remote stack")
 	}
 
 	if delete {
 		if err := deleteSourceFile(inst.VFS(), localSrcFile); err != nil {
 			if dirMove && isLocalConflictOrNotFound(err) {
-				return uploaded, false, nil
+				inst.Logger().WithNamespace("move").Infof("keeping modified or deleted source file %s (%s) after upload", localSrcFile.DocID, localSrcFile.DocName)
+				return uploaded, nil
 			}
-			return nil, false, err
+			return nil, err
 		}
 	}
 
-	return uploaded, delete, nil
+	return uploaded, nil
 }
 
 func remoteContentToMove(remoteClient *client.FilesClient, dirID string) ([]*client.DirOrFile, []*client.DirOrFile, error) {
@@ -966,7 +964,7 @@ func remoteContentToMove(remoteClient *client.FilesClient, dirID string) ([]*cli
 	}
 
 	// Add the root directory first to ensure it's created before subdirectories
-	rootDoc := &client.DirOrFile{ID: rootDir.ID, Rev: rootDir.Rev}
+	rootDoc := &client.DirOrFile{ID: rootDir.ID, Meta: rootDir.Meta}
 	rootDoc.Attrs.Type = "directory"
 	rootDoc.Attrs.Name = rootDir.Attrs.Name
 	rootDoc.Attrs.DirID = rootDir.Attrs.DirID
@@ -1095,8 +1093,12 @@ func moveDirBetweenSharedDrives(c echo.Context, sourceInstanceURL, sourceDirID s
 			return wrapRemoteErr(inst, err, "could not upload file to the remote stack")
 		}
 		if !copy {
-			if err := sourceClient.PermanentDeleteByIDWithRev(f.ID, srcFile.Rev); err != nil && !isRemoteConflictOrNotFound(err) {
-				return wrapRemoteErr(inst, err, "could not delete source file on the remote stack")
+			if err := sourceClient.PermanentDeleteByIDWithRev(f.ID, srcFile.Meta.Rev); err != nil {
+				if isRemoteGoneOrChanged(err) {
+					inst.Logger().WithNamespace("move").Infof("keeping modified or deleted remote source file %s after copy", f.ID)
+				} else {
+					return wrapRemoteErr(inst, err, "could not delete source file on the remote stack")
+				}
 			}
 		}
 	}
@@ -1174,7 +1176,7 @@ func moveFileBetweenSharedDrives(c echo.Context, sourceInstanceURL, fileID strin
 		// fail-after-copy: the destination copy is already in place, so a
 		// failed source delete reports an error but leaves the copy (a retry
 		// creates a suffixed duplicate).
-		if err := sourceClient.PermanentDeleteByIDWithRev(fileID, srcFile.Rev); err != nil {
+		if err := sourceClient.PermanentDeleteByIDWithRev(fileID, srcFile.Meta.Rev); err != nil {
 			return wrapRemoteErr(inst, err, "could not delete source file on the remote stack")
 		}
 	}
@@ -1313,6 +1315,15 @@ func copyFileContent(destVFS vfs.VFS, newFileDoc *vfs.FileDoc, srcVFS vfs.VFS, s
 }
 
 func deleteSourceFile(srcVFS vfs.VFS, srcFile *vfs.FileDoc) error {
+	// Re-check the current revision before calling DestroyFile so we don't
+	// trigger sharing-ref revocation or note-image deletion on a stale rev.
+	fresh, err := srcVFS.FileByID(srcFile.DocID)
+	if err != nil {
+		return files.WrapVfsError(err)
+	}
+	if fresh.Rev() != srcFile.Rev() {
+		return files.WrapVfsError(&couchdb.Error{StatusCode: http.StatusConflict})
+	}
 	if err := srcVFS.DestroyFile(srcFile); err != nil {
 		return files.WrapVfsError(err)
 	}
@@ -1332,6 +1343,9 @@ func deleteEmptyLocalDirs(fs vfs.VFS, dirs []*vfs.DirDoc) ([]string, error) {
 		if err != nil {
 			return nil, files.WrapVfsError(err)
 		}
+		if dir.Rev() != dirs[i].Rev() {
+			continue
+		}
 		empty, err := dir.IsEmpty(fs)
 		if err != nil {
 			return nil, files.WrapVfsError(err)
@@ -1339,6 +1353,9 @@ func deleteEmptyLocalDirs(fs vfs.VFS, dirs []*vfs.DirDoc) ([]string, error) {
 		if !empty {
 			continue
 		}
+		// Small window between IsEmpty and DestroyDirAndContent: adding a child
+		// does not bump the directory's rev, so a file created in that window
+		// would be removed with the directory.
 		err = fs.DestroyDirAndContent(dir, fs.EnsureErased)
 		if err != nil && !os.IsNotExist(err) && !couchdb.IsConflictError(err) {
 			return nil, files.WrapVfsError(err)
@@ -1367,8 +1384,8 @@ func deleteEmptyRemoteDirs(inst *instance.Instance, srcClient *client.FilesClien
 		if len(children) > 0 {
 			continue
 		}
-		if err := srcClient.PermanentDeleteByIDWithRev(d.ID, d.Rev); err != nil {
-			if isRemoteConflictOrNotFound(err) {
+		if err := srcClient.PermanentDeleteByIDWithRev(d.ID, d.Meta.Rev); err != nil {
+			if isRemoteGoneOrChanged(err) {
 				continue
 			}
 			return wrapRemoteErr(inst, err, "could not delete source directory on the remote stack")

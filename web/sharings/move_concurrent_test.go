@@ -30,21 +30,34 @@ func (h *hookRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 	return resp, err
 }
 
-func updateFileContent(t *testing.T, inst *instance.Instance, fileID, newContent string) *vfs.FileDoc {
-	t.Helper()
+func updateFileContentErr(inst *instance.Instance, fileID, newContent string) (*vfs.FileDoc, error) {
 	fs := inst.VFS()
 	oldDoc, err := fs.FileByID(fileID)
-	require.NoError(t, err)
+	if err != nil {
+		return nil, err
+	}
 
 	newDoc := oldDoc.Clone().(*vfs.FileDoc)
 	newDoc.ByteSize = int64(len(newContent))
+	newDoc.MD5Sum = nil
 	fd, err := fs.CreateFile(newDoc, oldDoc)
-	require.NoError(t, err)
-	_, err = fd.Write([]byte(newContent))
-	require.NoError(t, err)
-	require.NoError(t, fd.Close())
+	if err != nil {
+		return nil, err
+	}
+	if _, err = fd.Write([]byte(newContent)); err != nil {
+		_ = fd.Close()
+		return nil, err
+	}
+	if err = fd.Close(); err != nil {
+		return nil, err
+	}
 
-	updated, err := fs.FileByID(fileID)
+	return fs.FileByID(fileID)
+}
+
+func updateFileContent(t *testing.T, inst *instance.Instance, fileID, newContent string) *vfs.FileDoc {
+	t.Helper()
+	updated, err := updateFileContentErr(inst, fileID, newContent)
 	require.NoError(t, err)
 	return updated
 }
@@ -91,11 +104,15 @@ func TestSharedDrivesMoveConcurrentChanges(t *testing.T) {
 
 		var once sync.Once
 		var notesID string
+		var hookErr error
 		cleanup := forceCrossStackWithHook(t, env.tsA.URL, func(req *http.Request, resp *http.Response) {
-			if req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/"+budgetID+"/download") {
+			if req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/download/"+budgetID) {
 				once.Do(func() {
 					notesID = createFile(t, eA, projectDirID, "notes.txt", env.acmeToken)
-					updateFileContent(t, env.acme, budgetID, "updated-budget")
+					_, err := updateFileContentErr(env.acme, budgetID, "updated-budget")
+					if err != nil {
+						hookErr = err
+					}
 				})
 			}
 		})
@@ -112,6 +129,7 @@ func TestSharedDrivesMoveConcurrentChanges(t *testing.T) {
 			}
 		}`)
 		movedDirID := assertDirectoryResponse(t, respObj, "ProjectFromShared", destDirID)
+		require.NoError(t, hookErr)
 
 		// Destination has the copied files (old budget + other), not notes.txt
 		movedDir, err := env.betty.VFS().DirByID(movedDirID)
@@ -138,10 +156,14 @@ func TestSharedDrivesMoveConcurrentChanges(t *testing.T) {
 		destDirID := createRootDirectory(t, eB, "DestSingleFile", env.bettyToken)
 
 		var once sync.Once
+		var hookErr error
 		cleanup := forceCrossStackWithHook(t, env.tsA.URL, func(req *http.Request, resp *http.Response) {
-			if req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/"+budgetID+"/download") {
+			if req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/download/"+budgetID) {
 				once.Do(func() {
-					updateFileContent(t, env.acme, budgetID, "updated-single-budget")
+					_, err := updateFileContentErr(env.acme, budgetID, "updated-single-budget")
+					if err != nil {
+						hookErr = err
+					}
 				})
 			}
 		})
@@ -157,6 +179,7 @@ func TestSharedDrivesMoveConcurrentChanges(t *testing.T) {
 				"dir_id": "`+destDirID+`"
 			}
 		}`, http.StatusPreconditionFailed)
+		require.NoError(t, hookErr)
 
 		// Modified source file must still exist with its new content
 		verifyFileExists(t, env.acme, budgetID, "single-budget.ods", env.meetingsDirID, "updated-single-budget")
@@ -245,10 +268,10 @@ func TestSharedDrivesMoveConcurrentChanges(t *testing.T) {
 			c.Transport = &hookRoundTripper{
 				base: c.Transport,
 				onResp: func(req *http.Request, resp *http.Response) {
-					if req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/"+budgetID+"/download") {
+					if req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/download/"+budgetID) {
 						once.Do(func() {
 							notesID = createFile(t, eA, projectDirID, "notes.txt", env.acmeToken)
-							updateFileContent(t, env.acme, budgetID, "updated-between-budget")
+							_, _ = updateFileContentErr(env.acme, budgetID, "updated-between-budget")
 						})
 					}
 				},

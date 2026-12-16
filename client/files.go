@@ -37,8 +37,10 @@ type Upload struct {
 
 // File is the JSON-API file structure
 type File struct {
-	ID    string `json:"id"`
-	Rev   string `json:"rev"`
+	ID   string `json:"id"`
+	Meta struct {
+		Rev string `json:"rev"`
+	} `json:"meta"`
 	Attrs struct {
 		Type       string                 `json:"type"`
 		Name       string                 `json:"name"`
@@ -58,8 +60,10 @@ type File struct {
 
 // Dir is the JSON-API directory structure
 type Dir struct {
-	ID    string `json:"id"`
-	Rev   string `json:"rev"`
+	ID   string `json:"id"`
+	Meta struct {
+		Rev string `json:"rev"`
+	} `json:"meta"`
 	Attrs struct {
 		Type      string                 `json:"type"`
 		Name      string                 `json:"name"`
