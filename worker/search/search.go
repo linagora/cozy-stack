@@ -8,6 +8,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/search"
+	"github.com/cozy/cozy-stack/model/search/purge"
 )
 
 func init() {
@@ -28,14 +29,32 @@ func init() {
 		Concurrency:  runtime.NumCPU(),
 		MaxExecCount: 3,
 		RetryDelay:   time.Minute,
-		// Up to 500 files, and Ghostscript has 30 s for a PDF
-		Timeout: time.Hour,
+		// Up to 500 files, and Ghostscript has 30 s for a PDF. The purge of a
+		// destroyed instance runs again after it.
+		Timeout: purge.ContentTimeout,
 		WorkerFunc: func(ctx *job.TaskContext) error {
 			var msg search.ContentMessage
 			if err := ctx.UnmarshalMessage(&msg); err != nil {
 				return err
 			}
 			return search.IndexContent(ctx, ctx.Instance, msg.IDs, ctx.Logger())
+		},
+	})
+	job.AddWorker(&job.WorkerConfig{
+		WorkerType: purge.WorkerType,
+		Reserved:   true,
+		// A job only starts two OpenSearch tasks, but its retries wait in
+		// the worker
+		Concurrency:  runtime.NumCPU(),
+		MaxExecCount: 3,
+		RetryDelay:   time.Minute,
+		Timeout:      time.Minute,
+		WorkerFunc: func(ctx *job.TaskContext) error {
+			var msg purge.Message
+			if err := ctx.UnmarshalMessage(&msg); err != nil {
+				return err
+			}
+			return purge.CleanInstance(ctx, msg.Domain, msg.OwnerUID)
 		},
 	})
 }

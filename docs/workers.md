@@ -417,6 +417,15 @@ Ghostscript, office documents, text files and notes), detects its language, and
 updates its search document. Its concurrency bounds the extractions that run at
 the same time on a stack.
 
+## search-purge
+
+This worker is for the internal usage of the stack. It removes the search
+documents of a destroyed instance: its files, found by the id of the instance,
+and the scopes of its drives, unless another instance holds its domain. Its jobs
+run without an instance. The destruction pushes one job, and a trigger pushes
+it again 10 min after the timeout of the `search-index-content` jobs (1 h by
+default) that may still write a text.
+
 ## clean-clients
 
 This internal worker will delete unused OAuth clients. When an OAuth client is

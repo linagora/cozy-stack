@@ -8,6 +8,7 @@ import (
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/pkg/assets"
 	"github.com/cozy/cozy-stack/pkg/assets/model"
+	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/labstack/echo/v4"
 )
 
@@ -24,6 +25,10 @@ func rebuildRedis(c echo.Context) error {
 		if err != nil {
 			return wrapError(err)
 		}
+	}
+	// The triggers with no instance, like the late purges of the search
+	if err = job.System().RebuildRedis(prefixer.GlobalPrefixer); err != nil {
+		return wrapError(err)
 	}
 	return c.NoContent(http.StatusNoContent)
 }

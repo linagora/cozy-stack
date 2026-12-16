@@ -255,11 +255,7 @@ func (b *redisBroker) pushJob(ctx context.Context, db prefixer.Prefixer, req *Jo
 	}
 
 	key := redisPrefix + job.WorkerType
-	prefix := job.DBPrefix()
-	if cluster := job.DBCluster(); cluster > 0 {
-		prefix = fmt.Sprintf("%s%%%d", prefix, cluster)
-	}
-	val := prefix + "/" + job.JobID
+	val := dbKey(job) + "/" + job.JobID
 
 	// When the job is manual, it is being pushed in a specific prioritized
 	// queue.
