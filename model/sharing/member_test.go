@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/cozy/cozy-stack/model/contact"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
+	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/permission"
 	build "github.com/cozy/cozy-stack/pkg/config"
@@ -26,6 +28,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
+	"github.com/cozy/cozy-stack/pkg/mail"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/cozy/cozy-stack/pkg/safehttp"
@@ -1256,7 +1259,7 @@ func TestPublishCollectedContacts(t *testing.T) {
 
 // A member who answers while another member is added: the answer must not
 // make the stack lose the added member, whose own answer would then get a 404.
-func TestAddContactsKeepsAConcurrentAnswer(t *testing.T) {
+func TestAddGroupsAndContactsKeepsMemberAddedDuringAnswer(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
 	}
@@ -1273,6 +1276,7 @@ func TestAddContactsKeepsAConcurrentAnswer(t *testing.T) {
 	answered := &Sharing{}
 	require.NoError(t, couchdb.GetDoc(inst, consts.Sharings, s.SID, answered))
 	answered.Members[1].Status = MemberStatusReady
+	answered.Credentials[0].InboundClientID = "bob-client"
 	require.NoError(t, couchdb.UpdateDoc(inst, answered))
 
 	require.NoError(t, s.AddGroupsAndContacts(inst, nil, []string{carol.ID()}, nil, false))
@@ -1281,7 +1285,61 @@ func TestAddContactsKeepsAConcurrentAnswer(t *testing.T) {
 	require.NoError(t, couchdb.GetDoc(inst, consts.Sharings, s.SID, stored))
 	require.Len(t, stored.Members, 3)
 	assert.Equal(t, MemberStatusReady, stored.Members[1].Status)
+	assert.Equal(t, "bob-client", stored.Credentials[0].InboundClientID)
 	assert.Equal(t, "concurrentcarol@cozy.tools", stored.Members[2].Email)
 	require.Len(t, stored.Credentials, 2)
-	assert.Equal(t, s.Credentials[1].State, stored.Credentials[1].State, "the state sent to Carol")
+	assert.Equal(t, []string{stored.Credentials[1].State}, invitationStates(t, inst, "concurrentcarol@cozy.tools"))
+}
+
+func TestAddAndInviteMembersGivesUpAfterConflicts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+
+	s := createDriveSharingForGroupTest(t, inst, "Conflicting adds")
+	dave := createContactInGroups(t, inst, "ConflictingDave", nil)
+	calls := 0
+	err := s.addAndInviteMembers(inst, func() error {
+		calls++
+		concurrent := &Sharing{}
+		require.NoError(t, couchdb.GetDoc(inst, consts.Sharings, s.SID, concurrent))
+		concurrent.Description = fmt.Sprintf("Changed %d", calls)
+		require.NoError(t, couchdb.UpdateDoc(inst, concurrent))
+		return s.AddContact(inst, dave.ID(), false)
+	})
+
+	assert.True(t, couchdb.IsConflictError(err), "%v", err)
+	assert.Equal(t, 4, calls)
+	stored := &Sharing{}
+	require.NoError(t, couchdb.GetDoc(inst, consts.Sharings, s.SID, stored))
+	assert.Len(t, stored.Members, 1)
+	assert.Empty(t, invitationStates(t, inst, "conflictingdave@cozy.tools"))
+}
+
+// invitationStates returns the states in the links of the sharing invitations
+// mailed to email.
+func invitationStates(t *testing.T, inst *instance.Instance, email string) []string {
+	t.Helper()
+	var jobs []job.Job
+	err := couchdb.GetAllDocs(inst, consts.Jobs, &couchdb.AllDocsRequest{}, &jobs)
+	if couchdb.IsNoDatabaseError(err) {
+		return nil
+	}
+	require.NoError(t, err)
+	var states []string
+	for _, j := range jobs {
+		var opts mail.Options
+		if j.WorkerType != "sendmail" || json.Unmarshal(j.Message, &opts) != nil ||
+			opts.TemplateName != "sharing_request" || len(opts.To) == 0 || opts.To[0].Email != email {
+			continue
+		}
+		link, _ := opts.TemplateValues["SharingLink"].(string)
+		u, err := url.Parse(link)
+		require.NoError(t, err)
+		states = append(states, u.Query().Get("state"))
+	}
+	return states
 }
