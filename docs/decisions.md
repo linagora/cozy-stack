@@ -660,5 +660,5 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 
 - Decision: `domain.subscription.changed` gives the organization instance the plan's feature sets but not its disk quota. The Cloudery sets that quota to the size of the organization's storage pool, through the admin API.
 - Decided by: Khaled FERJANI, on 2026-12-16.
-- Why: the organization instance holds the team drives, which share the organization's pool, the plan's storage per seat times its seats. The plan's quota is the storage of one seat.
+- Why: the organization instance holds the organization drives, which share the organization's pool, the plan's storage per seat times its seats. The plan's quota is the storage of one seat.
 - Scope: `pkg/rabbitmq` (`DomainSubscriptionChangedHandler`).
