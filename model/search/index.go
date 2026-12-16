@@ -160,7 +160,7 @@ func bulkActions(domain, ownerUID string, changes []couchdb.Change, parents map[
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	for _, change := range changes {
-		if change.Deleted || docSkipped(change.Doc, parents) || sharingShortcut(change.Doc) {
+		if change.Deleted || docSkipped(change.Doc, parents) || isSharingShortcut(change.Doc) {
 			if !strings.HasPrefix(change.DocID, "_design/") {
 				_ = enc.Encode(map[string]any{"delete": map[string]string{"_id": Key(domain, change.DocID)}})
 			}
@@ -212,16 +212,16 @@ func docSkipped(doc couchdb.JSONDoc, parents map[string]*vfs.DirDoc) bool {
 	return parent != nil && contentSkipped(parent.Fullpath)
 }
 
-// sharingShortcut returns true for the shortcut of a sharing, as
+// isSharingShortcut returns true for the shortcut of a sharing, as
 // isSharingShortcut of cozy-client does: the search finds an accepted drive
-// itself, and Drive lists the sharings not accepted yet in its own view.
-func sharingShortcut(doc couchdb.JSONDoc) bool {
-	if doc.M["class"] != "shortcut" {
-		return false
-	}
+// itself, and Drive lists the sharings not accepted yet in its own view. The
+// class is not checked, as a shortcut renamed to another extension keeps its
+// metadata.
+func isSharingShortcut(doc couchdb.JSONDoc) bool {
 	metadata, _ := doc.M["metadata"].(map[string]any)
 	sharing, _ := metadata["sharing"].(map[string]any)
-	return sharing["status"] != nil
+	status, _ := sharing["status"].(string)
+	return status != ""
 }
 
 // loadParents returns the parent folders of the changed files, as the file
