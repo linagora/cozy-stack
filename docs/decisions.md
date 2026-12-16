@@ -690,3 +690,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov (author), answering the open question of ADR 015 on the highlights.
 - Why: no HTML built from the text of a user file leaves the stack, as the first version of ADR 008 asked; the UI marks the ranges itself, and JavaScript strings count in UTF-16 units. Drive already marks the matches in the names on its side. The meta keeps the snippet out of the attributes of the file.
 - Scope: `POST /files/search`, `pkg/jsonapi` (`Meta.Highlights`), `web/files` (`apiSearchHit`).
+
+## 2026-12-16, [Infra] Go CI reuses a passing patch on the same pull request
+
+- Decision: On the first attempt for a non-draft, same-repository pull request into `master`, skip both Go test jobs only if this pull request's patch already passed both jobs under the same workflow definition. Fingerprint the changed paths and their before/after Git modes and object IDs from the PR's merge base to its head, excluding the exact `docs/decisions.md` path. A rebase that changes any of these values runs the tests again, even if the textual edits still look the same. Record an exact Actions cache key only after the whole matrix passes. Forks, reruns, missing fingerprints and cache misses run the full Go matrix when the workflow triggers; the existing draft and path filters stay in place.
+- Decided by: the Stack change owner, on 2026-12-16, following [Mail #1185](https://github.com/linagora/twake-mail-frontend/pull/1185).
+- Why: Rebasing to resolve a conflict in this log need not rerun an unchanged Go patch.
+- Scope: `.github/workflows/go-tests.yml` only. Accepted risk: any unchanged PR patch can skip, even when `master` and the effective merge tree changed. The marker is not a test of the new merge tree or an attestation; same-repository workflow authors are trusted. To bypass it, open the relevant PR workflow run and choose **Re-run all jobs** (not **Re-run failed jobs**); GitHub reruns that run's original revision, so pick the run for the merge revision you want to test.

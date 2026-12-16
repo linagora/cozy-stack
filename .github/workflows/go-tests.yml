@@ -15,8 +15,65 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  passed-patch:
+    if: >-
+      github.event_name == 'pull_request' && github.run_attempt == 1
+      && !github.event.pull_request.draft && github.event.pull_request.base.ref == 'master'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.fingerprint.outputs.key }}
+      hit: ${{ steps.lookup.outcome == 'success' && steps.lookup.outputs.cache-hit == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fingerprint the PR patch
+        id: fingerprint
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          # Bind each changed path to its before/after mode and object ID, not to the full merge tree.
+          # The single-letter glob excludes the journal file without excluding descendants.
+          empty=$(sha256sum </dev/null)
+          if base=$(git merge-base --all "$BASE" "$HEAD") && [[ $base =~ ^[0-9a-f]{40}$ ]] \
+            && workflow=$(git rev-parse --verify "$WORKFLOW_SHA:.github/workflows/go-tests.yml") \
+            && lock=$(git rev-parse --verify "$WORKFLOW_SHA:.github/workflows/actions.lock") \
+            && patch=$(git diff --raw -z --no-abbrev --no-renames --no-ext-diff --ignore-submodules=none \
+              "$base" "$HEAD" -- . ':(top,exclude,glob)docs/decisions.m[d]' | sha256sum) \
+            && [[ $patch != "$empty" ]]; then
+            echo "key=passed-go-tests-v2-pr$PR-$workflow-$lock-${patch%% *}" >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::No PR patch fingerprint; running Go tests'
+          fi
+
+      - name: Look up a passed patch
+        id: lookup
+        if: steps.fingerprint.outcome == 'success' && steps.fingerprint.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.fingerprint.outputs.key }}
+          path: .passed-go-tests
+          lookup-only: true
+
   test:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: passed-patch
+    # A missing or failed gate runs both existing matrix jobs; reruns never reuse a hit.
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft
+          && (github.run_attempt != 1 || needs.passed-patch.result != 'success'
+              || needs.passed-patch.outputs.hit != 'true') }}
     name: test (${{ matrix.versions.go-version }}, ${{ matrix.versions.couchdb-version }})
     runs-on: ubuntu-22.04
     services:
@@ -108,3 +165,19 @@ jobs:
             go-tests-*.json
             go-tests-*.stderr
             couchdb-*.log
+
+  remember-passed-patch:
+    needs: [passed-patch, test]
+    if: >-
+      github.run_attempt == 1 && needs.passed-patch.result == 'success'
+      && needs.passed-patch.outputs.key != '' && needs.passed-patch.outputs.hit == 'false'
+      && needs.test.result == 'success'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: touch .passed-go-tests
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          key: ${{ needs.passed-patch.outputs.key }}
+          path: .passed-go-tests
