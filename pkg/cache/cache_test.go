@@ -69,6 +69,25 @@ func TestRedisCache(t *testing.T) {
 				assert.False(t, ok)
 			})
 
+			t.Run("SETNX", func(t *testing.T) {
+				key := "setnx"
+				c.Clear(key)
+				ok, err := c.SetNX(key, []byte("1"), 10*time.Millisecond)
+				require.NoError(t, err)
+				assert.True(t, ok)
+				ok, err = c.SetNX(key, []byte("2"), 10*time.Millisecond)
+				require.NoError(t, err)
+				assert.False(t, ok)
+
+				// An expired key can be set again
+				time.Sleep(11 * time.Millisecond)
+				ok, err = c.SetNX(key, []byte("3"), 10*time.Millisecond)
+				require.NoError(t, err)
+				assert.True(t, ok)
+				actual, _ := c.Get(key)
+				assert.Equal(t, []byte("3"), actual)
+			})
+
 			t.Run("SetCompressed/GetCompressed", func(t *testing.T) {
 				val := bytes.Repeat([]byte("compressed asset "), 1000)
 				c.SetCompressed("compressed", val, time.Minute)

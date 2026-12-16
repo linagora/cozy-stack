@@ -75,9 +75,10 @@ func (c *Redis) Set(key string, data []byte, expiration time.Duration) {
 	c.client.Set(context.TODO(), key, data, expiration)
 }
 
-// SetNX stores the data in the cache only if the key doesn't exist yet.
-func (c *Redis) SetNX(key string, data []byte, expiration time.Duration) {
-	c.client.SetNX(context.TODO(), key, data, expiration)
+// SetNX stores the data in the cache only if the key doesn't exist yet, and
+// tells whether it did.
+func (c *Redis) SetNX(key string, data []byte, expiration time.Duration) (bool, error) {
+	return c.client.SetNX(context.TODO(), key, data, expiration).Result()
 }
 
 // GetCompressed works like Get but expect a compressed asset that is

@@ -12,7 +12,8 @@ import (
 
 // InMemory implementation of the Cache client.
 type InMemory struct {
-	m *sync.Map
+	m  *sync.Map
+	mu sync.Mutex // serializes SetNX
 }
 
 // NewInMemory instantiates a new in-memory Cache Client.
@@ -83,12 +84,16 @@ func (c *InMemory) Set(key string, data []byte, expiration time.Duration) {
 	})
 }
 
-// SetNX stores the data in the cache only if the key doesn't exist yet.
-func (c *InMemory) SetNX(key string, data []byte, expiration time.Duration) {
-	c.m.LoadOrStore(key, cacheEntry{
-		payload:   data,
-		expiredAt: time.Now().Add(expiration),
-	})
+// SetNX stores the data in the cache only if the key doesn't exist yet, or
+// has expired, and tells whether it did.
+func (c *InMemory) SetNX(key string, data []byte, expiration time.Duration) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.Get(key); ok {
+		return false, nil
+	}
+	c.Set(key, data, expiration)
+	return true, nil
 }
 
 // GetCompressed works like Get but expect a compressed asset that is
