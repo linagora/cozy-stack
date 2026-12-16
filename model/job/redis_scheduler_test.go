@@ -509,7 +509,7 @@ func TestRedisScheduler(t *testing.T) {
 		assert.Equal(t, 3, count)
 	})
 
-	t.Run("RedisDropsAtTriggerOfUnknownWorker", func(t *testing.T) {
+	t.Run("RedisSkipsAtTriggerOfUnknownWorker", func(t *testing.T) {
 		require.NoError(t, client.Del(context.Background(), job.TriggersKey, job.SchedKey).Err())
 		ran := make(chan struct{}, 1)
 		bro := job.NewMemBroker()
@@ -527,6 +527,11 @@ func TestRedisScheduler(t *testing.T) {
 		unknown, err := job.NewTrigger(testInstance, job.TriggerInfos{Type: "@in", WorkerType: "unknown", Arguments: "1s"}, nil)
 		require.NoError(t, err)
 		require.NoError(t, sch.AddTrigger(unknown))
+		stale, err := job.NewTrigger(testInstance, job.TriggerInfos{
+			Type: "@at", WorkerType: "unknown", Arguments: time.Now().Add(-25 * time.Hour).Format(time.RFC3339),
+		}, nil)
+		require.NoError(t, err)
+		require.NoError(t, sch.AddTrigger(stale))
 		known, err := job.NewTrigger(testInstance, job.TriggerInfos{Type: "@in", WorkerType: "known", Arguments: "2s"}, nil)
 		require.NoError(t, err)
 		require.NoError(t, sch.AddTrigger(known))
@@ -538,7 +543,10 @@ func TestRedisScheduler(t *testing.T) {
 			t.Fatal("the trigger after the one of an unknown worker did not run")
 		}
 		_, err = sch.GetTrigger(testInstance, unknown.ID())
-		assert.ErrorIs(t, err, job.ErrNotFoundTrigger)
+		assert.NoError(t, err, "kept for a stack that knows its worker")
+		_, err = sch.GetTrigger(testInstance, stale.ID())
+		assert.ErrorIs(t, err, job.ErrNotFoundTrigger, "dropped once a day late")
+		require.NoError(t, sch.DeleteTrigger(testInstance, unknown.ID()))
 	})
 
 	t.Run("RedisFailureLeavesNoTriggerDoc", func(t *testing.T) {
