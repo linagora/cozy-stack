@@ -829,6 +829,10 @@ drive, and `driveId` is the id of the drive sharing. For the file of a
 single-file drive, it is only its name (`/report.pdf`). Results of a drive whose
 owner is not on this stack cluster are left out.
 
+The shortcuts of the sharings are not returned: a drive is found itself, and the
+sharings not accepted yet are not found. A drive whose owner has no search, on
+another stack cluster or with search not enabled, is not found by its name.
+
 #### Request
 
 ```http
