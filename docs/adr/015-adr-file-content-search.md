@@ -111,7 +111,8 @@ A result found by its text gets one snippet in its JSON:API `meta`, as plain tex
 
 - The text is plain, never HTML: the UI marks the ranges itself, so no HTML built from a user file leaves the stack.
 - A range is `[start, length]` in UTF-16 code units, as JavaScript strings count.
-- One snippet per file, of about 150 characters and 300 at most.
+- One snippet per file, of about 150 characters and 300 UTF-16 code units at most.
+- A page with the text has at most 20 results.
 - Only the text has highlights. Drive already marks the matches in the name on its side.
 - A result has `highlights` only when its text matched, so the UI can say "found in the content" with no other field.
 - The text is searched for every client when `search.content.enabled` is on for the instance of the caller. No client asks for the names only for now.
@@ -157,7 +158,7 @@ The details are in the [decisions](../decisions.md) of 2026-12-16.
 
 - Do we want matches inside words in the content? Trigrams with positions cost 50% more disk and 1.5 times the indexing time.
 - Which limits: the largest file we read, the time given to Ghostscript for one PDF?
-- Is 1 MB of text per file the right cap? It sets the size of the index, the cost of a metadata update (about 130 ms for a text of 1 MB) and the time of a highlight (3 to 8 s for a page of 100 hits of 1 MB each). With a cap of 100,000 characters, the end of a long document is not searched.
+- Is 1 MB of text per file the right cap? It sets the size of the index, the cost of a metadata update (about 130 ms for a text of 1 MB) and the time of a highlight (1 to 1.8 s for a page of 20 hits of 1 MB each, the most a page with the text holds). With a cap of 100,000 characters, the end of a long document is not searched.
 - How fast may the first indexing read the files of the existing instances, and is content search enabled per instance or per context first?
 - Is it fine for every context to store the text of the files in OpenSearch (on-premise, encryption at rest)?
 - Legacy Office files and scanned documents are not searched. Do we accept that, or plan the OnlyOffice conversion API or Tika?
