@@ -372,6 +372,9 @@ func (h *HTTPHandler) Register(router *echo.Group) {
 	router.PUT("/instance/sign_tos", h.updateInstanceTOS)
 	router.DELETE("/instance/moved_from", h.clearMovedFrom)
 
+	router.GET("/notifications", h.getNotifications)
+	router.PUT("/notifications", h.updateNotifications)
+
 	router.PUT("/avatar", h.UploadAvatar)
 	router.DELETE("/avatar", h.DeleteAvatar)
 

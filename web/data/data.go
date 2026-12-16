@@ -269,8 +269,22 @@ func createNamedDoc(c echo.Context, doc couchdb.JSONDoc) error {
 var errInstanceSettings = jsonapi.Errorf(http.StatusForbidden,
 	"The instance settings can only be changed via PUT /settings/instance")
 
-func isInstanceSettings(doctype, docid string) bool {
-	return doctype == consts.Settings && docid == consts.InstanceSettingsID
+// The format of the notification preferences is only checked by
+// PUT /settings/notifications.
+var errNotificationsSettings = jsonapi.Errorf(http.StatusForbidden,
+	"The notification preferences can only be changed via PUT /settings/notifications")
+
+func rejectGuardedSettings(doctype, docid string) error {
+	if doctype != consts.Settings {
+		return nil
+	}
+	switch docid {
+	case consts.InstanceSettingsID:
+		return errInstanceSettings
+	case consts.NotificationsSettingsID:
+		return errNotificationsSettings
+	}
+	return nil
 }
 
 // UpdateDoc updates the document given in the request or creates a new one with
@@ -287,8 +301,8 @@ func UpdateDoc(c echo.Context) error {
 	if doctype == consts.Banners {
 		return updateBanner(c)
 	}
-	if isInstanceSettings(doctype, docid) {
-		return errInstanceSettings
+	if err := rejectGuardedSettings(doctype, docid); err != nil {
+		return err
 	}
 
 	var doc couchdb.JSONDoc
@@ -386,8 +400,8 @@ func DeleteDoc(c echo.Context) error {
 		return jsonapi.Errorf(http.StatusBadRequest, "delete without revision")
 	}
 
-	if isInstanceSettings(doctype, docid) {
-		return errInstanceSettings
+	if err := rejectGuardedSettings(doctype, docid); err != nil {
+		return err
 	}
 	if err := permission.CheckWritable(doctype); err != nil {
 		return err

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/settings"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -279,6 +280,34 @@ func TestData(t *testing.T) {
 		after, err := testInstance.SettingsDocument()
 		require.NoError(t, err)
 		assert.Equal(t, before.Rev(), after.Rev())
+	})
+
+	t.Run("NotificationPreferencesAreNotWritable", func(t *testing.T) {
+		_, settingsToken := setup.GetTestClient(consts.Settings)
+		e := testutils.CreateTestClient(t, ts.URL)
+		path := "/data/" + consts.Settings + "/" + consts.NotificationsSettingsID
+
+		e.PUT(path).
+			WithHeader("Authorization", "Bearer "+settingsToken).
+			WithJSON(map[string]interface{}{"mail": "never"}).
+			Expect().Status(403)
+
+		prefs := settings.DefaultNotificationPreferences()
+		require.NoError(t, couchdb.CreateNamedDoc(testInstance, prefs))
+
+		e.PUT(path).
+			WithHeader("Authorization", "Bearer "+settingsToken).
+			WithJSON(map[string]interface{}{"_id": prefs.ID(), "_rev": prefs.Rev(), "mail": "never"}).
+			Expect().Status(403)
+
+		e.DELETE(path).
+			WithQuery("rev", prefs.Rev()).
+			WithHeader("Authorization", "Bearer "+settingsToken).
+			Expect().Status(403)
+
+		after, err := settings.GetNotificationPreferences(testInstance)
+		require.NoError(t, err)
+		assert.Equal(t, prefs, after)
 	})
 
 	t.Run("GetForMissingDoc", func(t *testing.T) {
