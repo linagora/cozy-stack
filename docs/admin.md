@@ -186,6 +186,9 @@ send the organization's `feature_sets` and `DiskQuota` in the same request.
 A stack older than this flag drops it when it writes the instance, so set it
 only once every stack runs a version that knows it.
 
+The organization instance takes the size of the organization's storage pool as
+`DiskQuota`, not the plan's: `domain.subscription.changed` leaves it alone.
+
 #### Response
 
 ```http
