@@ -38,11 +38,11 @@ func TestRedisScheduler(t *testing.T) {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
 	}
 
+	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
 	setup := testutils.NewSetup(t, t.Name())
 	testInstance := setup.GetTestInstance()
 
-	config.UseTestFile(t)
 	opts, _ := redis.ParseURL(redisURL)
 	client := redis.NewClient(opts)
 	t.Cleanup(func() {
@@ -507,6 +507,38 @@ func TestRedisScheduler(t *testing.T) {
 		time.Sleep(5000 * time.Millisecond)
 		count, _ = bro.WorkerQueueLen("incr")
 		assert.Equal(t, 3, count)
+	})
+
+	t.Run("RedisDropsAtTriggerOfUnknownWorker", func(t *testing.T) {
+		require.NoError(t, client.Del(context.Background(), job.TriggersKey, job.SchedKey).Err())
+		ran := make(chan struct{}, 1)
+		bro := job.NewMemBroker()
+		require.NoError(t, bro.StartWorkers(job.WorkersList{{
+			WorkerType:   "known",
+			Concurrency:  1,
+			MaxExecCount: 1,
+			Timeout:      time.Second,
+			WorkerFunc:   func(*job.TaskContext) error { ran <- struct{}{}; return nil },
+		}}))
+		sch := job.NewRedisScheduler(client)
+		require.NoError(t, sch.StartScheduler(bro))
+		defer func() { assert.NoError(t, sch.ShutdownScheduler(context.Background())) }()
+
+		unknown, err := job.NewTrigger(testInstance, job.TriggerInfos{Type: "@in", WorkerType: "unknown", Arguments: "1s"}, nil)
+		require.NoError(t, err)
+		require.NoError(t, sch.AddTrigger(unknown))
+		known, err := job.NewTrigger(testInstance, job.TriggerInfos{Type: "@in", WorkerType: "known", Arguments: "2s"}, nil)
+		require.NoError(t, err)
+		require.NoError(t, sch.AddTrigger(known))
+
+		require.NoError(t, sch.PollScheduler(time.Now().UTC().Unix()+5))
+		select {
+		case <-ran:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the trigger after the one of an unknown worker did not run")
+		}
+		_, err = sch.GetTrigger(testInstance, unknown.ID())
+		assert.ErrorIs(t, err, job.ErrNotFoundTrigger)
 	})
 
 	t.Run("RedisFailureLeavesNoTriggerDoc", func(t *testing.T) {

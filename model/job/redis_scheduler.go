@@ -338,12 +338,14 @@ func (s *redisScheduler) PollScheduler(now int64) error {
 			}
 		case *AtTrigger:
 			job := t.Infos().JobRequest()
-			if _, err = s.broker.PushJob(t, job); err != nil {
+			_, err = s.broker.PushJob(t, job)
+			if err != nil && !errors.Is(err, ErrUnknownWorker) {
 				if limits.IsLimitReachedOrExceeded(err) {
 					s.client.ZRem(s.ctx, SchedKey, results[0])
 				}
 				return err
 			}
+			// A worker unknown to this version (e.g. after a rollback) must not block the poll
 			if err = s.deleteTrigger(t); err != nil {
 				return err
 			}
