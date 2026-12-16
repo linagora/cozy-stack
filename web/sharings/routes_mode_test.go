@@ -64,6 +64,7 @@ var sharingRoutes = map[string]string{
 	"POST /sharings/:sharing-id/preview-url": bothRoute,
 
 	"GET /sharings/drives":       noSharing,
+	"GET /sharings/drives/sizes": noSharing,
 	"POST /sharings/drives":      noSharing,
 	"POST /sharings/drives/move": driveRoute,
 

@@ -41,6 +41,7 @@ var blockList = map[string]bool{
 	consts.TriggersState:           none,
 	consts.SharingsAnswer:          none,
 	consts.SharingsMoved:           none,
+	consts.SharingsSizes:           none,
 	consts.Support:                 none,
 	consts.BitwardenProfiles:       none,
 	consts.OfficeURL:               none,
