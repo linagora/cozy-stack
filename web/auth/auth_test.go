@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -3887,6 +3888,16 @@ func TestTokenExchange(t *testing.T) {
 		require.Equal(t, revision.Generation(rev)+1, revision.Generation(stored.Rev()), "the next exchange writes the client once")
 	})
 
+	t.Run("ConflictOnLastWriteFailsReusedExchange", func(t *testing.T) {
+		const sid = "reuse-deleted-client-sid"
+		exchange(t, sid, "admin", "io.cozy.files", "https://admin.example.com", http.StatusOK)
+		// Only a back-channel logout writes the client without its lock: it
+		// deleted the client between the re-read and the last write.
+		couchTransport.conflictPut.Store(true)
+		t.Cleanup(func() { couchTransport.conflictPut.Store(false) })
+		exchange(t, sid, "admin", "io.cozy.files", "https://admin.example.com", http.StatusConflict)
+	})
+
 	t.Run("FailedBindingDeletesOnlyNewClient", func(t *testing.T) {
 		before, _, err := oauth.GetAll(testInstance, 1000, "")
 		require.NoError(t, err)
@@ -3902,12 +3913,24 @@ func TestTokenExchange(t *testing.T) {
 
 type tokenExchangeCouchDBTransport struct {
 	http.RoundTripper
-	failMethod atomic.Value
+	failMethod  atomic.Value
+	conflictPut atomic.Bool
 }
 
 func (transport *tokenExchangeCouchDBTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Method == transport.failMethod.Load() && strings.Contains(req.URL.Path, couchdb.EscapeCouchdbName(consts.OAuthClients)+"/") {
+	if !strings.Contains(req.URL.Path, couchdb.EscapeCouchdbName(consts.OAuthClients)+"/") {
+		return transport.RoundTripper.RoundTrip(req)
+	}
+	if req.Method == transport.failMethod.Load() {
 		return nil, fmt.Errorf("simulated OAuth client storage failure")
+	}
+	if req.Method == http.MethodPut && transport.conflictPut.Load() {
+		return &http.Response{
+			StatusCode: http.StatusConflict,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"error":"conflict","reason":"Document update conflict."}`)),
+			Request:    req,
+		}, nil
 	}
 	return transport.RoundTripper.RoundTrip(req)
 }
