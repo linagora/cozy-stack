@@ -3863,17 +3863,23 @@ func TestTokenExchange(t *testing.T) {
 		stored, err := oauth.FindClient(testInstance, id)
 		require.NoError(t, err)
 		rev := stored.Rev()
-		// A reused client is only written for last_refreshed_at, whose failure
-		// is logged, as in the refresh token flow.
+		// A reused client is only written for last_refreshed_at: when that
+		// write fails, the exchange still answers 200, as the refresh token
+		// flow does.
 		for method, status := range map[string]int{http.MethodGet: http.StatusServiceUnavailable, http.MethodPut: http.StatusOK} {
 			t.Run(method, func(t *testing.T) {
 				couchTransport.failMethod.Store(method)
 				t.Cleanup(func() { couchTransport.failMethod.Store("") })
-				exchange(t, sid, "admin", "io.cozy.files", "https://admin.example.com", status)
+				res := exchange(t, sid, "admin", "io.cozy.files", "https://admin.example.com", status)
+				if status == http.StatusOK {
+					res.ValueEqual("client_id", id)
+					res.ValueEqual("client_secret", first.Value("client_secret").Raw())
+					assertValidToken(t, testInstance, res.Value("access_token").String().Raw(), consts.AccessTokenAudience, id, "io.cozy.files")
+				}
 			})
 			client, err := oauth.FindClient(testInstance, id)
 			require.NoError(t, err)
-			require.Equal(t, rev, client.Rev(), "the failed exchange wrote nothing")
+			require.Equal(t, rev, client.Rev(), "the exchange did not write the client")
 			require.Equal(t, first.Value("client_secret").String().Raw(), client.ClientSecret)
 			refs, err := oidcbinding.ListOAuthClients(contextName, sid)
 			require.NoError(t, err)
