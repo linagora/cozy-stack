@@ -1,7 +1,7 @@
 import { check } from 'k6'
 import { createHash, md5 } from 'k6/crypto'
 import exec from 'k6/execution'
-import { Rate } from 'k6/metrics'
+import { Counter, Rate } from 'k6/metrics'
 
 import type { Options } from 'k6/options'
 
@@ -81,6 +81,8 @@ const cleanupSuccess = new Rate('cleanup_success')
 // Recorded before a consistency abort, so the capacity search can tell a
 // content mismatch from an interrupted run.
 const uploadConsistency = new Rate('upload_consistency')
+// Tells the read-backs the Stack refused from the refused uploads, both in upload_success.
+const uploadReadbackRefused = new Counter('upload_readback_refused')
 const executionId = __ENV.EXECUTION_ID || 'upload'
 
 const uploadThresholdTags = '{operation:file-upload}'
@@ -288,6 +290,7 @@ export default function runConcurrentUploadsScenario(
 
   // A read-back the Stack refused counts against the success rate, like a refused upload.
   if (downloadedChecksum === null) {
+    uploadReadbackRefused.add(1)
     uploadSuccess.add(false, uploadTags)
     return null
   }
