@@ -171,6 +171,7 @@ jobs:
   #   - "recents-sync":      updating the personal recents rows of changed items
   #   - "search-index":      indexing the files for the file search
   #   - "search-index-content": indexing the text of the files for the file search
+  #   - "search-purge":      removing a destroyed instance from the file search
   #   - "push":              sending push notifications
   #   - "sms":               sending SMS notifications
   #   - "sendmail":          sending mails

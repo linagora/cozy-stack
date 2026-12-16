@@ -79,11 +79,16 @@ func NewRedisScheduler(client redis.UniversalClient) Scheduler {
 }
 
 func redisKey(t Trigger) string {
-	prefix := t.DBPrefix()
-	if cluster := t.DBCluster(); cluster > 0 {
-		prefix = fmt.Sprintf("%s%%%d", prefix, cluster)
+	return dbKey(t) + "/" + t.Infos().TID
+}
+
+// dbKey is the prefix of the databases of a job or a trigger in Redis,
+// with its CouchDB cluster when it is not the first: -1 for the global one.
+func dbKey(db prefixer.Prefixer) string {
+	if cluster := db.DBCluster(); cluster != 0 {
+		return fmt.Sprintf("%s%%%d", db.DBPrefix(), cluster)
 	}
-	return prefix + "/" + t.Infos().TID
+	return db.DBPrefix()
 }
 
 func payloadKey(t Trigger) string {

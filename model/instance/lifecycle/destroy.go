@@ -116,14 +116,19 @@ func Destroy(domain string) error {
 	}
 
 	// After the databases: an index job reads its checkpoint and the changes
-	// from them, so none writes after the purge. A failure must not block the
-	// deletion: the search matches the own files of an instance by its id, not
-	// its domain, and the path check drops the leftover hits of its drives. One
-	// is still shown to its former members if the domain is reused: the file of
-	// a single-file drive, when it was at the root.
-	if err := purge.CleanInstance(context.Background(), inst.Domain); err != nil {
-		logger.WithDomain(inst.Domain).WithNamespace("search").
-			Warnf("Could not remove the search documents: %s", err)
+	// from them, so no index job writes after the purge. A content job still
+	// may, so a job does the purge, retried on failure, and runs again after
+	// the timeout of the content jobs. A failure must not block the deletion: the search
+	// matches the own files of an instance by its id, not its domain, and the
+	// path check drops the leftover hits of its drives. One is still shown to
+	// its former members if the domain is reused: the file of a single-file
+	// drive, when it was at the root.
+	if err := purge.Schedule(inst.Domain, inst.ID()); err != nil {
+		log := logger.WithDomain(inst.Domain).WithNamespace("search")
+		log.Warnf("Could not schedule the purge of the search documents: %s", err)
+		if err := purge.CleanInstance(context.Background(), inst.Domain, inst.ID()); err != nil {
+			log.Warnf("Could not remove the search documents: %s", err)
+		}
 	}
 
 	err = instance.Delete(inst)
