@@ -690,3 +690,25 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov (author), answering the open question of ADR 015 on the highlights.
 - Why: no HTML built from the text of a user file leaves the stack, as the first version of ADR 008 asked; the UI marks the ranges itself, and JavaScript strings count in UTF-16 units. Drive already marks the matches in the names on its side. The meta keeps the snippet out of the attributes of the file.
 - Scope: `POST /files/search`, `pkg/jsonapi` (`Meta.Highlights`), `web/files` (`apiSearchHit`).
+
+## 2026-12-16, [Tech] A recipient forgets the member list revision when the owner moves
+
+- Decision: when a recipient learns that the owner of a sharing moved, from the move notification (`ChangeOwnerAddress`) or from a 410 or a redirect of the owner's Cozy (`RefreshToken`), it resets the revision of the last member list it applied, so it applies the next list whatever its revision. A sharing request (`PutSharing`) cannot set this revision either.
+- Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
+- Why: a move imports the owner's sharing as a new document, so its revision starts again from 1. Without the reset, the recipient would ignore the lists of the moved owner until the revision catches up.
+- Limit: a list sent by the new instance before the move notification is handled is ignored; the next change sends it again.
+- Scope: `model/sharing` (`ChangeOwnerAddress`, `RefreshToken`, `UpdateRecipients`), `web/sharings` (`PutSharing`).
+
+## 2026-12-16, [Tech] The member list window uses the cache storage
+
+- Decision: the window of [ADR 018](adr/018-adr-sharing-member-list-batch.md) is a key of the cache storage, set with `SetNX`, which now tells whether it set the key. Without Redis, the in-memory cache holds it, and its `SetNX` now replaces an expired key.
+- Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
+- Why: the cache storage already falls back to memory, which the ADR asks for when there is no Redis. A key lost by the cache only adds a round.
+- Scope: `pkg/cache` (`SetNX`), `model/sharing` (`NotifyRecipients`).
+
+## 2026-12-16, [Tech] A member list round saves a refreshed token as before
+
+- Decision: the round refreshes the tokens one at a time, and saves them as the other callers of `RefreshToken` do: on a conflict, the new token is used for the request but not saved. It does not reload the sharing to save it, as ADR 018 describes.
+- Decided by: agent, to be confirmed by the cozy-stack maintainer reviewing the PR.
+- Why: the next request refreshes the token again, and a revoked member never gets credentials back, as nothing is saved. Reloading would add a path that only the round uses.
+- Scope: `model/sharing` (`SendMembers`).

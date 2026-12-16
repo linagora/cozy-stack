@@ -187,6 +187,6 @@ func invite(inst *instance.Instance, s *sharing.Sharing) error {
 	if err := s.SendInvitations(inst, nil); err != nil {
 		return err
 	}
-	go s.Clone().(*sharing.Sharing).NotifyRecipients(inst, nil)
+	s.NotifyRecipients(inst)
 	return nil
 }

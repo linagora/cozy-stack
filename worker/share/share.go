@@ -32,6 +32,17 @@ func init() {
 	})
 
 	job.AddWorker(&job.WorkerConfig{
+		WorkerType:   sharing.MembersWorker,
+		Concurrency:  runtime.NumCPU(),
+		MaxExecCount: 3,
+		Reserved:     true,
+		// The retries of a recipient come 2 and 4 seconds later, to outlast a restart
+		RetryDelay: 2 * time.Second,
+		Timeout:    5 * time.Minute,
+		WorkerFunc: WorkerMembers,
+	})
+
+	job.AddWorker(&job.WorkerConfig{
 		WorkerType:   "share-track",
 		Concurrency:  runtime.NumCPU(),
 		MaxExecCount: 2,
@@ -109,6 +120,15 @@ func WorkerOrgGroups(ctx *job.TaskContext) error {
 	default:
 		return sharing.ReconcileOrgGroups(ctx, ctx.Instance, msg, ctx.ExecCount() > 0)
 	}
+}
+
+// WorkerMembers sends the member list of a sharing to its recipients.
+func WorkerMembers(ctx *job.TaskContext) error {
+	var msg sharing.MembersMessage
+	if err := ctx.UnmarshalMessage(&msg); err != nil {
+		return err
+	}
+	return sharing.SendMembers(ctx, ctx.Instance, msg, job.System())
 }
 
 // WorkerGroup is used to update the list of members of sharings for a group

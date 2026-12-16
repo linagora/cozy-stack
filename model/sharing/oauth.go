@@ -735,6 +735,8 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 func (s *Sharing) ChangeOwnerAddress(inst *instance.Instance, params APIMoved) error {
 	oldInstance := s.Members[0].Instance
 	s.Members[0].Instance = params.NewInstance
+	// The moved sharing of the owner starts again from the first revision
+	s.MembersRevision = 0
 	s.Credentials[0].AccessToken.AccessToken = params.AccessToken
 	s.Credentials[0].AccessToken.RefreshToken = params.RefreshToken
 	updateContactAddress(inst, s.Members[0].Email, oldInstance, params.NewInstance)
@@ -797,7 +799,8 @@ func RefreshToken(
 	opts *request.Options,
 	body []byte,
 ) (*http.Response, error) {
-	if oldInstance := m.Instance; oldInstance != "" {
+	oldInstance := m.Instance
+	if oldInstance != "" {
 		defer func() {
 			// A 410 with no new address leaves the instance empty
 			if m.Instance != oldInstance && m.Instance != "" {
@@ -831,6 +834,11 @@ func RefreshToken(
 
 	if err, ok := reqErr.(*request.Error); learn && ok && err.Status == http.StatusText(http.StatusGone) {
 		tryUpdateMemberInstance(err, m, opts)
+	}
+	if !s.Owner && len(s.Members) > 0 && m == &s.Members[0] && m.Instance != oldInstance {
+		// The moved sharing of the owner starts again from the first revision.
+		// Saved by the refresh below.
+		s.MembersRevision = 0
 	}
 
 	if err := creds.Refresh(inst, s, m); err != nil {

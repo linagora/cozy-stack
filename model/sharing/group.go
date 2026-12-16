@@ -309,8 +309,7 @@ func updateGroupMetadata(inst *instance.Instance, doc *couchdb.JSONDoc) error {
 				if err := couchdb.UpdateDoc(inst, s); err != nil {
 					errm = multierror.Append(errm, err)
 				}
-				cloned := s.Clone().(*Sharing)
-				go cloned.NotifyRecipients(inst, nil)
+				s.NotifyRecipients(inst)
 			}
 		}
 	}
@@ -333,8 +332,7 @@ func (s *Sharing) AddMemberToGroup(inst *instance.Instance, groupIndex int, cont
 	if err := s.inviteMembers(inst); err != nil {
 		return err
 	}
-	cloned := s.Clone().(*Sharing)
-	go cloned.NotifyRecipients(inst, nil)
+	s.NotifyRecipients(inst)
 	return nil
 }
 
@@ -578,8 +576,7 @@ func (s *Sharing) AddInvitationForContact(inst *instance.Instance, contact *cont
 		if err = s.SendInvitations(inst, perms); err != nil {
 			return err
 		}
-		cloned := s.Clone().(*Sharing)
-		go cloned.NotifyRecipients(inst, nil)
+		s.NotifyRecipients(inst)
 		return nil
 	}
 

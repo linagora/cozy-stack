@@ -90,12 +90,7 @@ func ReconcileOrgGroups(ctx context.Context, inst *instance.Instance, msg job.Or
 	}
 	s, notify, err := reconcileOrgGroupsLocked(ctx, inst, org, msg, retry)
 	if notify {
-		// Notify outside the lock, which replication also takes. An unreachable
-		// recipient must not fail the run, as a retry would notify everyone again.
-		if errn := s.notifyRecipients(inst, nil); errn != nil {
-			inst.Logger().WithNamespace("sharing").
-				Warnf("Cannot notify the recipients of sharing %s: %s", s.SID, errn)
-		}
+		s.NotifyRecipients(inst)
 	}
 	return err
 }

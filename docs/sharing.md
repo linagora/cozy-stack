@@ -1190,6 +1190,11 @@ this route can be the access token for a sharing where synchronization is
 active, or the sharecode for a member who has only a shortcut to the sharing on
 their Cozy instance.
 
+The `revision` is the revision number of the sharing on the owner's Cozy when
+the list was read. The recipient ignores a list with a lower revision than the
+last one it applied, as lists can arrive out of order. A list with no revision
+is always applied.
+
 #### Request
 
 ```http
@@ -1232,7 +1237,8 @@ Content-Type: application/vnd.api+json
       "name": "G. people",
       "addedBy": 0
     }
-  ]
+  ],
+  "revision": 12
 }
 ```
 

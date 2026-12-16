@@ -37,7 +37,7 @@ func AddReadOnly(c echo.Context) error {
 		if err = s.AddReadOnlyFlag(inst, index); err != nil {
 			return wrapErrors(err)
 		}
-		go s.NotifyRecipients(inst, nil)
+		s.NotifyRecipients(inst)
 	} else {
 		if err = s.DelegateAddReadOnlyFlag(inst, index); err != nil {
 			return wrapErrors(err)
@@ -91,7 +91,7 @@ func RemoveReadOnly(c echo.Context) error {
 		if err = s.RemoveReadOnlyFlag(inst, index); err != nil {
 			return wrapErrors(err)
 		}
-		go s.NotifyRecipients(inst, nil)
+		s.NotifyRecipients(inst)
 	} else {
 		if err = s.DelegateRemoveReadOnlyFlag(inst, index); err != nil {
 			return wrapErrors(err)

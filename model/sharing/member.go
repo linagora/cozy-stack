@@ -9,7 +9,6 @@ import (
 	"net/http"
 	stdmail "net/mail"
 	"net/url"
-	"runtime"
 	"strings"
 	"time"
 
@@ -253,8 +252,7 @@ func (s *Sharing) inviteAddedMembers(inst *instance.Instance) error {
 	if err = s.SendInvitations(inst, perms); err != nil {
 		return err
 	}
-	cloned := s.Clone().(*Sharing)
-	go cloned.NotifyRecipients(inst, nil)
+	s.NotifyRecipients(inst)
 	return nil
 }
 
@@ -790,6 +788,12 @@ func (s *Sharing) DelegateDiscovery(inst *instance.Instance, state, cozyURL, sho
 
 // UpdateRecipients updates the lists of members and groups.
 func (s *Sharing) UpdateRecipients(inst *instance.Instance, params PutRecipientsParams) error {
+	if params.Revision > 0 {
+		if params.Revision < s.MembersRevision {
+			return nil
+		}
+		s.MembersRevision = params.Revision
+	}
 	for i, m := range params.Members {
 		if i >= len(s.Members) {
 			s.Members = append(s.Members, Member{})
@@ -1522,116 +1526,10 @@ func (s *Sharing) NotifyMemberRevocation(inst *instance.Instance, m *Member, c *
 type PutRecipientsParams struct {
 	Members []Member `json:"data"`
 	Groups  []Group  `json:"included"`
-}
-
-// NotifyRecipients will push the updated list of members of the sharing to the
-// active recipients. It is meant to be used in a goroutine, errors are just
-// logged (nothing critical here).
-func (s *Sharing) NotifyRecipients(inst *instance.Instance, except *Member) {
-	if !s.Owner {
-		return
-	}
-	if len(s.Members) != len(s.Credentials)+1 {
-		return
-	}
-
-	defer func() {
-		if r := recover(); r != nil {
-			var err error
-			switch r := r.(type) {
-			case error:
-				err = r
-			default:
-				err = fmt.Errorf("%v", r)
-			}
-			stack := make([]byte, 4<<10) // 4 KB
-			length := runtime.Stack(stack, false)
-			log := inst.Logger().WithNamespace("sharing").WithField("panic", true)
-			log.Errorf("PANIC RECOVER %s: %s", err.Error(), stack[:length])
-		}
-	}()
-
-	// XXX Wait a bit to avoid pressure on recipients cozy after delegated operations
-	time.Sleep(3 * time.Second)
-
-	if err := s.notifyRecipients(inst, except); err != nil {
-		inst.Logger().WithNamespace("sharing").Debugf("Cannot notify recipients: %s", err)
-	}
-}
-
-// notifyRecipients lets workers retry a failed notification without the async delay.
-func (s *Sharing) notifyRecipients(inst *instance.Instance, except *Member) error {
-	if !s.Owner || len(s.Members) != len(s.Credentials)+1 {
-		return nil
-	}
-
-	active := false
-	for i := range s.Members {
-		if shouldNotifyMember(s, i, except) {
-			active = true
-			break
-		}
-	}
-	if !active {
-		return nil
-	}
-
-	body, err := json.Marshal(s.recipientsParams())
-	if err != nil {
-		return err
-	}
-
-	var errs []error
-	for i, m := range s.Members {
-		if !shouldNotifyMember(s, i, except) {
-			continue
-		}
-		u, err := url.Parse(m.Instance)
-		if m.Instance == "" || err != nil {
-			inst.Logger().WithNamespace("sharing").
-				Infof("Invalid instance URL %s: %s", m.Instance, err)
-			continue
-		}
-		c := &s.Credentials[i-1]
-		var token string
-		if m.Status == MemberStatusReady {
-			if c.AccessToken == nil {
-				continue
-			}
-			token = c.AccessToken.AccessToken
-		} else {
-			perms, err := permission.GetForSharePreview(inst, s.SID)
-			if err == nil {
-				token = perms.Codes[m.Email]
-			}
-			if token == "" {
-				continue
-			}
-		}
-		opts := &request.Options{
-			Method: http.MethodPut,
-			Scheme: u.Scheme,
-			Domain: u.Host,
-			Path:   "/sharings/" + s.SID + "/recipients",
-			Headers: request.Headers{
-				echo.HeaderAccept:        jsonapi.ContentType,
-				echo.HeaderContentType:   jsonapi.ContentType,
-				echo.HeaderAuthorization: "Bearer " + token,
-			},
-			Body:       bytes.NewReader(body),
-			ParseError: ParseRequestError,
-		}
-		res, err := request.Req(opts)
-		if res != nil && ShouldRefreshToken(res.StatusCode) {
-			res, err = RefreshToken(inst, res, err, s, &s.Members[i], c, opts, body)
-		}
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		res.Body.Close()
-	}
-	return errors.Join(errs...)
+	// Revision is the revision number (before the dash of _rev) of the
+	// owner's sharing the list was read from, so that a recipient can ignore
+	// an older list arriving last.
+	Revision int `json:"revision,omitempty"`
 }
 
 // recipientsParams is what recipients receive about the members and groups.
@@ -1650,23 +1548,6 @@ func (s *Sharing) recipientsParams() PutRecipientsParams {
 	params.Groups = make([]Group, len(s.Groups))
 	copy(params.Groups, s.Groups)
 	return params
-}
-
-func shouldNotifyMember(s *Sharing, i int, except *Member) bool {
-	if i == 0 { // Don't notify the owner
-		return false
-	}
-	if &s.Members[i] == except {
-		return false
-	}
-	m := s.Members[i]
-	if m.Status == MemberStatusReady {
-		return true
-	}
-	if m.Status != MemberStatusPendingInvitation && m.Status != MemberStatusSeen {
-		return false
-	}
-	return m.Instance != ""
 }
 
 // SaveBitwarden adds the sharing member to the bitwarden organization in the

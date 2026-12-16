@@ -299,52 +299,32 @@ func TestReconcileOrgGroupsSkipsRecipientCopies(t *testing.T) {
 
 func TestReconcileOrgGroupsRetriesRecipientNotification(t *testing.T) {
 	org, owner := newCentralizedOrgAndMember(t)
-	previousMode := build.BuildMode
-	build.BuildMode = build.ModeDev
-	t.Cleanup(func() { build.BuildMode = previousMode })
 	require.NoError(t, orgdirectory.SyncGroupCreated(t.Context(), orgdirectory.GroupCreatedMessage{OrganizationID: org.OrgID, ID: "team", Name: "New name"}))
 	groupID := orgdirectory.GroupDocID(org.OrgID, "team")
-	var notifications, notifiedUnderLock atomic.Int32
-	var sharingID string
-	recipient := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Replication takes the same lock, so notifying must not hold it.
-		acquired := make(chan struct{})
-		go func() {
-			mu := config.Lock().ReadWrite(owner, "sharings/"+sharingID)
-			_ = mu.Lock()
-			mu.Unlock()
-			close(acquired)
-		}()
-		select {
-		case <-acquired:
-		case <-time.After(time.Second):
-			notifiedUnderLock.Add(1)
-		}
-		if notifications.Add(1) == 1 {
-			w.WriteHeader(http.StatusInternalServerError)
-		} else {
-			w.WriteHeader(http.StatusNoContent)
-		}
-	}))
-	t.Cleanup(recipient.Close)
 	s := &Sharing{
 		Active: true, Owner: true,
 		Groups:      []Group{{ID: groupID, Name: "Old name"}},
-		Members:     []Member{{Status: MemberStatusOwner}, {Status: MemberStatusReady, Instance: recipient.URL}},
+		Members:     []Member{{Status: MemberStatusOwner}, {Status: MemberStatusReady, Instance: "https://bob.example.net"}},
 		Credentials: []Credentials{{AccessToken: &auth.AccessToken{AccessToken: "test-token"}}},
 	}
 	require.NoError(t, couchdb.CreateDoc(owner, s))
-	sharingID = s.ID()
+	cache := config.GetConfig().CacheStorage
+	key := membersWindowKey(owner, s.ID())
+	asked := func() bool {
+		_, ok := cache.Get(key)
+		cache.Clear(key) // as the round does
+		return ok
+	}
 	msg := job.OrgGroupsMessage{OrganizationID: org.OrgID, GroupID: groupID, SharingID: s.ID()}
-	require.NoError(t, ReconcileOrgGroups(t.Context(), owner, msg, false), "an unreachable recipient does not fail the run")
+	require.NoError(t, ReconcileOrgGroups(t.Context(), owner, msg, false))
+	require.True(t, asked(), "a change asks for a member list round")
 	s, err := FindSharing(owner, s.ID())
 	require.NoError(t, err)
 	require.Equal(t, "New name", s.Groups[0].Name)
-	require.NoError(t, ReconcileOrgGroups(t.Context(), owner, msg, true), "retry notification even after saving metadata")
-	require.EqualValues(t, 2, notifications.Load())
+	require.NoError(t, ReconcileOrgGroups(t.Context(), owner, msg, true))
+	require.True(t, asked(), "a retry asks again, even after saving the change")
 	require.NoError(t, ReconcileOrgGroups(t.Context(), owner, msg, false))
-	require.EqualValues(t, 2, notifications.Load(), "no notification when nothing changed")
-	require.Zero(t, notifiedUnderLock.Load())
+	require.False(t, asked(), "no round when nothing changed")
 }
 
 func TestReconcileOrgGroupsRevokesDespiteFailedAddition(t *testing.T) {
@@ -598,9 +578,6 @@ func TestReconcileOrgGroupsSkipsContactsWithoutIdentity(t *testing.T) {
 
 func TestReconcileOrgGroupsNotifiesOncePerRun(t *testing.T) {
 	org, owner := newCentralizedOrgAndMember(t)
-	previousMode := build.BuildMode
-	build.BuildMode = build.ModeDev
-	t.Cleanup(func() { build.BuildMode = previousMode })
 	require.NoError(t, orgdirectory.SyncGroupCreated(t.Context(), orgdirectory.GroupCreatedMessage{
 		OrganizationID: org.OrgID, ID: "team", Name: "Team", Members: []orgdirectory.GroupMember{
 			{Email: "carol@cozy.tools", FirstName: "Carol"},
@@ -609,30 +586,29 @@ func TestReconcileOrgGroupsNotifiesOncePerRun(t *testing.T) {
 		},
 	}))
 	groupID := orgdirectory.GroupDocID(org.OrgID, "team")
-	var puts atomic.Int32
-	recipient := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPut {
-			puts.Add(1)
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	t.Cleanup(recipient.Close)
 	s := createDriveSharingForGroupTest(t, owner, "Notified once")
 	s.OrgDrive = true
 	s.Groups = []Group{{ID: groupID, Name: "Team"}}
 	s.Members = append(s.Members,
-		Member{Status: MemberStatusReady, Instance: recipient.URL},
+		Member{Status: MemberStatusReady, Instance: "https://bob.example.net"},
 		Member{Email: "carol@cozy.tools", Status: MemberStatusPendingInvitation, OnlyInGroups: true, Groups: []int{0}},
 	)
 	s.Credentials = []Credentials{{AccessToken: &auth.AccessToken{AccessToken: "test-token"}}, {}}
 	require.NoError(t, couchdb.UpdateDoc(owner, s))
+	cache := config.GetConfig().CacheStorage
+	key := membersWindowKey(owner, s.ID())
+	asked := func() bool {
+		_, ok := cache.Get(key)
+		cache.Clear(key) // as the round does
+		return ok
+	}
 	msg := job.OrgGroupsMessage{OrganizationID: org.OrgID, GroupID: groupID, SharingID: s.ID()}
 	require.NoError(t, ReconcileOrgGroups(t.Context(), owner, msg, false))
 	s, err := FindSharing(owner, s.ID())
 	require.NoError(t, err)
 	require.Len(t, s.Members, 5)
 	require.Equal(t, MemberStatusPendingInvitation, s.Members[4].Status)
-	require.EqualValues(t, 1, puts.Load(), "one notification for all the new members")
+	require.True(t, asked(), "the new members ask for a member list round")
 
 	// Carol's invitation could not be sent: only a job retry sends it again.
 	s.Members[2].Status = MemberStatusMailNotSent
@@ -641,7 +617,7 @@ func TestReconcileOrgGroupsNotifiesOncePerRun(t *testing.T) {
 	s, err = FindSharing(owner, s.ID())
 	require.NoError(t, err)
 	require.Equal(t, MemberStatusMailNotSent, s.Members[2].Status)
-	require.EqualValues(t, 1, puts.Load(), "a pending invitation does not notify on every run")
+	require.False(t, asked(), "a pending invitation does not ask for a round on every run")
 	require.NoError(t, ReconcileOrgGroups(t.Context(), owner, msg, true))
 	s, err = FindSharing(owner, s.ID())
 	require.NoError(t, err)

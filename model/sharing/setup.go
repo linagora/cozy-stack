@@ -60,7 +60,7 @@ func (s *Sharing) Setup(inst *instance.Instance, m *Member) {
 
 	s.mode().setupMember(inst, s, m)
 
-	s.NotifyRecipients(inst, m)
+	s.NotifyRecipients(inst)
 }
 
 // AddTrackTriggers creates the share-track triggers for each rule of the
