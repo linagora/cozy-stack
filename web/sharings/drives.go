@@ -267,25 +267,19 @@ func createDriveFromContacts(c echo.Context, inst *instance.Instance, obj *jsona
 	}
 	newSharing.OrgDrive = inst.IsOrganizationInstance()
 
-	// Extract recipient IDs from relationships
-	rwGroupIDs, rwContactIDs, rwEmails := extractRecipients(obj, "recipients")
-	roGroupIDs, roContactIDs, roEmails := extractRecipients(obj, "read_only_recipients")
-
-	// Create the sharing document first (drives can be created without recipients)
-	if _, err = newSharing.Create(inst); err != nil {
+	// Add all the recipients before the first save, then invite them: no
+	// answer can conflict with the save, and a failure creates no drive.
+	var collected []string
+	defer func() { sharing.EnqueueCollectedContacts(inst, collected) }()
+	if err = addRecipients(inst, newSharing, obj, &collected); err != nil {
 		return wrapErrors(err)
 	}
-
-	// Add read-write recipients and send invitations
-	if len(rwGroupIDs) > 0 || len(rwContactIDs) > 0 || len(rwEmails) > 0 {
-		if err = newSharing.AddGroupsAndContacts(inst, rwGroupIDs, rwContactIDs, rwEmails, false); err != nil {
-			return wrapErrors(err)
-		}
+	perms, err := newSharing.Create(inst)
+	if err != nil {
+		return wrapErrors(err)
 	}
-
-	// Add read-only recipients and send invitations
-	if len(roGroupIDs) > 0 || len(roContactIDs) > 0 || len(roEmails) > 0 {
-		if err = newSharing.AddGroupsAndContacts(inst, roGroupIDs, roContactIDs, roEmails, true); err != nil {
+	if len(newSharing.Members) > 1 {
+		if err = newSharing.SendInvitations(inst, perms); err != nil {
 			return wrapErrors(err)
 		}
 	}
