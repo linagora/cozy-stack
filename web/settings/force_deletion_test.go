@@ -29,6 +29,7 @@ import (
 
 // spyRabbitMQ records published messages for assertions.
 type spyRabbitMQ struct {
+	rabbitmq.NoopService
 	mu       sync.Mutex
 	messages []publishedMessage
 	err      error // if set, Publish returns this error
@@ -36,10 +37,6 @@ type spyRabbitMQ struct {
 
 type publishedMessage struct {
 	Request rabbitmq.PublishRequest
-}
-
-func (s *spyRabbitMQ) StartManagers() ([]*rabbitmq.RabbitMQManager, error) {
-	return nil, nil
 }
 
 func (s *spyRabbitMQ) Publish(_ context.Context, req rabbitmq.PublishRequest) error {

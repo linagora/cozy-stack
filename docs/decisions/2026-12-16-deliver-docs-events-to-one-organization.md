@@ -1,0 +1,6 @@
+## 2026-12-16, [Architecture] Deliver authorized Docs events to one organization queue
+
+- Decision: Publish already authorized Drive CloudEvents via the instance's exact configured RabbitMQ context (no fallback), to `twake-docs-side-service.drive-events.<organization>` via the default exchange, never to `activity`. The caller supplies the service's independently authorized organization; it must match the instance and any organization already in the envelope. Reuse the caller's event ID as the AMQP message ID on every attempt.
+- Decided by: agent implementing the transport prerequisite of #5662, pending maintainer review.
+- Why: The default exchange routes to an exact queue name rather than a bindable broadcast key. Missing configuration, unroutable publishes, negative confirms and transport failures are explicit errors without payload, routing or broker text. A lost confirm may result in duplicate delivery, not a new event.
+- Scope: `pkg/rabbitmq` only. No queue declaration, subscription, producer, automatic retry of a publish, or activation. Before enabling, provision the queue and restrict broker permissions so only the intended service can consume it. A broker confirm does not mean the service processed the event; no durable outbox is provided. Before connecting a producer, bound broker connection and channel setup as well as the confirm wait.
