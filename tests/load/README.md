@@ -713,7 +713,9 @@ load checkout, preserving its Compose configuration, private fixtures and
 results directory. The workflow uses `~/load-vm/cozy-stack/tests/load`; the
 repository variable `DEV_LOAD_HARNESS` can override that directory. For local
 runs the harness uses `COMPOSE_FILE` or the existing `~/load-vm/compose.vm.yaml`
-overlay when present. Keep the harness's local fixture settings in its `.env`.
+overlay when present. Keep the harness's local fixture settings in its `.env`,
+and `HOST_UID` and `HOST_GID` when the Stack's volumes belong to another user:
+a dispatch doesn't pass them, and the Stack can't read its keys otherwise.
 Set `DEV_LOCK_FILE` in the runner's environment, not in `dev.env`: the build
 and local runs don't read `dev.env`, and every run must lock the same file. The
 runner needs the [harness prerequisites](#prerequisites), `curl`, `jq`, `flock`, Python
