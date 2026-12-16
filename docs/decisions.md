@@ -676,3 +676,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: Anton Shepilov, in a session with an agent (Claude Code), 2026-12-16 ([#5642](https://github.com/linagora/cozy-stack/issues/5642)).
 - Why: a failed purge left the names of the files of a deleted user in the index. A content job can write a text after the first purge: it runs up to its 1 h timeout, and its own clear can fail. The id of an instance is new at each creation, so a late run never deletes the files of a new instance with the same domain; the scope docs only have the domain, hence the check.
 - Scope: `model/search/purge`, `model/instance/lifecycle` (`Destroy`), the `search-purge` worker, the Redis keys of the global jobs and triggers (`dbKey`), `cozy-stack fix redis`. The late trigger is stored in `global/io-cozy-triggers`: the Redis scheduler keeps it across restarts, the in-memory one (development) loses it. With `jobs.allowlist`, `search-purge` must be in the list, or the purge never runs. The scope docs of a destroyed instance stay when its domain is reused before a purge deletes them; the path check drops their hits.
+
+## 2026-12-11, [Tech] Trigger state timestamps use UTC
+
+- Decision: serialize trigger-state timestamps in UTC at the API boundary, including the state embedded in a trigger response. Keep the stored offsets in individual job responses.
+- Decided by: agent ([#5606](https://github.com/linagora/cozy-stack/pull/5606)), to be confirmed by the cozy-stack maintainer who reviews the PR.
+- Why: both trigger serializers need to normalize existing state, including state returned by PATCH without recomputing it. Existing job consumers keep the original representation.
+- Scope: `web/jobs` trigger endpoints and the jobs API documentation.
