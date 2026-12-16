@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -83,6 +84,9 @@ func TestSharingShortcutsAreNotIndexed(t *testing.T) {
 	assert.Contains(t, ndjson, `{"delete":{"_id":"alice.example.net:drive"}}`)
 	assert.Contains(t, ndjson, `{"delete":{"_id":"alice.example.net:pending"}}`)
 	assert.Contains(t, ndjson, `{"delete":{"_id":"alice.example.net:renamed"}}`)
+	for _, id := range []string{"drive", "pending", "renamed"} {
+		assert.NotContains(t, ndjson, `{"update":{"_id":"alice.example.net:`+id+`"`)
+	}
 	assert.Contains(t, ndjson, `{"update":{"_id":"alice.example.net:link","retry_on_conflict":3}}`,
 		"a shortcut made by the user is found")
 }
@@ -197,6 +201,21 @@ func TestIndex(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, Index(ctx, inst, log))
 		assert.NotContains(t, indexed(t, client, inst.Domain, moved.ID()), moved.ID())
+	})
+
+	t.Run("the shortcuts of the sharings", func(t *testing.T) {
+		members := []sharing.Member{{Instance: "https://bob.example.net"}, {Instance: inst.PageURL("/", nil)}}
+		pending := &sharing.Sharing{SID: "pending-sharing", Description: "Budget", Members: members,
+			Rules: []sharing.Rule{{Title: "Budget", DocType: consts.Files, Values: []string{"x"}}}}
+		require.NoError(t, pending.CreateShortcut(inst, "https://bob.example.net/preview", true))
+		drive := &sharing.Sharing{SID: "drive-sharing", Drive: true, Members: members,
+			Rules: []sharing.Rule{{Title: "Projects", DocType: consts.Files, Values: []string{"y"}}}}
+		require.NoError(t, drive.CreateDriveShortcut(inst, true))
+		require.NotEmpty(t, pending.ShortcutID)
+		require.NotEmpty(t, drive.ShortcutID)
+
+		require.NoError(t, Index(ctx, inst, log))
+		assert.Empty(t, indexed(t, client, inst.Domain, pending.ShortcutID, drive.ShortcutID))
 	})
 
 	t.Run("no change", func(t *testing.T) {
