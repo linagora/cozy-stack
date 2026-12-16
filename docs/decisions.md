@@ -663,9 +663,9 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Why: the organization instance holds the organization drives, which share the organization's pool, the plan's storage per seat times its seats. The plan's quota is the storage of one seat.
 - Scope: `pkg/rabbitmq` (`DomainSubscriptionChangedHandler`).
 
-## 2026-12-10, [Product] One request gives the size and member count of each organization drive
+## 2026-12-10, [Product] One request gives the size and recipient count of each organization drive
 
-- Decision: `GET /sharings/drives/sizes` lists the organization drives the instance owns, the biggest first, with the size of their files and the number of members who are not revoked. A drive whose root cannot be read is left out of the list.
+- Decision: `GET /sharings/drives/sizes` lists the organization drives the instance owns, the biggest first, with the size of their files and the number of recipients who are not revoked, as `io.cozy.sharings.sizes`. A drive whose root was deleted or trashed is left out of the list; any other error fails the request.
 - Decided by: Khaled FERJANI, on 2026-12-10.
-- Why: the admin panel's storage page lists an organization's biggest team drives; with `GET /sharings/drives` and `GET /files/:dir-id/size` it would make one request per drive.
+- Why: the admin panel's storage page lists an organization's biggest organization drives; with `GET /sharings/drives` and `GET /files/:dir-id/size` it would make one request per drive.
 - Scope: `web/sharings` (`ListOrgDriveSizes`), `docs/shared-drives.md`.

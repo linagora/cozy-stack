@@ -101,6 +101,9 @@ const (
 	SharingsAnswer = "io.cozy.sharings.answer"
 	// SharingsMoved doc type for when a Cozy is moved to a new address
 	SharingsMoved = "io.cozy.sharings.moved"
+	// SharingsSizes is a synthetic doctype, used for giving the size of the
+	// organization drives.
+	SharingsSizes = "io.cozy.sharings.sizes"
 	// SharingsInitialSync doc type for real-time events for initial sync of a
 	// sharing
 	SharingsInitialSync = "io.cozy.sharings.initial_sync"

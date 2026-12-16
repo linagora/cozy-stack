@@ -69,25 +69,25 @@ func ListSharedDrives(c echo.Context) error {
 	return jsonapi.DataList(c, http.StatusOK, objs, nil)
 }
 
-type apiDriveSize struct {
-	SharingID    string `json:"id,omitempty"`
-	Description  string `json:"description"`
-	Size         int64  `json:"size,string"`
-	MembersCount int    `json:"members_count"`
+type apiDriveSizeEntry struct {
+	SharingID       string `json:"id,omitempty"`
+	Description     string `json:"description"`
+	Size            int64  `json:"size,string"`
+	RecipientsCount int    `json:"recipients_count"`
 }
 
-func (d *apiDriveSize) ID() string                             { return d.SharingID }
-func (d *apiDriveSize) Rev() string                            { return "" }
-func (d *apiDriveSize) DocType() string                        { return consts.Sharings }
-func (d *apiDriveSize) Clone() couchdb.Doc                     { return d }
-func (d *apiDriveSize) SetID(id string)                        { d.SharingID = id }
-func (d *apiDriveSize) SetRev(_ string)                        {}
-func (d *apiDriveSize) Relationships() jsonapi.RelationshipMap { return nil }
-func (d *apiDriveSize) Included() []jsonapi.Object             { return nil }
-func (d *apiDriveSize) Links() *jsonapi.LinksList              { return nil }
+func (d *apiDriveSizeEntry) ID() string                             { return d.SharingID }
+func (d *apiDriveSizeEntry) Rev() string                            { return "" }
+func (d *apiDriveSizeEntry) DocType() string                        { return consts.SharingsSizes }
+func (d *apiDriveSizeEntry) Clone() couchdb.Doc                     { return d }
+func (d *apiDriveSizeEntry) SetID(id string)                        { d.SharingID = id }
+func (d *apiDriveSizeEntry) SetRev(_ string)                        {}
+func (d *apiDriveSizeEntry) Relationships() jsonapi.RelationshipMap { return nil }
+func (d *apiDriveSizeEntry) Included() []jsonapi.Object             { return nil }
+func (d *apiDriveSizeEntry) Links() *jsonapi.LinksList              { return nil }
 
 // ListOrgDriveSizes returns the organization drives owned by the instance, the
-// biggest first, with their size and their member count.
+// biggest first, with their size and their recipient count.
 // GET /sharings/drives/sizes
 func ListOrgDriveSizes(c echo.Context) error {
 	if err := middlewares.AllowWholeType(c, permission.GET, consts.Files); err != nil {
@@ -100,61 +100,73 @@ func ListOrgDriveSizes(c echo.Context) error {
 		return wrapErrors(err)
 	}
 
-	sizes := make([]*apiDriveSize, 0, len(drives))
+	ctx := c.Request().Context()
+	entries := make([]*apiDriveSizeEntry, 0, len(drives))
 	for _, drive := range drives {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if !drive.Owner || !drive.OrgDrive {
 			continue
 		}
-		size, err := orgDriveSize(inst, drive)
+		size, ok, err := driveRootSize(inst, drive)
 		if err != nil {
-			// A drive whose root is gone must not hide the others
-			inst.Logger().WithNamespace("sharing").
-				Warnf("Cannot read the size of drive %s: %s", drive.SID, err)
+			return files.WrapVfsError(err)
+		}
+		if !ok {
 			continue
 		}
-		members := 0
-		for i, m := range drive.Members {
-			if i > 0 && m.Status != sharing.MemberStatusRevoked {
-				members++
-			}
-		}
-		sizes = append(sizes, &apiDriveSize{
-			SharingID:    drive.SID,
-			Description:  drive.Description,
-			Size:         size,
-			MembersCount: members,
+		entries = append(entries, &apiDriveSizeEntry{
+			SharingID:       drive.SID,
+			Description:     drive.Description,
+			Size:            size,
+			RecipientsCount: activeRecipients(drive),
 		})
 	}
-	slices.SortStableFunc(sizes, func(a, b *apiDriveSize) int {
+	slices.SortStableFunc(entries, func(a, b *apiDriveSizeEntry) int {
 		return cmp.Compare(b.Size, a.Size)
 	})
 
-	objs := make([]jsonapi.Object, len(sizes))
-	for i, size := range sizes {
-		objs[i] = size
+	objs := make([]jsonapi.Object, len(entries))
+	for i, entry := range entries {
+		objs[i] = entry
 	}
 	return jsonapi.DataList(c, http.StatusOK, objs, nil)
 }
 
-func orgDriveSize(inst *instance.Instance, drive *sharing.Sharing) (int64, error) {
-	if drive.HasFileDriveRoot() {
-		file, err := drive.GetFileDriveRoot(inst)
-		if err != nil {
-			return 0, err
+func activeRecipients(drive *sharing.Sharing) int {
+	count := 0
+	for i, m := range drive.Members {
+		if i > 0 && m.Status != sharing.MemberStatusRevoked {
+			count++
 		}
-		return file.ByteSize, nil
 	}
+	return count
+}
+
+// driveRootSize is not ok for a drive whose root was deleted or trashed: it is
+// left out of the list rather than failing it.
+func driveRootSize(inst *instance.Instance, drive *sharing.Sharing) (int64, bool, error) {
 	rootID, err := drive.DriveRootID()
 	if err != nil {
-		return 0, err
+		return 0, false, nil
 	}
 	fs := inst.VFS()
-	dir, err := fs.DirByID(rootID)
+	dir, file, err := fs.DirOrFileByID(rootID)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, false, nil
+	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
+	}
+	if file != nil {
+		return file.ByteSize, !file.Trashed, nil
+	}
+	if vfs.IsInTrash(dir.Fullpath) {
+		return 0, false, nil
 	}
 	size, _, err := fs.DirSize(dir)
-	return size, err
+	return size, err == nil, err
 }
 
 // AcceptSharedDrive accepts a shared drive on the recipient's instance.

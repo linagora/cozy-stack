@@ -134,10 +134,13 @@ Content-Type: application/vnd.api+json
 
 The `GET /sharings/drives/sizes` route returns the organization drives that
 the instance owns (`org_drive: true`), the biggest first, with their size in
-bytes, trash and old versions left out, and their member count. Revoked members
-are not counted, and neither is the organization. A drive whose root cannot be
-read is left out. It needs a read permission on the whole `io.cozy.files`
-doctype.
+bytes, trash and old versions left out, and their recipient count. Revoked
+recipients are not counted. A drive whose root was deleted or is in the trash is
+left out. It needs a read permission on the whole `io.cozy.files` doctype.
+
+A drive nested in another one is listed too, and its files also count in the
+size of its parent. The list reads the first 1000 drives of the instance, owned
+and received.
 
 #### Request
 
@@ -158,12 +161,12 @@ Content-Type: application/vnd.api+json
 {
   "data": [
     {
-      "type": "io.cozy.sharings",
+      "type": "io.cozy.sharings.sizes",
       "id": "aae62886e79611ef8381fb83ff72e425",
       "attributes": {
         "description": "Drive for the product team",
         "size": "419430400",
-        "members_count": 8
+        "recipients_count": 8
       },
       "meta": {}
     }

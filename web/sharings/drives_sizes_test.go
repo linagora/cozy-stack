@@ -25,31 +25,26 @@ func TestListOrgDriveSizes(t *testing.T) {
 	})
 	eOwner, _, _ := env.createClients(t)
 
-	createOrgDrive := func(name string, files int) string {
-		folderID := createRootDirectory(t, eOwner, name, env.acmeToken)
+	createOrgDrive := func(name string, files int) (string, string) {
+		recipients := []RecipientInfo{{Name: "Betty " + name, Email: "betty-" + name + "@example.net"}}
+		sharingID, rootID, _ := createSharedDrive(t, DriveCreationMethodFromFolder,
+			env.acme, env.acmeToken, env.tsA.URL, name, name, recipients)
 		for i := 0; i < files; i++ {
-			createFile(t, eOwner, folderID, fmt.Sprintf("file-%d.txt", i), env.acmeToken)
+			createFile(t, eOwner, rootID, fmt.Sprintf("file-%d.txt", i), env.acmeToken)
 		}
-		recipient := createContact(t, env.acme, "Betty "+name, "betty-"+name+"@example.net")
-		return eOwner.POST("/sharings/drives").
-			WithHeader("Authorization", "Bearer "+env.acmeToken).
-			WithHeader("Content-Type", "application/vnd.api+json").
-			WithBytes([]byte(fmt.Sprintf(`{
-				"data": {
-					"type": "%s",
-					"attributes": {"description": "%s", "folder_id": "%s"},
-					"relationships": {
-						"recipients": {"data": [{"id": "%s", "type": "%s"}]}
-					}
-				}
-			}`, consts.Sharings, name, folderID, recipient.ID(), consts.Contacts))).
-			Expect().Status(http.StatusCreated).
-			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
-			Object().Path("$.data.id").String().NotEmpty().Raw()
+		return sharingID, rootID
 	}
 
-	smallID := createOrgDrive("small", 1)
-	bigID := createOrgDrive("big", 3)
+	smallID, _ := createOrgDrive("small", 1)
+	bigID, _ := createOrgDrive("big", 3)
+	trashedID, trashedRootID := createOrgDrive("trashed", 2)
+
+	eOwner.DELETE("/files/"+trashedRootID).
+		WithHeader("Authorization", "Bearer "+env.acmeToken).
+		Expect().Status(http.StatusOK)
+	eOwner.DELETE("/sharings/"+smallID+"/recipients/1").
+		WithHeader("Authorization", "Bearer "+env.acmeToken).
+		Expect().Status(http.StatusNoContent)
 
 	data := eOwner.GET("/sharings/drives/sizes").
 		WithHeader("Authorization", "Bearer "+env.acmeToken).
@@ -57,21 +52,28 @@ func TestListOrgDriveSizes(t *testing.T) {
 		JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
 		Object().Value("data").Array()
 
-	position := map[string]int{}
-	for i, value := range data.Iter() {
+	// The legacy drive of the env and the trashed one are not listed.
+	data.Length().IsEqual(2)
+	for _, value := range data.Iter() {
 		obj := value.Object()
-		obj.Value("type").IsEqual(consts.Sharings)
-		position[obj.Value("id").String().Raw()] = i
-	}
-	if position[bigID] > position[smallID] {
-		t.Fatalf("the biggest drive should come first: %v", position)
+		obj.Value("type").IsEqual(consts.SharingsSizes)
+		obj.Value("id").NotEqual(env.firstSharingID)
+		obj.Value("id").NotEqual(trashedID)
 	}
 
-	big := data.Value(position[bigID]).Object().Value("attributes").Object()
-	big.Value("description").IsEqual("big")
-	big.Value("size").IsEqual("9")
-	big.Value("members_count").IsEqual(1)
+	big := data.Value(0).Object()
+	big.Value("id").IsEqual(bigID)
+	big.Path("$.attributes.description").IsEqual("big")
+	big.Path("$.attributes.size").IsEqual("9")
+	big.Path("$.attributes.recipients_count").IsEqual(1)
 
-	small := data.Value(position[smallID]).Object().Value("attributes").Object()
-	small.Value("size").IsEqual("3")
+	small := data.Value(1).Object()
+	small.Value("id").IsEqual(smallID)
+	small.Path("$.attributes.size").IsEqual("3")
+	small.Path("$.attributes.recipients_count").IsEqual(0)
+
+	tagsToken := generateAppToken(env.acme, "tags-app", "io.cozy.tags")
+	eOwner.GET("/sharings/drives/sizes").
+		WithHeader("Authorization", "Bearer "+tagsToken).
+		Expect().Status(http.StatusForbidden)
 }
