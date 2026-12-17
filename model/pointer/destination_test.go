@@ -92,6 +92,7 @@ func TestValidateDriveDestination(t *testing.T) {
 		_, err := share.Create(owner)
 		require.NoError(t, err)
 		require.False(t, share.ReadOnlyRules())
+		require.ErrorIs(t, ValidateDriveDestination(owner, recipient, share.ID(), classic.ID(), classic.ID()), sharing.ErrInvalidSharing)
 		require.ErrorIs(t, validate(classic.ID()), errDriveDestinationReadOnly)
 
 		outer.Members[1].Status = sharing.MemberStatusRevoked
