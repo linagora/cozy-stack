@@ -52,7 +52,7 @@ func (r *ScopeResolver) lookupScope(item *BatchItem) (string, error) {
 	case item.Op != OpEnsure || item.DirID == "":
 		return ScopePersonal, nil
 	}
-	// A missing or trashed destination is not evidence of personal placement.
+	// A missing, trashed or reserved destination is not evidence of personal placement.
 	scope, err := r.dirScope(item.DirID)
 	if err != nil {
 		return "", fmt.Errorf("pointer destination %q: %w", item.DirID, err)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"slices"
 
 	"github.com/cozy/cozy-stack/model/instance"
@@ -16,6 +17,9 @@ import (
 // ErrTrashedFile means current ancestry cannot establish the original location.
 var ErrTrashedFile = errors.New("file or ancestor in trash")
 
+// ErrReservedSharingFolder identifies a reserved sharing folder outside pointer placement.
+var ErrReservedSharingFolder = errors.New("reserved sharing folder")
+
 // ErrMalformedDrive means an owned drive has no valid directory root rule or type.
 var ErrMalformedDrive = errors.New("malformed owned drive")
 
@@ -25,10 +29,10 @@ var ErrMalformedDrive = errors.New("malformed owned drive")
 // Cached ancestry does not track concurrent changes; load a fresh resolver
 // to recheck placement before mutating, and discard it after a mutation.
 type OwnedDriveRoots struct {
-	index     vfs.Indexer
+	dirByID   func(string) (*vfs.DirDoc, error)
 	byRoot    map[string][]string
 	fileRoots map[string]bool
-	ancestry  map[string]*ownedDriveChain
+	ancestry  map[string]cachedDriveDirectory
 }
 
 // Each link represents one drive root. Descendants share their ancestors'
@@ -53,10 +57,10 @@ func LoadOwnedDriveRoots(inst *instance.Instance) (*OwnedDriveRoots, error) {
 		Limit:  100,
 	}
 	roots := &OwnedDriveRoots{
-		index:     vfs.NewCouchdbIndexer(inst),
+		dirByID:   driveDirectoryReader(inst),
 		byRoot:    make(map[string][]string),
 		fileRoots: make(map[string]bool),
-		ancestry:  make(map[string]*ownedDriveChain),
+		ancestry:  make(map[string]cachedDriveDirectory),
 	}
 	for {
 		var page []Sharing
@@ -101,47 +105,21 @@ func (roots *OwnedDriveRoots) IsFileDriveRoot(fileID string) bool {
 // dirID, including drives rooted at dirID itself. It follows parent IDs so a
 // folder recreated at the same path does not inherit the previous drive.
 // A missing dirID returns os.ErrNotExist, a missing ancestor returns
-// vfs.ErrParentDoesNotExist, and a trashed folder or ancestor returns ErrTrashedFile.
+// vfs.ErrParentDoesNotExist. Trash and reserved sharing folders return
+// ErrTrashedFile and ErrReservedSharingFolder respectively. An inconsistent
+// path or parent chain outside those folders returns vfs.ErrIllegalPath.
 func (roots *OwnedDriveRoots) DriveIDsContaining(dirID string) ([]string, error) {
-	var chain *ownedDriveChain
-	var path []string
-	seen := make(map[string]bool)
-	for id := dirID; ; {
-		if id == consts.TrashDirID {
-			return nil, ErrTrashedFile
-		}
-		if cached, ok := roots.ancestry[id]; ok {
-			chain = cached
-			break
-		}
-		if seen[id] {
-			return nil, vfs.ErrIllegalPath
-		}
-		seen[id] = true
-		dir, err := roots.index.DirByID(id)
-		if err != nil {
-			if id != dirID && errors.Is(err, os.ErrNotExist) {
-				return nil, vfs.ErrParentDoesNotExist
-			}
-			return nil, err
-		}
-		if dir.RestorePath != "" {
-			return nil, ErrTrashedFile
-		}
-		path = append(path, id)
-		if id == consts.RootDirID {
-			break
-		}
-		id = dir.DirID
+	dirs, chain, err := ancestryUntilCached(roots.dirByID, dirID, roots.ancestry)
+	if err != nil {
+		return nil, err
 	}
-
-	// Cache only paths with a verified suffix all the way to the root.
-	for i := len(path) - 1; i >= 0; i-- {
-		id := path[i]
-		if ids := roots.byRoot[id]; len(ids) != 0 {
+	// Only cache a path after verifying every link up to the root.
+	for i := len(dirs) - 1; i >= 0; i-- {
+		dir := dirs[i]
+		if ids := roots.byRoot[dir.ID()]; len(ids) != 0 {
 			chain = &ownedDriveChain{ids: ids, parent: chain}
 		}
-		roots.ancestry[id] = chain
+		roots.ancestry[dir.ID()] = cachedDriveDirectory{path: dir.Fullpath, chain: chain}
 	}
 	var ids []string
 	for ; chain != nil; chain = chain.parent {
@@ -149,4 +127,87 @@ func (roots *OwnedDriveRoots) DriveIDsContaining(dirID string) ([]string, error)
 	}
 	slices.Sort(ids)
 	return ids, nil
+}
+
+type cachedDriveDirectory struct {
+	path  string
+	chain *ownedDriveChain
+}
+
+// DriveDirectoryAncestry reads a fresh chain, from dirID to the VFS root
+// inclusive. Even a drive root can have a missing or trashed parent.
+func DriveDirectoryAncestry(inst *instance.Instance, dirID string) ([]*vfs.DirDoc, error) {
+	dirs, _, err := ancestryUntilCached(driveDirectoryReader(inst), dirID, nil)
+	return dirs, err
+}
+
+func driveDirectoryReader(inst *instance.Instance) func(string) (*vfs.DirDoc, error) {
+	return func(id string) (*vfs.DirDoc, error) {
+		var dir vfs.DirDoc
+		err := couchdb.GetDoc(inst, consts.Files, id, &dir)
+		if err != nil {
+			if couchdb.IsNotFoundError(err) && !couchdb.IsNoDatabaseError(err) {
+				return nil, os.ErrNotExist
+			}
+			return nil, err
+		}
+		if dir.Type != consts.DirType {
+			return nil, os.ErrNotExist
+		}
+		return &dir, nil
+	}
+}
+
+// Return the uncached prefix and any drive chain inherited from its parent.
+func ancestryUntilCached(dirByID func(string) (*vfs.DirDoc, error), dirID string, cache map[string]cachedDriveDirectory) ([]*vfs.DirDoc, *ownedDriveChain, error) {
+	var dirs []*vfs.DirDoc
+	var invalidPath bool
+	seen := make(map[string]bool)
+	for id := dirID; ; {
+		switch id {
+		case consts.TrashDirID:
+			return nil, nil, ErrTrashedFile
+		case consts.SharedWithMeDirID, consts.NoLongerSharedDirID:
+			return nil, nil, ErrReservedSharingFolder
+		case "":
+			return nil, nil, vfs.ErrIllegalPath
+		}
+		if seen[id] {
+			return nil, nil, vfs.ErrIllegalPath
+		}
+		seen[id] = true
+		// A rename can change a descendant's path without changing its parent ID.
+		if cached, ok := cache[id]; ok && !invalidPath && matchesParentPath(dirs, cached.path) {
+			return dirs, cached.chain, nil
+		}
+		dir, err := dirByID(id)
+		if err != nil {
+			if id != dirID && errors.Is(err, os.ErrNotExist) {
+				return nil, nil, vfs.ErrParentDoesNotExist
+			}
+			return nil, nil, err
+		}
+		if dir.RestorePath != "" || vfs.IsInTrash(dir.Fullpath) {
+			return nil, nil, ErrTrashedFile
+		}
+		// Follow IDs to recognize reserved subtrees even after a partial rename.
+		// An invalid chain must not use a cached suffix or be cached itself.
+		invalidPath = invalidPath || !matchesParentPath(dirs, dir.Fullpath)
+		dirs = append(dirs, dir)
+		if id == consts.RootDirID {
+			if invalidPath || dir.Fullpath != "/" || dir.DirID != "" {
+				return nil, nil, vfs.ErrIllegalPath
+			}
+			return dirs, nil, nil
+		}
+		id = dir.DirID
+	}
+}
+
+func matchesParentPath(dirs []*vfs.DirDoc, parentPath string) bool {
+	if len(dirs) == 0 {
+		return true
+	}
+	child := dirs[len(dirs)-1]
+	return vfs.CheckFileName(child.DocName) == nil && child.Fullpath == path.Join(parentPath, child.DocName)
 }

@@ -253,7 +253,7 @@ func TestValidateDriveDestination(t *testing.T) {
 		orphan := mkdir("/parent/team/gone/orphan")
 		require.NoError(t, couchdb.DeleteDoc(owner, gone))
 		require.ErrorIs(t, validate(gone.ID()), os.ErrNotExist)
-		require.ErrorIs(t, validate(orphan.ID()), os.ErrNotExist)
+		require.ErrorIs(t, validate(orphan.ID()), vfs.ErrParentDoesNotExist)
 
 		inconsistent := mkdir("/parent/team/inconsistent")
 		inconsistent.DirID = sibling.ID()
@@ -266,7 +266,8 @@ func TestValidateDriveDestination(t *testing.T) {
 		liveDrive := makeDrive(liveRoot, member)
 		require.NoError(t, ValidateDriveDestination(owner, recipient, liveDrive.ID(), liveRoot.ID(), liveChild.ID()))
 		require.NoError(t, couchdb.DeleteDoc(owner, deletedParent))
-		require.ErrorIs(t, ValidateDriveDestination(owner, recipient, liveDrive.ID(), liveRoot.ID(), liveChild.ID()), os.ErrNotExist)
+		require.ErrorIs(t, ValidateDriveDestination(owner, recipient, liveDrive.ID(), liveRoot.ID(), liveChild.ID()), vfs.ErrParentDoesNotExist)
+		require.ErrorIs(t, ValidateDriveDestination(owner, recipient, liveDrive.ID(), liveRoot.ID(), liveRoot.ID()), vfs.ErrParentDoesNotExist)
 
 		loop := mkdir("/parent/team/loop")
 		loop.DirID = loop.ID()
