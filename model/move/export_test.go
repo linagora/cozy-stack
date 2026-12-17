@@ -18,12 +18,46 @@ import (
 	"github.com/cozy/cozy-stack/pkg/crypto"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type Stats struct {
 	TotalSize int64
 	Dirs      map[string]struct{}
 	Files     map[string][]byte
+}
+
+func TestPointerFolderExport(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+	for _, dt := range []string{consts.PointerFolders, "io.cozy.foos"} {
+		require.NoError(t, couchdb.CreateNamedDocWithDB(inst, &couchdb.JSONDoc{Type: dt, M: map[string]interface{}{"_id": "docs", "directory_id": "private"}}))
+	}
+	for _, types := range [][]string{nil, {consts.PointerFolders, "io.cozy.foos"}} {
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		_, err := exportDocuments(inst, &ExportDoc{WithDoctypes: types}, time.Now(), tw)
+		require.NoError(t, err)
+		require.NoError(t, tw.Close())
+		tr := tar.NewReader(&buf)
+		control := false
+		for {
+			h, err := tr.Next()
+			if err == io.EOF {
+				break
+			}
+			require.NoError(t, err)
+			require.NotContains(t, h.Name, consts.PointerFolders)
+			if strings.Contains(h.Name, "io.cozy.foos") {
+				control = true
+			}
+		}
+		require.True(t, control)
+	}
 }
 
 func TestExport(t *testing.T) {

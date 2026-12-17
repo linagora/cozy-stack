@@ -125,7 +125,7 @@ func TestRealtime(t *testing.T) {
 		defer ws.Disconnect()
 		ws.WriteText(fmt.Sprintf(`{"method":"AUTH","payload":"%s"}`, adminToken))
 		ws.WriteText(`{"method":"SUBSCRIBE","payload":{"type":"io.cozy.foos"}}`)
-		for _, doctype := range []string{consts.PublicLinkEvents, consts.PublicLinkReports} {
+		for _, doctype := range []string{consts.PublicLinkEvents, consts.PublicLinkReports, consts.PointerFolders} {
 			for _, id := range []string{"", `,"id":"event-id"`} {
 				obj := ws.WriteText(fmt.Sprintf(`{"method":"SUBSCRIBE","payload":{"type":"%s"%s}}`, doctype, id)).
 					Expect().TextMessage().JSON().Object()
