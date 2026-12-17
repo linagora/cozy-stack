@@ -81,8 +81,10 @@ function optionalText(path: string, budget: { bytes: number }, limits: Limits): 
   }
 }
 
-function campaignLinks(root: string, budget: { bytes: number; entries: number }, limits: Limits) {
+function campaignLinks(root: string, limits: Limits) {
   const links = new Map<string, Link | null>()
+  // Their own budget, so campaigns never take the reports' bytes.
+  const budget = { bytes: 0, entries: 0 }
   let fd: number
   try {
     fd = openSync(join(root, 'campaigns'), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
@@ -91,7 +93,9 @@ function campaignLinks(root: string, budget: { bytes: number; entries: number },
     throw new Error('unsafe_campaign')
   }
   try {
-    for (const name of entries(`/proc/self/fd/${fd}`, budget, limits)) {
+    // Newest first (names start with the run id): past a limit, the older
+    // campaigns are skipped and their runs show without a campaign.
+    for (const name of entries(`/proc/self/fd/${fd}`, budget, limits).reverse()) {
       if (!safeId(name)) throw new Error('unsafe_campaign')
       const child = openSync(join(`/proc/self/fd/${fd}`, name),
         constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
@@ -122,7 +126,7 @@ function campaignLinks(root: string, budget: { bytes: number; entries: number },
       }
     }
   } catch (error) {
-    if (error instanceof Error && error.message === 'work_limit') throw error
+    if (error instanceof Error && error.message === 'work_limit') return links
     throw new Error('unsafe_campaign')
   } finally {
     closeSync(fd)
@@ -146,7 +150,7 @@ export function readResults(directory: string, options: Partial<Limits> = {}): S
     // Pin reads to the opened directory, even if another process renames it.
     const pinned = `/proc/self/fd/${fd}`
     if (realpathSync(pinned) !== root) throw new Error('unsafe_directory')
-    const links = campaignLinks(pinned, budget, limits)
+    const links = campaignLinks(pinned, limits)
     let pointCount = 0
     const names = entries(pinned, budget, limits).filter(name => name.endsWith('.json'))
     const candidates = names.flatMap(name => {

@@ -144,6 +144,20 @@ test('campaign membership comes from exact step IDs and recorded time, not date 
   assert.equal(JSON.stringify(snapshot).includes('private'), false)
 })
 
+test('campaigns past a limit keep the newest links and every report', t => {
+  const dir = directory(t)
+  for (const run of ['old', 'new']) {
+    writeFileSync(join(dir, `${run}-upload-capacity.json`), JSON.stringify({ ...uploadReport(), campaign_id: run }))
+    const campaign = join(dir, 'campaigns', `2026${run === 'new' ? '2' : '1'}-${run}`)
+    mkdirSync(campaign, { recursive: true })
+    writeFileSync(join(campaign, 'environment.txt'), `run_id=campaign-${run}\n`)
+    writeFileSync(join(campaign, 'steps.tsv'), `upload\tupload-capacity\t${run}\t\t\t0\n`)
+  }
+  const campaigns = Object.fromEntries(
+    readResults(dir, { maxEntries: 3 }).reports.map(result => [result.run, result.campaign]))
+  assert.deepEqual(campaigns, { new: 'campaign-new', old: 'old' })
+})
+
 test('ambiguous campaign step IDs reject the affected report', t => {
   const dir = directory(t)
   writeFileSync(join(dir, 'run-upload-capacity.json'), JSON.stringify(uploadReport()))
