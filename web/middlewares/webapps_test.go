@@ -39,6 +39,11 @@ func TestGetWebappIsReadOncePerRequest(t *testing.T) {
 	require.NoError(t, err)
 	assert.Same(t, first, again, "the request keeps the manifest it read")
 
+	// The memo is emptied before the token is parsed, even an invalid one
+	_, _ = ParseJWT(c, inst, "not-a-token")
+	_, err = GetWebapp(c, inst, "memo")
+	assert.Error(t, err, "a new token reads the manifests again")
+
 	_, err = GetWebapp(c, other, "memo")
 	assert.Error(t, err, "another instance has its own manifests")
 
