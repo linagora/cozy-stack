@@ -1199,7 +1199,7 @@ func TestPermissions(t *testing.T) {
 		oauthClient.SoftwareID = "registry://settings"
 		oauthClient.Create(testInstance)
 
-		parent, err := middlewares.GetForOauth(testInstance, &permission.Claims{
+		parent, err := middlewares.GetForOauth(nil, testInstance, &permission.Claims{
 			RegisteredClaims: jwt.RegisteredClaims{
 				Audience: jwt.ClaimStrings{consts.AccessTokenAudience},
 				Issuer:   testInstance.Domain,
@@ -1219,7 +1219,7 @@ func TestPermissions(t *testing.T) {
 		ev2, _ := createTestEvent(testInstance)
 		ev3, _ := createTestEvent(testInstance)
 
-		parent, _ := middlewares.GetForOauth(testInstance, &permission.Claims{
+		parent, _ := middlewares.GetForOauth(nil, testInstance, &permission.Claims{
 			RegisteredClaims: jwt.RegisteredClaims{
 				Audience: jwt.ClaimStrings{consts.AccessTokenAudience},
 				Issuer:   testInstance.Domain,
