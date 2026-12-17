@@ -23,6 +23,7 @@ func init() {
 		WorkerType:   "antivirus",
 		Concurrency:  runtime.NumCPU(),
 		MaxExecCount: 3,
+		RetryDelay:   time.Minute,
 		Timeout:      10 * time.Minute,
 		WorkerFunc:   Worker,
 	})
@@ -93,10 +94,7 @@ func Worker(ctx *job.TaskContext) error {
 	content, err := fs.OpenFile(file)
 	if err != nil {
 		log.Errorf("Failed to open file %s: %v", msg.FileID, err)
-		return updateScanStatus(inst, file, &vfs.AntivirusScan{
-			Status: vfs.AVStatusError,
-			Error:  err.Error(),
-		})
+		return scanFailed(ctx, file, err)
 	}
 	defer content.Close()
 
@@ -105,10 +103,7 @@ func Worker(ctx *job.TaskContext) error {
 	result, err := client.Scan(ctx, content)
 	if err != nil {
 		log.Errorf("Failed to scan the file %s: %v", msg.FileID, err)
-		return updateScanStatus(inst, file, &vfs.AntivirusScan{
-			Status: vfs.AVStatusError,
-			Error:  err.Error(),
-		})
+		return scanFailed(ctx, file, err)
 	}
 
 	// Update file with scan result
@@ -133,6 +128,18 @@ func Worker(ctx *job.TaskContext) error {
 
 	log.Debugf("Updating scan status for file %s: status=%s", msg.FileID, st.Status)
 	return updateScanStatus(inst, file, st)
+}
+
+// scanFailed returns the error so that the job is retried, as clamd or Swift
+// can be busy for a while, and writes the error status on the last attempt.
+func scanFailed(ctx *job.TaskContext, file *vfs.FileDoc, err error) error {
+	if !ctx.LastAttempt() {
+		return err
+	}
+	return updateScanStatus(ctx.Instance, file, &vfs.AntivirusScan{
+		Status: vfs.AVStatusError,
+		Error:  err.Error(),
+	})
 }
 
 // updateScanStatus updates the file document with the scan status.
