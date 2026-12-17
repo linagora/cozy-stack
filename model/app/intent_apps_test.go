@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestListIntentApps(t *testing.T) {
+func TestListWebappsForIntents(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
 	}
@@ -47,7 +47,7 @@ func TestListIntentApps(t *testing.T) {
 	SetupAppsDir(map[string]string{"mail": dir, "notes": t.TempDir()})
 	t.Cleanup(func() { delete(appsdir, "mail"); delete(appsdir, "notes") })
 
-	apps, err := ListIntentApps(inst)
+	apps, err := ListWebappsForIntents(inst)
 	require.NoError(t, err)
 	bySlug := map[string]*WebappManifest{}
 	for _, man := range apps {

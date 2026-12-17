@@ -101,7 +101,7 @@ func (in *Intent) GenerateHref(base url.URL, target string) string {
 // FillServices looks at all the application that can answer this intent
 // and save them in the services field
 func (in *Intent) FillServices(instance *instance.Instance) error {
-	res, err := app.ListIntentApps(instance)
+	res, err := app.ListWebappsForIntents(instance)
 	if err != nil {
 		return err
 	}
