@@ -715,6 +715,13 @@ func setAntivirusEnabled(t *testing.T, enabled bool) {
 // failed on the platform side.
 func testNoNotificationOnError(t *testing.T, inst *instance.Instance) {
 	fs := inst.VFS()
+	originalEnabled := antivirusEnabledValue(t)
+	t.Cleanup(func() {
+		setAntivirusEnabled(t, originalEnabled)
+	})
+	// No background scan job must write a verdict during this test.
+	setAntivirusEnabled(t, false)
+
 	doc := createTestFile(t, fs, "error-test.txt", []byte("This file had a scan error"))
 	defer deleteTestFile(t, fs, doc)
 
