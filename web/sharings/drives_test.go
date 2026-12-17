@@ -617,6 +617,7 @@ func newDriveOwnerTestServerWithOptions(
 	ownerOptions *lifecycle.Options,
 	render echo.Renderer,
 	extraRoutes map[string]func(*echo.Group),
+	middleware ...func(*echo.Echo) *echo.Echo,
 ) (*instance.Instance, string, *httptest.Server) {
 	t.Helper()
 
@@ -649,7 +650,7 @@ func newDriveOwnerTestServerWithOptions(
 			sharings.Routes(g)
 		},
 	}, extraRoutes)
-	ts := setup.GetTestServerMultipleRoutes(routes)
+	ts := setup.GetTestServerMultipleRoutes(routes, middleware...)
 	ts.Config.Handler.(*echo.Echo).Renderer = render
 	ts.Config.Handler.(*echo.Echo).HTTPErrorHandler = errors.ErrorHandler
 	t.Cleanup(ts.Close)
@@ -664,6 +665,7 @@ func newDriveRecipientTestServer(
 	publicName string,
 	render echo.Renderer,
 	extraRoutes map[string]func(*echo.Group),
+	middleware ...func(*echo.Echo) *echo.Echo,
 ) (*instance.Instance, string, *httptest.Server) {
 	t.Helper()
 
@@ -691,7 +693,7 @@ func newDriveRecipientTestServer(
 			sharings.Routes(g)
 		},
 	}, extraRoutes)
-	ts := setup.GetTestServerMultipleRoutes(routes)
+	ts := setup.GetTestServerMultipleRoutes(routes, middleware...)
 	// Invitations address the recipient by its test server URL.
 	inst.DomainAliases = append(inst.DomainAliases, ts.Listener.Addr().String())
 	ts.Config.Handler.(*echo.Echo).Renderer = render
