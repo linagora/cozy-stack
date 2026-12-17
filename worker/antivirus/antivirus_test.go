@@ -137,6 +137,10 @@ func TestAntivirus(t *testing.T) {
 		t.Run("VerdictOnlyForScannedContent", func(t *testing.T) {
 			testVerdictOnlyForScannedContent(t, inst)
 		})
+
+		t.Run("NoNotificationOnError", func(t *testing.T) {
+			testNoNotificationOnError(t, inst)
+		})
 	})
 }
 
@@ -705,4 +709,21 @@ func setAntivirusEnabled(t *testing.T, enabled bool) {
 	ctxData := conf.Contexts[config.DefaultInstanceContext].(map[string]interface{})
 	avData := ctxData["antivirus"].(map[string]interface{})
 	avData["enabled"] = enabled
+}
+
+// testNoNotificationOnError tests that the user is not told about a scan that
+// failed on the platform side.
+func testNoNotificationOnError(t *testing.T, inst *instance.Instance) {
+	fs := inst.VFS()
+	doc := createTestFile(t, fs, "error-test.txt", []byte("This file had a scan error"))
+	defer deleteTestFile(t, fs, doc)
+
+	scan := &vfs.AntivirusScan{Status: vfs.AVStatusError, Error: "clamav: timeout"}
+	require.NoError(t, antivirus.UpdateScanStatus(inst, doc, scan))
+
+	updatedDoc, err := fs.FileByID(doc.DocID)
+	require.NoError(t, err)
+	require.NotNil(t, updatedDoc.AntivirusScan)
+	require.Equal(t, vfs.AVStatusError, updatedDoc.AntivirusScan.Status)
+	require.False(t, hasNotification(t, inst, "error-test.txt"))
 }

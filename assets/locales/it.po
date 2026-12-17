@@ -1291,9 +1291,6 @@ msgstr "Virus rilevato"
 msgid "Mail Antivirus Issue Skipped"
 msgstr "File troppo grande per essere analizzato"
 
-msgid "Mail Antivirus Issue Error"
-msgstr "Errore di scansione"
-
 msgid "Mail Antivirus File Label"
 msgstr "File:"
 

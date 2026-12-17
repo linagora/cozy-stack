@@ -1337,9 +1337,6 @@ msgstr "Virus detected"
 msgid "Mail Antivirus Issue Skipped"
 msgstr "File too large to be scanned"
 
-msgid "Mail Antivirus Issue Error"
-msgstr "Scan error"
-
 msgid "Mail Antivirus File Label"
 msgstr "File:"
 
