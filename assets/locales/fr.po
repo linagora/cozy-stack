@@ -1455,9 +1455,6 @@ msgstr "Virus détecté"
 msgid "Mail Antivirus Issue Skipped"
 msgstr "Fichier trop volumineux pour être analysé"
 
-msgid "Mail Antivirus Issue Error"
-msgstr "Erreur d'analyse"
-
 msgid "Mail Antivirus File Label"
 msgstr "Fichier :"
 

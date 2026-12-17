@@ -138,7 +138,8 @@ func Worker(ctx *job.TaskContext) error {
 // updateScanStatus updates the file document with the scan status.
 // It retries on conflict errors, as the file can be modified during the scan
 // (a rename for example).
-// It also sends a notification when the status is infected, skipped, or error.
+// It also sends a notification when the status is infected or skipped. An
+// error is a problem of the platform, not of the file: the user is not told.
 func updateScanStatus(inst *instance.Instance, file *vfs.FileDoc, scan *vfs.AntivirusScan) error {
 	const maxRetries = 3
 	var err error
@@ -166,8 +167,7 @@ func updateScanStatus(inst *instance.Instance, file *vfs.FileDoc, scan *vfs.Anti
 		newdoc.AntivirusScan = scan
 		err = couchdb.UpdateDoc(fs, newdoc)
 		if err == nil {
-			// Send notification for non-clean statuses
-			if scan.Status != vfs.AVStatusClean && scan.Status != vfs.AVStatusPending {
+			if scan.Status == vfs.AVStatusInfected || scan.Status == vfs.AVStatusSkipped {
 				issueDesc := getIssueDescription(inst, scan)
 				sendNotification(inst, file, scan.Status, issueDesc)
 			}
@@ -251,11 +251,6 @@ func getIssueDescription(inst *instance.Instance, scan *vfs.AntivirusScan) strin
 		return inst.Translate("Mail Antivirus Issue Infected")
 	case vfs.AVStatusSkipped:
 		return inst.Translate("Mail Antivirus Issue Skipped")
-	case vfs.AVStatusError:
-		if scan.Error != "" {
-			return inst.Translate("Mail Antivirus Issue Error") + ": " + scan.Error
-		}
-		return inst.Translate("Mail Antivirus Issue Error")
 	default:
 		return ""
 	}

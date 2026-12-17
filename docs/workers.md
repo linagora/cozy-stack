@@ -492,8 +492,8 @@ file document with the scan result.
 * The scan result is stored in the file document's `antivirus_scan` field (an
    existing `skipped` status is not rewritten, but the notification is still
    sent)
-* If the file is infected, skipped, or an error occurs, a notification is sent
-   to the user (if enabled)
+* If the file is infected or skipped, a notification is sent to the user (if
+   enabled). An `error` sends none: it comes from the platform, not the file
 
 A file keeps the `pending` status forever when its scan job never writes a
 verdict, e.g. when the job was lost or failed on all its attempts. The
