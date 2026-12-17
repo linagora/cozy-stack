@@ -272,10 +272,6 @@ func ExternalServiceURLFromFlags(ins *instance.Instance, slug, flagKey string, f
 	return u
 }
 
-// intentAppFields are the fields of a webapp document read by the intents:
-// the services they open and the origins their frames allow.
-var intentAppFields = []string{"_id", "slug", "intents", "client_url_flag", "service_url_flag"}
-
 // ListIntentApps lists the installed webapps with only the fields that the
 // intents read (slug, intents, client_url_flag and service_url_flag), in one
 // Mango query instead of the full manifests. The apps served from a directory
@@ -290,7 +286,7 @@ func ListIntentApps(ins *instance.Instance) ([]*WebappManifest, error) {
 		// Do not add an index here: design docs break ListWebappsWithPagination.
 		req := &couchdb.FindRequest{
 			Selector: mango.Exists("slug"),
-			Fields:   intentAppFields,
+			Fields:   []string{"_id", "slug", "intents", "client_url_flag", "service_url_flag"},
 			Limit:    defaultAppListLimit,
 			Bookmark: bookmark,
 		}
@@ -316,7 +312,7 @@ func ListIntentApps(ins *instance.Instance) ([]*WebappManifest, error) {
 			}
 			apps = append(apps, man)
 		}
-		if len(page) < defaultAppListLimit || res.Bookmark == "" || res.Bookmark == "nil" {
+		if len(page) < defaultAppListLimit || res.Bookmark == "" {
 			break
 		}
 		bookmark = res.Bookmark
