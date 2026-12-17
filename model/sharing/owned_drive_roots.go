@@ -87,6 +87,11 @@ func LoadOwnedDriveRoots(inst *instance.Instance) (*OwnedDriveRoots, error) {
 	}
 }
 
+// IsDirectoryDriveRoot checks a directory in an already verified parent chain.
+func (roots *OwnedDriveRoots) IsDirectoryDriveRoot(id string) bool {
+	return len(roots.byRoot[id]) != 0
+}
+
 // IsFileDriveRoot reports whether a single-file drive names this file in its rule.
 func (roots *OwnedDriveRoots) IsFileDriveRoot(fileID string) bool {
 	return roots.fileRoots[fileID]

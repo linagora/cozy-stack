@@ -3,6 +3,7 @@ package pointer
 import (
 	"testing"
 
+	"github.com/cozy/cozy-stack/model/app"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -77,8 +78,31 @@ func TestDocsFolder(t *testing.T) {
 	require.Equal(t, again.Rev(), old.Rev())
 }
 
+func TestDocsFolderMalformedDrive(t *testing.T) {
+	inst := docsInstance(t, "Docs")
+	dir, err := EnsureDocsFolder(inst)
+	require.NoError(t, err)
+	drive := &sharing.Sharing{Owner: true, Active: true, Drive: true}
+	require.NoError(t, couchdb.CreateDoc(inst, drive))
+	got, err := EnsureDocsFolder(inst)
+	require.ErrorIs(t, err, sharing.ErrMalformedDrive)
+	require.Nil(t, got)
+	drive.Rules = []sharing.Rule{{DocType: consts.Files, Values: []string{dir.ID()}}}
+	require.NoError(t, couchdb.UpdateDoc(inst, drive))
+	other := &sharing.Sharing{Owner: true, Active: true, Rules: []sharing.Rule{{DocType: consts.Files, Selector: "unknown", Values: []string{"other"}}}}
+	require.NoError(t, couchdb.CreateDoc(inst, other))
+	_, err = EnsureDocsFolder(inst)
+	require.ErrorIs(t, err, errUnsafeFolder)
+	var binding couchdb.JSONDoc
+	require.NoError(t, couchdb.GetDoc(inst, consts.PointerFolders, "docs", &binding))
+	require.Equal(t, "", binding.M["directory_id"])
+}
+
 func TestDocsFolderLink(t *testing.T) {
 	inst := docsInstance(t, "Docs")
+	mode := build.BuildMode
+	t.Cleanup(func() { build.BuildMode = mode })
+	build.BuildMode = build.ModeProd
 	inst.Locale = "nl"
 	dir, err := EnsureDocsFolder(inst)
 	require.NoError(t, err)
@@ -95,7 +119,7 @@ func TestDocsFolderLink(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, dir.ID(), again.ID())
 	require.Equal(t, "/Private/Personal", again.Fullpath)
-	link := &permission.Permission{Type: permission.TypeShareByLink, Codes: map[string]string{"email": "token"}, Permissions: permission.Set{{Type: "io.cozy.*", Selector: "referenced_by", Values: []string{"example"}, Verbs: permission.ALL}}}
+	link := &permission.Permission{Type: permission.TypeShareByLink, SourceID: consts.Apps + "/docs", Codes: map[string]string{"email": "token", "other": "other-token"}, Permissions: permission.Set{{Type: "io.cozy.*", Selector: "referenced_by", Values: []string{"example"}, Verbs: permission.ALL}}}
 	require.NoError(t, couchdb.CreateDoc(inst, link))
 	grant, err := permission.GetForShareCode(inst, "token")
 	require.NoError(t, err)
@@ -110,6 +134,89 @@ func TestDocsFolderLink(t *testing.T) {
 	again, err = EnsureDocsFolder(inst)
 	require.NoError(t, err)
 	require.Equal(t, got.ID(), again.ID())
+}
+
+func TestDocsFolderReplacesMissingOrTrashed(t *testing.T) {
+	for _, state := range []string{"missing", "deleted", "trashed", "trashed-parent"} {
+		t.Run(state, func(t *testing.T) {
+			inst := docsInstance(t, "Docs")
+			fs := inst.VFS()
+			old, err := EnsureDocsFolder(inst)
+			require.NoError(t, err)
+			id := old.ID()
+			switch state {
+			case "missing":
+				id = "missing"
+				var binding couchdb.JSONDoc
+				require.NoError(t, couchdb.GetDoc(inst, consts.PointerFolders, "docs", &binding))
+				binding.Type = consts.PointerFolders
+				binding.M["directory_id"] = id
+				require.NoError(t, couchdb.UpdateDoc(inst, &binding))
+			case "deleted", "trashed":
+				old, err = vfs.TrashDir(fs, old)
+				require.NoError(t, err)
+				if state == "deleted" {
+					require.NoError(t, fs.DestroyDirAndContent(old, fs.EnsureErased))
+				}
+			case "trashed-parent":
+				parent, err := vfs.Mkdir(fs, "/Parent", nil)
+				require.NoError(t, err)
+				parentID := parent.ID()
+				old, err = vfs.ModifyDirMetadata(fs, old, &vfs.DocPatch{DirID: &parentID})
+				require.NoError(t, err)
+				_, err = vfs.TrashDir(fs, parent)
+				require.NoError(t, err)
+				old, err = fs.DirByID(id)
+				require.NoError(t, err)
+				require.True(t, vfs.IsInTrash(old.Fullpath))
+			}
+			got, err := EnsureDocsFolder(inst)
+			require.NoError(t, err)
+			require.NotEqual(t, old.ID(), got.ID())
+			require.Empty(t, got.ReferencedBy)
+			again, err := EnsureDocsFolder(inst)
+			require.NoError(t, err)
+			require.Equal(t, got.ID(), again.ID())
+			var stored vfs.DirDoc
+			err = couchdb.GetDoc(inst, consts.Files, id, &stored)
+			switch state {
+			case "missing":
+				require.True(t, couchdb.IsNotFoundError(err), "%v", err)
+				stored, err := fs.DirByID(old.ID())
+				require.NoError(t, err)
+				require.Equal(t, old.Rev(), stored.Rev())
+				require.Equal(t, "/Documents (1)", got.Fullpath)
+			case "deleted":
+				require.True(t, couchdb.IsDeletedError(err), "%v", err)
+				require.Equal(t, "/Documents", got.Fullpath)
+			default:
+				require.NoError(t, err)
+				require.Equal(t, old.Rev(), stored.Rev())
+				require.Equal(t, old.Fullpath, stored.Fullpath)
+				require.Equal(t, "/Documents", got.Fullpath)
+			}
+		})
+	}
+}
+
+func TestDocsFolderWrongBindingType(t *testing.T) {
+	inst := docsInstance(t, "Docs")
+	fs := inst.VFS()
+	f, err := vfs.Create(fs, "/Existing")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	file, err := fs.FileByPath("/Existing")
+	require.NoError(t, err)
+	binding := &couchdb.JSONDoc{Type: consts.PointerFolders, M: map[string]interface{}{
+		"_id": "docs", "directory_id": file.ID(),
+	}}
+	require.NoError(t, couchdb.CreateNamedDocWithDB(inst, binding))
+	got, err := EnsureDocsFolder(inst)
+	require.ErrorIs(t, err, errUnsafeFolder)
+	require.Nil(t, got)
+	var stored couchdb.JSONDoc
+	require.NoError(t, couchdb.GetDoc(inst, consts.PointerFolders, "docs", &stored))
+	require.Equal(t, binding.Rev(), stored.Rev())
 }
 
 func TestDocsFolderUnavailable(t *testing.T) {
@@ -146,42 +253,159 @@ func TestDocsFolderRoot(t *testing.T) {
 }
 
 func TestDocsFolderPreflight(t *testing.T) {
+	for _, source := range []string{consts.Apps, consts.Konnectors} {
+		t.Run(source, func(t *testing.T) {
+			inst := docsInstance(t, "Docs")
+			mode := build.BuildMode
+			t.Cleanup(func() { build.BuildMode = mode })
+			build.BuildMode = build.ModeProd
+			other := &sharing.Sharing{Owner: true, Active: true, Rules: []sharing.Rule{{DocType: consts.Files, Selector: "name", Values: []string{"Other"}}}}
+			require.NoError(t, couchdb.CreateDoc(inst, other))
+			link := &permission.Permission{Type: permission.TypeShareByLink, SourceID: source + "/missing", Codes: map[string]string{"email": "token"}, Permissions: permission.Set{{Type: consts.Files, Selector: "name", Values: []string{"Documents"}, Verbs: permission.ALL}}}
+			require.NoError(t, couchdb.CreateDoc(inst, link))
+			_, err := permission.GetForShareCode(inst, "token")
+			require.ErrorIs(t, err, permission.ErrExpiredToken)
+			candidate, err := EnsureDocsFolder(inst)
+			require.NoError(t, err)
+			require.Equal(t, "/Documents (1)", candidate.Fullpath)
+			other.Rules = append(other.Rules, sharing.Rule{Local: true, DocType: consts.Files, Values: []string{candidate.ID()}})
+			require.NoError(t, couchdb.UpdateDoc(inst, other))
+			kept, err := EnsureDocsFolder(inst)
+			require.NoError(t, err)
+			require.Equal(t, candidate.ID(), kept.ID())
+			link.Permissions[0].Values = []string{candidate.Name()}
+			require.NoError(t, couchdb.UpdateDoc(inst, link))
+			dir, err := EnsureDocsFolder(inst)
+			require.NoError(t, err)
+			require.NotEqual(t, candidate.ID(), dir.ID())
+			require.Equal(t, "/Documents", dir.Fullpath)
+			link.Permissions[0].Selector = "_id"
+			link.Permissions[0].Values = []string{dir.ID()}
+			require.NoError(t, couchdb.UpdateDoc(inst, link))
+			require.Error(t, vfs.Allows(inst.VFS(), link.Permissions, permission.GET, dir))
+			again, err := EnsureDocsFolder(inst)
+			require.NoError(t, err)
+			require.Equal(t, dir.ID(), again.ID())
+		})
+	}
+}
+
+func TestDocsFolderSharingSources(t *testing.T) {
 	inst := docsInstance(t, "Docs")
-	other := &sharing.Sharing{Owner: true, Active: true, Rules: []sharing.Rule{{DocType: consts.Files, Selector: "name", Values: []string{"Other"}}}}
-	require.NoError(t, couchdb.CreateDoc(inst, other))
-	link := &permission.Permission{Type: permission.TypeShareByLink, SourceID: consts.Apps + "/missing", Codes: map[string]string{"email": "token"}, Permissions: permission.Set{{Type: consts.Files, Selector: "name", Values: []string{"Documents"}, Verbs: permission.ALL}}}
-	require.NoError(t, couchdb.CreateDoc(inst, link))
 	mode := build.BuildMode
 	t.Cleanup(func() { build.BuildMode = mode })
-	build.BuildMode = build.ModeDev
-	_, err := permission.GetForShareCode(inst, "token")
-	require.NoError(t, err)
+	build.BuildMode = build.ModeProd
+	gone, present := &sharing.Sharing{}, &sharing.Sharing{}
+	for _, source := range []*sharing.Sharing{gone, present} {
+		require.NoError(t, couchdb.CreateDoc(inst, source))
+		link := &permission.Permission{
+			Type: permission.TypeShareByLink, SourceID: consts.Sharings + "/" + source.ID(),
+			Codes:       map[string]string{"email": source.ID()},
+			Permissions: permission.Set{{Type: consts.Files, Selector: "name", Values: []string{"Documents"}, Verbs: permission.ALL}},
+		}
+		require.NoError(t, couchdb.CreateDoc(inst, link))
+	}
+	require.NoError(t, couchdb.DeleteDoc(inst, gone))
 	candidate, err := EnsureDocsFolder(inst)
 	require.NoError(t, err)
 	require.Equal(t, "/Documents (1)", candidate.Fullpath)
-	other.Rules = append(other.Rules, sharing.Rule{Local: true, DocType: consts.Files, Values: []string{candidate.ID()}})
-	require.NoError(t, couchdb.UpdateDoc(inst, other))
-	kept, err := EnsureDocsFolder(inst)
+	require.NoError(t, couchdb.DeleteDoc(inst, present))
+	_, err = vfs.TrashDir(inst.VFS(), candidate)
 	require.NoError(t, err)
-	require.Equal(t, candidate.ID(), kept.ID())
-	link.Permissions[0].Values = []string{candidate.Name()}
-	require.NoError(t, couchdb.UpdateDoc(inst, link))
-	_, err = inst.VFS().DirByPath("/Documents")
-	require.Error(t, err)
-	build.BuildMode = build.ModeProd
-	_, err = permission.GetForShareCode(inst, "token")
-	require.ErrorIs(t, err, permission.ErrExpiredToken)
-	dir, err := EnsureDocsFolder(inst)
+	got, err := EnsureDocsFolder(inst)
 	require.NoError(t, err)
-	require.Equal(t, candidate.ID(), dir.ID())
-	link.SourceID = ""
-	link.Permissions[0].Selector = "_id"
-	link.Permissions[0].Values = []string{dir.ID()}
-	require.NoError(t, couchdb.UpdateDoc(inst, link))
-	require.Error(t, vfs.Allows(inst.VFS(), link.Permissions, permission.GET, dir))
-	again, err := EnsureDocsFolder(inst)
-	require.NoError(t, err)
-	require.Equal(t, dir.ID(), again.ID())
+	require.Equal(t, "/Documents", got.Fullpath)
+}
+
+func TestDocsFolderSharedAncestor(t *testing.T) {
+	for _, tc := range []struct {
+		name, selector        string
+		active, drive, reject bool
+	}{
+		{name: "active-by-id", active: true},
+		{name: "active-by-reference", selector: couchdb.SelectorReferencedBy, active: true},
+		{name: "active-by-name", selector: "name", active: true},
+		{name: "inactive", selector: "name"},
+		{name: "unknown-selector", selector: "metadata.unknown", active: true, reject: true},
+		{name: "drive-root-id-despite-selector", selector: "name", active: true, drive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := docsInstance(t, "Docs")
+			dir, err := EnsureDocsFolder(inst)
+			require.NoError(t, err)
+			fs := inst.VFS()
+			parent, err := vfs.Mkdir(fs, "/Parent", nil)
+			require.NoError(t, err)
+			ref := couchdb.DocReference{Type: "io.cozy.foos", ID: "example"}
+			parent.AddReferencedBy(ref)
+			require.NoError(t, couchdb.UpdateDoc(inst, parent))
+			parentID := parent.ID()
+			moved, err := vfs.ModifyDirMetadata(fs, dir, &vfs.DocPatch{DirID: &parentID})
+			require.NoError(t, err)
+			value := parentID
+			if tc.selector == couchdb.SelectorReferencedBy {
+				value = ref.Type + "/" + ref.ID
+			} else if tc.selector == "name" && !tc.drive {
+				value = parent.Name()
+			}
+			s := &sharing.Sharing{Owner: true, Active: tc.active, Drive: tc.drive, Rules: []sharing.Rule{{DocType: consts.Files, Selector: tc.selector, Values: []string{value}}}}
+			require.NoError(t, couchdb.CreateDoc(inst, s))
+			got, err := EnsureDocsFolder(inst)
+			switch {
+			case tc.reject:
+				require.ErrorIs(t, err, errUnsafeFolder)
+				require.Nil(t, got)
+			case !tc.active:
+				require.NoError(t, err)
+				require.Equal(t, moved.ID(), got.ID())
+			default:
+				require.NoError(t, err)
+				require.NotEqual(t, moved.ID(), got.ID())
+				require.Equal(t, "/Documents", got.Fullpath)
+			}
+			unchanged, err := fs.DirByID(moved.ID())
+			require.NoError(t, err)
+			require.Equal(t, moved.Rev(), unchanged.Rev())
+			unchanged, err = fs.DirByID(parentID)
+			require.NoError(t, err)
+			require.Equal(t, parent.Rev(), unchanged.Rev())
+		})
+	}
+}
+
+func TestDocsFolderManifest(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{name: "absent", want: app.ErrNotFound},
+		{name: "not-ready", want: app.ErrBadState},
+		{name: "no-magic-folder", want: errUnsafeFolder},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := docsInstance(t, "Docs")
+			manifest := couchdb.JSONDoc{Type: consts.Apps}
+			require.NoError(t, couchdb.GetDoc(inst, consts.Apps, consts.Apps+"/docs", &manifest))
+			switch tc.name {
+			case "absent":
+				require.NoError(t, couchdb.DeleteDoc(inst, &manifest))
+			case "not-ready":
+				manifest.M["state"] = app.Installing
+				require.NoError(t, couchdb.UpdateDoc(inst, &manifest))
+			case "no-magic-folder":
+				delete(manifest.M, "magic_folder")
+				require.NoError(t, couchdb.UpdateDoc(inst, &manifest))
+			}
+			got, err := EnsureDocsFolder(inst)
+			require.ErrorIs(t, err, tc.want)
+			require.Nil(t, got)
+			_, err = inst.VFS().DirByPath("/Documents")
+			require.Error(t, err)
+			var binding couchdb.JSONDoc
+			err = couchdb.GetDoc(inst, consts.PointerFolders, "docs", &binding)
+			require.True(t, couchdb.IsNotFoundError(err), "%v", err)
+		})
+	}
 }
 
 func TestDocsFolderInvalidDefault(t *testing.T) {

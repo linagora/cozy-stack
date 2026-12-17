@@ -529,14 +529,6 @@ func GetForShareCode(db prefixer.Prefixer, tokenCode string) (*Permission, error
 		return nil, ErrExpiredToken
 	}
 
-	if err := perm.CheckShareSource(db); err != nil {
-		return nil, ErrExpiredToken
-	}
-	return perm, nil
-}
-
-// CheckShareSource distinguishes missing share sources from transient read failures.
-func (perm *Permission) CheckShareSource(db prefixer.Prefixer) error {
 	// Check for sharing made by a webapp/konnector that the app is still
 	// present (but not for OAuth). It is not checked in development release,
 	// since the --appdir does not create the expected document.
@@ -548,10 +540,12 @@ func (perm *Permission) CheckShareSource(db prefixer.Prefixer) error {
 			if parts[0] == consts.Sharings {
 				docID = parts[1]
 			}
-			return couchdb.GetDoc(db, parts[0], docID, &doc)
+			if err := couchdb.GetDoc(db, parts[0], docID, &doc); err != nil {
+				return nil, ErrExpiredToken
+			}
 		}
 	}
-	return nil
+	return perm, nil
 }
 
 // GetTokenFromShortcode retrieves the token doc for a given sharing shortcode

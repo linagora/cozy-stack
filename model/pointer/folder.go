@@ -7,12 +7,14 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/cozy/cozy-stack/model/app"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
+	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -35,41 +37,27 @@ func EnsureDocsFolder(inst *instance.Instance) (*vfs.DirDoc, error) {
 		return nil, err
 	}
 	if manifest.State() != app.Ready {
-		return nil, errUnsafeFolder
+		return nil, app.ErrBadState
 	}
 
-	var binding couchdb.JSONDoc
-	err = couchdb.GetDoc(inst, consts.PointerFolders, "docs", &binding)
-	switch {
-	case err == nil:
-		binding.Type = consts.PointerFolders
-		id, ok := binding.M["directory_id"].(string)
-		if ok && id == "" {
-			break
-		}
-		if !ok || id == consts.RootDirID {
-			return nil, errUnsafeFolder
-		}
-		dir, err := inst.VFS().DirByID(id)
-		if err != nil {
-			return nil, err
-		}
-		shared, err := folderShared(inst, dir)
-		if err != nil {
-			return nil, err
-		}
-		if !shared {
-			return dir, nil
+	binding := couchdb.JSONDoc{M: map[string]interface{}{"_id": "docs"}}
+	err = couchdb.GetDoc(inst, consts.PointerFolders, binding.ID(), &binding)
+	binding.Type = consts.PointerFolders
+	if err != nil && (!couchdb.IsNotFoundError(err) || couchdb.IsDeletedError(err)) {
+		return nil, err
+	}
+	if id, ok := binding.M["directory_id"].(string); err == nil && (!ok || id == consts.RootDirID || id == consts.TrashDirID) {
+		return nil, errUnsafeFolder
+	} else if id != "" {
+		dir, err := privateFolder(inst, id)
+		if err != nil || dir != nil {
+			return dir, err
 		}
 		// Detach even if the replacement cannot be created.
 		binding.M["directory_id"] = ""
-		if err = couchdb.UpdateDoc(inst, &binding); err != nil {
+		if err := couchdb.UpdateDoc(inst, &binding); err != nil {
 			return nil, err
 		}
-	case couchdb.IsNotFoundError(err) && !couchdb.IsDeletedError(err):
-		binding = couchdb.JSONDoc{Type: consts.PointerFolders, M: map[string]interface{}{"_id": "docs"}}
-	default:
-		return nil, err
 	}
 
 	name := manifest.MagicFolderName(inst.Locale)
@@ -77,49 +65,50 @@ func EnsureDocsFolder(inst *instance.Instance) (*vfs.DirDoc, error) {
 		return nil, errUnsafeFolder
 	}
 	fs := inst.VFS()
-
-	// Never adopt a pre-existing directory, even with matching public references.
-	for suffix := 0; suffix < 100; suffix++ {
+	root, err := fs.DirByID(consts.RootDirID)
+	if err != nil {
+		return nil, err
+	} else if !validRoot(root) {
+		return nil, errUnsafeFolder
+	}
+	// Use one exposure snapshot for the root and all possible names.
+	candidates := []*vfs.DirDoc{root}
+	for suffix := range 100 {
 		dirname := name
 		if suffix > 0 {
 			dirname = fmt.Sprintf("%s (%d)", name, suffix)
 		}
-		dir, err := vfs.NewDirDocWithPath(dirname, consts.RootDirID, "/", nil)
+		dir, err := vfs.NewDirDocWithParent(dirname, root, nil)
 		if err != nil {
 			return nil, err
 		}
-		if exists, err := vfs.Exists(fs, dir.Fullpath); err != nil {
-			return nil, err
-		} else if exists {
+		candidates = append(candidates, dir)
+	}
+	exposed, err := exposedFolders(inst, candidates)
+	if err != nil {
+		return nil, err
+	} else if exposed[root] {
+		return nil, errUnsafeFolder
+	}
+	for _, dir := range candidates[1:] {
+		if exposed[dir] {
 			continue
 		}
-		if shared, err := folderShared(inst, dir); err != nil {
+		// Unlike vfs.MagicDirs, never adopt a directory or add a public reference.
+		if exists, err := fs.DirChildExists(dir.DirID, dir.Name()); err != nil {
 			return nil, err
-		} else if shared {
-			root, err := fs.DirByID(consts.RootDirID)
-			if err != nil {
-				return nil, err
-			}
-			if shared, err := folderShared(inst, root); err != nil {
-				return nil, err
-			} else if shared {
-				return nil, errUnsafeFolder
-			}
+		} else if exists {
 			continue
 		}
 		dir.CozyMetadata = vfs.NewCozyMetadata(inst.PageURL("/", nil))
 		if err = fs.CreateDir(dir); errors.Is(err, os.ErrExist) {
 			continue
-		} else if err != nil {
-			return nil, err
+		} else if err == nil {
+			dir, err = privateFolder(inst, dir.ID())
 		}
-		dir, err = fs.DirByID(dir.ID())
 		if err != nil {
 			return nil, err
-		}
-		if shared, err := folderShared(inst, dir); err != nil {
-			return nil, err
-		} else if shared {
+		} else if dir == nil {
 			return nil, errUnsafeFolder
 		}
 		binding.M["directory_id"] = dir.ID()
@@ -136,45 +125,69 @@ func EnsureDocsFolder(inst *instance.Instance) (*vfs.DirDoc, error) {
 	return nil, os.ErrExist
 }
 
-func folderShared(inst *instance.Instance, dir *vfs.DirDoc) (bool, error) {
-	// A move may leave stale paths. Never infer privacy from a partial chain.
-	target := dir.ID()
-	if target == "" { // Before CreateDir the candidate has no ID yet.
-		target = dir.DirID
-	}
-	chain := map[string]*vfs.DirDoc{}
+func validRoot(dir *vfs.DirDoc) bool {
+	return dir.ID() == consts.RootDirID && dir.Fullpath == "/" && dir.DirID == "" && dir.RestorePath == ""
+}
+
+// privateFolder returns nil without error only for a missing, trashed or exposed folder.
+func privateFolder(inst *instance.Instance, id string) (*vfs.DirDoc, error) {
+	var chain []*vfs.DirDoc
+	seen := map[string]bool{}
 	for {
-		if chain[dir.ID()] != nil || dir.ID() == consts.TrashDirID || dir.RestorePath != "" || vfs.IsInTrash(dir.Fullpath) {
-			return false, errUnsafeFolder
+		var dir vfs.DirDoc
+		// DirByID also maps a missing database or a wrong document type to os.ErrNotExist.
+		err := couchdb.GetDoc(inst, consts.Files, id, &dir)
+		if err != nil {
+			if len(chain) == 0 && couchdb.IsNotFoundError(err) && !couchdb.IsNoDatabaseError(err) {
+				return nil, nil
+			}
+			return nil, err
 		}
-		chain[dir.ID()] = dir
-		if dir.ID() == consts.RootDirID {
+		if seen[id] || dir.ID() != id || dir.Type != consts.DirType || (dir.RestorePath != "" && !vfs.IsInTrash(dir.Fullpath)) ||
+			(id == consts.TrashDirID && (dir.DirID != consts.RootDirID || dir.Fullpath != vfs.TrashDirName)) {
+			return nil, errUnsafeFolder
+		}
+		if len(chain) > 0 {
+			child := chain[len(chain)-1]
+			if vfs.CheckFileName(child.Name()) != nil || child.Fullpath != path.Join(dir.Fullpath, child.Name()) {
+				return nil, errUnsafeFolder
+			}
+		}
+		chain = append(chain, &dir)
+		seen[id] = true
+		if id == consts.RootDirID {
+			if !validRoot(&dir) || seen[consts.TrashDirID] != vfs.IsInTrash(chain[0].Fullpath) {
+				return nil, errUnsafeFolder
+			}
 			break
 		}
-		parent, err := inst.VFS().DirByID(dir.DirID)
-		if err != nil {
-			return false, err
-		}
-		if dir.Fullpath != path.Join(parent.Fullpath, dir.Name()) {
-			return false, errUnsafeFolder
-		}
-		dir = parent
+		id = dir.DirID
 	}
+	if seen[consts.TrashDirID] {
+		return nil, nil
+	}
+	exposed, err := exposedFolders(inst, chain)
+	if err != nil || len(exposed) != 0 {
+		return nil, err
+	}
+	return chain[0], nil
+}
+
+func exposedFolders(inst *instance.Instance, dirs []*vfs.DirDoc) (map[*vfs.DirDoc]bool, error) {
 	roots, err := sharing.LoadOwnedDriveRoots(inst)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	drives, err := roots.DriveIDsContaining(target)
-	if err != nil {
-		return false, err
-	}
-	if len(drives) > 0 {
-		return true, nil
+	for _, d := range dirs {
+		if roots.IsDirectoryDriveRoot(d.ID()) {
+			return map[*vfs.DirDoc]bool{d: true}, nil
+		}
 	}
 	sharings, err := sharing.GetSharingsByDocType(inst, consts.Files)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
+	exposed := map[*vfs.DirDoc]bool{}
 	for _, s := range sharings {
 		if !s.Active {
 			continue
@@ -183,64 +196,69 @@ func folderShared(inst *instance.Instance, dir *vfs.DirDoc) (bool, error) {
 			if rule.Local || rule.DocType != consts.Files {
 				continue
 			}
-			for id, d := range chain {
+			for _, d := range dirs {
+				var match bool
 				switch {
 				case rule.FilesByID():
-					if slices.Contains(rule.Values, id) {
-						return true, nil
-					}
+					match = d.ID() != "" && slices.Contains(rule.Values, d.ID())
 				case rule.Selector == couchdb.SelectorReferencedBy:
-					for _, ref := range d.ReferencedBy {
-						if slices.Contains(rule.Values, ref.Type+"/"+ref.ID) {
-							return true, nil
-						}
-					}
+					match = slices.ContainsFunc(d.ReferencedBy, func(ref couchdb.DocReference) bool {
+						return slices.Contains(rule.Values, ref.Type+"/"+ref.ID)
+					})
 				case rule.Selector == "name" || rule.Selector == "type" || rule.Selector == "tags":
-					if (permission.Rule{Selector: rule.Selector, Values: rule.Values}).ValuesMatch(d) {
-						return true, nil
-					}
+					match = (permission.Rule{Selector: rule.Selector, Values: rule.Values}).ValuesMatch(d)
 				default:
-					return false, errUnsafeFolder
+					return nil, errUnsafeFolder
+				}
+				if match {
+					exposed[d] = true
 				}
 			}
 		}
 	}
-	return linkedFolder(inst, chain)
-}
-
-func linkedFolder(inst *instance.Instance, chain map[string]*vfs.DirDoc) (bool, error) {
-	// Read one view snapshot, including wildcard grants and links by reference.
 	var res couchdb.ViewResponse
 	if err := couchdb.ExecView(inst, couchdb.PermissionsShareByCView, &couchdb.ViewRequest{IncludeDocs: true}, &res); err != nil {
-		return false, err
+		return nil, err
 	}
+	seen := map[string]bool{}
+	pending := map[string][]*vfs.DirDoc{}
 	for _, row := range res.Rows {
+		if seen[row.ID] {
+			continue
+		}
+		seen[row.ID] = true
 		var link permission.Permission
 		if err := json.Unmarshal(row.Doc, &link); err != nil {
-			return false, err
+			return nil, err
 		}
 		if link.Expired() {
 			continue
 		}
-		if err := link.CheckShareSource(inst); err != nil {
-			if couchdb.IsNotFoundError(err) && !couchdb.IsNoDatabaseError(err) {
+		for _, d := range dirs {
+			if exposed[d] || !slices.ContainsFunc(link.Permissions, func(rule permission.Rule) bool {
+				return permission.MatchType(rule, consts.Files) && (len(rule.Values) == 0 || rule.ValuesMatch(d) ||
+					(rule.Selector == "" && d.ID() != "" && slices.Contains(rule.Values, d.ID())))
+			}) {
 				continue
 			}
-			return false, err
-		}
-		for _, rule := range link.Permissions {
-			if !permission.MatchType(rule, consts.Files) {
-				continue
-			}
-			if len(rule.Values) == 0 {
-				return true, nil
-			}
-			for id, d := range chain {
-				if rule.ValuesMatch(d) || (rule.Selector == "" && id != "" && slices.Contains(rule.Values, id)) {
-					return true, nil
-				}
+			// Apps and konnectors can return under the same ID after reinstall.
+			if id, ok := strings.CutPrefix(link.SourceID, consts.Sharings+"/"); ok && id != "" && !strings.HasPrefix(id, "_") && !build.IsDevRelease() && sharings[id] == nil {
+				pending[id] = append(pending[id], d)
+			} else {
+				exposed[d] = true
 			}
 		}
 	}
-	return false, nil
+	for id, matches := range pending {
+		if err := couchdb.GetDoc(inst, consts.Sharings, id, &sharing.Sharing{}); err != nil {
+			if couchdb.IsNotFoundError(err) && !couchdb.IsNoDatabaseError(err) {
+				continue
+			}
+			return nil, err
+		}
+		for _, d := range matches {
+			exposed[d] = true
+		}
+	}
+	return exposed, nil
 }
