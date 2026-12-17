@@ -127,7 +127,7 @@ func additionalSharingGrantsWrite(owner, recipient *instance.Instance, driveID s
 
 func referencesSharedFolder(s *sharing.Sharing, roots []string) bool {
 	for _, rule := range s.Rules {
-		if !rule.FilesByID() {
+		if rule.Local || !rule.FilesByID() {
 			continue
 		}
 		for _, id := range rule.Values {
