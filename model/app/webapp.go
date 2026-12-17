@@ -279,8 +279,8 @@ var intentAppFields = []string{"_id", "slug", "intents", "client_url_flag", "ser
 // ListIntentApps lists the installed webapps with only the fields that the
 // intents read (slug, intents, client_url_flag and service_url_flag), in one
 // Mango query instead of the full manifests. The apps served from a directory
-// (development) are listed with their own manifest, in place of their
-// document if they have one, as GetWebappBySlug gives them precedence.
+// (development) are listed with their own manifest instead of their document,
+// as GetWebappBySlug serves them.
 func ListIntentApps(ins *instance.Instance) ([]*WebappManifest, error) {
 	var apps []*WebappManifest
 	bookmark := ""
@@ -309,6 +309,9 @@ func ListIntentApps(ins *instance.Instance) ([]*WebappManifest, error) {
 					Warnf("Cannot read the intents of an app: %s", err)
 				continue
 			}
+			if _, ok := appsdir[man.Slug()]; ok {
+				continue // listed below, from its directory
+			}
 			apps = append(apps, man)
 		}
 		if len(page) < defaultAppListLimit || res.Bookmark == "" || res.Bookmark == "nil" {
@@ -316,25 +319,12 @@ func ListIntentApps(ins *instance.Instance) ([]*WebappManifest, error) {
 		}
 		bookmark = res.Bookmark
 	}
-	if len(appsdir) == 0 {
-		return apps, nil
-	}
-	fromDir := make(map[string]*WebappManifest, len(appsdir))
 	for slug := range appsdir {
 		if man, err := loadManifestFromDir(slug); err == nil {
-			fromDir[slug] = man
+			apps = append(apps, man)
 		}
 	}
-	listed := apps[:0]
-	for _, man := range apps {
-		if _, ok := fromDir[man.Slug()]; !ok {
-			listed = append(listed, man)
-		}
-	}
-	for _, man := range fromDir {
-		listed = append(listed, man)
-	}
-	return listed, nil
+	return apps, nil
 }
 
 // ExternalServiceURLs returns the configured external intent-handler base URLs.
