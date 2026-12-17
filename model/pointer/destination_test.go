@@ -121,6 +121,12 @@ func TestValidateDriveDestination(t *testing.T) {
 		}
 		checkPlacement(true)
 		require.NoError(t, validate(classic.ID()))
+		local := mkdir("/parent/team/local")
+		share.Rules = append(share.Rules, sharing.Rule{Local: true, DocType: consts.Files, Values: []string{local.ID()}})
+		require.NoError(t, couchdb.UpdateDoc(owner, share))
+		local.AddReferencedBy(share.DocReference())
+		require.NoError(t, couchdb.UpdateDoc(owner, local))
+		require.ErrorIs(t, validate(local.ID()), errDriveDestinationReadOnly, "a local rule is not shared with the recipient")
 		require.ErrorIs(t, validate(plain.ID()), errDriveDestinationReadOnly)
 		share.Members[1].ReadOnly = true
 		require.NoError(t, couchdb.UpdateDoc(owner, share))
