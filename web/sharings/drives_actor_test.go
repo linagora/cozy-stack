@@ -153,7 +153,7 @@ type proxiedActors struct {
 	actor capturedActor
 	// kept is the actor given by the sharing member kept in the context once
 	// the handler has returned, whatever the actor of the request.
-	kept *middlewares.Actor
+	kept capturedActor
 }
 
 func captureProxiedActors(ts *httptest.Server) <-chan proxiedActors {
@@ -167,7 +167,9 @@ func captureProxiedActors(ts *httptest.Server) <-chan proxiedActors {
 			if pdoc, perr := middlewares.GetPermission(c); perr == nil {
 				middlewares.SetActor(c, nil)
 				if rerr := middlewares.ResolveRequestActor(c, middlewares.GetInstance(c), pdoc); rerr == nil {
-					got.kept, _ = middlewares.GetActor(c)
+					actor, _ := middlewares.GetActor(c)
+					origin, domain := middlewares.RequestAttribution(c)
+					got.kept = capturedActor{actor, origin, domain}
 				}
 			}
 			captured <- got
@@ -256,12 +258,14 @@ func TestSharedDriveProxyKeptMember(t *testing.T) {
 			Expect().Status(200)
 	}
 
-	requireBetty := func(t *testing.T, actor *middlewares.Actor) {
+	requireBettyAsTransport := func(t *testing.T, actor capturedActor) {
 		t.Helper()
-		require.NotNil(t, actor)
+		require.NotNil(t, actor.Actor)
 		require.True(t, actor.Person)
 		require.Equal(t, "Betty", actor.DisplayName())
 		require.NotEqual(t, env.dave.Domain, actor.Domain)
+		require.Equal(t, middlewares.ActorUnknown, actor.origin)
+		require.Empty(t, actor.domain)
 	}
 
 	proxied := captureProxiedActors(env.tsB)
@@ -278,15 +282,10 @@ func TestSharedDriveProxyKeptMember(t *testing.T) {
 			require.Equal(t, env.dave.Domain, got.actor.Domain)
 			require.NotNil(t, got.actor.Instance)
 			require.Equal(t, env.dave.Domain, got.actor.Instance.Domain)
-			if name == "Preview" {
-				require.Equal(t, middlewares.ActorMember, got.actor.origin)
-				require.Equal(t, env.dave.Domain, got.actor.domain)
-			} else {
-				require.Equal(t, middlewares.ActorUnknown, got.actor.origin)
-				require.Empty(t, got.actor.domain)
-			}
+			require.Equal(t, middlewares.ActorMember, got.actor.origin)
+			require.Equal(t, env.dave.Domain, got.actor.domain)
 			// ... but the member in the context is the one of the drive token.
-			requireBetty(t, got.kept)
+			requireBettyAsTransport(t, got.kept)
 		})
 	}
 
@@ -295,9 +294,7 @@ func TestSharedDriveProxyKeptMember(t *testing.T) {
 		createArchive(t, eA, driveToken)
 
 		got := nextActors(t, direct)
-		requireBetty(t, got.actor.Actor)
-		require.Equal(t, middlewares.ActorUnknown, got.actor.origin)
-		require.Empty(t, got.actor.domain)
-		requireBetty(t, got.kept)
+		requireBettyAsTransport(t, got.actor)
+		requireBettyAsTransport(t, got.kept)
 	})
 }

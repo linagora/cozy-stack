@@ -72,7 +72,7 @@ func TestRequestAttribution(t *testing.T) {
 			c := e.NewContext(httptest.NewRequest("GET", "/", nil), httptest.NewRecorder())
 			SetInstance(c, inst)
 			c.Set("claims", tc.claims)
-			c.Set(contextShareMember, tc.member)
+			c.Set(contextShareCodeMember, sharing.CodeMember{Member: tc.member})
 			require.NoError(t, ResolveRequestActor(c, inst, tc.perm))
 			origin, domain := RequestAttribution(c)
 			require.Equal(t, tc.wantOrigin, origin)
@@ -278,23 +278,26 @@ func TestActorShareInteract(t *testing.T) {
 		return recipientInteractCode(t, alice, newMemberSharing(t, alice, status, bobEmail, memberInstance))
 	}
 
-	resolve := func(t *testing.T, token string) *Actor {
+	resolve := func(t *testing.T, token string) (echo.Context, *Actor) {
 		t.Helper()
 		c := newTokenContext(alice, token)
 		_, err := GetPermission(c)
 		require.NoError(t, err)
 		actor, ok := GetActor(c)
 		require.True(t, ok)
-		return actor
+		return c, actor
 	}
 
 	t.Run("AcceptedLocalMemberIsPerson", func(t *testing.T) {
-		actor := resolve(t, newCode(t, sharing.MemberStatusReady, "https://"+bob.Domain))
+		c, actor := resolve(t, newCode(t, sharing.MemberStatusReady, "https://"+bob.Domain))
 		require.True(t, actor.Person)
 		require.Equal(t, vfs.TrashedByKindMember, actor.Kind)
 		require.Equal(t, bob.Domain, actor.Domain)
 		require.NotNil(t, actor.Instance)
 		require.Equal(t, bob.Domain, actor.Instance.Domain)
+		origin, domain := RequestAttribution(c)
+		require.Equal(t, ActorMember, origin)
+		require.Equal(t, bob.Domain, domain)
 	})
 
 	t.Run("NotAcceptedMemberHasNoInstance", func(t *testing.T) {
@@ -303,18 +306,24 @@ func TestActorShareInteract(t *testing.T) {
 			sharing.MemberStatusPendingInvitation,
 			sharing.MemberStatusSeen,
 		} {
-			actor := resolve(t, newCode(t, status, "https://"+bob.Domain))
+			c, actor := resolve(t, newCode(t, status, "https://"+bob.Domain))
 			require.True(t, actor.Person, status)
 			require.Equal(t, bob.Domain, actor.Domain, status)
 			require.Nil(t, actor.Instance, status)
+			origin, domain := RequestAttribution(c)
+			require.Equal(t, ActorUnknown, origin, status)
+			require.Empty(t, domain, status)
 		}
 	})
 
 	t.Run("AcceptedRemoteMemberHasNoInstance", func(t *testing.T) {
-		actor := resolve(t, newCode(t, sharing.MemberStatusReady, "https://ghost.example.net"))
+		c, actor := resolve(t, newCode(t, sharing.MemberStatusReady, "https://ghost.example.net"))
 		require.True(t, actor.Person)
 		require.Equal(t, "ghost.example.net", actor.Domain)
 		require.Nil(t, actor.Instance)
+		origin, domain := RequestAttribution(c)
+		require.Equal(t, ActorMember, origin)
+		require.Equal(t, "ghost.example.net", domain)
 	})
 
 	t.Run("RevokedMemberIsRefused", func(t *testing.T) {

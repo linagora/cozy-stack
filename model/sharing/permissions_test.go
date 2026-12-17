@@ -46,7 +46,7 @@ func TestMemberOfCode(t *testing.T) {
 
 			member, err := MemberOfCode(inst, pdoc, "bob-code")
 			require.NoError(t, err)
-			require.Equal(t, "bob@example.test", member.Email)
+			require.Equal(t, "bob@example.test", member.Member.Email)
 			saved, err := FindSharing(inst, s.SID)
 			require.NoError(t, err)
 			require.Equal(t, MemberStatusSeen, saved.Members[1].Status)

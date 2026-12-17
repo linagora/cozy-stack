@@ -390,13 +390,20 @@ func (s *Sharing) memberInteractCode(inst *instance.Instance, m *Member) (string
 	return interact.Codes[m.Email], nil
 }
 
+// CodeMember identifies the member and whether the code belongs to a drive.
+// A drive's interact code may be used for transport rather than by the member.
+type CodeMember struct {
+	Member *Member
+	Drive  bool
+}
+
 // MemberOfCode returns the member that a code of a share-preview or
 // share-interact doc was made for. The code of a revoked member is no longer
 // valid, and a member that uses its code has seen the invitation.
-func MemberOfCode(inst *instance.Instance, pdoc *permission.Permission, code string) (*Member, error) {
+func MemberOfCode(inst *instance.Instance, pdoc *permission.Permission, code string) (CodeMember, error) {
 	parts := strings.SplitN(pdoc.SourceID, "/", 2)
 	if len(parts) != 2 {
-		return nil, ErrInvalidSharing
+		return CodeMember{}, ErrInvalidSharing
 	}
 	find := (*Sharing).FindMemberBySharecode
 	switch pdoc.Type {
@@ -404,20 +411,20 @@ func MemberOfCode(inst *instance.Instance, pdoc *permission.Permission, code str
 	case permission.TypeShareInteract:
 		find = (*Sharing).FindMemberByInteractCode
 	default:
-		return nil, ErrInvalidSharing
+		return CodeMember{}, ErrInvalidSharing
 	}
 	s, err := FindSharing(inst, parts[1])
 	if err != nil {
-		return nil, err
+		return CodeMember{}, err
 	}
 
 	member, err := find(s, inst, code)
 	if err != nil {
-		return nil, err
+		return CodeMember{}, err
 	}
 
 	if member.Status == MemberStatusRevoked {
-		return nil, permission.ErrInvalidToken
+		return CodeMember{}, permission.ErrInvalidToken
 	}
 
 	if member.Status == MemberStatusMailNotSent ||
@@ -425,5 +432,5 @@ func MemberOfCode(inst *instance.Instance, pdoc *permission.Permission, code str
 		member.Status = MemberStatusSeen
 		_ = couchdb.UpdateDoc(inst, s)
 	}
-	return member, nil
+	return CodeMember{Member: member, Drive: s.Drive}, nil
 }

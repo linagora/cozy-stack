@@ -145,9 +145,14 @@ func ResolveRequestActor(c echo.Context, inst *instance.Instance, pdoc *permissi
 			return nil
 		}
 
-		// Keep the member for existing callers, but the token may have been
-		// substituted by an HTTP proxy that no longer has the original actor.
-		SetActor(c, actorFromMember(inst, GetShareMember(c)))
+		codeMember := getShareCodeMember(c)
+		member := codeMember.Member
+		actor := actorFromMember(inst, member)
+		// A drive's interact code may have been substituted by the HTTP proxy.
+		if !codeMember.Drive && member != nil && member.Status == sharing.MemberStatusReady && actor.Domain != "" {
+			actor.origin = ActorMember
+		}
+		SetActor(c, actor)
 		return nil
 
 	case permission.TypeSharePreview:

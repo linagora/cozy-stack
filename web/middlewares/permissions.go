@@ -35,7 +35,7 @@ import (
 const bearerAuthScheme = "Bearer "
 const basicAuthScheme = "Basic "
 const contextPermissionDoc = "permissions_doc"
-const contextShareMember = "share_member"
+const contextShareCodeMember = "share_code_member"
 
 // ErrForbidden is used to send a forbidden response when the request does not
 // have the right permissions.
@@ -297,7 +297,7 @@ func TransformShortcodeToJWT(inst *instance.Instance, token string) (string, err
 func ParseJWT(c echo.Context, instance *instance.Instance, token string) (*permission.Permission, error) {
 	// The shared drive proxy calls this again on the same context, with another
 	// token and another instance: the member of the former token must not stay.
-	c.Set(contextShareMember, nil)
+	c.Set(contextShareCodeMember, nil)
 	// A websocket parses each of its tokens on the context of its upgrade
 	// request: a new token reads the manifests again.
 	c.Set(contextWebapps, nil)
@@ -371,17 +371,17 @@ func ParseJWT(c echo.Context, instance *instance.Instance, token string) (*permi
 
 		// A share token is only valid if the user has not been revoked
 		if pdoc.Type == permission.TypeSharePreview || pdoc.Type == permission.TypeShareInteract {
-			member, err := sharing.MemberOfCode(instance, pdoc, token)
+			codeMember, err := sharing.MemberOfCode(instance, pdoc, token)
 			if err != nil {
 				return nil, err
 			}
-			c.Set(contextShareMember, member)
+			c.Set(contextShareCodeMember, codeMember)
 
 			// The permission doc of a shared drive is common to all its
 			// members: the role of the member narrows it. The drive routes
 			// decide on the effective access of the member (a read-only member
 			// can write in a nested drive), so they keep the whole doc.
-			if pdoc.Type == permission.TypeShareInteract && member.ReadOnly &&
+			if pdoc.Type == permission.TypeShareInteract && codeMember.Member.ReadOnly &&
 				!strings.HasPrefix(c.Path(), "/sharings/drives/") {
 				readOnly := *pdoc
 				readOnly.Permissions = make(permission.Set, len(pdoc.Permissions))
@@ -473,7 +473,11 @@ func ForcePermission(c echo.Context, pdoc *permission.Permission) {
 // GetShareMember returns the sharing member to whom the share-preview or
 // share-interact code given to the last ParseJWT call belongs, or nil.
 func GetShareMember(c echo.Context) *sharing.Member {
-	member, _ := c.Get(contextShareMember).(*sharing.Member)
+	return getShareCodeMember(c).Member
+}
+
+func getShareCodeMember(c echo.Context) sharing.CodeMember {
+	member, _ := c.Get(contextShareCodeMember).(sharing.CodeMember)
 	return member
 }
 
