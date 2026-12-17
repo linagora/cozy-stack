@@ -45,6 +45,12 @@ Consequences:
 
 In the lab, when the document owner trashes a pointer from Drive, the document moves to the Docs trash. Restoring it brings back the same document. The lab's documented rule for emptying the Drive trash is to remove only the pointer, not the document in the Docs trash.
 
+## Adding another app
+
+To add Grist, the operator must explicitly allow its pointer file type (MIME type) in Stack's configuration (`pointers.mimes` in the lab). Installing Grist or declaring the type in its manifest is not enough. The operator must also deploy the Grist adapter and configure its broker permissions separately.
+
+Drive matches the pointer's MIME type to the `pointers` declaration in Grist's manifest. It uses the app's icon and opens the document by inserting its external ID into the opening route declared there.
+
 ## How twake-docs-side-service works
 
 `twake-docs-side-service` implements the rules specific to Docs so Stack does not need to understand the Docs permissions model. It has no database of its own.
