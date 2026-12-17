@@ -32,10 +32,13 @@ func ValidateDriveDestination(owner, recipient *instance.Instance, driveID, root
 	if err != nil {
 		return fmt.Errorf("load destination drive: %w", err)
 	}
+	if !drive.Drive {
+		return sharing.ErrInvalidSharing
+	}
 	if err := checkDirectoryDriveRoot(drive, rootID); err != nil {
 		return err
 	}
-	access, err := drive.AccessForDriveRecipient(recipient)
+	access, err := drive.AccessForRecipient(recipient)
 	if err != nil {
 		return err
 	}
@@ -55,8 +58,8 @@ func ValidateDriveDestination(owner, recipient *instance.Instance, driveID, root
 		return nil
 	}
 
-	// Only drives rooted strictly below the named drive can add a grant.
-	writable, err := nestedDriveGrantsWrite(owner, recipient, dirs[:root])
+	// Other scopes can grant placement, never membership of the named drive.
+	writable, err := additionalSharingGrantsWrite(owner, recipient, driveID, dirs)
 	if err != nil {
 		return err
 	}
@@ -74,12 +77,12 @@ func checkDirectoryDriveRoot(drive *sharing.Sharing, rootID string) error {
 	return nil
 }
 
-func nestedDriveGrantsWrite(owner, recipient *instance.Instance, dirs []*vfs.DirDoc) (bool, error) {
+func additionalSharingGrantsWrite(owner, recipient *instance.Instance, driveID string, dirs []*vfs.DirDoc) (bool, error) {
 	var ids []string
 	rootsBySharing := make(map[string][]string)
 	for _, dir := range dirs {
 		for _, ref := range dir.ReferencedBy {
-			if ref.Type != consts.Sharings || ref.ID == "" || strings.HasPrefix(ref.ID, "_") {
+			if ref.Type != consts.Sharings || ref.ID == driveID || ref.ID == "" || strings.HasPrefix(ref.ID, "_") {
 				continue
 			}
 			if _, ok := rootsBySharing[ref.ID]; !ok {
@@ -93,28 +96,47 @@ func nestedDriveGrantsWrite(owner, recipient *instance.Instance, dirs []*vfs.Dir
 	}
 	sharings, err := sharing.FindSharings(owner, ids)
 	if err != nil {
-		return false, fmt.Errorf("load nested destination sharings: %w", err)
+		return false, fmt.Errorf("load destination sharings: %w", err)
 	}
 	var writable bool
 	for _, s := range sharings {
-		if s == nil || !s.Active || !s.Drive || !s.Owner {
+		if s == nil || !s.Active || !s.Owner || s.EffectiveAccessMode() != sharing.AccessModeAdditive {
 			continue
 		}
 		// A reverse reference can be misplaced or also appear on the true root.
-		rootID, err := s.DriveRootID()
-		if err == nil && !slices.Contains(rootsBySharing[s.ID()], rootID) {
+		roots := rootsBySharing[s.ID()]
+		if s.Drive {
+			rootID, err := s.DriveRootID()
+			if err == nil && !slices.Contains(roots, rootID) {
+				continue
+			}
+			if err := checkDirectoryDriveRoot(s, rootID); err != nil {
+				return false, err
+			}
+		} else if !referencesSharedFolder(s, roots) {
 			continue
 		}
-		if err := checkDirectoryDriveRoot(s, rootID); err != nil {
-			return false, err
-		}
-		access, err := s.AccessForDriveRecipient(recipient)
+		access, err := s.AccessForRecipient(recipient)
 		if err != nil {
 			return false, err
 		}
 		writable = writable || access.Can(permission.POST)
 	}
 	return writable, nil
+}
+
+func referencesSharedFolder(s *sharing.Sharing, roots []string) bool {
+	for _, rule := range s.Rules {
+		if !rule.FilesByID() {
+			continue
+		}
+		for _, id := range rule.Values {
+			if slices.Contains(roots, id) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // The full chain matters even after the drive root is found: that root may
