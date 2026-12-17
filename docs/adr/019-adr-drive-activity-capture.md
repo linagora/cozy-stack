@@ -38,8 +38,7 @@ The activity of a drive is captured once, as one event, and the features that ne
 
 ```mermaid
 flowchart LR
-  req["request handlers, replicator"] -- "mark who acts" --> write["write of a file or folder document"]
-  write -- "CouchDB hook" --> ev(("event"))
+  write["upload, copy, new folder, new note, move between drives"] -- "Record" --> ev(("event"))
   read["open, download, note change, Office save"] -- "Record" --> ev
   ev --> c1["notifications (ADR 016)"]
   ev --> c2["shared drive digest (ADR 010)"]
@@ -52,32 +51,35 @@ The fields of the event, the capture points and the consumers are listed in the 
 
 - An event is one action: who did what, to which item, through what.
 - It has four parts, and no name with dots:
-  - the action, one of six words: `created`, `updated`, `moved`, `trashed`, `opened`, `downloaded`;
+  - the action: `created` and `updated` in this version, `opened` and `downloaded` with the reads. Another word, such as `moved` or `trashed`, comes with the consumer that needs it;
   - the item, a file or a folder, with what its document already says of it: its type, its MIME type, its class;
   - the actor, as the request resolves it (`middlewares.ResolveRequestActor`);
-  - what the action went through: the personal drive, a sharing, a shared drive or a public link.
+  - what the action went through: a sharing, shared drives included, or a public link. It is empty when the owner of the instance acts with their own token.
 - There is no action per kind of item. A note edited is `updated` on a file whose MIME type is the one of a note.
 - It holds nothing made for one consumer. The names with dots, such as a CloudEvent type or the key of a mail preference, belong to what a consumer sends out, and are defined with that consumer.
 
-### 2. Two ways in
+### 2. One way in
 
-- **Writes** come from the hook the CouchDB layer already has (`couchdb.AddHook`), which every write of a file or folder document reaches, the replicated ones included. The action is told from what changed between the old document and the new one.
-- The caller only marks who acts and through what, on the document it writes. A write that nobody marked, such as the one of a job or an import, gives an event with no actor.
-- **Reads, note changes and Office saves** come from one function, `Record`, called where the person is known: an open or a download writes nothing, and the save of a note or an Office document does not say who edited it. The hook skips these saves.
-- The hook runs while the VFS holds its lock, so it does no I/O: it queues the event in memory, and the stack process gives it to the consumers afterwards.
+- Every event comes from one function, `Record`, that a route calls once its action has succeeded, where the person who acts is known. The helpers of `web/middlewares` take the person, and the sharing or the link, from the request.
+- The route knows the action: an upload creates a file, or replaces its content. The same content sent again gives no event.
+- What no route of a person writes, such as a job, an import or the replication, gives no event: the notifications, the only consumer of the first version, would drop an event with no actor.
+- Two cases are not supported: the synchronized shares, where each member has their own copy, and the move of an instance to another stack.
+- The save of a note or an Office document does not say who edited it: `Record` is called where the people are known, not from the save.
+- `Record` gives the event to the consumers in the request, with no queue. Each consumer does one cheap write (Redis or memory), never fails the request, and logs its own errors, as `driveactivity.Count` does today.
 
 ### 3. A folder is one event
 
-- An action on a folder is one event about that folder, whatever it holds. Moving or trashing a folder of 200,000 files writes many documents, but only the folder changes its place: the others give no event.
-- A move between two drives is not a move for the stack: it creates the tree again on the destination and deletes the source. Its handler records one event for the folder, and marks the documents it copies so that the hook skips them.
-- A folder uploaded file by file is one event per file. A consumer that cannot take that many groups them itself (point 4).
+- An action on a folder is one event about that folder, whatever it holds. Moving or trashing a folder of 200,000 files writes many documents, but only the folder changes its place: the others give no event. In the first version, a folder moved inside a drive or trashed gives none either, as `moved` and `trashed` are not captured.
+- A move to the drive of another instance is not a move for the stack: it creates the tree again on the destination and deletes the source. Each folder and file it creates in a shared drive is `created`, as in a copy. Between two stacks, the owner's stack only sees uploads, so both cases say the same thing.
+- A move to another drive of the same instance is one `created` event, for the file or folder moved: what the folder holds stays in it.
+- So a folder uploaded, copied or moved file by file is one event per file. A consumer that cannot take that many groups them itself (point 4).
 
 ### 4. Consumers add themselves
 
 - The capture does not know its consumers: each one adds itself at startup, as workers do with `job.AddWorker`. A new consumer changes neither the capture nor the routes.
-- A consumer takes the events it wants and ignores the others. It keeps its own filter, flag, settings and output. The notifications leave out what the owner does, the Drive events do not.
+- A consumer says which events it wants, from the event alone, and receives only those. It keeps its own filter, flag, settings and output. The notifications leave out what the owner does, the Drive events do not.
 - A consumer that groups events keeps its own window, and bounds it: the digest counts per member and folder, the mails per person and item, the Drive events group the updates of a file. One window for all would change what each of them sends.
-- An event that no consumer wants costs no write, in Redis or in CouchDB.
+- An event that no consumer wants costs no write in Redis or in CouchDB.
 
 ### 5. What is stored, and how events leave the stack
 
@@ -86,7 +88,7 @@ The fields of the event, the capture points and the consumers are listed in the 
 
 ### 6. Best effort
 
-- The capture promises no delivery. An event is lost when the stack stops between the action and the capture, or with events still queued in memory.
+- The capture promises no delivery. An event is lost when the stack stops between the action and the capture, or when a consumer fails its write. Nothing waits in memory, so a restart of the stack loses nothing more.
 - After that, each consumer says what it guarantees. One that publishes on RabbitMQ sets a retry delay that outlasts a restart of the broker, as the drive usage reports do, and gives its messages stable ids: a message published again is published twice, and only its receiver can drop it.
 
 ### 7. What is not an event of this model
@@ -97,32 +99,28 @@ The fields of the event, the capture points and the consumers are listed in the 
 
 ## Consequences
 
-- A route has at most one call for the capture. A new consumer adds itself, with no new hook in the routes.
-- Moves, folders moved to the trash, copies and replicated changes are seen without a route to list.
-- The mark is still set by each handler that writes. A route that forgets it gives an event without an actor, which a consumer that names people drops. So the capture pull request lists the write routes, says for each one whether it marks, and tests it.
-- A folder of 200,000 files is one event when it is moved or trashed, in a drive or between two.
-- The hook is called for every write of a file or folder document, the bulk ones included: once per sub-folder of a moved folder, once per file of a folder moved to the trash. It compares two documents and returns.
+- A route has one call for the capture, whatever the number of consumers. A new consumer adds itself, with no new hook in the routes.
+- An action added later, such as `moved` or `trashed`, needs a call in its routes, not one per feature.
+- A route that forgets the call gives no event, and nothing else tells. So the implementation notes list the write routes and say for each one which event it gives, and each route that gives one has a test.
+- An event is lost when the request fails between the write and the call, so the call comes right after the write.
+- A folder of 200,000 files copied or moved to the drive of another instance is 200,000 events, each one a write of each consumer that wants it, in the request that copies or moves. The consumers group them.
+- A slow consumer slows the write routes: a consumer that needs more than one cheap write hands the rest to a job.
 - A consumer's window has a cost of its own: the trigger and the job of its flush, about five writes in CouchDB per window.
 - The capture needs no Redis. The consumers that group in Redis do, as the digest today.
-- The hook is on master. Only the mark is missing: #5464, an open draft, has one.
-- The digest and the Drive events keep their grouping and what they send. As consumers, they also see what their routes miss today: copies, new notes, note and Office saves, moves (see "Open questions").
-- The public link events and the recents keep their own hooks for now (see "Open questions").
+- The digest and the Drive events keep their own capture in this version (see "What this version leaves as is").
+- The public link events and the recents keep their own hooks (see "What this version leaves as is").
 
 ## Alternatives
 
 - **One window for all the consumers**, before they see the events. It was the first version of this ADR. The digest counts per member and folder, the mails per person and item, and the Drive events publish each file: one window would change what each sends, share one limit between them, and make a consumer that fails hold back the others.
-- **A new hook in the VFS**, in the indexer of `model/vfs`. The replication writes through its own indexer (`model/sharing/indexer.go`) and would not reach it. Both indexers end in the hook of the CouchDB layer.
+- **A hook on the writes**, in the CouchDB layer (`couchdb.AddHook`) or in the VFS, with a mark on the document that says who acts. It sees the writes that no route reports, but a write that nobody marked gives no event: the jobs, the imports and the replication are out. Each route has to set the mark by hand, as it has to call `Record`, and the hook adds a field in memory on every file and folder, and code that runs while the VFS holds its lock.
 - **A journal first.** Every event is written in CouchDB on its instance, and the consumers read it with a cursor. It allows a replay, but it costs one document per event, syncs included, a relay job, checkpoints and a purge. No consumer needs to read the past today, except the mails of ADR 016, which keep their own journal. To revisit when a consumer needs a cursor: ADR 075 has it as an open question.
 - **The broker first.** Everything is published on RabbitMQ, and the stack's own consumers read queues. The mails and the reports would then need RabbitMQ, which the stack does not require, and the reads of every person would cross a bus shared by all the apps.
-- **The capture in the callers only**, as #5362 does and as ADR 016 first proposed. See the 88 calls of the context.
-- **The writes only, without a mark.** See the context: no actor, no reads, and writes nobody made.
+- **The writes only, without the person who acts.** See the context: no actor, no reads, and writes nobody made.
 - **The changes feed of `io.cozy.files`.** It has the limits of the writes alone, and it also loses the old document.
 
-## Open questions
+## What this version leaves as is
 
-1. Does the mark land with #5464, or in a small pull request of its own before it? To settle with its author.
-2. The mark of #5464 names who acts. Can it also say what the action went through?
-3. As consumers, do the digest and the Drive events send the writes their routes miss today (copies, new notes, note and Office saves, moves)? To settle with TwakeSpace for the digest, and with the author of #5362.
-4. A sync still gives the Drive events one event per file. How they bound it is for #5362 and ADR 075 to say.
-5. What does the event of a move between two drives say when the copy stops halfway?
-6. When do the public link events and the recents become consumers? Proposal: not in the first version. The per-link report counts a download when its link is prepared and keeps the IP, and the recents are written on the instance of the person who acts: both would change what is on master.
+- **The digest and the Drive events.** As consumers, they would see writes that their routes miss today: copies, new notes, note and Office saves, moves between drives. An event does not tell an upload from a copy, so they could not send exactly what they send today. They keep their own capture, and each one moves to this one in a pull request of its own, which owns that change.
+- **Bursts.** The capture does not bound them: the sync of a desktop client gives one event per file, as an upload of many files does. Each consumer bounds its own window (point 4).
+- **The public link events and the recents.** The per-link report counts a download when its link is prepared and keeps the IP, and the recents are written on the instance of the person who acts. As consumers, both would change what they do on master, so they keep their own hooks.
