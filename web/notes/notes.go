@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/note"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/recents"
@@ -70,6 +71,7 @@ func CreateNote(c echo.Context) error {
 	if err != nil {
 		return wrapError(err)
 	}
+	middlewares.RecordWrite(c, capture.Created, capture.FileItem(file))
 	files.RecordActivity(c, nil, file, recents.KindEdit)
 
 	return files.FileData(c, http.StatusCreated, file, false, nil, nil)

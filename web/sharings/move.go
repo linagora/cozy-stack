@@ -15,6 +15,7 @@ import (
 
 	"github.com/cozy/cozy-stack/client"
 	"github.com/cozy/cozy-stack/client/request"
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/note"
@@ -411,6 +412,7 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 		if destSharing != nil {
 			destSharing.LoadDriveRootPathOnUse(destInst)
 		}
+		recordMoveToDrive(c, destInst, sourceSharing, destSharing, capture.DirItem(newDir))
 		obj := files.NewDir(newDir, destSharing)
 		return jsonapi.Data(c, http.StatusCreated, obj, nil)
 	}
@@ -419,6 +421,7 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 	if err != nil {
 		return files.WrapVfsError(err)
 	}
+	origin := destDriveOrigin(c, destInst, destSharing)
 
 	// Map from source dirID to destination dirID
 	srcToDstDirID := make(map[string]string)
@@ -447,6 +450,7 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 		if err := createLocalDir(destInst.VFS(), newDir); err != nil {
 			return files.WrapVfsError(err)
 		}
+		recordCreated(destInst, origin, capture.DirItem(newDir))
 		srcToDstDirID[d.DocID] = newDir.DocID
 	}
 
@@ -464,7 +468,7 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 			return files.WrapVfsError(errors.New("destination parent directory not found while moving file"))
 		}
 		// When moving a directory we copy files but do not delete sources here
-		newFileDoc, err := moveFileSameStackCore(srcInst, destInst, f, destParentID, false)
+		newFileDoc, err := moveFileSameStackCore(srcInst, destInst, f, destParentID, false, origin)
 		if err != nil {
 			return err
 		}
@@ -490,9 +494,61 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 	return jsonapi.Data(c, http.StatusCreated, obj, nil)
 }
 
+// destDriveOrigin returns the origin of what a move or a copy creates in a
+// shared drive of this stack. The request stays on the instance of the caller,
+// so the member comes from the drive of its owner. It returns nil for a
+// destination outside a shared drive.
+func destDriveOrigin(c echo.Context, destInst *instance.Instance, destSharing *sharing.Sharing) *capture.Origin {
+	if destSharing == nil {
+		return nil
+	}
+	origin := middlewares.OriginFromReq(c)
+	if origin == nil || destSharing.Owner {
+		return origin
+	}
+	member, err := findDriveMember(destInst, destSharing)
+	if err != nil {
+		destInst.Logger().WithNamespace("capture").
+			Warnf("Cannot find who moves to the drive %s: %s", destSharing.SID, err)
+		return nil
+	}
+	return &capture.Origin{
+		Actor: middlewares.CaptureActorFromMember(member),
+		Via:   capture.Via{Type: capture.ViaSharing, ID: destSharing.SID},
+	}
+}
+
+// recordCreated gives the event of an item created in a shared drive, and
+// nothing without an origin.
+func recordCreated(inst *instance.Instance, origin *capture.Origin, item capture.Item) {
+	if origin != nil {
+		capture.Record(inst, capture.Event{Action: capture.Created, Item: item, Origin: *origin})
+	}
+}
+
+// recordMoveToDrive gives the event of a move to another drive of the same
+// instance, and nothing for a move inside a drive.
+func recordMoveToDrive(c echo.Context, inst *instance.Instance, sourceSharing, destSharing *sharing.Sharing, item capture.Item) {
+	if sourceSharing != nil && destSharing != nil && sourceSharing.SID == destSharing.SID {
+		return
+	}
+	recordCreated(inst, destDriveOrigin(c, inst, destSharing), item)
+}
+
+// findDriveMember returns the member that holds the credentials of s, the copy
+// of a drive on the instance of a recipient, as the owner of the drive knows
+// them.
+func findDriveMember(owner *instance.Instance, s *sharing.Sharing) (*sharing.Member, error) {
+	ownerDrive, err := sharing.FindSharing(owner, s.SID)
+	if err != nil {
+		return nil, err
+	}
+	return ownerDrive.FindMemberByInteractCode(owner, s.Credentials[0].DriveToken)
+}
+
 // moveFileSameStackCore performs the actual file move between two instances on the same stack.
 // It returns the newly created destination file document.
-func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instance, srcFile *vfs.FileDoc, destDirID string, deleteSource bool) (*vfs.FileDoc, error) {
+func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instance, srcFile *vfs.FileDoc, destDirID string, deleteSource bool, origin *capture.Origin) (*vfs.FileDoc, error) {
 	isNote := srcFile.Mime == consts.NoteMimeType
 	if isNote {
 		// The file may not have the last edits and the last title yet.
@@ -536,6 +592,7 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 	if err != nil {
 		return nil, err
 	}
+	recordCreated(destInst, origin, capture.FileItem(newFileDoc))
 	if deleteSource {
 		if err := deleteSourceFile(srcInst.VFS(), srcFile); err != nil {
 			return nil, err
@@ -570,11 +627,13 @@ func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *ins
 		if destSharing != nil {
 			destSharing.LoadDriveRootPathOnUse(destInst)
 		}
+		recordMoveToDrive(c, destInst, sourceSharing, destSharing, capture.FileItem(newFile))
 		obj := files.NewFile(newFile, destInst, destSharing)
 		return jsonapi.Data(c, http.StatusCreated, obj, nil)
 	}
 	deleteSource := !copy
-	newFileDoc, err := moveFileSameStackCore(srcInst, destInst, srcFile, dirID, deleteSource)
+	origin := destDriveOrigin(c, destInst, destSharing)
+	newFileDoc, err := moveFileSameStackCore(srcInst, destInst, srcFile, dirID, deleteSource, origin)
 	if err != nil {
 		return err
 	}

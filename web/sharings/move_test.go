@@ -27,6 +27,7 @@ import (
 	"github.com/cozy/cozy-stack/web/notes"
 	"github.com/cozy/cozy-stack/web/permissions"
 	"github.com/cozy/cozy-stack/web/sharings"
+	"github.com/cozy/cozy-stack/web/shortcuts"
 	"github.com/cozy/cozy-stack/web/statik"
 	"github.com/gavv/httpexpect/v2"
 	"github.com/labstack/echo/v4"
@@ -111,6 +112,7 @@ func setupSharedDriveParticipants(t *testing.T, ownerOptions *lifecycle.Options)
 			"/editor":      editor.Routes,
 			"/notes":       notes.Routes,
 			"/permissions": permissions.Routes,
+			"/shortcuts":   shortcuts.Routes,
 		},
 	)
 	betty, bettyToken, tsB := newDriveRecipientTestServer(

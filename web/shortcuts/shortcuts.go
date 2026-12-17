@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -135,6 +136,7 @@ func Create(c echo.Context) error {
 		return wrapError(err)
 	}
 
+	middlewares.RecordWrite(c, capture.Created, capture.FileItem(fileDoc))
 	return files.FileData(c, http.StatusCreated, fileDoc, false, nil, nil)
 }
 

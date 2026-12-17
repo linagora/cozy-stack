@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/note"
@@ -209,6 +210,7 @@ func createFileHandler(c echo.Context, fs vfs.VFS, sharedDrive *sharing.Sharing)
 				Infof("Cannot import note: %s", err)
 			return nil, WrapVfsError(err)
 		}
+		recordWrite(c, capture.Created, nil, doc)
 		return NewFile(doc, inst, sharedDrive), nil
 	}
 
@@ -230,6 +232,7 @@ func createFileHandler(c echo.Context, fs vfs.VFS, sharedDrive *sharing.Sharing)
 	if err != nil {
 		return nil, WrapVfsError(err)
 	}
+	recordWrite(c, capture.Created, nil, doc)
 	maybeNotifyShareByLinkUpload(c, inst, doc.DocName, doc.ID(), doc.DirID, false)
 	return NewFile(doc, inst, sharedDrive), nil
 }
@@ -331,6 +334,7 @@ func createDirHandler(c echo.Context, fs vfs.VFS, sharedDrive *sharing.Sharing) 
 		return nil, err
 	}
 
+	recordWrite(c, capture.Created, doc, nil)
 	maybeNotifyShareByLinkUpload(c, inst, doc.DocName, doc.ID(), doc.DirID, true)
 	return NewDir(doc, sharedDrive), nil
 }
@@ -390,6 +394,7 @@ func OverwriteFileContent(c echo.Context, sharedDrive *sharing.Sharing) (*vfs.Fi
 				Infof("Cannot import note: %s", err)
 			return nil, WrapVfsError(err)
 		}
+		recordOverwrite(c, newdoc, olddoc)
 		recordEdit(c, nil, newdoc)
 		return newdoc, FileData(c, http.StatusOK, newdoc, true, nil, sharedDrive)
 	}
@@ -405,6 +410,7 @@ func OverwriteFileContent(c echo.Context, sharedDrive *sharing.Sharing) (*vfs.Fi
 	if err != nil {
 		return nil, WrapVfsError(err)
 	}
+	recordOverwrite(c, newdoc, olddoc)
 	recordEdit(c, nil, newdoc)
 	return newdoc, FileData(c, http.StatusOK, newdoc, true, nil, sharedDrive)
 }
@@ -501,6 +507,7 @@ func CopyFile(c echo.Context, inst *instance.Instance, sharedDrive *sharing.Shar
 	if err != nil {
 		return WrapVfsError(err)
 	}
+	middlewares.RecordWrite(c, capture.Created, capture.FileItem(newdoc))
 
 	return FileData(c, http.StatusCreated, newdoc, false, nil, sharedDrive)
 }
@@ -1193,6 +1200,9 @@ func RevertFileVersion(c echo.Context) error {
 		return WrapVfsError(err)
 	}
 
+	if !bytes.Equal(doc.MD5Sum, version.MD5Sum) {
+		middlewares.RecordWrite(c, capture.Updated, capture.FileItem(doc))
+	}
 	recordEdit(c, nil, doc)
 
 	return FileData(c, http.StatusOK, doc, true, nil, nil)
