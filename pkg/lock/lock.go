@@ -15,6 +15,8 @@ type Getter interface {
 	// ReadWrite returns the read/write lock for the given name.
 	// By convention, the name should be prefixed by the instance domain on which
 	// it applies, then a slash and the package name (ie alice.example.net/vfs).
+	// The caller must keep the returned lock until it unlocks it: a lock asked
+	// for again after that can be a new one, which holds nothing.
 	ReadWrite(db prefixer.Prefixer, name string) ErrorRWLocker
 
 	// LongOperation returns a lock suitable for long operations. It will refresh
