@@ -33,6 +33,7 @@ func TestFileScope(t *testing.T) {
 	sub := dir("sub", team)
 	inbox := dir("inbox", root)
 	child := dir("child", inbox)
+	receivedFolder := dir("received", &vfs.DirDoc{DocID: consts.SharedWithMeDirID, Fullpath: "/Shared with me"})
 	drive := &sharing.Sharing{Owner: true, Active: true, Drive: true,
 		Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{team.ID()}}}}
 	require.NoError(t, couchdb.CreateDoc(inst, drive))
@@ -57,6 +58,7 @@ func TestFileScope(t *testing.T) {
 		{"personal", root, nil, ScopePersonal},
 		{"owned drive", sub, nil, ScopeDrive},
 		{"legacy shared folder", child, nil, ScopePersonal},
+		{"received under shared with me", receivedFolder, nil, ""},
 		{"legacy reference", root, received, ScopePersonal},
 		{"legacy reference inside drive", sub, received, ScopeDrive},
 	} {
@@ -122,7 +124,8 @@ func TestFileScope(t *testing.T) {
 	})
 	t.Run("missing parent", func(t *testing.T) {
 		got, ok, err := r.FileScope(&vfs.FileDoc{DocID: "orphan", DirID: "missing"})
-		require.ErrorIs(t, err, os.ErrNotExist)
+		require.ErrorIs(t, err, vfs.ErrParentDoesNotExist)
+		require.NotErrorIs(t, err, os.ErrNotExist)
 		require.False(t, ok)
 		require.Empty(t, got)
 	})

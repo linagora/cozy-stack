@@ -50,7 +50,7 @@ func CheckProvisionedRoot(db prefixer.Prefixer, dir *vfs.DirDoc) error {
 // CheckProvisionedReferences refuses any reference to a provisioned drive.
 func CheckProvisionedReferences(db prefixer.Prefixer, refs ...couchdb.DocReference) error {
 	for _, ref := range refs {
-		if !isSharingReference(ref) {
+		if !IsSharingReference(ref) {
 			continue
 		}
 		s, err := FindSharing(db, ref.ID)
@@ -67,7 +67,8 @@ func CheckProvisionedReferences(db prefixer.Prefixer, refs ...couchdb.DocReferen
 	return nil
 }
 
-func isSharingReference(ref couchdb.DocReference) bool {
+// IsSharingReference reports whether a reference names a sharing with a valid ID.
+func IsSharingReference(ref couchdb.DocReference) bool {
 	// An older version could store an invalid ID.
 	return ref.Type == consts.Sharings && ref.ID != "" && !strings.HasPrefix(ref.ID, "_")
 }
@@ -84,7 +85,7 @@ func CheckReferenceRemoval(db prefixer.Prefixer, dir *vfs.DirDoc, file *vfs.File
 	}
 
 	for _, ref := range refs {
-		if !isSharingReference(ref) || !slices.Contains(stored, ref) {
+		if !IsSharingReference(ref) || !slices.Contains(stored, ref) {
 			continue
 		}
 		s, err := FindSharing(db, ref.ID)

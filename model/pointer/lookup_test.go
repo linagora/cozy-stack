@@ -53,6 +53,7 @@ func TestPointerLookup(t *testing.T) {
 	otherApp := file("other-app", consts.RootDirID)
 	otherApp.Mime = "text/plain"
 	require.NoError(t, couchdb.CreateNamedDoc(inst, otherApp))
+	require.NoError(t, couchdb.CreateNamedDoc(inst, file("received", consts.SharedWithMeDirID)))
 	trashed := file("trashed", consts.TrashDirID)
 	trashed.Trashed = true
 	require.NoError(t, couchdb.CreateNamedDoc(inst, trashed))
@@ -115,7 +116,7 @@ func TestPointerLookup(t *testing.T) {
 			require.ElementsMatch(t, tc.ids, ids)
 		})
 	}
-	for dirID, want := range map[string]error{"missing": os.ErrNotExist, consts.TrashDirID: sharing.ErrTrashedFile} {
+	for dirID, want := range map[string]error{"missing": os.ErrNotExist, consts.TrashDirID: sharing.ErrTrashedFile, consts.SharedWithMeDirID: sharing.ErrReservedSharingFolder} {
 		item := BatchItem{Op: OpEnsure, DirID: dirID, DocExternalID: "doc"}
 		files, scope, err := r.FindByItem(mime, &item)
 		require.ErrorIs(t, err, want, item)
@@ -185,16 +186,35 @@ func TestPointerLookup(t *testing.T) {
 		require.Empty(t, matches)
 	})
 
+	t.Run("broken paths in reserved folders keep eligible matches", func(t *testing.T) {
+		for i, reservedID := range []string{consts.SharedWithMeDirID, consts.NoLongerSharedDirID} {
+			// The child path has been rewritten but its parent's rename was not stored.
+			parent := &vfs.DirDoc{Type: consts.DirType, DocName: "before", DirID: reservedID, Fullpath: "/reserved/before"}
+			require.NoError(t, couchdb.CreateDoc(inst, parent))
+			child := &vfs.DirDoc{Type: consts.DirType, DocName: "child", DirID: parent.ID(), Fullpath: "/reserved/after/child"}
+			require.NoError(t, couchdb.CreateDoc(inst, child))
+			id := fmt.Sprintf("zz-reserved-%d", i)
+			require.NoError(t, couchdb.CreateNamedDoc(inst, file(id, child.ID())))
+			item := BatchItem{Op: OpEnsure, DirID: child.ID(), DocExternalID: "doc"}
+			_, _, err := r.FindByItem(mime, &item)
+			require.ErrorIs(t, err, sharing.ErrReservedSharingFolder)
+		}
+		matches, err := r.FindByExternalID(mime, "doc", ScopePersonal)
+		require.NoError(t, err)
+		require.Len(t, matches, 1)
+		require.Equal(t, "personal", matches[0].ID())
+	})
+
 	// A later failure must not turn a partial result into a successful lookup.
 	require.NoError(t, couchdb.CreateNamedDoc(inst, file("zz-orphan", "missing")))
 	r, err = NewScopeResolver(inst)
 	require.NoError(t, err)
 	match, scope, err := r.FindByFileID(mime, "doc", "zz-orphan")
-	require.Error(t, err)
+	require.ErrorIs(t, err, vfs.ErrParentDoesNotExist)
 	require.Nil(t, match)
 	require.Empty(t, scope)
 	matches, err = r.FindByExternalID(mime, "doc", ScopePersonal)
-	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorIs(t, err, vfs.ErrParentDoesNotExist)
 	require.ErrorContains(t, err, "zz-orphan")
 	require.Empty(t, matches)
 }

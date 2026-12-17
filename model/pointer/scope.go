@@ -2,6 +2,7 @@ package pointer
 
 import (
 	"errors"
+	"os"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -27,14 +28,18 @@ func NewScopeResolver(inst *instance.Instance) (*ScopeResolver, error) {
 }
 
 // FileScope distinguishes owned directory drives from personal space.
-// Legacy Cozy-to-Cozy sharing does not change placement. Neither trash nor
-// single-file drive roots are eligible, even when a command omits its scope.
+// Legacy Cozy-to-Cozy sharing does not change placement. Trash, reserved
+// sharing folders and single-file drive roots are ineligible. A missing
+// folder or ancestor returns vfs.ErrParentDoesNotExist.
 func (r *ScopeResolver) FileScope(file *vfs.FileDoc) (scope string, ok bool, err error) {
 	if file.Trashed || file.RestorePath != "" || r.roots.IsFileDriveRoot(file.ID()) {
 		return "", false, nil
 	}
 	scope, err = r.dirScope(file.DirID)
-	if errors.Is(err, sharing.ErrTrashedFile) {
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, vfs.ErrParentDoesNotExist
+	}
+	if errors.Is(err, sharing.ErrTrashedFile) || errors.Is(err, sharing.ErrReservedSharingFolder) {
 		return "", false, nil
 	}
 	if err != nil {

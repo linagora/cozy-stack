@@ -22,9 +22,12 @@ func TestOwnedDriveRoots(t *testing.T) {
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
 	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
-	missing, err := LoadOwnedDriveRoots(&instance.Instance{Domain: "missing-" + inst.Domain})
+	missingInst := &instance.Instance{Domain: "missing-" + inst.Domain}
+	missing, err := LoadOwnedDriveRoots(missingInst)
 	require.True(t, couchdb.IsNoDatabaseError(err), "%v", err)
 	require.Nil(t, missing)
+	_, err = DriveDirectoryAncestry(missingInst, consts.RootDirID)
+	require.True(t, couchdb.IsNoDatabaseError(err), "%v", err)
 
 	fs := inst.VFS()
 	top := createTree(t, fs, H{"team/": H{"nested/": H{"sub/": H{}}}}, consts.RootDirID)
@@ -86,20 +89,91 @@ func TestOwnedDriveRoots(t *testing.T) {
 		require.Equal(t, []string{outer.ID()}, ids)
 	})
 
+	t.Run("CachedParentAfterRename", func(t *testing.T) {
+		parent := createTree(t, fs, H{"before/": H{}}, consts.RootDirID)
+		folder := createTree(t, fs, H{"inside/": H{}}, parent.ID())
+		first := createActiveDirSharing(t, inst, parent.ID())
+		second := createActiveDirSharing(t, inst, folder.ID())
+		t.Cleanup(func() {
+			require.NoError(t, couchdb.DeleteDoc(inst, first))
+			require.NoError(t, couchdb.DeleteDoc(inst, second))
+		})
+		batch, err := LoadOwnedDriveRoots(inst)
+		require.NoError(t, err)
+		_, err = batch.DriveIDsContaining(folder.ID())
+		require.NoError(t, err)
+
+		current, err := fs.DirByID(parent.ID())
+		require.NoError(t, err)
+		name := "after"
+		_, err = vfs.ModifyDirMetadata(fs, current, &vfs.DocPatch{Name: &name})
+		require.NoError(t, err)
+		child := createTree(t, fs, H{"first/": H{}}, folder.ID())
+		reads := recordDriveDirectoryReads(batch)
+		ids, err := batch.DriveIDsContaining(child.ID())
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{first.ID(), second.ID()}, ids)
+		require.Equal(t, []string{child.ID(), folder.ID(), parent.ID()}, *reads)
+
+		*reads = nil
+		sibling := createTree(t, fs, H{"second/": H{}}, folder.ID())
+		again, err := batch.DriveIDsContaining(sibling.ID())
+		require.NoError(t, err)
+		require.Equal(t, ids, again)
+		require.Equal(t, []string{sibling.ID()}, *reads)
+	})
+
+	t.Run("ValidateCachedParent", func(t *testing.T) {
+		batch, err := LoadOwnedDriveRoots(inst)
+		require.NoError(t, err)
+		_, err = batch.DriveIDsContaining(nested.ID())
+		require.NoError(t, err)
+		child := createTree(t, fs, H{"child/": H{}}, nested.ID())
+		original := child.Fullpath
+		child.Fullpath = "/wrong/child"
+		require.NoError(t, couchdb.UpdateDoc(inst, child))
+		ids, err := batch.DriveIDsContaining(child.ID())
+		require.ErrorIs(t, err, vfs.ErrIllegalPath)
+		require.Empty(t, ids)
+		_, err = DriveDirectoryAncestry(inst, child.ID())
+		require.ErrorIs(t, err, vfs.ErrIllegalPath)
+
+		child.DocName = "a/b"
+		child.Fullpath = nested.Fullpath + "/a/b"
+		require.NoError(t, couchdb.UpdateDoc(inst, child))
+		_, err = batch.DriveIDsContaining(child.ID())
+		require.ErrorIs(t, err, vfs.ErrIllegalPath)
+
+		child.DocName = "child"
+		child.Fullpath = original
+		require.NoError(t, couchdb.UpdateDoc(inst, child))
+		ids, err = batch.DriveIDsContaining(child.ID())
+		require.NoError(t, err)
+		require.Equal(t, both, ids)
+
+		child.Fullpath = vfs.TrashDirName + "/child"
+		require.NoError(t, couchdb.UpdateDoc(inst, child))
+		_, err = DriveDirectoryAncestry(inst, child.ID())
+		require.ErrorIs(t, err, ErrTrashedFile)
+		fresh, err := LoadOwnedDriveRoots(inst)
+		require.NoError(t, err)
+		_, err = fresh.DriveIDsContaining(child.ID())
+		require.ErrorIs(t, err, ErrTrashedFile)
+	})
+
 	t.Run("CacheAndMove", func(t *testing.T) {
 		sibling := createTree(t, fs, H{"sibling/": H{}}, nested.ID())
 		batch, err := LoadOwnedDriveRoots(inst)
 		require.NoError(t, err)
-		index := &recordingOwnedDriveIndexer{Indexer: batch.index}
-		batch.index = index
+		reads := recordDriveDirectoryReads(batch)
 
 		ids, err := batch.DriveIDsContaining(sub.ID())
 		require.NoError(t, err)
 		require.Equal(t, both, ids)
-		require.Equal(t, []string{sub.ID(), nested.ID(), top.ID(), consts.RootDirID}, index.reads)
+		require.Equal(t, []string{sub.ID(), nested.ID(), top.ID(), consts.RootDirID}, *reads)
 		ids[0] = "changed by caller"
 
-		index.reads = nil
+		*reads = nil
 		ids, err = batch.DriveIDsContaining(sub.ID())
 		require.NoError(t, err)
 		require.Equal(t, both, ids)
@@ -109,7 +183,7 @@ func TestOwnedDriveRoots(t *testing.T) {
 		ids, err = batch.DriveIDsContaining(other.ID())
 		require.NoError(t, err)
 		require.Empty(t, ids)
-		require.Equal(t, []string{sibling.ID(), other.ID()}, index.reads)
+		require.Equal(t, []string{sibling.ID(), other.ID()}, *reads)
 
 		destination := other.ID()
 		moved, err := vfs.ModifyDirMetadata(fs, sibling, &vfs.DocPatch{DirID: &destination})
@@ -121,6 +195,13 @@ func TestOwnedDriveRoots(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, ids)
 	})
+
+	for _, id := range []string{consts.SharedWithMeDirID, consts.NoLongerSharedDirID} {
+		_, err := roots.DriveIDsContaining(id)
+		require.ErrorIs(t, err, ErrReservedSharingFolder)
+		_, err = DriveDirectoryAncestry(inst, id)
+		require.ErrorIs(t, err, ErrReservedSharingFolder)
+	}
 
 	// A broken chain must not return even a partial match for the inner drive.
 	top, err = fs.DirByID(top.ID())
@@ -154,6 +235,8 @@ func TestOwnedDriveRoots(t *testing.T) {
 	require.NoError(t, couchdb.UpdateDoc(inst, inner))
 	roots, err = LoadOwnedDriveRoots(inst)
 	require.NoError(t, err)
+	require.Empty(t, roots.byRoot)
+	require.Empty(t, roots.fileRoots)
 	ids, err = roots.DriveIDsContaining(sub.ID())
 	require.ErrorIs(t, err, vfs.ErrParentDoesNotExist)
 	require.Nil(t, ids)
@@ -166,14 +249,14 @@ func TestOwnedDriveRoots(t *testing.T) {
 	require.ErrorIs(t, err, vfs.ErrIllegalPath)
 }
 
-type recordingOwnedDriveIndexer struct {
-	vfs.Indexer
-	reads []string
-}
-
-func (index *recordingOwnedDriveIndexer) DirByID(id string) (*vfs.DirDoc, error) {
-	index.reads = append(index.reads, id)
-	return index.Indexer.DirByID(id)
+func recordDriveDirectoryReads(roots *OwnedDriveRoots) *[]string {
+	var reads []string
+	dirByID := roots.dirByID
+	roots.dirByID = func(id string) (*vfs.DirDoc, error) {
+		reads = append(reads, id)
+		return dirByID(id)
+	}
+	return &reads
 }
 
 func TestOwnedDriveRootsTrash(t *testing.T) {

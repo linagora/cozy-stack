@@ -3,9 +3,7 @@ package pointer
 import (
 	"errors"
 	"fmt"
-	"path"
 	"slices"
-	"strings"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
@@ -46,7 +44,7 @@ func ValidateDriveDestination(owner, recipient *instance.Instance, driveID, root
 		return sharing.ErrMemberNotFound
 	}
 
-	dirs, err := driveDestinationAncestry(vfs.NewCouchdbIndexer(owner), dirID)
+	dirs, err := sharing.DriveDirectoryAncestry(owner, dirID)
 	if err != nil {
 		return err
 	}
@@ -82,7 +80,7 @@ func additionalSharingGrantsWrite(owner, recipient *instance.Instance, driveID s
 	rootsBySharing := make(map[string][]string)
 	for _, dir := range dirs {
 		for _, ref := range dir.ReferencedBy {
-			if ref.Type != consts.Sharings || ref.ID == driveID || ref.ID == "" || strings.HasPrefix(ref.ID, "_") {
+			if ref.ID == driveID || !sharing.IsSharingReference(ref) {
 				continue
 			}
 			if _, ok := rootsBySharing[ref.ID]; !ok {
@@ -137,42 +135,4 @@ func referencesSharedFolder(s *sharing.Sharing, roots []string) bool {
 		}
 	}
 	return false
-}
-
-// The full chain matters even after the drive root is found: that root may
-// itself have been moved to the trash, or have a missing parent.
-func driveDestinationAncestry(index vfs.Indexer, dirID string) ([]*vfs.DirDoc, error) {
-	var dirs []*vfs.DirDoc
-	seen := make(map[string]bool)
-	var child *vfs.DirDoc
-	for id := dirID; ; {
-		switch id {
-		case consts.TrashDirID:
-			return nil, sharing.ErrTrashedFile
-		case "", consts.SharedWithMeDirID, consts.NoLongerSharedDirID:
-			return nil, errInvalidDriveDestination
-		}
-		if seen[id] {
-			return nil, vfs.ErrIllegalPath
-		}
-		seen[id] = true
-		dir, err := index.DirByID(id)
-		if err != nil {
-			return nil, fmt.Errorf("load destination directory ancestry: %w", err)
-		}
-		if dir.RestorePath != "" || vfs.IsInTrash(dir.Fullpath) {
-			return nil, sharing.ErrTrashedFile
-		}
-		if child != nil && (vfs.CheckFileName(child.DocName) != nil || child.Fullpath != path.Join(dir.Fullpath, child.DocName)) {
-			return nil, vfs.ErrIllegalPath
-		}
-		dirs = append(dirs, dir)
-		if id == consts.RootDirID {
-			if dir.Fullpath != "/" || dir.DirID != "" {
-				return nil, vfs.ErrIllegalPath
-			}
-			return dirs, nil
-		}
-		child, id = dir, dir.DirID
-	}
 }
