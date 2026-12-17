@@ -14,6 +14,17 @@ import (
 
 const contextRequestActor = "request_actor"
 
+// ActorOrigin classifies a request for attribution, not for authorization.
+type ActorOrigin string
+
+const (
+	ActorUnknown ActorOrigin = ""
+	ActorOwner   ActorOrigin = "owner"
+	ActorMember  ActorOrigin = "member"
+	ActorLink    ActorOrigin = "link"
+	ActorOther   ActorOrigin = "other"
+)
+
 // Actor describes the authenticated actor associated with the current request.
 type Actor struct {
 	Kind string
@@ -42,6 +53,8 @@ type Actor struct {
 	// of the request, which the proxy has replaced with the sharing key. It is
 	// false for every other actor.
 	Flagship bool
+
+	origin ActorOrigin
 
 	// unreadNameOf is the instance whose public name is the displayName, read
 	// by DisplayName the first time it is asked.
@@ -75,6 +88,31 @@ func GetActor(c echo.Context) (*Actor, bool) {
 	return nil, false
 }
 
+// RequestAttribution returns the original actor's origin relative to the
+// instance serving the request, and a domain only for an identified person.
+// A drive token alone establishes access for a member, not who made the request.
+func RequestAttribution(c echo.Context) (ActorOrigin, string) {
+	actor, ok := GetActor(c)
+	if !ok {
+		return ActorUnknown, ""
+	}
+	switch actor.origin {
+	case ActorOwner:
+		inst, ok := GetInstanceSafe(c)
+		if !ok || inst == nil || inst.Domain == "" {
+			return ActorUnknown, ""
+		}
+		if actor.Domain != inst.Domain {
+			return ActorMember, actor.Domain
+		}
+		return ActorOwner, actor.Domain
+	case ActorMember:
+		return ActorMember, actor.Domain
+	default:
+		return actor.origin, ""
+	}
+}
+
 // SetActor stores the current request actor in the context.
 func SetActor(c echo.Context, actor *Actor) {
 	c.Set(contextRequestActor, actor)
@@ -94,6 +132,11 @@ func ResolveRequestActor(c echo.Context, inst *instance.Instance, pdoc *permissi
 		actor := actorFromInstance(inst)
 		actor.Person = isPersonToken(c, pdoc)
 		actor.Flagship = isFlagshipToken(c, pdoc)
+		if !actor.Person {
+			actor.origin = ActorOther
+		} else if inst.Domain != "" && !inst.IsOrganizationInstance() {
+			actor.origin = ActorOwner
+		}
 		SetActor(c, actor)
 		return nil
 
@@ -102,6 +145,8 @@ func ResolveRequestActor(c echo.Context, inst *instance.Instance, pdoc *permissi
 			return nil
 		}
 
+		// Keep the member for existing callers, but the token may have been
+		// substituted by an HTTP proxy that no longer has the original actor.
 		SetActor(c, actorFromMember(inst, GetShareMember(c)))
 		return nil
 
@@ -114,11 +159,17 @@ func ResolveRequestActor(c echo.Context, inst *instance.Instance, pdoc *permissi
 			return nil
 		}
 
-		SetActor(c, actorFromMember(inst, member))
+		actor := actorFromMember(inst, member)
+		if actor.Domain != "" {
+			actor.origin = ActorMember
+		}
+		SetActor(c, actor)
 		return nil
 
 	case permission.TypeShareByLink:
-		SetActor(c, anonymousShareActor())
+		actor := anonymousShareActor()
+		actor.origin = ActorLink
+		SetActor(c, actor)
 		return nil
 
 	case permission.TypeRegister:

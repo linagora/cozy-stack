@@ -18,15 +18,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// captureActors gives the actor of each request served by ts, as left in the
-// echo context once the handler has returned (nil when there is none).
-func captureActors(ts *httptest.Server) <-chan *middlewares.Actor {
-	actors := make(chan *middlewares.Actor, 8)
+type capturedActor struct {
+	*middlewares.Actor
+	origin middlewares.ActorOrigin
+	domain string
+}
+
+// captureActors gives the actor of each request after the handler has returned.
+func captureActors(ts *httptest.Server) <-chan capturedActor {
+	actors := make(chan capturedActor, 8)
 	ts.Config.Handler.(*echo.Echo).Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			err := next(c)
 			actor, _ := middlewares.GetActor(c)
-			actors <- actor
+			origin, domain := middlewares.RequestAttribution(c)
+			actors <- capturedActor{actor, origin, domain}
 			return err
 		}
 	})
@@ -61,14 +67,14 @@ func TestSharedDriveProxyActor(t *testing.T) {
 	require.NoError(t, err)
 
 	actors := captureActors(env.tsB)
-	nextActor := func(t *testing.T) *middlewares.Actor {
+	nextActor := func(t *testing.T, captured <-chan capturedActor) capturedActor {
 		t.Helper()
 		select {
-		case actor := <-actors:
+		case actor := <-captured:
 			return actor
 		case <-time.After(10 * time.Second):
 			require.FailNow(t, "no request was served")
-			return nil
+			return capturedActor{}
 		}
 	}
 
@@ -87,8 +93,10 @@ func TestSharedDriveProxyActor(t *testing.T) {
 	t.Run("PersonTokenStaysPerson", func(t *testing.T) {
 		createArchive(t, personToken)
 
-		actor := nextActor(t)
-		require.NotNil(t, actor)
+		actor := nextActor(t, actors)
+		require.NotNil(t, actor.Actor)
+		require.Equal(t, middlewares.ActorMember, actor.origin)
+		require.Equal(t, env.betty.Domain, actor.domain)
 		require.True(t, actor.Person)
 		require.Equal(t, env.betty.Domain, actor.Domain)
 		require.NotNil(t, actor.Instance)
@@ -99,31 +107,50 @@ func TestSharedDriveProxyActor(t *testing.T) {
 	t.Run("OtherTokenIsNotTakenForDriveMember", func(t *testing.T) {
 		createArchive(t, env.bettyToken)
 
-		actor := nextActor(t)
-		require.NotNil(t, actor)
+		actor := nextActor(t, actors)
+		require.NotNil(t, actor.Actor)
+		require.Equal(t, middlewares.ActorOther, actor.origin)
+		require.Empty(t, actor.domain)
 		require.False(t, actor.Person)
 		require.Equal(t, env.betty.Domain, actor.Domain)
 	})
 
 	t.Run("RouteWithoutAuthenticationIsNotPerson", func(t *testing.T) {
 		related := createArchive(t, personToken)
-		require.True(t, nextActor(t).Person)
+		require.True(t, nextActor(t, actors).Person)
 
 		eB.GET(related).Expect().Status(200)
 
-		actor := nextActor(t)
-		require.NotNil(t, actor)
+		actor := nextActor(t, actors)
+		require.NotNil(t, actor.Actor)
+		require.Equal(t, middlewares.ActorUnknown, actor.origin)
+		require.Empty(t, actor.domain)
 		require.False(t, actor.Person)
 		require.Nil(t, actor.Instance)
 		require.Equal(t, vfs.TrashedByKindAnonymousShare, actor.Kind)
 		require.Empty(t, actor.Domain)
+	})
+
+	t.Run("HTTPProxyDoesNotAttributeItsDriveToken", func(t *testing.T) {
+		bettySharing.Members[0].Instance = env.tsA.URL
+		require.NoError(t, couchdb.UpdateDoc(env.betty, bettySharing))
+		ownerActors := captureActors(env.tsA)
+
+		createArchive(t, personToken)
+
+		actor := nextActor(t, ownerActors)
+		require.NotNil(t, actor.Actor)
+		require.True(t, actor.Person)
+		require.Equal(t, "Betty", actor.DisplayName())
+		require.Equal(t, middlewares.ActorUnknown, actor.origin)
+		require.Empty(t, actor.domain)
 	})
 }
 
 // proxiedActors is what a request served by a test server left in its context.
 type proxiedActors struct {
 	// actor is the actor of the request.
-	actor *middlewares.Actor
+	actor capturedActor
 	// kept is the actor given by the sharing member kept in the context once
 	// the handler has returned, whatever the actor of the request.
 	kept *middlewares.Actor
@@ -134,8 +161,9 @@ func captureProxiedActors(ts *httptest.Server) <-chan proxiedActors {
 	ts.Config.Handler.(*echo.Echo).Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			err := next(c)
-			var got proxiedActors
-			got.actor, _ = middlewares.GetActor(c)
+			actor, _ := middlewares.GetActor(c)
+			origin, domain := middlewares.RequestAttribution(c)
+			got := proxiedActors{actor: capturedActor{actor, origin, domain}}
 			if pdoc, perr := middlewares.GetPermission(c); perr == nil {
 				middlewares.SetActor(c, nil)
 				if rerr := middlewares.ResolveRequestActor(c, middlewares.GetInstance(c), pdoc); rerr == nil {
@@ -244,12 +272,19 @@ func TestSharedDriveProxyKeptMember(t *testing.T) {
 
 			got := nextActors(t, proxied)
 			// The request still stands for the person of its original token...
-			require.NotNil(t, got.actor)
+			require.NotNil(t, got.actor.Actor)
 			require.True(t, got.actor.Person)
 			require.Equal(t, "Dave", got.actor.DisplayName())
 			require.Equal(t, env.dave.Domain, got.actor.Domain)
 			require.NotNil(t, got.actor.Instance)
 			require.Equal(t, env.dave.Domain, got.actor.Instance.Domain)
+			if name == "Preview" {
+				require.Equal(t, middlewares.ActorMember, got.actor.origin)
+				require.Equal(t, env.dave.Domain, got.actor.domain)
+			} else {
+				require.Equal(t, middlewares.ActorUnknown, got.actor.origin)
+				require.Empty(t, got.actor.domain)
+			}
 			// ... but the member in the context is the one of the drive token.
 			requireBetty(t, got.kept)
 		})
@@ -260,7 +295,9 @@ func TestSharedDriveProxyKeptMember(t *testing.T) {
 		createArchive(t, eA, driveToken)
 
 		got := nextActors(t, direct)
-		requireBetty(t, got.actor)
+		requireBetty(t, got.actor.Actor)
+		require.Equal(t, middlewares.ActorUnknown, got.actor.origin)
+		require.Empty(t, got.actor.domain)
 		requireBetty(t, got.kept)
 	})
 }
