@@ -60,9 +60,9 @@ func TestRequestAttribution(t *testing.T) {
 		wantDomain string
 	}{
 		{name: "owner", perm: &permission.Permission{Type: permission.TypeWebapp}, claims: permission.Claims{SessionID: "session"}, wantOrigin: ActorOwner, wantDomain: inst.Domain},
-		{name: "app without session", perm: &permission.Permission{Type: permission.TypeWebapp}, wantOrigin: ActorOther},
-		{name: "konnector", perm: &permission.Permission{Type: permission.TypeKonnector}, wantOrigin: ActorOther},
-		{name: "CLI", perm: &permission.Permission{Type: permission.TypeCLI}, wantOrigin: ActorOther},
+		{name: "app without session", perm: &permission.Permission{Type: permission.TypeWebapp}, wantOrigin: ActorNonPerson},
+		{name: "konnector", perm: &permission.Permission{Type: permission.TypeKonnector}, wantOrigin: ActorNonPerson},
+		{name: "CLI", perm: &permission.Permission{Type: permission.TypeCLI}, wantOrigin: ActorNonPerson},
 		{name: "share by link", perm: &permission.Permission{Type: permission.TypeShareByLink}, wantOrigin: ActorLink},
 		{name: "preview not accepted", perm: &permission.Permission{Type: permission.TypeSharePreview}, wantOrigin: ActorUnknown},
 		{name: "preview without instance", perm: &permission.Permission{Type: permission.TypeSharePreview}, member: &sharing.Member{Status: sharing.MemberStatusReady}, wantOrigin: ActorUnknown},
