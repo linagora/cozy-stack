@@ -71,6 +71,16 @@ func wrapError(err error, fallback error) error {
 	return fmt.Errorf("%w: %v", fallback, err)
 }
 
+// deadline returns the earliest of the client timeout and the context
+// deadline.
+func (c *Client) deadline(ctx context.Context) time.Time {
+	deadline := time.Now().Add(c.timeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		return d
+	}
+	return deadline
+}
+
 // Ping checks if the ClamAV daemon is responsive
 func (c *Client) Ping(ctx context.Context) error {
 	c.log.Debugf("Pinging ClamAV daemon at %s", c.address)
@@ -87,11 +97,7 @@ func (c *Client) Ping(ctx context.Context) error {
 	}
 	defer conn.Close()
 
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		deadline = time.Now().Add(c.timeout)
-	}
-	if err := conn.SetDeadline(deadline); err != nil {
+	if err := conn.SetDeadline(c.deadline(ctx)); err != nil {
 		return wrapError(err, ErrConnectionFailed)
 	}
 
@@ -134,11 +140,7 @@ func (c *Client) Scan(ctx context.Context, r io.Reader) (*ScanResult, error) {
 	}
 	defer conn.Close()
 
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		deadline = time.Now().Add(c.timeout)
-	}
-	if err := conn.SetDeadline(deadline); err != nil {
+	if err := conn.SetDeadline(c.deadline(ctx)); err != nil {
 		return errorResult("failed to set deadline", err), wrapError(err, ErrConnectionFailed)
 	}
 
