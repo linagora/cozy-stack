@@ -1,10 +1,9 @@
 package clamav
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTimeoutShorterThanContextDeadline(t *testing.T) {
-	// A clamd that accepts the connection but never answers.
+// silentClamd accepts the connections but never answers.
+func silentClamd(t *testing.T) string {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
@@ -26,18 +25,39 @@ func TestTimeoutShorterThanContextDeadline(t *testing.T) {
 			t.Cleanup(func() { _ = conn.Close() })
 		}
 	}()
+	return ln.Addr().String()
+}
 
-	c := NewClient(ln.Addr().String(), 200*time.Millisecond, logger.WithNamespace("test"))
+func TestDeadlineIsTheEarliest(t *testing.T) {
+	address := silentClamd(t)
+	cases := []struct {
+		name          string
+		clientTimeout time.Duration
+		ctxTimeout    time.Duration
+	}{
+		{"client timeout first", 200 * time.Millisecond, time.Minute},
+		{"context deadline first", time.Minute, 200 * time.Millisecond},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := NewClient(address, tc.clientTimeout, logger.WithNamespace("test"))
+			ctx, cancel := context.WithTimeout(context.Background(), tc.ctxTimeout)
+			defer cancel()
+
+			start := time.Now()
+			_, err := c.Scan(ctx, strings.NewReader("content"))
+			require.ErrorIs(t, err, ErrTimeout)
+			require.Less(t, time.Since(start), 10*time.Second)
+		})
+	}
+}
+
+func TestPingUsesTheClientTimeout(t *testing.T) {
+	c := NewClient(silentClamd(t), 200*time.Millisecond, logger.WithNamespace("test"))
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
 	start := time.Now()
-	_, err = c.Scan(ctx, bytes.NewReader([]byte("content")))
-	require.True(t, errors.Is(err, ErrTimeout), "got %v", err)
-	require.Less(t, time.Since(start), 10*time.Second)
-
-	start = time.Now()
-	err = c.Ping(ctx)
-	require.True(t, errors.Is(err, ErrTimeout), "got %v", err)
+	require.ErrorIs(t, c.Ping(ctx), ErrTimeout)
 	require.Less(t, time.Since(start), 10*time.Second)
 }

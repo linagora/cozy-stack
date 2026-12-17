@@ -705,7 +705,9 @@ contexts:
       enabled: false
       # ClamAV daemon TCP address (clamd must be running)
       address: localhost:3310
-      # Maximum time to wait for a scan to complete
+      # Maximum time for one scan, from the connection to clamd to its answer.
+      # The file is read from the storage during the scan: the timeout must
+      # leave time for a file of max_file_size.
       timeout: 300s
       # Files larger than this size will be skipped (in bytes, 100MB default)
       max_file_size: 104857600
