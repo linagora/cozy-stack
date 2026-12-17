@@ -16,41 +16,43 @@ func (m *RabbitMQManager) publishDocsBody(ctx context.Context, req PublishReques
 	ctx, cancel := context.WithTimeout(ctx, docsPublishTimeout)
 	defer cancel()
 
-	url := m.connection.url
-	uri, err := amqp.ParseURI(url)
-	if err != nil {
-		return err
-	}
-	dialTimeout := time.Duration(uri.ConnectionTimeout) * time.Millisecond
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			if err := sleepContext(ctx, nextBackoff(attempt-1)); err != nil {
-				return err
-			}
-		}
-
-		conn, closeSocket, dialErr := dialDocsBroker(ctx, url, dialTimeout, m.docsTLS)
-		if dialErr != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			err = dialErr
-			continue
-		}
-
+	conn, closeSocket, err := dialDocsBroker(ctx, m.connection.url, m.docsTLS)
+	if err == nil {
 		// Keep cancellation armed through channel and connection cleanup.
 		defer closeSocket()
 		defer conn.Close()
 		err = publishOnConnection(ctx, conn, req, body)
-		if err != nil && !errors.Is(err, ErrPublishReturned) && !errors.Is(err, ErrPublishNacked) && ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return err
+	}
+	if err != nil && !errors.Is(err, ErrPublishReturned) && !errors.Is(err, ErrPublishNacked) && ctx.Err() != nil {
+		return ctx.Err()
 	}
 	return err
 }
 
-func dialDocsBroker(ctx context.Context, url string, timeout time.Duration, template *tls.Config) (*amqp.Connection, func(), error) {
+func dialDocsBroker(ctx context.Context, url string, template *tls.Config) (*amqp.Connection, func(), error) {
+	// DialConfig only applies the URI timeout when it owns the dialer.
+	uri, err := amqp.ParseURI(url)
+	if err != nil {
+		return nil, nil, err
+	}
+	timeout := time.Duration(uri.ConnectionTimeout) * time.Millisecond
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			if err := sleepContext(ctx, nextBackoff(attempt-1)); err != nil {
+				return nil, nil, err
+			}
+		}
+
+		conn, closeSocket, dialErr := dialDocsBrokerOnce(ctx, url, timeout, template)
+		if dialErr == nil {
+			return conn, closeSocket, nil
+		}
+		err = dialErr
+	}
+	return nil, nil, err
+}
+
+func dialDocsBrokerOnce(ctx context.Context, url string, timeout time.Duration, template *tls.Config) (*amqp.Connection, func(), error) {
 	tlsConfig := template.Clone()
 	if tlsConfig == nil {
 		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -80,6 +82,7 @@ func dialDocsBroker(ctx context.Context, url string, timeout time.Duration, temp
 		},
 	})
 	if err != nil {
+		// Release the failed handshake's socket and callback before retrying.
 		closeSocket()
 		return nil, nil, err
 	}

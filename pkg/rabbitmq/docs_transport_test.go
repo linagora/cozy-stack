@@ -3,29 +3,33 @@ package rabbitmq_test
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/cozy/cozy-stack/tests/testutils"
+	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/require"
 )
 
-const docsTimeoutTestQueue = "twake-docs-side-service.drive-events.timeout-test"
+const (
+	docsTimeoutTestOrg   = "timeout-test"
+	docsTimeoutTestQueue = "twake-docs-side-service.drive-events." + docsTimeoutTestOrg
+	docsRejectTestOrg    = "timeout-reject"
+	docsRejectTestQueue  = "twake-docs-side-service.drive-events." + docsRejectTestOrg
+)
 
-func publishThroughDocsTestBroker(ctx context.Context, endpoint string, tlsConfig *tls.Config) error {
+func publishThroughDocsTestBroker(ctx context.Context, endpoint, org string, tlsConfig *tls.Config) error {
 	connection := rabbitmq.NewRabbitMQConnection(endpoint)
 	connection.TLSConfig = tlsConfig
 	manager := rabbitmq.NewRabbitMQManager(connection, nil)
 	svc := &rabbitmq.RabbitMQService{Managers: map[string]*rabbitmq.RabbitMQManager{"default": manager}}
-	return svc.PublishDriveEventToDocs(ctx, &instance.Instance{OrgID: "timeout-test"}, "timeout-test",
+	return svc.PublishDriveEventToDocs(ctx, &instance.Instance{OrgID: org}, org,
 		rabbitmq.CloudEvent{ID: "transport-1", Type: "test.change"})
 }
 
@@ -66,7 +70,7 @@ func TestDocsTransportHandshake(t *testing.T) {
 			defer cancel()
 			result := make(chan error, 1)
 			go func() {
-				result <- publishThroughDocsTestBroker(ctx, scheme+"://"+ln.Addr().String()+"/", nil)
+				result <- publishThroughDocsTestBroker(ctx, scheme+"://"+ln.Addr().String()+"/", docsTimeoutTestOrg, nil)
 			}()
 			require.NoError(t, docsTestReceive(t, hello))
 			cancel()
@@ -86,23 +90,37 @@ func TestDocsTransportBrokerReplies(t *testing.T) {
 	_, err := ch.QueueDeclare(docsTimeoutTestQueue, false, false, false, false, nil)
 	require.NoError(t, err)
 
+	// Let the real broker nack the publish without enqueueing it.
+	_, err = ch.QueueDeclare(docsRejectTestQueue, false, false, false, false,
+		amqp.Table{"x-max-length": int32(0), "x-overflow": "reject-publish"})
+	require.NoError(t, err)
+
+	purge := func(t *testing.T) {
+		t.Helper()
+		_, err := ch.QueuePurge(docsTimeoutTestQueue, false)
+		require.NoError(t, err)
+	}
+
 	for _, tc := range []struct {
-		name          string
+		name, org     string
 		class, method uint16
 		want          error
 		delivered     bool
 		callerTimeout bool
 	}{
-		{"connection-open", 10, 41, context.DeadlineExceeded, false, true},
-		{"channel-open", 20, 11, context.DeadlineExceeded, false, true},
-		{"confirm-select", 85, 11, context.DeadlineExceeded, false, false},
-		{"publish-ack", 60, 80, context.DeadlineExceeded, true, true},
-		{"channel-close-after-ack", 20, 41, nil, true, true},
-		{"connection-close-after-ack", 10, 51, nil, true, true},
+		{"connection-open", docsTimeoutTestOrg, 10, 41, context.DeadlineExceeded, false, true},
+		{"channel-open", docsTimeoutTestOrg, 20, 11, context.DeadlineExceeded, false, true},
+		{"confirm-select", docsTimeoutTestOrg, 85, 11, context.DeadlineExceeded, false, false},
+		{"publish-ack", docsTimeoutTestOrg, 60, 80, context.DeadlineExceeded, true, true},
+		{"channel-close-after-ack", docsTimeoutTestOrg, 20, 41, nil, true, true},
+		{"connection-close-after-ack", docsTimeoutTestOrg, 10, 51, nil, true, true},
+		{"channel-close-after-return", "timeout-missing", 20, 41, rabbitmq.ErrPublishReturned, false, true},
+		{"channel-close-after-nack", docsRejectTestOrg, 20, 41, rabbitmq.ErrPublishNacked, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			purge(t)
 			ln := docsTestListener(t)
-			started, closed := proxyDocsBroker(ln, node.MappedAMQP, tc.class, tc.method, false)
+			withheld, closed := proxyDocsBroker(ln, node.MappedAMQP, tc.class, tc.method, false)
 			ctx := t.Context()
 			start := time.Now()
 			if tc.callerTimeout {
@@ -112,9 +130,9 @@ func TestDocsTransportBrokerReplies(t *testing.T) {
 			}
 			result := make(chan error, 1)
 			go func() {
-				result <- publishThroughDocsTestBroker(ctx, "amqp://guest:guest@"+ln.Addr().String()+"/", nil)
+				result <- publishThroughDocsTestBroker(ctx, "amqp://guest:guest@"+ln.Addr().String()+"/", tc.org, nil)
 			}()
-			require.NoError(t, docsTestReceive(t, started), "must stall at the intended AMQP reply")
+			require.NoError(t, docsTestReceive(t, withheld), "must stall at the intended AMQP reply")
 			got := docsTestReceive(t, result)
 			if tc.want == nil {
 				require.NoError(t, got, "cleanup failure must not discard the received ACK")
@@ -123,28 +141,78 @@ func TestDocsTransportBrokerReplies(t *testing.T) {
 			}
 			require.NoError(t, docsTestReceive(t, closed), "the stalled peer must see EOF")
 			if tc.callerTimeout {
+				require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
 				require.Less(t, time.Since(start), 3*time.Second, "must complete and close near the caller deadline, not at the fallback deadline")
+			} else {
+				elapsed := time.Since(start)
+				require.GreaterOrEqual(t, elapsed, 5*time.Second)
+				require.Less(t, elapsed, 6500*time.Millisecond, "must use the five-second fallback deadline")
 			}
-			msg, received, err := ch.Get(docsTimeoutTestQueue, true)
+			queue := docsTimeoutTestQueue
+			if tc.org == docsRejectTestOrg {
+				queue = docsRejectTestQueue
+			}
+			msg, received, err := ch.Get(queue, true)
 			require.NoError(t, err)
 			require.Equal(t, tc.delivered, received)
 			if received {
 				require.Equal(t, "transport-1", msg.MessageId)
-				_, received, err = ch.Get(docsTimeoutTestQueue, true)
+				_, received, err = ch.Get(queue, true)
 				require.NoError(t, err)
 				require.False(t, received, "must not retry a publish with an unknown outcome")
 			}
 		})
 	}
 
+	t.Run("URI timeout releases handshake before retry", func(t *testing.T) {
+		purge(t)
+		ln := docsTestListener(t)
+		firstClosed := make(chan error, 1)
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				firstClosed <- err
+				return
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+			// Read the AMQP header but never answer this first handshake.
+			if _, err := io.ReadFull(conn, make([]byte, 8)); err != nil {
+				firstClosed <- err
+				return
+			}
+			_, err = io.Copy(io.Discard, conn)
+			firstClosed <- err
+		}()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		go func() {
+			result <- publishThroughDocsTestBroker(ctx, "amqp://guest:guest@"+ln.Addr().String()+"/?connection_timeout=500", docsTimeoutTestOrg, nil)
+		}()
+		require.NoError(t, docsTestReceive(t, firstClosed), "the first handshake must see EOF before the fallback deadline")
+		_, closed := proxyDocsBroker(ln, node.MappedAMQP, 0, 0, false)
+		require.NoError(t, docsTestReceive(t, result))
+		require.NoError(t, docsTestReceive(t, closed))
+		msg, received, err := ch.Get(docsTimeoutTestQueue, true)
+		require.NoError(t, err)
+		require.True(t, received)
+		require.Equal(t, "transport-1", msg.MessageId)
+		_, received, err = ch.Get(docsTimeoutTestQueue, true)
+		require.NoError(t, err)
+		require.False(t, received)
+	})
+
 	t.Run("lost ACK with time left", func(t *testing.T) {
+		purge(t)
 		ln := docsTestListener(t)
 		acked, _ := proxyDocsBroker(ln, node.MappedAMQP, 60, 80, true)
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
 		result := make(chan error, 1)
 		go func() {
-			result <- publishThroughDocsTestBroker(ctx, "amqp://guest:guest@"+ln.Addr().String()+"/", nil)
+			result <- publishThroughDocsTestBroker(ctx, "amqp://guest:guest@"+ln.Addr().String()+"/", docsTimeoutTestOrg, nil)
 		}()
 		require.NoError(t, docsTestReceive(t, acked))
 		// If the caller retries, a second connection can reach the real broker
@@ -164,17 +232,14 @@ func TestDocsTransportBrokerReplies(t *testing.T) {
 	t.Run("TLS peer verification", func(t *testing.T) {
 		cert, err := tls.LoadX509KeyPair("testdata/server.crt", "testdata/server.key")
 		require.NoError(t, err)
-		ca, err := os.ReadFile("testdata/ca.pem")
-		require.NoError(t, err)
-		roots := x509.NewCertPool()
-		require.True(t, roots.AppendCertsFromPEM(ca))
 		serverTLS := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 		t.Run("trusted", func(t *testing.T) {
+			purge(t)
 			ln := tls.NewListener(docsTestListener(t), serverTLS)
 			// No such method in AMQP: let every frame from the real broker through.
 			_, closed := proxyDocsBroker(ln, node.MappedAMQP, 0, 0, false)
 			require.NoError(t, publishThroughDocsTestBroker(t.Context(), "amqps://guest:guest@"+ln.Addr().String()+"/",
-				&tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS12}))
+				docsTimeoutTestOrg, getTlsConfig(t)))
 			require.NoError(t, docsTestReceive(t, closed))
 			msg, ok, err := ch.Get(docsTimeoutTestQueue, true)
 			require.NoError(t, err)
@@ -197,8 +262,10 @@ func TestDocsTransportBrokerReplies(t *testing.T) {
 					peer <- err
 				}
 			}()
+			tlsConfig := getTlsConfig(t)
+			tlsConfig.ServerName = "wrong.example"
 			err := publishThroughDocsTestBroker(t.Context(), "amqps://guest:guest@"+ln.Addr().String()+"/",
-				&tls.Config{RootCAs: roots, ServerName: "wrong.example", MinVersion: tls.VersionTLS12})
+				docsTimeoutTestOrg, tlsConfig)
 			require.Equal(t, rabbitmq.ErrDriveEventTransport, err)
 			for range 3 {
 				require.ErrorContains(t, docsTestReceive(t, peer), "bad certificate")
@@ -219,19 +286,19 @@ func docsTestListener(t *testing.T) net.Listener {
 // perform the real protocol on both sides of this proxy. In drop mode the
 // proxy closes the client immediately instead of waiting for it to leave.
 func proxyDocsBroker(ln net.Listener, upstream string, class, method uint16, drop bool) (<-chan error, <-chan error) {
-	started := make(chan error, 1)
+	withheld := make(chan error, 1)
 	closed := make(chan error, 1)
 	go func() {
 		client, err := ln.Accept()
 		if err != nil {
-			started <- err
+			withheld <- err
 			return
 		}
 		defer client.Close()
 		_ = client.SetDeadline(time.Now().Add(8 * time.Second))
 		broker, err := net.DialTimeout("tcp", upstream, time.Second)
 		if err != nil {
-			started <- err
+			withheld <- err
 			return
 		}
 		defer broker.Close()
@@ -256,17 +323,17 @@ func proxyDocsBroker(ln net.Listener, upstream string, class, method uint16, dro
 			return
 		}
 		if err := relayDocsBrokerFrames(client, broker, class, method); err != nil {
-			started <- err
+			withheld <- err
 			closed <- err
 			return
 		}
 		if drop {
 			_ = client.Close()
 		}
-		started <- nil
+		withheld <- nil
 		closed <- <-clientDone
 	}()
-	return started, closed
+	return withheld, closed
 }
 
 func relayDocsBrokerFrames(client io.Writer, broker io.Reader, class, method uint16) error {

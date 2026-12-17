@@ -348,6 +348,10 @@ queue. Before enabling delivery, isolate the vhost so only the stack can
 write to `amq.default` and only the intended service can consume its queue.
 Do not use the event's source or organization fields to authenticate a sender.
 
+Each Docs publish opens a private broker connection. Before connecting a
+producer, cap concurrent Docs publishes against the broker's connection
+limits, leaving room for shared consumer connections to reconnect.
+
 ### Handlers
 
 Handlers implement a simple interface:
