@@ -104,12 +104,12 @@ func TestSharedDriveProxyActor(t *testing.T) {
 		require.Equal(t, "Betty", actor.DisplayName())
 	})
 
-	t.Run("OtherTokenIsNotTakenForDriveMember", func(t *testing.T) {
+	t.Run("NonPersonTokenIsNotTakenForDriveMember", func(t *testing.T) {
 		createArchive(t, env.bettyToken)
 
 		actor := nextActor(t, actors)
 		require.NotNil(t, actor.Actor)
-		require.Equal(t, middlewares.ActorOther, actor.origin)
+		require.Equal(t, middlewares.ActorNonPerson, actor.origin)
 		require.Empty(t, actor.domain)
 		require.False(t, actor.Person)
 		require.Equal(t, env.betty.Domain, actor.Domain)

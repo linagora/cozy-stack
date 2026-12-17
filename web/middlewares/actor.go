@@ -18,11 +18,11 @@ const contextRequestActor = "request_actor"
 type ActorOrigin string
 
 const (
-	ActorUnknown ActorOrigin = ""
-	ActorOwner   ActorOrigin = "owner"
-	ActorMember  ActorOrigin = "member"
-	ActorLink    ActorOrigin = "link"
-	ActorOther   ActorOrigin = "other"
+	ActorUnknown   ActorOrigin = ""
+	ActorOwner     ActorOrigin = "owner"
+	ActorMember    ActorOrigin = "member"
+	ActorLink      ActorOrigin = "link"
+	ActorNonPerson ActorOrigin = "non-person"
 )
 
 // Actor describes the authenticated actor associated with the current request.
@@ -54,6 +54,8 @@ type Actor struct {
 	// false for every other actor.
 	Flagship bool
 
+	// origin is relative to the instance that resolved the actor. Use
+	// RequestAttribution to read it relative to the instance serving the request.
 	origin ActorOrigin
 
 	// unreadNameOf is the instance whose public name is the displayName, read
@@ -135,7 +137,7 @@ func ResolveRequestActor(c echo.Context, inst *instance.Instance, pdoc *permissi
 		actor.Person = isPersonToken(c, pdoc)
 		actor.Flagship = isFlagshipToken(c, pdoc)
 		if !actor.Person {
-			actor.origin = ActorOther
+			actor.origin = ActorNonPerson
 		} else if inst.Domain != "" && !inst.IsOrganizationInstance() {
 			actor.origin = ActorOwner
 		}
