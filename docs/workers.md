@@ -495,7 +495,9 @@ file document with the scan result.
    existing `skipped` status is not rewritten, but the notification is still
    sent)
 * If the file is infected or skipped, a notification is sent to the user (if
-   enabled). An `error` sends none: it comes from the platform, not the file
+   enabled). An `error` sends none: it usually comes from clamd, Swift or the
+   network, not from the file. A file larger than clamd's `StreamMaxLength`
+   also ends in `error`, so `StreamMaxLength` must be at least `max_file_size`
 
 A file keeps the `pending` status forever when its scan job never writes a
 verdict, e.g. when the job was lost or failed on all its attempts. The

@@ -147,7 +147,8 @@ func retryOrSaveError(ctx *job.TaskContext, file *vfs.FileDoc, err error) error 
 // It retries on conflict errors, as the file can be modified during the scan
 // (a rename for example).
 // It also sends a notification when the status is infected or skipped. An
-// error is a problem of the platform, not of the file: the user is not told.
+// error usually comes from clamd, Swift or the network, not from the file: it
+// is only logged.
 func updateScanStatus(inst *instance.Instance, file *vfs.FileDoc, scan *vfs.AntivirusScan) error {
 	const maxRetries = 3
 	var err error
