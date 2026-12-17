@@ -261,6 +261,35 @@ func TestDelegateReadOnlyFlagRejectsBrokenOwnerCredentials(t *testing.T) {
 	}
 }
 
+// The app of a recipient gets the 403 of the owner, not a 500.
+func TestDelegateReadOnlyFlagKeepsTheOwnerRefusal(t *testing.T) {
+	oldBuildMode := build.BuildMode
+	build.BuildMode = build.ModeDev
+	t.Cleanup(func() { build.BuildMode = oldBuildMode })
+
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", jsonapi.ContentType)
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"errors":[{"status":"403","title":"Forbidden"}]}`))
+	}))
+	defer owner.Close()
+
+	s := &Sharing{
+		SID:         "sharing-refused",
+		Members:     []Member{{Instance: owner.URL}, {}, {}},
+		Credentials: []Credentials{{AccessToken: &auth.AccessToken{AccessToken: "token"}}},
+	}
+	methods := map[string]func(*Sharing, int) error{
+		"add":    func(s *Sharing, i int) error { return s.DelegateAddReadOnlyFlag(nil, i) },
+		"remove": func(s *Sharing, i int) error { return s.DelegateRemoveReadOnlyFlag(nil, i) },
+	}
+	for name, run := range methods {
+		var jerr *jsonapi.Error
+		require.ErrorAs(t, run(s, 2), &jerr, name)
+		require.Equal(t, http.StatusForbidden, jerr.Status, name)
+	}
+}
+
 func TestReadOnlyFlagUpdatesPendingRecipientLocally(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")

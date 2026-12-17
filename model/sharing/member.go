@@ -1211,6 +1211,9 @@ func (s *Sharing) DelegateAddReadOnlyFlag(inst *instance.Instance, index int) er
 		if res != nil && res.StatusCode == http.StatusBadRequest {
 			return ErrInvalidURL
 		}
+		if res != nil && res.StatusCode == http.StatusForbidden {
+			return preserveDelegatedRequestError(res.StatusCode, err)
+		}
 		return err
 	}
 	res.Body.Close()
@@ -1385,6 +1388,9 @@ func (s *Sharing) DelegateRemoveReadOnlyFlag(inst *instance.Instance, index int)
 	if err != nil {
 		if res != nil && res.StatusCode == http.StatusBadRequest {
 			return ErrInvalidURL
+		}
+		if res != nil && res.StatusCode == http.StatusForbidden {
+			return preserveDelegatedRequestError(res.StatusCode, err)
 		}
 		return err
 	}
