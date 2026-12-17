@@ -18,6 +18,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPointerDecodeIncomingFile(t *testing.T) {
+	var file FileDocWithRevisions
+	require.NoError(t, json.Unmarshal([]byte(`{
+  "pointer": "unknown-format",
+  "metadata": {"externalId": "ordinary-id"},
+  "_revisions": {"start": 2, "ids": ["new", "old"]}
+ }`), &file))
+	require.Nil(t, file.Pointer)
+	require.Equal(t, "ordinary-id", file.Metadata["externalId"])
+	require.Equal(t, RevsStruct{Start: 2, IDs: []string{"new", "old"}}, file.Revisions)
+}
+
 func TestPointerIncomingFileReplication(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires CouchDB")
@@ -67,7 +79,7 @@ func TestPointerIncomingFileReplication(t *testing.T) {
 		require.NoError(t, err)
 		var incoming FileDocWithRevisions
 		require.NoError(t, json.Unmarshal(payload, &incoming))
-		require.Equal(t, remote, incoming.Pointer)
+		require.Nil(t, incoming.Pointer)
 		key, err := share.SyncFile(inst, &incoming)
 		require.NoError(t, err)
 		if needsUpload {

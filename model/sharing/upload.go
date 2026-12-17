@@ -426,6 +426,16 @@ type FileDocWithRevisions struct {
 	Revisions RevsStruct `json:"_revisions"`
 }
 
+// UnmarshalJSON discards remote identity before any upload code can read it.
+// An unfamiliar pointer format must not block replication of the file itself.
+func (f *FileDocWithRevisions) UnmarshalJSON(data []byte) error {
+	type payload FileDocWithRevisions
+	return json.Unmarshal(data, &struct {
+		*payload
+		Ignored json.RawMessage `json:"pointer"`
+	}{payload: (*payload)(f)})
+}
+
 // Clone is part of the couchdb.Doc interface
 func (f *FileDocWithRevisions) Clone() couchdb.Doc {
 	panic("FileDocWithRevisions must not be cloned")
