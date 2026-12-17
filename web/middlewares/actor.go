@@ -78,7 +78,9 @@ func (a *Actor) DisplayName() string {
 	return a.displayName
 }
 
-// GetActor returns the actor associated with the request context.
+// GetActor returns the actor associated with the request context. It can name
+// the member whose token a shared-drive proxy uses without identifying who
+// made the original request. Use RequestAttribution to attribute an event.
 func GetActor(c echo.Context) (*Actor, bool) {
 	v := c.Get(contextRequestActor)
 	if v != nil {
@@ -90,7 +92,7 @@ func GetActor(c echo.Context) (*Actor, bool) {
 
 // RequestAttribution returns the original actor's origin relative to the
 // instance serving the request, and a domain only for an identified person.
-// A drive token alone establishes access for a member, not who made the request.
+// A drive token alone yields ActorUnknown, even when GetActor names a member.
 func RequestAttribution(c echo.Context) (ActorOrigin, string) {
 	actor, ok := GetActor(c)
 	if !ok {
