@@ -45,4 +45,13 @@ func TestPublicLinkEventsPrivate(t *testing.T) {
 	var saved couchdb.JSONDoc
 	require.NoError(t, couchdb.GetDoc(inst, consts.PublicLinkReports, "checkpoint", &saved))
 	require.Equal(t, "pending", saved.M["status"])
+
+	binding := &couchdb.JSONDoc{Type: consts.PointerFolders, M: map[string]interface{}{"_id": "docs", "directory_id": "original"}}
+	require.NoError(t, couchdb.CreateNamedDocWithDB(inst, binding))
+	path := "/data/" + consts.PointerFolders + "/docs"
+	e.GET(path).WithHeader("Authorization", "Bearer "+token).Expect().Status(403)
+	e.PUT(path).WithHeader("Authorization", "Bearer "+token).WithHeader("Content-Type", "application/json").WithJSON(map[string]string{"_rev": binding.Rev(), "directory_id": "another"}).Expect().Status(403)
+	var gotBinding couchdb.JSONDoc
+	require.NoError(t, couchdb.GetDoc(inst, consts.PointerFolders, "docs", &gotBinding))
+	require.Equal(t, "original", gotBinding.M["directory_id"])
 }

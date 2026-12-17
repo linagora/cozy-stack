@@ -406,6 +406,18 @@ func (m *WebappManifest) Fetch(field string) []string {
 	return nil
 }
 
+// MagicFolderName returns the declared default folder name in the owner's locale.
+// An optional, unknown manifest field must not prevent an app from loading.
+func (m *WebappManifest) MagicFolderName(locale string) string {
+	name, _ := m.doc.M["magic_folder"].(string)
+	if name != "" && locale != "" {
+		if translated, ok := m.val.Locales[locale]["magic_folder"].(string); ok && translated != "" {
+			return translated
+		}
+	}
+	return name
+}
+
 // NameLocalized returns the name of the app in the given locale
 func (m *WebappManifest) NameLocalized(locale string) string {
 	if m.val.Locales != nil && locale != "" {

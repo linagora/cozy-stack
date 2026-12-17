@@ -75,6 +75,9 @@ const (
 	Permissions = "io.cozy.permissions"
 	// PublicLinkEvents stores private activity on public links.
 	PublicLinkEvents = "io.cozy.public_links.events"
+	// PointerFolders binds apps to their personal default folders.
+	PointerFolders = "io.cozy.pointers.folders"
+
 	// PublicLinkReports stores private expiration report checkpoints.
 	PublicLinkReports = "io.cozy.public_links.reports"
 	// Contacts doc type for sharing
