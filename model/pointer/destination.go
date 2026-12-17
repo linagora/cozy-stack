@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
-	"github.com/cozy/cozy-stack/pkg/couchdb"
 )
 
 var errInvalidDriveDestination = errors.New("invalid pointer drive destination")
@@ -48,20 +48,17 @@ func ValidateDriveDestination(owner, recipient *instance.Instance, driveID, root
 		return err
 	}
 	root := slices.IndexFunc(dirs, func(d *vfs.DirDoc) bool { return d.ID() == rootID })
-	ref := couchdb.DocReference{Type: consts.Sharings, ID: driveID}
-	if root < 0 || !slices.Contains(dirs[root].ReferencedBy, ref) {
+	if root < 0 || !slices.Contains(dirs[root].ReferencedBy, drive.DocReference()) {
 		return errInvalidDriveDestination
 	}
+	if access.Can(permission.POST) {
+		return nil
+	}
 
-	// Only grants from this drive or a drive rooted strictly below it can
-	// authorize this placement. An enclosing drive or a classic share cannot.
-	writable := access.Can(permission.POST)
-	for _, dir := range dirs[:root] {
-		nestedWrite, err := nestedDriveGrantsWrite(owner, recipient, dir)
-		if err != nil {
-			return err
-		}
-		writable = writable || nestedWrite
+	// Only drives rooted strictly below the named drive can add a grant.
+	writable, err := nestedDriveGrantsWrite(owner, recipient, dirs[:root])
+	if err != nil {
+		return err
 	}
 	if !writable {
 		return errDriveDestinationReadOnly
@@ -71,38 +68,44 @@ func ValidateDriveDestination(owner, recipient *instance.Instance, driveID, root
 
 func checkDirectoryDriveRoot(drive *sharing.Sharing, rootID string) error {
 	rule := drive.FirstFilesRule()
-	if !drive.HasDirectoryDriveRoot() || rule == nil || !rule.FilesByID() || len(rule.Values) != 1 {
-		return errInvalidDriveDestination
-	}
-	id, err := drive.DriveRootID()
-	if err != nil || id != rootID {
+	if !drive.HasDirectoryDriveRoot() || rule == nil || !rule.FilesByID() || len(rule.Values) != 1 || rule.Values[0] != rootID {
 		return errInvalidDriveDestination
 	}
 	return nil
 }
 
-func nestedDriveGrantsWrite(owner, recipient *instance.Instance, dir *vfs.DirDoc) (bool, error) {
-	var writable bool
-	for _, ref := range dir.ReferencedBy {
-		if ref.Type != consts.Sharings {
-			continue
-		}
-		s, err := sharing.FindSharing(owner, ref.ID)
-		if err != nil {
-			var ce *couchdb.Error
-			if errors.As(err, &ce) && ce.Name == "not_found" && (ce.Reason == "missing" || ce.Reason == "deleted") {
+func nestedDriveGrantsWrite(owner, recipient *instance.Instance, dirs []*vfs.DirDoc) (bool, error) {
+	var ids []string
+	rootsBySharing := make(map[string][]string)
+	for _, dir := range dirs {
+		for _, ref := range dir.ReferencedBy {
+			if ref.Type != consts.Sharings || ref.ID == "" || strings.HasPrefix(ref.ID, "_") {
 				continue
 			}
-			return false, fmt.Errorf("load nested destination sharing: %w", err)
+			if _, ok := rootsBySharing[ref.ID]; !ok {
+				ids = append(ids, ref.ID)
+			}
+			rootsBySharing[ref.ID] = append(rootsBySharing[ref.ID], dir.ID())
 		}
-		if !s.Active || !s.Drive || !s.Owner {
+	}
+	if len(ids) == 0 {
+		return false, nil
+	}
+	sharings, err := sharing.FindSharings(owner, ids)
+	if err != nil {
+		return false, fmt.Errorf("load nested destination sharings: %w", err)
+	}
+	var writable bool
+	for _, s := range sharings {
+		if s == nil || !s.Active || !s.Drive || !s.Owner {
 			continue
 		}
-		// Reverse references may point to a drive rooted elsewhere.
-		if root, err := s.DriveRootID(); err == nil && root != dir.ID() {
+		// A reverse reference can be misplaced or also appear on the true root.
+		rootID, err := s.DriveRootID()
+		if err == nil && !slices.Contains(rootsBySharing[s.ID()], rootID) {
 			continue
 		}
-		if err := checkDirectoryDriveRoot(s, dir.ID()); err != nil {
+		if err := checkDirectoryDriveRoot(s, rootID); err != nil {
 			return false, err
 		}
 		access, err := s.AccessForDriveRecipient(recipient)
