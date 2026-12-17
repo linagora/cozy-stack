@@ -258,6 +258,15 @@ func generateThumbnails(ctx *job.TaskContext, img *vfs.FileDoc) error {
 	}
 
 	fs := ctx.Instance.ThumbsFS()
+	// The other files than images (PDFs) only get the tiny thumbnail here:
+	// check it before downloading them. On Swift, the empty thumbnail of a
+	// failed conversion counts as existing.
+	if img.Class != "image" {
+		if exists, err := fs.ThumbExists(img, "tiny"); err != nil || exists {
+			return err
+		}
+	}
+
 	var in io.Reader
 	in, err := ctx.Instance.VFS().OpenFile(img)
 	if err != nil {
@@ -288,15 +297,12 @@ func generateThumbnails(ctx *job.TaskContext, img *vfs.FileDoc) error {
 		if err != nil {
 			return err
 		}
+		// in is now the small thumbnail, not the file.
+		if exists, err := fs.ThumbExists(img, "tiny"); err != nil || exists {
+			return err
+		}
 	}
 
-	exists, err := fs.ThumbExists(img, "tiny")
-	if err != nil {
-		return err
-	}
-	if exists {
-		return nil
-	}
 	_, err = recGenerateThumb(ctx, in, fs, img, "tiny", env, true)
 	return err
 }
