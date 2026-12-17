@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestImportSkipsRecents(t *testing.T) {
+func TestImportSkipsPrivateDocuments(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
 	}
@@ -40,6 +40,11 @@ func TestImportSkipsRecents(t *testing.T) {
 			"issued_at": 1,
 			"scope": "io.cozy.files"
 		}`,
+		ExportDataDir + "/" + consts.PointerFolders + "/docs.json": `{
+			"_id": "docs",
+			"_rev": "1-abc",
+			"directory_id": "archive-folder-id"
+		}`,
 		ExportDataDir + "/io.cozy.foos/foo-id.json": `{"_id": "foo-id", "_rev": "1-abc"}`,
 	}
 	for name, content := range entries {
@@ -64,6 +69,8 @@ func TestImportSkipsRecents(t *testing.T) {
 	assert.True(t, couchdb.IsNotFoundError(err), "the recents must not be imported, got %v", err)
 	err = couchdb.GetDoc(inst, consts.OAuthAccessCodes, "planted-code", &doc)
 	assert.True(t, couchdb.IsNotFoundError(err), "the access codes must not be imported, got %v", err)
+	err = couchdb.GetDoc(inst, consts.PointerFolders, "docs", &doc)
+	assert.True(t, couchdb.IsNotFoundError(err), "the local binding must not be imported, got %v", err)
 	assert.NoError(t, couchdb.GetDoc(inst, "io.cozy.foos", "foo-id", &doc),
 		"the other documents of the archive are imported")
 }
