@@ -280,7 +280,8 @@ var intentAppFields = []string{"_id", "slug", "intents", "client_url_flag", "ser
 // intents read (slug, intents, client_url_flag and service_url_flag), in one
 // Mango query instead of the full manifests. The apps served from a directory
 // (development) are listed with their own manifest instead of their document,
-// as GetWebappBySlug serves them.
+// as GetWebappBySlug serves them. On an error, it returns the apps read before
+// it.
 func ListIntentApps(ins *instance.Instance) ([]*WebappManifest, error) {
 	var apps []*WebappManifest
 	bookmark := ""
@@ -298,7 +299,8 @@ func ListIntentApps(ins *instance.Instance) ([]*WebappManifest, error) {
 			if couchdb.IsNoDatabaseError(err) {
 				break
 			}
-			return nil, err
+			// The apps read so far keep their origins in frame-ancestors
+			return apps, err
 		}
 		for _, raw := range page {
 			// A doc that does not decode (a flag that is not a string) is
