@@ -580,6 +580,10 @@ func (s *Sharing) getMissingDocs(inst *instance.Instance, missings *Missings, ch
 			return nil, ErrInternalServerError
 		}
 		doctype := parts[0]
+		// A sharing created before the rules refused them must not send them.
+		if doctype == consts.Accounts || doctype == consts.Settings {
+			continue
+		}
 		if _, ok := changes.Removed[key]; ok {
 			revisions := changes.Changed[key]
 			docs[doctype] = append(docs[doctype], map[string]interface{}{

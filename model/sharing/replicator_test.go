@@ -279,6 +279,20 @@ func TestReplicator(t *testing.T) {
 		assert.NotContains(t, changes.Changed, ref2.SID)
 	})
 
+	t.Run("GetMissingDocsLeavesTheSettingsAndAccounts", func(t *testing.T) {
+		_ = couchdb.CreateDB(inst, consts.Accounts)
+		missings := make(Missings)
+		for _, doctype := range []string{consts.Settings, consts.Accounts} {
+			id := uuidv7()
+			doc := createDoc(t, inst, doctype, id, map[string]interface{}{"foo": id})
+			missings[doctype+"/"+id] = MissingEntry{Missing: []string{doc.Rev()}}
+		}
+		s := Sharing{SID: uuidv7()}
+		results, err := s.getMissingDocs(inst, &missings, &Changes{Changed: make(Changed), Removed: make(Removed)})
+		require.NoError(t, err)
+		assert.Empty(t, *results)
+	})
+
 	t.Run("GetMissingDocs", func(t *testing.T) {
 		hellos := "io.cozy.tests.hellos"
 		_ = couchdb.CreateDB(inst, hellos)
