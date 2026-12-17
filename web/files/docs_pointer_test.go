@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDocsPointerOrdinaryFileWrites(t *testing.T) {
+func TestPointerOrdinaryFileWrites(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires CouchDB")
 	}
@@ -65,45 +65,45 @@ func TestDocsPointerOrdinaryFileWrites(t *testing.T) {
 		return doc
 	}
 	doc := readFile()
-	require.Nil(t, doc.DocsPointer)
+	require.Nil(t, doc.Pointer)
 	require.Equal(t, metadata("upload"), doc.Metadata)
 
 	// Seed trusted state directly; the synchronization writer is not part of this change.
-	local := &vfs.DocsPointerMetadata{
+	local := &vfs.Pointer{
 		ExternalID: "local-doc", Role: "reader", CopyOf: "local-file",
 		AsOf: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC),
 	}
-	doc.DocsPointer = local
+	doc.Pointer = local
 	require.NoError(t, couchdb.UpdateDoc(inst, doc))
 
-	url := "/files/" + id
-	e.PATCH(url).WithHeader("Authorization", auth).
+	fileURL := "/files/" + id
+	e.PATCH(fileURL).WithHeader("Authorization", auth).
 		WithJSON(map[string]any{"data": map[string]any{"type": consts.Files, "id": id, "attributes": map[string]any{
-			"metadata": metadata("patch"), "docs_pointer": map[string]any{
+			"metadata": metadata("patch"), "pointer": map[string]any{
 				"externalId": "remote-doc", "role": "owner", "asOf": "2026-12-16T13:00:00Z", "copyOf": "remote-file",
 			},
 		}}}).
 		Expect().Status(200)
 	doc = readFile()
-	require.Equal(t, local, doc.DocsPointer)
+	require.Equal(t, local, doc.Pointer)
 	require.Equal(t, metadata("patch"), doc.Metadata)
 
 	second := uploadMetadata("overwrite")
-	e.PUT(url).WithHeader("Authorization", auth).WithHeader("Content-Type", "text/plain").
+	e.PUT(fileURL).WithHeader("Authorization", auth).WithHeader("Content-Type", "text/plain").
 		WithQuery("MetadataID", second).WithBytes([]byte("two")).Expect().Status(200)
 	doc = readFile()
-	require.Equal(t, local, doc.DocsPointer)
+	require.Equal(t, local, doc.Pointer)
 	require.Equal(t, metadata("overwrite"), doc.Metadata)
 
-	versionID := e.GET(url).WithHeader("Authorization", auth).Expect().Status(200).
+	versionID := e.GET(fileURL).WithHeader("Authorization", auth).Expect().Status(200).
 		JSON(apiJSON).Path("$.data.relationships.old_versions.data[0].id").String().NotEmpty().Raw()
 	version := couchdb.JSONDoc{Type: consts.FilesVersions}
 	require.NoError(t, couchdb.GetDoc(inst, consts.FilesVersions, versionID, &version))
-	require.NotContains(t, version.M, "docs_pointer")
+	require.NotContains(t, version.M, "pointer")
 
 	e.POST("/files/revert/"+versionID).WithHeader("Authorization", auth).Expect().Status(200)
 	e.GET("/files/download/"+id).WithHeader("Authorization", auth).Expect().Status(200).Body().Equal("one")
 	doc = readFile()
-	require.Equal(t, local, doc.DocsPointer)
+	require.Equal(t, local, doc.Pointer)
 	require.Equal(t, metadata("patch"), doc.Metadata)
 }

@@ -49,8 +49,8 @@ type FileDoc struct {
 	Metadata     Metadata               `json:"metadata,omitempty"`
 	ReferencedBy []couchdb.DocReference `json:"referenced_by,omitempty"`
 
-	CozyMetadata *FilesCozyMetadata   `json:"cozyMetadata,omitempty"`
-	DocsPointer  *DocsPointerMetadata `json:"docs_pointer,omitempty"`
+	CozyMetadata *FilesCozyMetadata `json:"cozyMetadata,omitempty"`
+	Pointer      *Pointer           `json:"pointer,omitempty"`
 
 	// AntivirusScan contains the antivirus scan status and results
 	AntivirusScan *AntivirusScan `json:"antivirus_scan,omitempty"`
@@ -68,8 +68,8 @@ type FileDoc struct {
 	// structure DirOrFileDoc in model/vfs/vfs.go and client/files.go.
 }
 
-// DocsPointerMetadata is server-owned; user metadata and file versions are not sources of pointer identity.
-type DocsPointerMetadata struct {
+// Pointer is server-owned; user metadata and file versions are not sources of pointer identity.
+type Pointer struct {
 	ExternalID string    `json:"externalId"`
 	Role       string    `json:"role,omitempty"`
 	AsOf       time.Time `json:"asOf,omitzero"`
@@ -118,9 +118,9 @@ func (f *FileDoc) Clone() couchdb.Doc {
 	if f.CozyMetadata != nil {
 		cloned.CozyMetadata = f.CozyMetadata.Clone()
 	}
-	if f.DocsPointer != nil {
-		pointer := *f.DocsPointer
-		cloned.DocsPointer = &pointer
+	if f.Pointer != nil {
+		pointer := *f.Pointer
+		cloned.Pointer = &pointer
 	}
 	if f.AntivirusScan != nil {
 		scan := *f.AntivirusScan
