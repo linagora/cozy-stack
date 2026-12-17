@@ -1,6 +1,7 @@
 package pointer
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 
@@ -57,6 +58,17 @@ func TestValidateDriveDestination(t *testing.T) {
 	validate := func(dirID string) error {
 		return ValidateDriveDestination(owner, recipient, outer.ID(), root.ID(), dirID)
 	}
+	editDrive := func(t *testing.T, drive *sharing.Sharing) *sharing.Sharing {
+		t.Helper()
+		edited := drive.Clone().(*sharing.Sharing)
+		t.Cleanup(func() {
+			if drive.Rev() != edited.Rev() {
+				drive.SetRev(edited.Rev())
+				require.NoError(t, couchdb.UpdateDoc(owner, drive))
+			}
+		})
+		return edited
+	}
 
 	t.Run("exact active directory drive", func(t *testing.T) {
 		require.NoError(t, validate(root.ID()))
@@ -76,15 +88,16 @@ func TestValidateDriveDestination(t *testing.T) {
 	})
 
 	t.Run("read-only nested and revoked", func(t *testing.T) {
+		outer := editDrive(t, outer)
 		outer.Members[1].ReadOnly = true
 		require.NoError(t, couchdb.UpdateDoc(owner, outer))
 		require.ErrorIs(t, validate(plain.ID()), errDriveDestinationReadOnly)
 		require.NoError(t, validate(deep.ID()), "an accepted nested drive grants write through the recipient's alias")
 
 		combined := mkdir("/parent/team/combined")
-		makeDrive(combined, outer.Members[1])
 		makeDrive(combined, member)
-		require.NoError(t, validate(combined.ID()))
+		makeDrive(combined, outer.Members[1])
+		require.NoError(t, validate(combined.ID()), "the later read-only grant cannot remove write access")
 
 		classic := mkdir("/parent/team/classic")
 		share := &sharing.Sharing{Owner: true, Active: true, Members: []sharing.Member{outer.Members[0], member},
@@ -102,13 +115,76 @@ func TestValidateDriveDestination(t *testing.T) {
 
 		outer.Members[1] = member
 		require.NoError(t, couchdb.UpdateDoc(owner, outer))
+		nested := editDrive(t, nested)
 		nested.Members[1].ReadOnly = true
 		require.NoError(t, couchdb.UpdateDoc(owner, nested))
 		require.ErrorIs(t, ValidateDriveDestination(owner, recipient, nested.ID(), inner.ID(), deep.ID()), errDriveDestinationReadOnly,
 			"a grant above the named root is not used")
 	})
 
+	t.Run("nested lookups are needed only for a read-only named drive", func(t *testing.T) {
+		broken := mkdir("/parent/team/broken")
+		badDoc := &couchdb.JSONDoc{Type: consts.Sharings, M: map[string]interface{}{"members": true}}
+		require.NoError(t, couchdb.CreateDoc(owner, badDoc))
+		broken.AddReferencedBy(couchdb.DocReference{Type: consts.Sharings, ID: badDoc.ID()})
+		require.NoError(t, couchdb.UpdateDoc(owner, broken))
+
+		ambiguous := mkdir("/parent/team/ambiguous")
+		writable := mkdir("/parent/team/ambiguous/writable")
+		ambiguousDrive := makeDrive(ambiguous, member)
+		ambiguousDrive.Members = append(ambiguousDrive.Members, aliasMember)
+		require.NoError(t, couchdb.UpdateDoc(owner, ambiguousDrive))
+		makeDrive(writable, member)
+
+		require.NoError(t, validate(broken.ID()))
+		require.NoError(t, validate(writable.ID()))
+		outer := editDrive(t, outer)
+		outer.Members[1].ReadOnly = true
+		require.NoError(t, couchdb.UpdateDoc(owner, outer))
+		var decodeErr *json.UnmarshalTypeError
+		require.ErrorAs(t, validate(broken.ID()), &decodeErr)
+		require.ErrorIs(t, validate(writable.ID()), sharing.ErrInvalidSharing,
+			"an ambiguous nested member still fails even after a nested write grant")
+	})
+
+	t.Run("ignores invalid and stale nested references", func(t *testing.T) {
+		stale := mkdir("/parent/team/stale")
+		deleted := makeDrive(stale, member)
+		require.NoError(t, couchdb.DeleteDoc(owner, deleted))
+		stale, err := fs.DirByID(stale.ID())
+		require.NoError(t, err)
+		require.Contains(t, stale.ReferencedBy, deleted.DocReference())
+		stale.AddReferencedBy(
+			couchdb.DocReference{Type: consts.Sharings},
+			couchdb.DocReference{Type: consts.Sharings, ID: "_invalid"},
+			couchdb.DocReference{Type: consts.Sharings, ID: "missing"},
+		)
+		require.NoError(t, couchdb.UpdateDoc(owner, stale))
+		outer := editDrive(t, outer)
+		outer.Members[1].ReadOnly = true
+		require.NoError(t, couchdb.UpdateDoc(owner, outer))
+		require.ErrorIs(t, validate(stale.ID()), errDriveDestinationReadOnly)
+	})
+
+	t.Run("misplaced nested references", func(t *testing.T) {
+		misplaced := mkdir("/parent/team/misplaced")
+		nestedRoot := mkdir("/parent/team/misplaced/root")
+		leaf := mkdir("/parent/team/misplaced/root/leaf")
+		drive := makeDrive(nestedRoot, member)
+		misplaced.AddReferencedBy(other.DocReference(), drive.DocReference())
+		leaf.AddReferencedBy(drive.DocReference())
+		require.NoError(t, couchdb.UpdateDoc(owner, misplaced))
+		require.NoError(t, couchdb.UpdateDoc(owner, leaf))
+
+		outer := editDrive(t, outer)
+		outer.Members[1].ReadOnly = true
+		require.NoError(t, couchdb.UpdateDoc(owner, outer))
+		require.ErrorIs(t, validate(misplaced.ID()), errDriveDestinationReadOnly)
+		require.NoError(t, validate(leaf.ID()), "only the reference on the actual root counts")
+	})
+
 	t.Run("ambiguous matching and malformed or inactive drive", func(t *testing.T) {
+		outer := editDrive(t, outer)
 		outer.Members = append(outer.Members, aliasMember)
 		require.NoError(t, couchdb.UpdateDoc(owner, outer))
 		require.ErrorIs(t, validate(plain.ID()), sharing.ErrInvalidSharing)
@@ -127,8 +203,14 @@ func TestValidateDriveDestination(t *testing.T) {
 		outer.Rules[0].Values = []string{root.ID(), sibling.ID()}
 		require.NoError(t, couchdb.UpdateDoc(owner, outer))
 		require.ErrorIs(t, validate(plain.ID()), errInvalidDriveDestination)
-		outer.Rules[0].Values = []string{root.ID()}
-		require.NoError(t, couchdb.UpdateDoc(owner, outer))
+	})
+
+	t.Run("active drive without a root reference", func(t *testing.T) {
+		unreferenced := mkdir("/unreferenced")
+		drive := makeDrive(unreferenced, member)
+		require.NoError(t, ValidateDriveDestination(owner, recipient, drive.ID(), unreferenced.ID(), unreferenced.ID()))
+		require.NoError(t, drive.RemoveReferenceForSharing(owner, drive.FirstFilesRule()))
+		require.ErrorIs(t, ValidateDriveDestination(owner, recipient, drive.ID(), unreferenced.ID(), unreferenced.ID()), errInvalidDriveDestination)
 	})
 
 	t.Run("directory tree must still exist and be live", func(t *testing.T) {
@@ -147,18 +229,13 @@ func TestValidateDriveDestination(t *testing.T) {
 		require.NoError(t, couchdb.UpdateDoc(owner, inconsistent))
 		require.ErrorIs(t, validate(inconsistent.ID()), vfs.ErrIllegalPath)
 
-		misplaced := mkdir("/parent/team/misplaced")
-		misplaced.AddReferencedBy(other.DocReference())
-		require.NoError(t, couchdb.UpdateDoc(owner, misplaced))
-		require.NoError(t, validate(misplaced.ID()))
-		misplaced.AddReferencedBy(couchdb.DocReference{Type: consts.Sharings, ID: "missing"})
-		require.NoError(t, couchdb.UpdateDoc(owner, misplaced))
-		require.NoError(t, validate(misplaced.ID()))
-		outer.Members[1].ReadOnly = true
-		require.NoError(t, couchdb.UpdateDoc(owner, outer))
-		require.ErrorIs(t, validate(misplaced.ID()), errDriveDestinationReadOnly)
-		outer.Members[1] = member
-		require.NoError(t, couchdb.UpdateDoc(owner, outer))
+		deletedParent := mkdir("/deleted-parent")
+		liveRoot := mkdir("/deleted-parent/drive")
+		liveChild := mkdir("/deleted-parent/drive/child")
+		liveDrive := makeDrive(liveRoot, member)
+		require.NoError(t, ValidateDriveDestination(owner, recipient, liveDrive.ID(), liveRoot.ID(), liveChild.ID()))
+		require.NoError(t, couchdb.DeleteDoc(owner, deletedParent))
+		require.ErrorIs(t, ValidateDriveDestination(owner, recipient, liveDrive.ID(), liveRoot.ID(), liveChild.ID()), os.ErrNotExist)
 
 		loop := mkdir("/parent/team/loop")
 		loop.DirID = loop.ID()
