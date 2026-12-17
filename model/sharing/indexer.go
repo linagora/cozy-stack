@@ -253,9 +253,9 @@ func (s *sharingIndexer) bulkForceUpdateDoc(olddoc, doc *vfs.FileDoc) error {
 			return ErrInternalServerError
 		}
 		// Incoming shares cannot originate or change local pointer identity.
-		doc.DocsPointer = olddoc.DocsPointer
+		doc.Pointer = olddoc.Pointer
 	} else {
-		doc.DocsPointer = nil
+		doc.Pointer = nil
 	}
 
 	docs := make([]map[string]interface{}, 1)
@@ -283,8 +283,8 @@ func (s *sharingIndexer) bulkForceUpdateDoc(olddoc, doc *vfs.FileDoc) error {
 	if doc.CozyMetadata != nil {
 		docs[0]["cozyMetadata"] = doc.CozyMetadata
 	}
-	if doc.DocsPointer != nil {
-		docs[0]["docs_pointer"] = doc.DocsPointer
+	if doc.Pointer != nil {
+		docs[0]["pointer"] = doc.Pointer
 	}
 	if doc.InternalID != "" {
 		docs[0]["internal_vfs_id"] = doc.InternalID

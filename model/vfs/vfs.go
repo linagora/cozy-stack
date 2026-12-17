@@ -393,16 +393,16 @@ type DirOrFileDoc struct {
 	*DirDoc
 
 	// fields from FileDoc not contained in DirDoc
-	ByteSize      int64                `json:"size,string"`
-	MD5Sum        []byte               `json:"md5sum,omitempty"`
-	Mime          string               `json:"mime,omitempty"`
-	Class         string               `json:"class,omitempty"`
-	Executable    bool                 `json:"executable,omitempty"`
-	Trashed       bool                 `json:"trashed,omitempty"`
-	Encrypted     bool                 `json:"encrypted,omitempty"`
-	AntivirusScan *AntivirusScan       `json:"antivirus_scan,omitempty"`
-	DocsPointer   *DocsPointerMetadata `json:"docs_pointer,omitempty"`
-	InternalID    string               `json:"internal_vfs_id,omitempty"`
+	ByteSize      int64          `json:"size,string"`
+	MD5Sum        []byte         `json:"md5sum,omitempty"`
+	Mime          string         `json:"mime,omitempty"`
+	Class         string         `json:"class,omitempty"`
+	Executable    bool           `json:"executable,omitempty"`
+	Trashed       bool           `json:"trashed,omitempty"`
+	Encrypted     bool           `json:"encrypted,omitempty"`
+	AntivirusScan *AntivirusScan `json:"antivirus_scan,omitempty"`
+	Pointer       *Pointer       `json:"pointer,omitempty"`
+	InternalID    string         `json:"internal_vfs_id,omitempty"`
 }
 
 // Clone is part of the couchdb.Doc interface
@@ -438,7 +438,7 @@ func (fd *DirOrFileDoc) Refine() (*DirDoc, *FileDoc) {
 			ReferencedBy:  fd.ReferencedBy,
 			CozyMetadata:  fd.CozyMetadata,
 			AntivirusScan: fd.AntivirusScan,
-			DocsPointer:   fd.DocsPointer,
+			Pointer:       fd.Pointer,
 			InternalID:    fd.InternalID,
 		}
 	}
@@ -985,7 +985,7 @@ func CreateFileDocCopy(doc *FileDoc, newDirID, copyName string) (*FileDoc, error
 		newdoc.Class = class
 	}
 	newdoc.CozyMetadata = nil
-	newdoc.DocsPointer = nil
+	newdoc.Pointer = nil
 	newdoc.InternalID = ""
 	newdoc.CreatedAt = time.Now()
 	newdoc.UpdatedAt = newdoc.CreatedAt

@@ -18,19 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDocsPointerDecodeIncomingFile(t *testing.T) {
-	var file FileDocWithRevisions
-	require.NoError(t, json.Unmarshal([]byte(`{
-		"docs_pointer": "unknown-format",
-		"metadata": {"externalId": "ordinary-id"},
-		"_revisions": {"start": 2, "ids": ["new", "old"]}
-	}`), &file))
-	require.Nil(t, file.DocsPointer)
-	require.Equal(t, "ordinary-id", file.Metadata["externalId"])
-	require.Equal(t, RevsStruct{Start: 2, IDs: []string{"new", "old"}}, file.Revisions)
-}
-
-func TestDocsPointerIncomingFileReplication(t *testing.T) {
+func TestPointerIncomingFileReplication(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires CouchDB")
 	}
@@ -46,7 +34,7 @@ func TestDocsPointerIncomingFileReplication(t *testing.T) {
 	}
 	_, err := share.CreateDirForSharing(inst, &share.Rules[0], consts.RootDirID)
 	require.NoError(t, err)
-	remote := &vfs.DocsPointerMetadata{
+	remote := &vfs.Pointer{
 		ExternalID: "remote-doc", Role: "owner", CopyOf: "remote-file",
 		AsOf: time.Date(2026, 12, 16, 13, 0, 0, 0, time.UTC),
 	}
@@ -67,7 +55,7 @@ func TestDocsPointerIncomingFileReplication(t *testing.T) {
 			"externalId": "ordinary-id", "externalRole": "ordinary-role",
 			"externalAsOf": "ordinary-date", "externalCopyOf": "ordinary-origin", "label": label,
 		}
-		doc.DocsPointer = remote
+		doc.Pointer = remote
 		var chain []string
 		if oldRev != "" {
 			chain = append(chain, oldRev)
@@ -77,16 +65,9 @@ func TestDocsPointerIncomingFileReplication(t *testing.T) {
 		chain = append(chain, doc.Rev())
 		payload, err := json.Marshal(&FileDocWithRevisions{FileDoc: doc, Revisions: revsChainToStruct(chain)})
 		require.NoError(t, err)
-		if !needsUpload {
-			var fields map[string]json.RawMessage
-			require.NoError(t, json.Unmarshal(payload, &fields))
-			fields["docs_pointer"] = json.RawMessage(`"unknown-format"`)
-			payload, err = json.Marshal(fields)
-			require.NoError(t, err)
-		}
 		var incoming FileDocWithRevisions
 		require.NoError(t, json.Unmarshal(payload, &incoming))
-		require.Nil(t, incoming.DocsPointer)
+		require.Equal(t, remote, incoming.Pointer)
 		key, err := share.SyncFile(inst, &incoming)
 		require.NoError(t, err)
 		if needsUpload {
@@ -118,25 +99,33 @@ func TestDocsPointerIncomingFileReplication(t *testing.T) {
 
 	receive("", "one", "new", true)
 	current := readFile()
-	require.Nil(t, current.DocsPointer)
+	require.Nil(t, current.Pointer)
 
-	local := &vfs.DocsPointerMetadata{
+	local := &vfs.Pointer{
 		ExternalID: "local-doc", Role: "reader", CopyOf: "local-file",
 		AsOf: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC),
 	}
-	current.DocsPointer = local
+	current.Pointer = local
 	require.NoError(t, couchdb.UpdateDoc(inst, current))
 	receive(current.Rev(), "one", "metadata-only", false)
 	current = readFile()
-	require.Equal(t, local, current.DocsPointer)
+	require.Equal(t, local, current.Pointer)
 
 	receive(current.Rev(), "two", "new-content", true)
-	require.Equal(t, local, readFile().DocsPointer)
+	require.Equal(t, local, readFile().Pointer)
+
+	// When the upload wins a conflict, the previous content survives under a new ID.
+	current = readFile()
+	require.NoError(t, share.uploadWonConflict(inst, current))
+	copied, err := inst.VFS().FileByID(conflictID(id, current.Rev()))
+	require.NoError(t, err)
+	require.Nil(t, copied.Pointer)
+	require.Equal(t, local, readFile().Pointer)
 
 	outgoing := couchdb.JSONDoc{Type: consts.Files}
 	require.NoError(t, couchdb.GetDoc(inst, consts.Files, id, &outgoing))
-	require.Contains(t, outgoing.M, "docs_pointer")
+	require.Contains(t, outgoing.M, "pointer")
 	share.TransformFileToSent(outgoing.M, []byte{1, 2}, 0)
-	require.NotContains(t, outgoing.M, "docs_pointer")
+	require.NotContains(t, outgoing.M, "pointer")
 	require.Equal(t, "ordinary-id", outgoing.M["metadata"].(map[string]any)["externalId"])
 }
