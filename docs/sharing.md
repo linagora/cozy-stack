@@ -1185,7 +1185,8 @@ HTTP/1.1 204 No Content
 ### PUT /sharings/:sharing-id/recipients
 
 This internal route is used to update the list of members (their states, emails
-and names) and the list of groups on the recipients cozy. The token used for
+and names) and the list of groups on the recipients cozy. The owner's Cozy
+refuses it with a 403: only the owner sends this list. The token used for
 this route can be the access token for a sharing where synchronization is
 active, or the sharecode for a member who has only a shortcut to the sharing on
 their Cozy instance.
@@ -1275,6 +1276,10 @@ Accept: image/*
 
 This route is used to add the read-only flag on a recipient of a sharing.
 
+On the owner's Cozy, a recipient can call it for themselves on any sharing, and
+for another member only on an open sharing or a shared drive, if they are not
+read-only themselves. Otherwise, the answer is a 403.
+
 **Note**: 0 is not accepted for `index`, as it is the sharer him-self.
 
 ##### Request
@@ -1328,6 +1333,10 @@ HTTP/1.1 204 No Content
 ### DELETE /sharings/:sharing-id/recipients/:index/readonly
 
 This route is used to remove the read-only flag on a recipient of a sharing.
+
+On the owner's Cozy, a recipient can call it only on an open sharing or a
+shared drive, if they are not read-only themselves. Otherwise, the answer is a
+403.
 
 **Note**: 0 is not accepted for `index`, as it is the sharer him-self.
 

@@ -1914,10 +1914,11 @@ func TestReadOnlyRecipientCannotPromoteSelfToEditor(t *testing.T) {
 	require.False(t, recipientNotified.Load(), "recipient should not receive upgrade credentials")
 }
 
-// A recipient holds io.cozy.sharings:ALL on the owner for the replication, and
-// that must not let them change the read-only flag of another member unless
-// the sharing is open.
-func TestRecipientCannotChangeReadOnlyOnClosedSharing(t *testing.T) {
+// Every read-write recipient holds io.cozy.sharings:ALL on the owner for the
+// replication, and a member made read-only keeps it for an hour. On a classic
+// sharing that is not open, it only lets a member make themselves read-only;
+// on an open one, a read-only member can't use it to manage the others.
+func TestDelegatedReadOnlyChanges(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
 	}
@@ -1936,52 +1937,98 @@ func TestRecipientCannotChangeReadOnlyOnClosedSharing(t *testing.T) {
 	})
 	ts.Config.Handler.(*echo.Echo).HTTPErrorHandler = errors.ErrorHandler
 	t.Cleanup(ts.Close)
-
-	sharingID := "closed-sharing-readonly-change"
-	editor := sharing.Member{
-		Status:   sharing.MemberStatusReady,
-		Email:    "editor@example.net",
-		Instance: "https://editor.example",
-	}
-	cli, err := sharing.CreateOAuthClient(inst, &editor)
-	require.NoError(t, err)
-	access, err := sharing.CreateAccessToken(inst, cli, sharingID, permission.ALL)
-	require.NoError(t, err)
-
-	s := &sharing.Sharing{
-		SID:    sharingID,
-		Active: true,
-		Owner:  true,
-		Rules: []sharing.Rule{{
-			Title:   "Shared folder",
-			DocType: consts.Files,
-			Values:  []string{"shared-folder-root"},
-		}},
-		Members: []sharing.Member{
-			{Status: sharing.MemberStatusOwner, Email: "owner@example.net", Instance: "https://owner.example"},
-			editor,
-			{Status: sharing.MemberStatusPendingInvitation, Email: "reader@example.net", ReadOnly: true},
-			{Status: sharing.MemberStatusPendingInvitation, Email: "writer@example.net"},
-		},
-		Credentials: []sharing.Credentials{
-			{AccessToken: access, InboundClientID: cli.ClientID, XorKey: sharing.MakeXorKey()},
-			{}, {},
-		},
-	}
-	require.NoError(t, couchdb.CreateNamedDocWithDB(inst, s))
-
+	editorCozy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(editorCozy.Close)
 	e := httpexpect.Default(t, ts.URL)
-	e.DELETE("/sharings/"+sharingID+"/recipients/2/readonly").
-		WithHeader("Authorization", "Bearer "+access.AccessToken).
-		Expect().Status(http.StatusForbidden)
-	e.POST("/sharings/"+sharingID+"/recipients/3/readonly").
-		WithHeader("Authorization", "Bearer "+access.AccessToken).
-		Expect().Status(http.StatusForbidden)
 
-	stored, err := sharing.FindSharing(inst, sharingID)
-	require.NoError(t, err)
-	require.True(t, stored.Members[2].ReadOnly)
-	require.False(t, stored.Members[3].ReadOnly)
+	// The editor is member 1 and the reader, still holding every verb, member
+	// 2; members 3 (read-only) and 4 have not accepted yet.
+	newSharing := func(t *testing.T, open bool) (*sharing.Sharing, string, string) {
+		s := &sharing.Sharing{
+			SID:    "readonly-changes-" + strconv.FormatBool(open),
+			Active: true,
+			Owner:  true,
+			Open:   open,
+			Rules: []sharing.Rule{{
+				Title:   "Shared folder",
+				DocType: consts.Files,
+				Values:  []string{"shared-folder-root"},
+			}},
+			Members: []sharing.Member{
+				{Status: sharing.MemberStatusOwner, Email: "owner@example.net", Instance: "https://owner.example"},
+				{Status: sharing.MemberStatusReady, Email: "editor@example.net", Instance: editorCozy.URL},
+				{Status: sharing.MemberStatusReady, Email: "reader@example.net", Instance: "https://reader.example", ReadOnly: true},
+				{Status: sharing.MemberStatusPendingInvitation, Email: "pending-reader@example.net", ReadOnly: true},
+				{Status: sharing.MemberStatusPendingInvitation, Email: "pending-writer@example.net"},
+			},
+			Credentials: make([]sharing.Credentials, 4),
+		}
+		tokens := make([]string, 2)
+		for i := range tokens {
+			cli, err := sharing.CreateOAuthClient(inst, &s.Members[i+1])
+			require.NoError(t, err)
+			access, err := sharing.CreateAccessToken(inst, cli, s.SID, permission.ALL)
+			require.NoError(t, err)
+			s.Credentials[i] = sharing.Credentials{AccessToken: access, InboundClientID: cli.ClientID, XorKey: sharing.MakeXorKey()}
+			tokens[i] = access.AccessToken
+		}
+		require.NoError(t, couchdb.CreateNamedDocWithDB(inst, s))
+		return s, tokens[0], tokens[1]
+	}
+	readOnlyFlags := func(t *testing.T, sid string) []bool {
+		stored, err := sharing.FindSharing(inst, sid)
+		require.NoError(t, err)
+		flags := make([]bool, len(stored.Members))
+		for i, m := range stored.Members {
+			flags[i] = m.ReadOnly
+		}
+		return flags
+	}
+
+	t.Run("NonOpenClassicSharing", func(t *testing.T) {
+		s, editor, _ := newSharing(t, false)
+		e.DELETE("/sharings/"+s.SID+"/recipients/3/readonly").
+			WithHeader("Authorization", "Bearer "+editor).
+			Expect().Status(http.StatusForbidden)
+		e.POST("/sharings/"+s.SID+"/recipients/4/readonly").
+			WithHeader("Authorization", "Bearer "+editor).
+			Expect().Status(http.StatusForbidden)
+		e.PUT("/sharings/"+s.SID+"/recipients").
+			WithHeader("Authorization", "Bearer "+editor).
+			WithJSON(map[string]interface{}{"members": []interface{}{}}).
+			Expect().Status(http.StatusForbidden)
+
+		// Making themselves read-only is still allowed.
+		e.POST("/sharings/"+s.SID+"/recipients/1/readonly").
+			WithHeader("Authorization", "Bearer "+editor).
+			Expect().Status(http.StatusNoContent)
+		require.Equal(t, []bool{false, true, true, true, false}, readOnlyFlags(t, s.SID))
+	})
+
+	t.Run("OpenSharing", func(t *testing.T) {
+		s, editor, reader := newSharing(t, true)
+		e.DELETE("/sharings/"+s.SID+"/recipients/3/readonly").
+			WithHeader("Authorization", "Bearer "+editor).
+			Expect().Status(http.StatusNoContent)
+		e.POST("/sharings/"+s.SID+"/recipients/4/readonly").
+			WithHeader("Authorization", "Bearer "+editor).
+			Expect().Status(http.StatusNoContent)
+
+		e.DELETE("/sharings/"+s.SID+"/recipients/2/readonly").
+			WithHeader("Authorization", "Bearer "+reader).
+			Expect().Status(http.StatusForbidden)
+		e.POST("/sharings/"+s.SID+"/recipients/delegated").
+			WithHeader("Authorization", "Bearer "+reader).
+			WithJSON(map[string]interface{}{"data": map[string]interface{}{
+				"relationships": map[string]interface{}{"recipients": map[string]interface{}{
+					"data": []interface{}{map[string]interface{}{"email": "new@example.net"}},
+				}},
+			}}).
+			Expect().Status(http.StatusForbidden)
+		require.Equal(t, []bool{false, false, true, false, true}, readOnlyFlags(t, s.SID))
+	})
 }
 
 // createSharingAndGetState creates a sharing and returns its ID and state

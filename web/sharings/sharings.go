@@ -439,7 +439,14 @@ type delegatedAddRecipientsBody struct {
 
 func authorizeDelegatedRecipientAddition(c echo.Context, s *sharing.Sharing, member *sharing.Member, body *delegatedAddRecipientsBody) error {
 	if s.Open {
-		return hasSharingWritePermissions(c)
+		if err := hasSharingWritePermissions(c); err != nil {
+			return err
+		}
+		// A member made read-only keeps this permission for an hour.
+		if member.ReadOnly {
+			return echo.NewHTTPError(http.StatusForbidden)
+		}
+		return nil
 	}
 	if !s.Drive {
 		return echo.NewHTTPError(http.StatusForbidden)
@@ -695,6 +702,10 @@ func PutRecipients(c echo.Context) error {
 	s, err := sharing.FindSharing(inst, sharingID)
 	if err != nil {
 		return wrapErrors(err)
+	}
+	// Only the owner sends the list of members, to the recipients.
+	if s.Owner {
+		return echo.NewHTTPError(http.StatusForbidden)
 	}
 
 	if s.Active {

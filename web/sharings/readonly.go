@@ -19,19 +19,18 @@ func AddReadOnly(c echo.Context) error {
 	if err != nil {
 		return wrapErrors(err)
 	}
-	_, err = checkCreatePermissions(c, s)
-	if err != nil {
-		// It can be a delegated call from a member on an open sharing to the owner
-		if err = authorizeDelegatedReadOnlyChange(c, s); err != nil {
-			return err
-		}
-	}
 	index, err := strconv.Atoi(c.Param("index"))
 	if err != nil {
 		return jsonapi.InvalidParameter("index", err)
 	}
 	if index == 0 || index >= len(s.Members) {
 		return jsonapi.InvalidParameter("index", errors.New("Invalid index"))
+	}
+	if _, err = checkCreatePermissions(c, s); err != nil {
+		// It can be a delegated call from a member to the owner
+		if err = authorizeDelegatedReadOnlyChange(c, s, index, true); err != nil {
+			return err
+		}
 	}
 	if s.Owner {
 		if err = s.AddReadOnlyFlag(inst, index); err != nil {
@@ -73,19 +72,18 @@ func RemoveReadOnly(c echo.Context) error {
 	if err != nil {
 		return wrapErrors(err)
 	}
-	_, err = checkCreatePermissions(c, s)
-	if err != nil {
-		// It can be a delegated call from a member on an open sharing to the owner
-		if err = authorizeDelegatedReadOnlyChange(c, s); err != nil {
-			return err
-		}
-	}
 	index, err := strconv.Atoi(c.Param("index"))
 	if err != nil {
 		return jsonapi.InvalidParameter("index", err)
 	}
 	if index == 0 || index >= len(s.Members) {
 		return jsonapi.InvalidParameter("index", errors.New("Invalid index"))
+	}
+	if _, err = checkCreatePermissions(c, s); err != nil {
+		// It can be a delegated call from a member to the owner
+		if err = authorizeDelegatedReadOnlyChange(c, s, index, false); err != nil {
+			return err
+		}
 	}
 	if s.Owner {
 		if err = s.RemoveReadOnlyFlag(inst, index); err != nil {
@@ -100,28 +98,24 @@ func RemoveReadOnly(c echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
-func authorizeDelegatedReadOnlyChange(c echo.Context, s *sharing.Sharing) error {
+// authorizeDelegatedReadOnlyChange checks a call from a member to add (or
+// remove) the read-only flag of the member at index. Every read-write member
+// holds io.cozy.sharings:ALL for the replication, and a member made read-only
+// keeps it for an hour to send its last changes.
+func authorizeDelegatedReadOnlyChange(c echo.Context, s *sharing.Sharing, index int, add bool) error {
 	if err := hasSharingWritePermissions(c); err != nil {
 		return err
 	}
-
-	if !s.Drive {
-		// The replication gives every recipient this permission: only an open
-		// sharing lets them manage the other members.
-		if !s.Open {
-			return echo.NewHTTPError(http.StatusForbidden)
-		}
-		return nil
-	}
-
-	// A read-only drive member can temporarily hold io.cozy.sharings:ALL to
-	// finish the downgrade protocol, but that scope must not let them promote
-	// themselves or another member to editor.
 	member, err := requestMember(c, s)
 	if err != nil {
 		return wrapErrors(err)
 	}
-	if member.ReadOnly {
+	// A member can always make themselves read-only.
+	if add && member == &s.Members[index] {
+		return nil
+	}
+	// Only the members of an open sharing or a drive manage the others.
+	if (!s.Open && !s.Drive) || member.ReadOnly {
 		return echo.NewHTTPError(http.StatusForbidden)
 	}
 	return nil
