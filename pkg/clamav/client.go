@@ -174,7 +174,9 @@ func (c *Client) Scan(ctx context.Context, r io.Reader) (*ScanResult, error) {
 	c.log.Debugf("Reading scan response from ClamAV")
 	reader := bufio.NewReader(conn)
 	response, err := reader.ReadString('\n')
-	if err != nil && err != io.EOF {
+	// Without a reply, clamd has closed the connection (a restart for
+	// example): it is a failure of the scan, not a verdict.
+	if err != nil && (err != io.EOF || strings.TrimSpace(response) == "") {
 		c.log.Debugf("Failed to read response: %v", err)
 		return errorResult("failed to read response", err), wrapError(err, ErrScanFailed)
 	}
