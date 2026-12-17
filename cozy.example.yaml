@@ -157,6 +157,7 @@ jobs:
   #
   # List of available workers:
   #
+  #   - "antivirus":         scanning the files with ClamAV
   #   - "clean-clients":     delete unused OAuth clients
   #   - "drive-activity":    publishing the activity digest of organization drives
   #   - "drive-usage":       reporting the drive usage of organization instances
@@ -211,6 +212,12 @@ jobs:
     #   concurrency: 4
     #   max_exec_count: 1
     #   timeout: 200s
+
+    # The stacks that share a clamd must not run more scans together than its
+    # MaxThreads (10 by default), or clamd queues them and the scans time out.
+    # Use 0 on the stacks that must not scan: they still push the scan jobs.
+    # antivirus:
+    #   concurrency: 5
 
     # push:     false
     # sms:      false
