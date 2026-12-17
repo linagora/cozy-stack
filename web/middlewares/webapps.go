@@ -34,3 +34,13 @@ func GetWebapp(c echo.Context, inst *instance.Instance, slug string) (*app.Webap
 	webapps[key] = man
 	return man, nil
 }
+
+// ClientURL returns the client URL of a webapp (app.ClientURLFor), with its
+// manifest read once per request, or its cozy subdomain if it is not found.
+func ClientURL(c echo.Context, inst *instance.Instance, slug string) string {
+	manifest, err := GetWebapp(c, inst, slug)
+	if err != nil {
+		return app.DefaultClientURL(inst, slug)
+	}
+	return app.ClientURLFor(inst, manifest)
+}

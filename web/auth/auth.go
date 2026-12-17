@@ -605,10 +605,7 @@ func tokenExchangeAppClientURLOriginAllowed(c echo.Context, origin string, inst 
 			continue
 		}
 		// The exchange reads this manifest again (tokenExchangeAppClientParams)
-		clientURL := app.DefaultClientURL(inst, slug)
-		if manifest, err := middlewares.GetWebapp(c, inst, slug); err == nil {
-			clientURL = app.ClientURLFor(inst, manifest)
-		}
+		clientURL := middlewares.ClientURL(c, inst, slug)
 		if clientURL == "" {
 			continue
 		}

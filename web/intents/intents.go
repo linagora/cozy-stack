@@ -94,10 +94,7 @@ func (i *apiIntent) MarshalJSON() ([]byte, error) {
 func newAPIIntent(c echo.Context, doc *intent.Intent, ins *instance.Instance) *apiIntent {
 	api := &apiIntent{doc: doc, ins: ins}
 	if _, slug, ok := strings.Cut(doc.Client, "/"); ok {
-		api.clientURL = app.DefaultClientURL(ins, slug)
-		if manifest, err := middlewares.GetWebapp(c, ins, slug); err == nil {
-			api.clientURL = app.ClientURLFor(ins, manifest)
-		}
+		api.clientURL = middlewares.ClientURL(c, ins, slug)
 	}
 	return api
 }

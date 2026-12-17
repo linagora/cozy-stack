@@ -96,14 +96,9 @@ func parseLinkedAppScope(scope string) (*linkedAppScope, error) {
 	}, nil
 }
 
-// GetForOauth create a non-persisted permissions doc from a oauth token scopes
-func GetForOauth(instance *instance.Instance, claims *permission.Claims, client *oauth.Client) (*permission.Permission, error) {
-	return getForOauth(nil, instance, claims, client)
-}
-
-// getForOauth is GetForOauth that reads the manifest of a linked webapp once
-// per request (GetWebapp).
-func getForOauth(c echo.Context, instance *instance.Instance, claims *permission.Claims, client *oauth.Client) (*permission.Permission, error) {
+// GetForOauth create a non-persisted permissions doc from a oauth token scopes.
+// The manifest of a linked webapp is read once per request (GetWebapp).
+func GetForOauth(c echo.Context, instance *instance.Instance, claims *permission.Claims, client *oauth.Client) (*permission.Permission, error) {
 	var set permission.Set
 	linkedAppScope, err := parseLinkedAppScope(claims.Scope)
 
@@ -339,7 +334,7 @@ func ParseJWT(c echo.Context, instance *instance.Instance, token string) (*permi
 			c.Response().Header().Set(echo.HeaderWWWAuthenticate, `Bearer error="invalid_token"`)
 			return nil, permission.ErrInvalidToken
 		}
-		return getForOauth(c, instance, claims, client)
+		return GetForOauth(c, instance, claims, client)
 
 	case consts.CLIAudience:
 		// do not check client existence
