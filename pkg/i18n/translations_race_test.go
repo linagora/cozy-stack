@@ -25,27 +25,17 @@ msgstr "default value"
 `
 )
 
-// keepTranslations restores the catalogs of these identifiers at the end of
-// the test, as the default locale is shared with the other tests.
-func keepTranslations(t *testing.T, identifiers ...string) {
-	saved := make(map[string]*gotext.Po)
-	translationsMu.RLock()
-	for _, id := range identifiers {
-		if po, ok := translations[id]; ok {
-			saved[id] = po
-		}
-	}
-	translationsMu.RUnlock()
+// isolateTranslations gives the test an empty translations map and puts the
+// shared one back at the end. The tests of this package don't run in parallel.
+func isolateTranslations(t *testing.T) {
+	translationsMu.Lock()
+	saved := translations
+	translations = make(map[string]*gotext.Po)
+	translationsMu.Unlock()
 	t.Cleanup(func() {
 		translationsMu.Lock()
-		defer translationsMu.Unlock()
-		for _, id := range identifiers {
-			if po, ok := saved[id]; ok {
-				translations[id] = po
-			} else {
-				delete(translations, id)
-			}
-		}
+		translations = saved
+		translationsMu.Unlock()
 	})
 }
 
@@ -61,13 +51,7 @@ func TestLoadLocaleConcurrentWithTranslate(t *testing.T) {
 		otherLocale = "yy-race"
 		missingCtx  = "racectx-missing"
 	)
-	var loadedCtx []string
-	for i := range 8 {
-		for j := range 60 {
-			loadedCtx = append(loadedCtx, fmt.Sprintf("%s-%d-%d/%s", ctx, i, j, locale))
-		}
-	}
-	keepTranslations(t, append(loadedCtx, ctx+"/"+locale, locale, consts.DefaultLocale)...)
+	isolateTranslations(t)
 
 	LoadLocale(locale, ctx, []byte(raceContextPO))
 	LoadLocale(locale, "", []byte(raceLocalePO))
