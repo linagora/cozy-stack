@@ -65,6 +65,18 @@ func (r *ScopeResolver) lookupScope(item *BatchItem) (string, error) {
 // an empty scope. This does not prove removal: the file may be in the trash.
 // Never substitute another file of the same document.
 func (r *ScopeResolver) FindByFileID(mime, docExternalID, fileID string) (*vfs.FileDoc, string, error) {
+	return r.findByFileID(mime, docExternalID, fileID, matchesDocument)
+}
+
+// FindTrustedByFileID only accepts the server-owned identity of the named
+// live file. A miss cannot authorize creation or substitution. In particular,
+// a legacy metadata match, a copy awaiting its own identity and a trashed file
+// are not update targets. The returned scope is not write authorization.
+func (r *ScopeResolver) FindTrustedByFileID(mime, docExternalID, fileID string) (*vfs.FileDoc, string, error) {
+	return r.findByFileID(mime, docExternalID, fileID, matchesTrustedDocument)
+}
+
+func (r *ScopeResolver) findByFileID(mime, docExternalID, fileID string, matches func(*vfs.FileDoc, string, string) bool) (*vfs.FileDoc, string, error) {
 	if mime == "" || docExternalID == "" || fileID == "" {
 		return nil, "", errors.New("pointer lookup requires a MIME type, document ID and file ID")
 	}
@@ -77,7 +89,7 @@ func (r *ScopeResolver) FindByFileID(mime, docExternalID, fileID string) (*vfs.F
 	if err != nil {
 		return nil, "", err
 	}
-	if file.Type != consts.FileType || !matchesDocument(file, mime, docExternalID) {
+	if file.Type != consts.FileType || !matches(file, mime, docExternalID) {
 		return nil, "", nil
 	}
 	scope, ok, err := r.FileScope(file)
@@ -90,6 +102,10 @@ func (r *ScopeResolver) FindByFileID(mime, docExternalID, fileID string) (*vfs.F
 func matchesDocument(file *vfs.FileDoc, mime, docExternalID string) bool {
 	_, copyPending := file.Metadata["externalCopyOf"]
 	return !copyPending && file.Metadata["externalId"] == docExternalID && file.Mime == mime
+}
+
+func matchesTrustedDocument(file *vfs.FileDoc, mime, docExternalID string) bool {
+	return file.Mime == mime && file.Pointer != nil && file.Pointer.CopyOf == "" && file.Pointer.ExternalID == docExternalID
 }
 
 // FindByExternalID returns all live candidates for a document in an explicit
