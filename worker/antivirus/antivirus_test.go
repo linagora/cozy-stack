@@ -3,6 +3,7 @@ package antivirus_test
 import (
 	"bytes"
 	"context"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -110,6 +111,10 @@ func TestAntivirus(t *testing.T) {
 
 		t.Run("TriggerScansNewContent", func(t *testing.T) {
 			testTriggerScansNewContent(t, inst)
+		})
+
+		t.Run("ClamdUnreachable", func(t *testing.T) {
+			testWorkerClamdUnreachable(t, inst)
 		})
 
 		t.Run("DeletedFile", func(t *testing.T) {
@@ -334,6 +339,57 @@ func testWorkerSkipsFilesAboveALoweredLimit(t *testing.T, inst *instance.Instanc
 	require.Equal(t, vfs.AVStatusSkipped, updatedDoc.AntivirusScan.Status)
 	require.NotEqual(t, pending.Rev(), updatedDoc.Rev())
 	verifyNotificationCreated(t, inst, "lowered-limit-test.txt")
+}
+
+// testWorkerClamdUnreachable tests that the last attempt of a scan that
+// cannot reach clamd writes the error status.
+func testWorkerClamdUnreachable(t *testing.T, inst *instance.Instance) {
+	fs := inst.VFS()
+	originalEnabled := antivirusEnabledValue(t)
+	t.Cleanup(func() {
+		setAntivirusEnabled(t, originalEnabled)
+	})
+	// No background scan job must write a verdict during this test.
+	setAntivirusEnabled(t, false)
+
+	doc := createTestFile(t, fs, "unreachable-test.txt", []byte("This file cannot be scanned"))
+	defer deleteTestFile(t, fs, doc)
+	pending := doc.Clone().(*vfs.FileDoc)
+	pending.AntivirusScan = &vfs.AntivirusScan{Status: vfs.AVStatusPending}
+	require.NoError(t, couchdb.UpdateDoc(fs, pending))
+
+	setAntivirusEnabled(t, true)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	closedAddress := ln.Addr().String()
+	require.NoError(t, ln.Close())
+	conf := config.GetConfig()
+	ctxData := conf.Contexts[config.DefaultInstanceContext].(map[string]interface{})
+	avData := ctxData["antivirus"].(map[string]interface{})
+	originalAddress := avData["address"]
+	avData["address"] = closedAddress
+	defer func() {
+		avData["address"] = originalAddress
+	}()
+
+	msg, err := job.NewMessage(&antivirus.Message{FileID: doc.DocID})
+	require.NoError(t, err)
+	j := &job.Job{
+		Domain:     inst.Domain,
+		WorkerType: "antivirus",
+		Message:    msg,
+	}
+	// A task context made outside of the job system is on its last attempt.
+	ctx, cancel := job.NewTaskContext("test", j, inst)
+	defer cancel()
+	require.True(t, ctx.LastAttempt())
+	require.NoError(t, antivirus.Worker(ctx))
+
+	updatedDoc, err := fs.FileByID(doc.DocID)
+	require.NoError(t, err)
+	require.NotNil(t, updatedDoc.AntivirusScan)
+	require.Equal(t, vfs.AVStatusError, updatedDoc.AntivirusScan.Status)
+	require.Contains(t, updatedDoc.AntivirusScan.Error, "connection failed")
 }
 
 // testTriggerScansNewContent tests that the VFS writes pending with a new

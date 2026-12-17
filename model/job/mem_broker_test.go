@@ -2,6 +2,7 @@ package job_test
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -247,6 +248,32 @@ func TestMemBroker(t *testing.T) {
 
 		assert.NoError(t, err)
 		w.Wait()
+	})
+
+	t.Run("LastAttempt", func(t *testing.T) {
+		var w sync.WaitGroup
+		var lasts []bool
+
+		broker := job.NewMemBroker()
+		assert.NoError(t, broker.StartWorkers(job.WorkersList{
+			{
+				WorkerType:   "last-attempt",
+				Concurrency:  1,
+				MaxExecCount: 3,
+				RetryDelay:   1 * time.Millisecond,
+				WorkerFunc: func(ctx *job.TaskContext) error {
+					defer w.Done()
+					lasts = append(lasts, ctx.LastAttempt())
+					return errors.New("failure")
+				},
+			},
+		}))
+
+		w.Add(3)
+		_, err := broker.PushJob(testInstance, &job.JobRequest{WorkerType: "last-attempt"})
+		assert.NoError(t, err)
+		w.Wait()
+		assert.Equal(t, []bool{false, false, true}, lasts)
 	})
 
 	t.Run("PanicRetried", func(t *testing.T) {

@@ -488,7 +488,9 @@ file document with the scan result.
    schedules an antivirus scan job
 * The file's `antivirus_scan.status` is set to `pending` in the same write as
    the new content, or to `skipped` if the file is larger than `max_file_size`
-* The worker retrieves the file, sends it to ClamAV for scanning
+* The worker retrieves the file, sends it to ClamAV for scanning. When clamd,
+   Swift or the network fails, the job is retried after 1 and 2 minutes, and
+   the `error` status is written only after the last attempt
 * The scan result is stored in the file document's `antivirus_scan` field (an
    existing `skipped` status is not rewritten, but the notification is still
    sent)
