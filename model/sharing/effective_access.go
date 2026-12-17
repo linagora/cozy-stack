@@ -68,6 +68,30 @@ func (ea *EffectiveAccess) Can(verb permission.Verb) bool {
 	return false
 }
 
+// AccessForDriveRecipient resolves a trusted recipient in this drive only.
+// The caller must load the sharing on the owner and check the target's ancestry.
+// More than one ready entry for the same instance is ambiguous.
+func (s *Sharing) AccessForDriveRecipient(recipient *instance.Instance) (EffectiveAccess, error) {
+	if recipient == nil || !s.Owner || !s.Active || !s.Drive || s.EffectiveAccessMode() != AccessModeAdditive {
+		return EffectiveAccess{}, ErrInvalidSharing
+	}
+	var member *Member
+	for i := range s.Members {
+		m := &s.Members[i]
+		if m.isReadyMemberOf(recipient) {
+			if member != nil {
+				return EffectiveAccess{}, ErrInvalidSharing
+			}
+			member = m
+		}
+	}
+	if member == nil {
+		return EffectiveAccess{}, nil
+	}
+	scope := SharingScope{Sharing: s, Member: member}
+	return EffectiveAccess{CanRead: true, CanWrite: scope.grantsWrite(), SourceSharingIDs: []string{s.SID}}, nil
+}
+
 // AccessResolver computes the effective access for a target file or folder,
 // covering the target itself (if shared) plus all shared ancestors on its
 // path, filtered to scopes where the current instance is a member.
