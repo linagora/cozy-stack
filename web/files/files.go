@@ -1248,18 +1248,36 @@ func ThumbnailHandler(c echo.Context) error {
 	err = fs.ServeThumbContent(c.Response(), c.Request(), doc, format)
 	if err != nil {
 		if !errors.Is(err, os.ErrInvalid) {
-			msg, _ := job.NewMessage(thumbnail.ImageMessage{
-				File:   doc,
-				Format: format,
-			})
-			_, _ = job.System().PushJob(instance, &job.JobRequest{
-				WorkerType: "thumbnail",
-				Message:    msg,
-			})
+			pushThumbnailJob(instance, doc, format)
 		}
 		return serveThumbnailPlaceholder(c.Response(), c.Request(), doc, format)
 	}
 	return nil
+}
+
+// thumbnailJobDelay is how long the clients that ask again for a missing
+// thumbnail push no other job: the first one can wait in the queue, and its
+// conversion can take 30 seconds.
+const thumbnailJobDelay = 5 * time.Minute
+
+// pushThumbnailJob pushes a job to make a missing thumbnail, unless one was
+// pushed for the same content and format a short time ago.
+func pushThumbnailJob(inst *instance.Instance, doc *vfs.FileDoc, format string) {
+	if !utils.IsInArray(format, vfs.ThumbnailFormatNames) {
+		return
+	}
+	key := fmt.Sprintf("thumbnail-job:%s:%s:%x:%s", inst.Domain, doc.ID(), doc.MD5Sum, format)
+	if pushed, err := config.GetConfig().CacheStorage.SetNX(key, nil, thumbnailJobDelay); err == nil && !pushed {
+		return
+	}
+	msg, _ := job.NewMessage(thumbnail.ImageMessage{
+		File:   doc,
+		Format: format,
+	})
+	_, _ = job.System().PushJob(inst, &job.JobRequest{
+		WorkerType: "thumbnail",
+		Message:    msg,
+	})
 }
 
 func serveThumbnailPlaceholder(res http.ResponseWriter, req *http.Request, doc *vfs.FileDoc, format string) error {
