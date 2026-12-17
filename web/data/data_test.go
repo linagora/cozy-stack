@@ -286,6 +286,17 @@ func TestData(t *testing.T) {
 			WithJSON(M{"Encrypted_Organization_Key": foreign}).
 			Expect().Status(200)
 		assert.Empty(t, stored().EncryptedOrgKey)
+
+		// The usual state: a document saved before the vault is set up, with no key.
+		e.PUT(url).
+			WithHeader("Authorization", "Bearer "+settingsToken).
+			WithJSON(M{
+				"_id":                        consts.BitwardenSettingsID,
+				"_rev":                       stored().Rev(),
+				"encrypted_organization_key": foreign,
+			}).
+			Expect().Status(200)
+		assert.Empty(t, stored().EncryptedOrgKey)
 	})
 
 	t.Run("InstanceSettingsAreNotWritable", func(t *testing.T) {

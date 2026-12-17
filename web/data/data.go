@@ -114,7 +114,7 @@ func allowGetDoc(c echo.Context, doctype, docid string, doc *couchdb.JSONDoc) er
 
 	// Allow to read the bitwarden settings document with only a permission
 	// bitwarden organizations doctype
-	if doctype == consts.Settings && docid == consts.BitwardenSettingsID {
+	if isBitwardenSettings(doctype, docid) {
 		return middlewares.AllowWholeType(c, permission.GET, consts.BitwardenOrganizations)
 	}
 
