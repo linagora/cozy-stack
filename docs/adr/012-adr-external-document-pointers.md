@@ -47,9 +47,9 @@ In the lab, when the document owner trashes a pointer from Drive, the document m
 
 ## Adding another app
 
-To add Grist, the operator must explicitly allow its pointer file type (MIME type) in Stack's configuration (`pointers.mimes` in the lab). Installing Grist or declaring the type in its manifest is not enough. The operator must also deploy the Grist adapter and configure its broker permissions separately.
+The lab lists allowed pointer file types (MIME types) in `pointers.mimes`, but two installed apps could declare the same type. We propose that the operator map each pointer MIME type to exactly one app identifier (slug) in Stack's configuration. To add Grist, the operator maps its pointer type to Grist's slug, deploys the Grist adapter and configures its broker permissions separately.
 
-Drive matches the pointer's MIME type to the `pointers` declaration in Grist's manifest. It uses the app's icon and opens the document by inserting its external ID into the opening route declared there.
+Stack exposes this mapping to Drive. For a Grist pointer, Drive uses only the designated app's icon and the opening route declared for that MIME type in its manifest's `pointers` section. Drive inserts the document's external ID into that route. If the mapping is missing, the app is not installed or its manifest has no matching opening route, Drive does not open the pointer or pass the ID to another app.
 
 ## How twake-docs-side-service works
 
@@ -247,7 +247,7 @@ A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to red
 ### Events and disclosure
 
 - Use versioned CloudEvents for eligible file changes, and inspect what is actually published.
-- Check separately the app's manifest declaration, Stack's list of allowed file types (MIME types), broker bindings and event workers.
+- Check that Stack maps the pointer MIME type to the intended app slug and that the app's manifest declares a matching opening route. Install a second app claiming the same type and verify that Drive never sends it the external ID, even when the designated app is unavailable. Check broker bindings and event workers separately.
 - File events are off by default: they require a nonempty external ID and an allowed type.
 - For commands with an unlisted type, the candidate only logs a warning.
 - The file-type filter does not cover membership or link events. Review those, and owner replies to `drive.sharing.describe`, separately.
