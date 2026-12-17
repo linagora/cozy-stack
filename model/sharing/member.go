@@ -941,14 +941,16 @@ func (s *Sharing) MemberMatching(ref *Member) *Member {
 func (s *Sharing) readyMemberOf(inst *instance.Instance) *Member {
 	for i := range s.Members {
 		m := &s.Members[i]
-		if m.Status != MemberStatusReady {
-			continue
-		}
-		if host := m.InstanceHost(); host != "" && inst.HasDomain(host) {
+		if m.isReadyMemberOf(inst) {
 			return m
 		}
 	}
 	return nil
+}
+
+func (m *Member) isReadyMemberOf(inst *instance.Instance) bool {
+	host := m.InstanceHost()
+	return m.Status == MemberStatusReady && host != "" && inst.HasDomain(host)
 }
 
 // FindMemberByInboundClientID returns the member that have used this client
