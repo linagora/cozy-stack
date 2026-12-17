@@ -97,8 +97,9 @@ func TestDriveEventDelivery(t *testing.T) {
 	require.EqualError(t, svc.PublishDriveEventToDocs(ctx, inst, "alpha", event), rabbitmq.ErrPublishReturned.Error())
 	_, err = ch.QueueDeclare(queue, false, false, false, false, nil)
 	require.NoError(t, err)
-	svc.Managers["default"] = manager
 	inst.ContextName = ""
+	require.ErrorIs(t, svc.PublishDriveEventToDocs(ctx, inst, "alpha", event), rabbitmq.ErrManagerNotFound)
+	svc.Managers = map[string]*rabbitmq.RabbitMQManager{"default": manager}
 	for range 2 {
 		require.NoError(t, svc.PublishDriveEventToDocs(ctx, inst, "alpha", event))
 		msg, ok, err := ch.Get(queue, true)
