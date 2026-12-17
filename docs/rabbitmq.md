@@ -337,6 +337,17 @@ Quota, which would drop its report. The payload is the `StorageUsageReportedMess
   The reports fail until Twake Quota has bound its queue to the routing key:
   turn the setting on once Twake Quota runs.
 
+#### Drive events sent to Docs (not enabled)
+
+Configure a node for each participating instance context. An empty context
+means `default`; a named context never falls back to that node.
+
+The stack needs write access to `amq.default` in the selected vhost. This
+allows publishing to **every queue** there, not just the organization's
+queue. Before enabling delivery, isolate the vhost so only the stack can
+write to `amq.default` and only the intended service can consume its queue.
+Do not use the event's source or organization fields to authenticate a sender.
+
 ### Handlers
 
 Handlers implement a simple interface:

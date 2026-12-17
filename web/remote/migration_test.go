@@ -31,10 +31,13 @@ import (
 )
 
 type spyRabbitMQ struct {
-	rabbitmq.NoopService
 	mu       sync.Mutex
 	messages []rabbitmq.PublishRequest
 	err      error
+}
+
+func (s *spyRabbitMQ) StartManagers() ([]*rabbitmq.RabbitMQManager, error) {
+	return nil, nil
 }
 
 func (s *spyRabbitMQ) Publish(_ context.Context, req rabbitmq.PublishRequest) error {

@@ -3,8 +3,6 @@ package rabbitmq
 import (
 	"context"
 	"errors"
-
-	"github.com/cozy/cozy-stack/model/instance"
 )
 
 // ErrNotConfigured is returned when attempting to publish without a RabbitMQ configuration.
@@ -23,10 +21,5 @@ func (s *NoopService) StartManagers() ([]*RabbitMQManager, error) {
 
 // Publish returns an error because RabbitMQ is not configured.
 func (s *NoopService) Publish(_ context.Context, _ PublishRequest) error {
-	return ErrNotConfigured
-}
-
-// PublishDocsEvent returns an error because RabbitMQ is not configured.
-func (s *NoopService) PublishDocsEvent(context.Context, *instance.Instance, string, CloudEvent) error {
 	return ErrNotConfigured
 }
