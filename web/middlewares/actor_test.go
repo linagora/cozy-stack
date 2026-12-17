@@ -48,6 +48,39 @@ func TestResolveRequestActor(t *testing.T) {
 	})
 }
 
+func TestRequestAttribution(t *testing.T) {
+	e := echo.New()
+	inst := &instance.Instance{Domain: "alice.cozy.local"}
+	for _, tc := range []struct {
+		name       string
+		perm       *permission.Permission
+		claims     permission.Claims
+		member     *sharing.Member
+		wantOrigin ActorOrigin
+		wantDomain string
+	}{
+		{name: "owner", perm: &permission.Permission{Type: permission.TypeWebapp}, claims: permission.Claims{SessionID: "session"}, wantOrigin: ActorOwner, wantDomain: inst.Domain},
+		{name: "app without session", perm: &permission.Permission{Type: permission.TypeWebapp}, wantOrigin: ActorOther},
+		{name: "konnector", perm: &permission.Permission{Type: permission.TypeKonnector}, wantOrigin: ActorOther},
+		{name: "CLI", perm: &permission.Permission{Type: permission.TypeCLI}, wantOrigin: ActorOther},
+		{name: "share by link", perm: &permission.Permission{Type: permission.TypeShareByLink}, wantOrigin: ActorLink},
+		{name: "preview not accepted", perm: &permission.Permission{Type: permission.TypeSharePreview}, wantOrigin: ActorUnknown},
+		{name: "preview without instance", perm: &permission.Permission{Type: permission.TypeSharePreview}, member: &sharing.Member{Status: sharing.MemberStatusReady}, wantOrigin: ActorUnknown},
+		{name: "no permission", wantOrigin: ActorUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := e.NewContext(httptest.NewRequest("GET", "/", nil), httptest.NewRecorder())
+			SetInstance(c, inst)
+			c.Set("claims", tc.claims)
+			c.Set(contextShareMember, tc.member)
+			require.NoError(t, ResolveRequestActor(c, inst, tc.perm))
+			origin, domain := RequestAttribution(c)
+			require.Equal(t, tc.wantOrigin, origin)
+			require.Equal(t, tc.wantDomain, domain)
+		})
+	}
+}
+
 func TestActorSharePreview(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
@@ -141,10 +174,17 @@ func TestActorSharePreview(t *testing.T) {
 
 	t.Run("AcceptedRemoteMemberHasNoInstance", func(t *testing.T) {
 		perms := newPreview(t, sharing.MemberStatusReady, "https://ghost.example.net")
-		actor := resolve(t, perms.Codes[bobEmail])
+		c := newContext(perms.Codes[bobEmail])
+		_, err := GetPermission(c)
+		require.NoError(t, err)
+		actor, ok := GetActor(c)
+		require.True(t, ok)
 		require.True(t, actor.Person)
 		require.Equal(t, "ghost.example.net", actor.Domain)
 		require.Nil(t, actor.Instance)
+		origin, domain := RequestAttribution(c)
+		require.Equal(t, ActorMember, origin)
+		require.Equal(t, "ghost.example.net", domain)
 	})
 
 	t.Run("NoMatchingMemberIsAnonymous", func(t *testing.T) {
