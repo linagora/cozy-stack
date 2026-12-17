@@ -181,11 +181,19 @@ A correction changes stored state, not just what the initiating user sees:
 
 While Alice's document is in a shared drive, the service reads Docs and sends `remove` for the redundant personal pointer. Before Stack applies it, Alice moves the document into her personal `/Budget` folder. Deleting that entry and later recreating it in `/Docs` would recover the link but lose Alice's choice.
 
-We assume the clocks of Stack, Docs and the service are synchronized. The service sends the time it read the source state (`asOf`), not the time it sent or retried the command. Before a direct `remove`, an `ensure` that specifies a folder, or a `sync` changes the placement, Stack checks for file changes after `asOf`, including moves by a person. If the file changes between this check and the write, Stack must check again against the new revision.
+The service sends the time it read the source state (`asOf`), not the time it sent or retried the command. Stack uses it to order commands, not to detect Alice's edits. That check must not depend on synchronized clocks across systems.
 
-Stack skips and logs a stale change, then continues with the other items. A stale item alone does not trigger a retry or send the batch to the DLQ. For routine synchronization, the service relies on subsequent events and reconciliation, not a per-item reply. Reconciliation must preserve Alice's chosen folder while current permissions still justify the entry. This does not delay revocation in Docs or count as confirmation of a `pending` operation.
+- **Direct changes.** Before deciding to remove or move an existing pointer, the service reads its Stack revision (`_rev`) and sends it as `expectedRev` with `remove` or a targeted `ensure`. CouchDB must apply the write only against that revision. Any intervening write, even a rename or metadata update, changes the revision.
+- **Removals during `sync`.** A pointer missing from the list has no `expectedRev` in the command. When a command updates a pointer, Stack uses the same timestamp for the last applied command and `cozyMetadata.updatedAt` in that write. During `sync`, Stack refuses removal if `cozyMetadata.updatedAt` is strictly later than the recorded command time or if it cannot establish that removal is safe. Equal timestamps do not count as a later edit. If removal is safe, Stack removes only the revision it checked.
+- **Duplicates.** If the exact target is already in the requested state, Stack treats the operation as complete without writing again or reporting a refusal, even if the revision changed.
 
-The candidate compares `asOf` with the source read time of the last applied command. A person's edit does not advance that timestamp. Removals within `sync` also check for later file changes; a direct `remove` lacks that check. The service gets no per-item result. It cannot infer from delivery whether Stack skipped the change.
+Otherwise, on a revision conflict or unsafe removal, Stack skips and logs only that item, tells the service which operation it refused and why, then continues with the batch. The refusal neither retries the batch nor sends it to the DLQ. The service rereads the pointer and Docs, then sends a fresh targeted command only if the change is still needed. It must preserve Alice's chosen folder while current permissions still justify the entry.
+
+This feedback matters for shared drives because nightly reconciliation only repairs personal entries. Suppose Bob loses access in Docs and renames a pointer in Finance before Stack applies `remove`. If Stack refuses the stale removal, the service checks Docs again. If the pointer still needs to be removed, the service sends a new `remove` for it. Bob's loss of access in Docs takes effect independently of this cleanup.
+
+**Current implementation ([#5464](https://github.com/linagora/cozy-stack/pull/5464)):** Stack compares `asOf` with the source read time of the last applied command. A person's edit does not advance that timestamp. Stack also checks for later file changes when removing pointers during `sync`, but not for a direct `remove`. The service gets no per-item result, so it cannot tell from delivery whether Stack skipped the change.
+
+**Before activation:** Stack must also protect a direct `remove` against later file changes and report refused operations to the service as described above.
 
 ### Verifying shared-drive membership
 
@@ -201,7 +209,7 @@ If the list is missing, incomplete or too old, the service requests current memb
 
 `twake-docs-side-service` sends two RabbitMQ commands to Stack in the candidate implementation.
 
-**`drive.pointer.batch`** asks Stack to apply up to 200 operations to Drive pointers. Each item specifies one of the following operations. Stack sends no reply to the batch.
+**`drive.pointer.batch`** asks Stack to apply up to 200 operations to Drive pointers. Each item specifies one of the following operations. The current implementation in #5464 sends no reply. This proposal requires Stack to report refused operations to the service, not to confirm every successful item. Silence is not proof of success and cannot clear `pending`.
 
 | Operation | What Stack does |
 | --- | --- |
