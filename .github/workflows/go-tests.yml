@@ -88,6 +88,11 @@ jobs:
           COZY_TEST_OPENSEARCH_URL: http://localhost:9200
         run: scripts/go-test-shards-ci.sh
 
+      # The suite runs without -race. These packages hold state shared by
+      # every request, and their tests only fail on a race under the detector.
+      - name: Run the race tests
+        run: go test -race -count=1 ./pkg/i18n
+
       - name: Show CouchDB logs on failure
         if: failure()
         run: |
