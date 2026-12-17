@@ -209,3 +209,40 @@ func TestImportTrashedFolders(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, file.Trashed)
 }
+
+func TestImportSkipsTheBitwardenSettingsUnderAnotherName(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	config.UseTestFile(t)
+	setup := testutils.NewSetup(t, t.Name())
+	inst := setup.GetTestInstance()
+	// Before the vault is set up, the document may not exist, so a write creates it.
+	var old couchdb.JSONDoc
+	if err := couchdb.GetDoc(inst, consts.Settings, consts.BitwardenSettingsID, &old); err == nil {
+		old.Type = consts.Settings
+		require.NoError(t, couchdb.DeleteDoc(inst, &old))
+	}
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create(ExportDataDir + "/" + consts.Settings + "/planted.json")
+	require.NoError(t, err)
+	_, err = w.Write([]byte(`{"_id": "` + consts.BitwardenSettingsID + `", "encrypted_organization_key": "box"}`))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+
+	im := &importer{
+		inst:            inst,
+		fs:              inst.VFS(),
+		servicesInError: make(map[string]bool),
+	}
+	require.NoError(t, im.importZip(zr))
+
+	var doc couchdb.JSONDoc
+	err = couchdb.GetDoc(inst, consts.Settings, consts.BitwardenSettingsID, &doc)
+	assert.True(t, couchdb.IsNotFoundError(err), "the bitwarden settings must not be imported, got %v", err)
+}

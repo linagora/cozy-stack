@@ -200,6 +200,10 @@ func (im *importer) importZip(zr *zip.Reader) error {
 			errm = multierror.Append(errm, err)
 			continue
 		}
+		// The special cases above check the entry name, but the _id inside is written.
+		if doctype == consts.Settings && doc["_id"] != id {
+			continue
+		}
 		delete(doc, "_rev")
 		if doctype == consts.OAuthClients {
 			// The archive is not trusted to grant a client the trust that the
