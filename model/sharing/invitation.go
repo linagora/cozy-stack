@@ -562,8 +562,6 @@ func writeShortcutContent(file vfs.File, body []byte) error {
 	return err
 }
 
-// SendShortcut sends the HTTP request to the cozy of the recipient for adding
-// a shortcut on the recipient's instance.
 // shortcutErrorText drops what a shortcut error can carry of the invitation
 // link: the URL of a network error and the body of the recipient's answer.
 func shortcutErrorText(err error) string {
@@ -578,6 +576,8 @@ func shortcutErrorText(err error) string {
 	return err.Error()
 }
 
+// SendShortcut sends the HTTP request to the cozy of the recipient for adding
+// a shortcut on the recipient's instance.
 func (m *Member) SendShortcut(inst *instance.Instance, s *Sharing, link string) error {
 	u, err := url.Parse(m.Instance)
 	if err != nil || u.Host == "" {
