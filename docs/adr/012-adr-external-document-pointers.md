@@ -89,13 +89,7 @@ Docs checks Alice's current rights on every open. If her access was revoked a mi
 
 **Seeing the title does not grant access.** Like other native files, a pointer and its title are visible to people who can see that entry under normal Drive permissions, including existing Drive sharing. The proposal accepts that they may see the title even if Docs denies them access to the document.
 
-### Sharing with people from a personal drive
-
-Alice can share the pointer directly with Bob or move it into a personal folder she already shares with him. In both cases, Stack checks Alice's permissions in Drive. The service must ask Docs, on Alice's behalf, to give Bob the access corresponding to his role. Docs decides whether Alice may grant it. Seeing the title alone is never a reason to grant access.
-
-If Bob's role changes, the service must update the corresponding grant. If Alice stops sharing the pointer or moves it out of the shared folder, the service must remove only the access that came from that share. Bob may still have access through another folder, a direct share or Docs itself.
-
-These are proposed requirements, not verified pilot behavior. They concern named recipients, not public links.
+Sharing a document with a person is handled directly by Docs. Folder sharing is handled through shared drives.
 
 ## In a shared drive
 
@@ -104,7 +98,9 @@ Bob moves the *Team budget* entry into the Finance shared drive.
 - **Stack checks the move.** Bob must be allowed to remove the entry from its source and to add it to the exact destination, with the owners of those locations where applicable. The instance that owns a shared drive owns its entries and its membership, not the instances of its members.
 - **Moving the entry grants nothing by itself.** Carol, a Finance member, does not get access to the document just because Bob moved the entry there. Only Docs can grant that access. Likewise, a move or a removal does not on its own revoke access or delete a document.
 
-Use the lab's rules as the starting point for access changes requested from Drive. For example, Docs can grant access based on a shared drive's accepted members and their reader or editor roles. If that grant goes away, a member may still have access through a separate Docs grant.
+Use the lab's rules as the starting point for access changes requested from Drive. For example, Docs can grant access based on a shared drive's accepted members and their reader or editor roles.
+
+Docs tracks the source of each shared-drive grant, as it already does in the pilot. The side service synchronizes membership changes. Docs computes the effective role from all applicable grants and preserves independent access when a member leaves a shared drive.
 
 ### What if Docs refuses the move?
 
