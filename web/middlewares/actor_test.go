@@ -50,26 +50,31 @@ func TestResolveRequestActor(t *testing.T) {
 
 func TestRequestAttribution(t *testing.T) {
 	e := echo.New()
-	inst := &instance.Instance{Domain: "alice.cozy.local"}
+	const ownerDomain = "alice.cozy.local"
 	for _, tc := range []struct {
-		name       string
-		perm       *permission.Permission
-		claims     permission.Claims
-		member     *sharing.Member
-		wantOrigin ActorOrigin
-		wantDomain string
+		name          string
+		orgID         string
+		perm          *permission.Permission
+		claims        permission.Claims
+		member        *sharing.Member
+		wantOrigin    ActorOrigin
+		wantDomain    string
+		wantActorKind string
 	}{
-		{name: "owner", perm: &permission.Permission{Type: permission.TypeWebapp}, claims: permission.Claims{SessionID: "session"}, wantOrigin: ActorOwner, wantDomain: inst.Domain},
+		{name: "owner", perm: &permission.Permission{Type: permission.TypeWebapp}, claims: permission.Claims{SessionID: "session"}, wantOrigin: ActorOwner, wantDomain: ownerDomain},
+		{name: "organization instance with session", orgID: "alice", perm: &permission.Permission{Type: permission.TypeWebapp}, claims: permission.Claims{SessionID: "session"}, wantOrigin: ActorUnknown},
 		{name: "app without session", perm: &permission.Permission{Type: permission.TypeWebapp}, wantOrigin: ActorNonPerson},
 		{name: "konnector", perm: &permission.Permission{Type: permission.TypeKonnector}, wantOrigin: ActorNonPerson},
 		{name: "CLI", perm: &permission.Permission{Type: permission.TypeCLI}, wantOrigin: ActorNonPerson},
 		{name: "share by link", perm: &permission.Permission{Type: permission.TypeShareByLink}, wantOrigin: ActorLink},
-		{name: "preview not accepted", perm: &permission.Permission{Type: permission.TypeSharePreview}, wantOrigin: ActorUnknown},
+		{name: "preview without member", perm: &permission.Permission{Type: permission.TypeSharePreview}, wantOrigin: ActorUnknown},
+		{name: "preview invitation pending", perm: &permission.Permission{Type: permission.TypeSharePreview}, member: &sharing.Member{Status: sharing.MemberStatusPendingInvitation}, wantOrigin: ActorUnknown, wantActorKind: vfs.TrashedByKindAnonymousShare},
 		{name: "preview without instance", perm: &permission.Permission{Type: permission.TypeSharePreview}, member: &sharing.Member{Status: sharing.MemberStatusReady}, wantOrigin: ActorUnknown},
 		{name: "no permission", wantOrigin: ActorUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := e.NewContext(httptest.NewRequest("GET", "/", nil), httptest.NewRecorder())
+			inst := &instance.Instance{Domain: ownerDomain, OrgID: tc.orgID}
 			SetInstance(c, inst)
 			c.Set("claims", tc.claims)
 			c.Set(contextShareCodeMember, sharing.CodeMember{Member: tc.member})
@@ -77,6 +82,11 @@ func TestRequestAttribution(t *testing.T) {
 			origin, domain := RequestAttribution(c)
 			require.Equal(t, tc.wantOrigin, origin)
 			require.Equal(t, tc.wantDomain, domain)
+			if tc.wantActorKind != "" {
+				actor, ok := GetActor(c)
+				require.True(t, ok)
+				require.Equal(t, tc.wantActorKind, actor.Kind)
+			}
 		})
 	}
 }
@@ -150,7 +160,15 @@ func TestActorSharePreview(t *testing.T) {
 			sharing.MemberStatusSeen,
 		} {
 			perms := newPreview(t, status, "https://"+bob.Domain)
-			requireAnonymous(t, resolve(t, perms.Codes[bobEmail]), status)
+			c := newContext(perms.Codes[bobEmail])
+			_, err := GetPermission(c)
+			require.NoError(t, err)
+			actor, ok := GetActor(c)
+			require.True(t, ok)
+			requireAnonymous(t, actor, status)
+			origin, domain := RequestAttribution(c)
+			require.Equal(t, ActorUnknown, origin, status)
+			require.Empty(t, domain, status)
 		}
 	})
 

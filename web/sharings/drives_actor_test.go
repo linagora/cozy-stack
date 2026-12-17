@@ -132,11 +132,20 @@ func TestSharedDriveProxyActor(t *testing.T) {
 	})
 
 	t.Run("HTTPProxyDoesNotAttributeItsDriveToken", func(t *testing.T) {
+		ownerURL := bettySharing.Members[0].Instance
 		bettySharing.Members[0].Instance = env.tsA.URL
 		require.NoError(t, couchdb.UpdateDoc(env.betty, bettySharing))
+		t.Cleanup(func() {
+			bettySharing.Members[0].Instance = ownerURL
+			require.NoError(t, couchdb.UpdateDoc(env.betty, bettySharing))
+		})
 		ownerActors := captureActors(env.tsA)
 
 		createArchive(t, personToken)
+
+		recipient := nextActor(t, actors)
+		require.Equal(t, middlewares.ActorOwner, recipient.origin)
+		require.Equal(t, env.betty.Domain, recipient.domain)
 
 		actor := nextActor(t, ownerActors)
 		require.NotNil(t, actor.Actor)
