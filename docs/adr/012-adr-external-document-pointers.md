@@ -79,7 +79,9 @@ Alice's explicit choice of folder takes precedence. If she has not chosen a dest
 
 The app declares its magic folder in its manifest, with a default name and optional translations in `locales`. Stack uses the personal drive owner's language when creating the folder, falling back to the default name if no translation is available. Only Stack manages the reference that identifies the folder for that app. Changing language does not rename the folder or create another one.
 
-Automatic placement must not make the pointer visible to other people or grant them access to the document. A matching name is not enough to identify the folder. For example, if Alice already shares a folder named `/Docs` with Bob, Stack must not put her new personal pointers there by default. The same rule applies if Alice later shares the magic folder itself.
+Automatic placement must not expose the pointer or grant anyone else access to the document. Each time Stack needs a default destination, it checks that the magic folder is outside any shared drive and that neither the folder nor any of its parents is shared. A rename or move within private space keeps the reference.
+
+If Stack finds that the folder is no longer private, it removes only the reference, leaving the folder and its contents in place. With no reference, Stack creates a new private magic folder at the root of Alice's personal drive. It never reuses a folder just because its name matches. If `/Docs` is already taken, Stack chooses an available name.
 
 The lab uses a configurable folder name instead. The manifest declaration and localized magic folder are part of this proposal.
 
@@ -165,7 +167,7 @@ When automatic recovery fails, the operations team investigates using existing l
 
 - **Unknown result.** Keep `pending` until a reply or a check with Docs establishes the outcome of that attempt. Never retry an uncertain create or copy as a new action.
 - **Newer changes.** Each system must check at write time that the operation is still current. Otherwise use current state, not an old snapshot. Never restore revoked rights or remove unrelated grants. This applies to routine synchronization too, not just rollback.
-- **Original folder unavailable.** Remove the rejected placement if the move is still current. Return the pointer only if current permissions allow it without widening visibility. Stack may recreate a confirmed deleted folder under its original parent only under the same conditions and with permission to create it. A failed check or lost access is not proof of deletion. If no safe return is possible, keep the pointer out of unapproved listings and retain the details needed for assisted repair.
+- **Original folder unavailable.** Remove the rejected placement if the move is still current. Return the pointer only if current permissions allow it without widening visibility. Stack may recreate a confirmed deleted folder under its original parent only under the same conditions and with permission to create it. A failed check or lost access is not proof of deletion. If the original folder cannot be restored, Stack may return a previously personal pointer to its owner's private magic folder (for example, `/Docs`) only if the owner still has access in Docs and the personal entry is still permitted. This fallback does not turn a shared-drive entry into a personal one. If no safe placement is possible, keep the pointer out of unapproved listings and retain the details needed for assisted repair.
 
 ### When only some documents move
 
