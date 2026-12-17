@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cozy/cozy-stack/client/request"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/notification/center"
@@ -17,8 +18,10 @@ import (
 	"github.com/cozy/cozy-stack/model/permission"
 	csettings "github.com/cozy/cozy-stack/model/settings"
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/limits"
 	"github.com/cozy/cozy-stack/pkg/mail"
 	"github.com/cozy/cozy-stack/pkg/shortcut"
 	"golang.org/x/sync/errgroup"
@@ -59,7 +62,7 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 					return nil
 				}
 				inst.Logger().WithNamespace("sharing").
-					Warnf("Can't send the shortcut to %s, sending a mail: %s", m.Instance, err)
+					Warnf("Can't send the shortcut to %s: %s", m.Instance, shortcutErrorText(err))
 				m.Status = MemberStatusMailNotSent
 			}
 			if m.Email == "" {
@@ -280,7 +283,11 @@ func (m *Member) SendMail(inst *instance.Instance, s *Sharing, sharer, descripti
 	if err != nil {
 		return err
 	}
-	// A large group gets all its invitations: one that fails fails the whole add.
+	// Invitation mails have their own limit, above the largest group add, so
+	// that every invitation goes out: one that fails fails the whole add.
+	if err := config.GetRateLimiter().CheckRateLimit(inst, limits.SharingInviteType); limits.IsLimitReachedOrExceeded(err) {
+		return err
+	}
 	_, err = job.System().PushJob(inst, &job.JobRequest{
 		WorkerType:    "sendmail",
 		Message:       msg,
@@ -557,6 +564,20 @@ func writeShortcutContent(file vfs.File, body []byte) error {
 
 // SendShortcut sends the HTTP request to the cozy of the recipient for adding
 // a shortcut on the recipient's instance.
+// shortcutErrorText drops what a shortcut error can carry of the invitation
+// link: the URL of a network error and the body of the recipient's answer.
+func shortcutErrorText(err error) string {
+	var reqErr *request.Error
+	if errors.As(err, &reqErr) {
+		return reqErr.Status
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err.Error()
+	}
+	return err.Error()
+}
+
 func (m *Member) SendShortcut(inst *instance.Instance, s *Sharing, link string) error {
 	u, err := url.Parse(m.Instance)
 	if err != nil || u.Host == "" {

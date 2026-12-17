@@ -32,8 +32,8 @@ const (
 	// OAuthClientType is used for counting the number of OAuth clients.
 	// creations/updates.
 	OAuthClientType
-	// SharingInviteType is used for counting the number of sharing invitations
-	// sent to a given instance.
+	// SharingInviteType is used for counting the number of sharing invitation
+	// mails sent by an instance.
 	SharingInviteType
 	// SharingPublicLinkType is used for counting the number of public sharing
 	// link consultations
@@ -127,7 +127,7 @@ var configs = []counterConfig{
 	// SharingInviteType
 	{
 		Prefix: "sharing-invite",
-		Limit:  20,
+		Limit:  1000,
 		Period: 1 * time.Hour,
 	},
 	// SharingPublicLink

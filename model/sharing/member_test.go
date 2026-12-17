@@ -28,6 +28,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
+	"github.com/cozy/cozy-stack/pkg/limits"
 	"github.com/cozy/cozy-stack/pkg/mail"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
@@ -1351,6 +1352,46 @@ func TestSendInvitationsSkipsMailWhenShortcutAlreadyAccepted(t *testing.T) {
 	require.NoError(t, s.SendInvitations(inst, nil))
 	assert.Equal(t, 1, puts)
 	assert.Empty(t, invitationStates(t, inst, "accepted@cozy.tools"))
+	stored, err := FindSharing(inst, s.SID)
+	require.NoError(t, err)
+	assert.Equal(t, MemberStatusPendingInvitation, stored.Members[1].Status)
+}
+
+func TestSendInvitationsMailLimits(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+
+	invite := func(email string) error {
+		s := createDriveSharingForGroupTest(t, inst, email)
+		s.Members = append(s.Members, Member{Status: MemberStatusMailNotSent, Email: email})
+		s.Credentials = append(s.Credentials, Credentials{State: email, XorKey: MakeXorKey()})
+		require.NoError(t, couchdb.UpdateDoc(inst, s))
+		return s.SendInvitations(inst, nil)
+	}
+	setLimit := func(ct limits.CounterType, limit int64) {
+		old := limits.GetMaximumLimit(ct)
+		limits.SetMaximumLimit(ct, limit)
+		t.Cleanup(func() { limits.SetMaximumLimit(ct, old) })
+	}
+
+	setLimit(limits.JobSendMailType, 0)
+	require.NoError(t, invite("past-mail-limit@cozy.tools"))
+	assert.Len(t, invitationStates(t, inst, "past-mail-limit@cozy.tools"), 1)
+
+	setLimit(limits.SharingInviteType, 0)
+	assert.ErrorIs(t, invite("past-invite-limit@cozy.tools"), ErrInvitationNotSent)
+	assert.Empty(t, invitationStates(t, inst, "past-invite-limit@cozy.tools"))
+}
+
+func TestShortcutErrorTextHidesTheInvitationLink(t *testing.T) {
+	netErr := &url.Error{Op: "Put", URL: "https://bob.cozy.tools/sharings/1?state=secret", Err: errors.New("connection refused")}
+	assert.Equal(t, "connection refused", shortcutErrorText(netErr))
+	answer := &request.Error{Status: "Bad Request", Title: "Bad Request", Detail: "state=secret"}
+	assert.Equal(t, "Bad Request", shortcutErrorText(answer))
 }
 
 // invitationStates returns the states in the links of the sharing invitations
