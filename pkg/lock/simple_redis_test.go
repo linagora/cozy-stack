@@ -2,6 +2,8 @@ package lock
 
 import (
 	"context"
+	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -336,4 +338,26 @@ func TestRedisLockHammerSeveralStacks(t *testing.T) {
 
 	require.Zero(t, broken.Load())
 	require.False(t, rt.exists())
+}
+
+// The getter shares a lock while a goroutine holds it, and forgets it after.
+func TestRedisLockGetterForgetsUnusedLocks(t *testing.T) {
+	// The locks are not taken: redis is never called.
+	client := redis.NewClient(&redis.Options{Addr: "localhost:0"})
+	defer client.Close()
+	getter := NewRedisLockGetter(client)
+	db := prefixer.NewPrefixer(0, "cozy.local", "cozy.local")
+	held := getter.ReadWrite(db, "held")
+	require.Same(t, held, getter.ReadWrite(db, "held"))
+	for i := 0; i < 100; i++ {
+		getter.ReadWrite(db, fmt.Sprintf("unused-%d", i))
+	}
+
+	require.Eventually(t, func() bool {
+		runtime.GC()
+		getter.mu.Lock()
+		defer getter.mu.Unlock()
+		return len(getter.locks) == 1
+	}, 5*time.Second, 10*time.Millisecond)
+	require.Same(t, held, getter.ReadWrite(db, "held"))
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"math/rand"
+	"runtime"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
@@ -156,27 +158,47 @@ func newLockToken() string {
 
 type RedisLockGetter struct {
 	client redis.UniversalClient
-	locks  *sync.Map
+	mu     sync.Mutex
+	// locks are weak pointers: a lock is shared while a goroutine of this
+	// cozy-stack holds it, and its entry goes away once none does, as a stack
+	// makes locks for many names (one per file for the thumbnails).
+	locks map[string]weak.Pointer[redisLock]
 }
 
 func NewRedisLockGetter(client redis.UniversalClient) *RedisLockGetter {
 	return &RedisLockGetter{
 		client: client,
-		locks:  new(sync.Map),
+		locks:  make(map[string]weak.Pointer[redisLock]),
 	}
 }
 
 func (r *RedisLockGetter) ReadWrite(db prefixer.Prefixer, name string) ErrorRWLocker {
 	ns := db.DBPrefix() + "/" + name
-	lock, _ := r.locks.LoadOrStore(ns, &redisLock{
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if lock := r.locks[ns].Value(); lock != nil {
+		return lock
+	}
+	lock := &redisLock{
 		client:    r.client,
 		ctx:       context.Background(),
 		timeout:   LockTimeout,
 		waitRetry: WaitRetry,
 		key:       basicLockNS + ns,
-	})
+	}
+	r.locks[ns] = weak.Make(lock)
+	runtime.AddCleanup(lock, r.forget, ns)
+	return lock
+}
 
-	return lock.(*redisLock)
+// forget removes the entry of a lock that no goroutine holds anymore, unless
+// a new lock was made for the same name since.
+func (r *RedisLockGetter) forget(ns string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.locks[ns].Value() == nil {
+		delete(r.locks, ns)
+	}
 }
 
 // LongOperation returns a lock suitable for long operations. It will refresh
