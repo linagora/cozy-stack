@@ -75,7 +75,7 @@ test('rejects oversized report files and bounds total bytes', t => {
   writeFileSync(join(dir, 'run-upload-capacity.json'), payload)
   assert.equal(readResults(dir).counts.invalid, 1)
   writeFileSync(join(dir, 'run-upload-capacity.json'), JSON.stringify(uploadReport()))
-  assert.throws(() => readResults(dir, { maxTotalBytes: 10 }), /work_limit/)
+  assert.equal(readResults(dir, { maxTotalBytes: 10 }).reports.length, 0)
 })
 
 test('bounds directory entries and points instead of returning truncated capacity', t => {
@@ -88,15 +88,30 @@ test('bounds directory entries and points instead of returning truncated capacit
   assert.equal(readResults(dir).counts.invalid, 1)
 })
 
-test('bounds aggregate point output across otherwise small valid reports', t => {
-  const dir = directory(t)
-  for (let i = 0; i < 9; i++) {
+function writeRuns(dir: string, count: number, attempts = 1): void {
+  for (let i = 0; i < count; i++) {
     const source = uploadReport()
     source.campaign_id = `run${i}`
-    source.attempts = Array(256).fill(source.attempts[0])
-    writeFileSync(join(dir, `run${i}-upload-capacity.json`), JSON.stringify(source))
+    source.attempts = Array(attempts).fill(source.attempts[0])
+    const path = join(dir, `run${i}-upload-capacity.json`)
+    writeFileSync(path, JSON.stringify(source))
+    utimesSync(path, 1000 + i, 1000 + i)
   }
-  assert.throws(() => readResults(dir), /work_limit/)
+}
+
+const runs = (dir: string, options = {}): string[] =>
+  readResults(dir, options).reports.map(report => report.run).sort()
+
+test('keeps the newest reports that fit the aggregate point bound', t => {
+  const dir = directory(t)
+  writeRuns(dir, 9, 256)
+  assert.deepEqual(runs(dir), ['run1', 'run2', 'run3', 'run4', 'run5', 'run6', 'run7', 'run8'])
+})
+
+test('keeps the newest reports past the report count bound', t => {
+  const dir = directory(t)
+  writeRuns(dir, 3)
+  assert.deepEqual(runs(dir, { maxReports: 2 }), ['run1', 'run2'])
 })
 
 test('malformed JSON and malformed identities are counted but never exposed', t => {

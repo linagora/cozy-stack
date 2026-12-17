@@ -1,5 +1,5 @@
 import {
-  closeSync, constants, fstatSync, openSync, opendirSync, readSync, realpathSync,
+  closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, realpathSync,
 } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
@@ -17,7 +17,7 @@ const safeId = (value: unknown): value is string =>
 export type Snapshot = { reports: ReportFile[]; counts: { valid: number; invalid: number; unsupported: number } }
 type Limits = { maxEntries: number; maxReports: number; maxFileBytes: number; maxTotalBytes: number }
 const defaults: Limits = {
-  maxEntries: 2048, maxReports: 128, maxFileBytes: 1024 * 1024, maxTotalBytes: 8 * 1024 * 1024,
+  maxEntries: 16384, maxReports: 128, maxFileBytes: 1024 * 1024, maxTotalBytes: 8 * 1024 * 1024,
 }
 const reportPattern = /-(upload-capacity|upload-regression|shared-drive-ramp|org-drive-fanout|mixed-capacity)\.json$/
 // A producer's own recorded time, for runs outside a campaign.
@@ -147,16 +147,17 @@ export function readResults(directory: string, options: Partial<Limits> = {}): S
     const pinned = `/proc/self/fd/${fd}`
     if (realpathSync(pinned) !== root) throw new Error('unsafe_directory')
     const links = campaignLinks(pinned, budget, limits)
-    let reports = 0
     let pointCount = 0
-    for (const name of entries(pinned, budget, limits)) {
-      if (!name.endsWith('.json')) continue
+    const names = entries(pinned, budget, limits).filter(name => name.endsWith('.json'))
+    const candidates = names.flatMap(name => {
       const format = reportPattern.exec(name)?.[1]
-      if (!format) {
-        snapshot.counts.unsupported++
-        continue
-      }
-      if (++reports > limits.maxReports) throw new Error('work_limit')
+      if (!format) return []
+      return [{ name, format, mtime: lstatSync(join(pinned, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }]
+    })
+    snapshot.counts.unsupported += names.length - candidates.length
+    // Newest first, so a folder past a limit still shows its latest runs.
+    const newest = candidates.sort((a, b) => b.mtime - a.mtime).slice(0, limits.maxReports)
+    for (const { name, format } of newest) {
       try {
         const file = readBounded(join(pinned, name), budget, limits)
         const source: unknown = JSON.parse(file.text)
@@ -169,9 +170,9 @@ export function readResults(directory: string, options: Partial<Limits> = {}): S
         const pointField = { upload: 'attempts', shared_drive: 'levels', fanout: 'points', mixed: 'levels' }[kind]
         const points = content[pointField]
         if (Array.isArray(points)) {
+          if (points.length > 256) throw new Error('unsafe_points')
           pointCount += points.length
           if (pointCount > 2048) throw new Error('work_limit')
-          if (points.length > 256) throw new Error('unsafe_points')
         }
         const link = links.get(run)
         const ambiguous = link === null || (link !== undefined && link.kind !== format)
@@ -182,7 +183,7 @@ export function readResults(directory: string, options: Partial<Limits> = {}): S
           endedAt: link?.values.ended_at_seconds ?? seconds(content.ended_at),
         })
       } catch (error) {
-        if (error instanceof Error && error.message === 'work_limit') throw error
+        if (error instanceof Error && error.message === 'work_limit') break
         snapshot.counts.invalid++
       }
     }
