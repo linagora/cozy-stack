@@ -175,6 +175,14 @@ func TestRedisBroker(t *testing.T) {
 		})
 		assert.Error(t, err)
 		assert.Nil(t, j)
+
+		j, err = broker.PushJob(testInstance, &job.JobRequest{
+			WorkerType:    "thumbnail",
+			Message:       msg,
+			SkipRateLimit: true,
+		})
+		assert.NoError(t, err)
+		assert.NotNil(t, j)
 	})
 }
 

@@ -280,9 +280,11 @@ func (m *Member) SendMail(inst *instance.Instance, s *Sharing, sharer, descripti
 	if err != nil {
 		return err
 	}
+	// A large group gets all its invitations: one that fails fails the whole add.
 	_, err = job.System().PushJob(inst, &job.JobRequest{
-		WorkerType: "sendmail",
-		Message:    msg,
+		WorkerType:    "sendmail",
+		Message:       msg,
+		SkipRateLimit: true,
 	})
 	return err
 }
