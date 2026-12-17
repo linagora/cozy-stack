@@ -35,6 +35,7 @@ type ExchangeSpec struct {
 
 type RabbitMQManager struct {
 	connection *RabbitMQConnection
+	docsTLS    *tls.Config
 	exchanges  []ExchangeSpec
 	cancel     context.CancelFunc
 	done       chan struct{}
@@ -45,8 +46,11 @@ type RabbitMQManager struct {
 func NewRabbitMQManager(connection *RabbitMQConnection, exchanges []ExchangeSpec) *RabbitMQManager {
 	return &RabbitMQManager{
 		connection: connection,
-		exchanges:  exchanges,
-		readyCh:    make(chan struct{}),
+		// The shared connection can initialize or alter its own TLS config
+		// at dial time. Keep a separate template for the Docs connection.
+		docsTLS:   connection.TLSConfig.Clone(),
+		exchanges: exchanges,
+		readyCh:   make(chan struct{}),
 	}
 }
 

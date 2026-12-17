@@ -189,6 +189,10 @@ func (m *RabbitMQManager) publishBody(ctx context.Context, req PublishRequest, b
 		return fmt.Errorf("rabbitmq publish: connect: %w", err)
 	}
 
+	return publishOnConnection(ctx, conn, req, body)
+}
+
+func publishOnConnection(ctx context.Context, conn *amqp.Connection, req PublishRequest, body []byte) error {
 	ch, err := conn.Channel()
 	if err != nil {
 		return fmt.Errorf("rabbitmq publish: open channel: %w", err)

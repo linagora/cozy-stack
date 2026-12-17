@@ -67,7 +67,7 @@ func (s *RabbitMQService) PublishDriveEventToDocs(ctx context.Context, inst *ins
 	// The default exchange routes only to the exact queue name. In particular
 	// no binding on the global activity exchange can receive this publish.
 	req := PublishRequest{RoutingKey: queue, MessageID: event.ID}
-	err = manager.publishBody(ctx, req, body)
+	err = manager.publishDocsBody(ctx, req, body)
 	// Never propagate broker error text or routing details into caller logs.
 	switch {
 	case err == nil:
