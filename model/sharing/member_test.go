@@ -1319,6 +1319,40 @@ func TestAddAndInviteMembersGivesUpAfterConflicts(t *testing.T) {
 	assert.Empty(t, invitationStates(t, inst, "conflictingdave@cozy.tools"))
 }
 
+func TestSendInvitationsSkipsMailWhenShortcutAlreadyAccepted(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+
+	// safehttp blocks loopback addresses outside dev mode
+	oldBuildMode := build.BuildMode
+	build.BuildMode = build.ModeDev
+	t.Cleanup(func() { build.BuildMode = oldBuildMode })
+
+	puts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			puts++
+		}
+		w.WriteHeader(http.StatusConflict)
+	}))
+	defer srv.Close()
+
+	s := createDriveSharingForGroupTest(t, inst, "Accepted meanwhile")
+	s.Members = append(s.Members, Member{
+		Status: MemberStatusMailNotSent, Email: "accepted@cozy.tools", Instance: srv.URL,
+	})
+	s.Credentials = append(s.Credentials, Credentials{State: "accepted-state", XorKey: MakeXorKey()})
+	require.NoError(t, couchdb.UpdateDoc(inst, s))
+
+	require.NoError(t, s.SendInvitations(inst, nil))
+	assert.Equal(t, 1, puts)
+	assert.Empty(t, invitationStates(t, inst, "accepted@cozy.tools"))
+}
+
 // invitationStates returns the states in the links of the sharing invitations
 // mailed to email.
 func invitationStates(t *testing.T, inst *instance.Instance, email string) []string {
