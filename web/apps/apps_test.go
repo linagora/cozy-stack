@@ -882,6 +882,33 @@ func TestApps(t *testing.T) {
 		csp.NotContains("sandbox")
 	})
 
+	t.Run("ServeWithIntentAddsExternalIntentServicesToFrameSrc", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		externalServiceApp := &couchdb.JSONDoc{
+			Type: consts.Apps,
+			M: map[string]interface{}{
+				"_id":              consts.Apps + "/extservice-intent",
+				"slug":             "extservice-intent",
+				"state":            apps.Ready,
+				"service_url_flag": "extservice_intent_url_flag",
+			},
+		}
+		require.NoError(t, couchdb.CreateNamedDoc(testInstance, externalServiceApp))
+		t.Cleanup(func() { _ = couchdb.DeleteDoc(testInstance, externalServiceApp) })
+		testutils.WithFlag(t, testInstance, "extservice_intent_url_flag", "https://intent.external.example.com/app/")
+		in := intentServedBySlug(t, "calendar", slug, "/foo")
+
+		// The service page of an intent takes frame-src from the apps it listed
+		e.GET("/foo").
+			WithHost(slug+"."+testInstance.Domain).
+			WithQueryString("intent="+in.ID()).
+			WithCookie("cozysessid", cozysessID).
+			Expect().Status(200).
+			Header(echo.HeaderContentSecurityPolicy).
+			Match(`frame-src [^;]*https://intent\.external\.example\.com[ ;]`)
+	})
+
 	t.Run("NoScriptTagBreakoutIntentData", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
