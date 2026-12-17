@@ -199,7 +199,7 @@ func (b *memBroker) pushJob(ctx context.Context, db prefixer.Prefixer, req *JobR
 
 	// Check for limits
 	ct, err := GetCounterTypeFromWorkerType(req.WorkerType)
-	if err == nil {
+	if err == nil && !req.SkipRateLimit {
 		err := config.GetRateLimiter().CheckRateLimit(db, ct)
 		if errors.Is(err, limits.ErrRateLimitReached) {
 			joblog.WithFields(logger.Fields{

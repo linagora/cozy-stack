@@ -220,7 +220,7 @@ func (b *redisBroker) pushJob(ctx context.Context, db prefixer.Prefixer, req *Jo
 
 	// Check for limits
 	ct, err := GetCounterTypeFromWorkerType(req.WorkerType)
-	if err == nil {
+	if err == nil && !req.SkipRateLimit {
 		err := config.GetRateLimiter().CheckRateLimit(db, ct)
 		if errors.Is(err, limits.ErrRateLimitReached) {
 			joblog.WithFields(logger.Fields{

@@ -110,6 +110,9 @@ type (
 		Debounced   bool
 		ForwardLogs bool
 		Options     *JobOptions
+		// SkipRateLimit lets the job bypass the rate limit of its worker type.
+		// Only the stack's own code sets it, never the jobs API.
+		SkipRateLimit bool
 	}
 
 	// JobOptions struct contains the execution properties of the jobs.
