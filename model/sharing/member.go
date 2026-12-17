@@ -1125,6 +1125,11 @@ func (s *Sharing) AddReadOnlyFlag(inst *instance.Instance, index int) error {
 	// changes. The refresh token only gives a read access, like for a
 	// recipient who joins the sharing as read-only, so that the recipient
 	// can still call this cozy later (e.g. to open a shared office document).
+	// The old client is deleted first: a recipient that fails the call below
+	// must not keep it.
+	if err := DeleteOAuthClient(inst, m, c); err != nil {
+		return err
+	}
 	cli, err := CreateOAuthClient(inst, m)
 	if err != nil {
 		return err

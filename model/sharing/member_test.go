@@ -406,14 +406,21 @@ func TestAddReadOnlyFlagSendsReadOnlyRefreshToken(t *testing.T) {
 			{Status: MemberStatusOwner, Instance: "https://" + inst.Domain},
 			{Status: MemberStatusReady, Email: "recipient@example.test", Instance: srv.URL},
 		},
-		Credentials: []Credentials{{
-			AccessToken: &auth.AccessToken{AccessToken: "token"},
-		}},
 	}
+	old, err := CreateOAuthClient(inst, &s.Members[1])
+	require.NoError(t, err)
+	s.Credentials = []Credentials{{
+		AccessToken:     &auth.AccessToken{AccessToken: "token"},
+		InboundClientID: old.ClientID,
+	}}
 	require.NoError(t, couchdb.CreateNamedDoc(inst, s))
 
 	require.NoError(t, s.AddReadOnlyFlag(inst, 1))
 	require.True(t, s.Members[1].ReadOnly)
+
+	// The old client gave every verb, with a refresh token that never expires.
+	_, err = oauth.FindClient(inst, old.ClientID)
+	require.True(t, couchdb.IsNotFoundError(err), "the old client must be deleted, got %v", err)
 
 	sent := received.Data.Attributes
 	require.NotNil(t, sent.Client)
