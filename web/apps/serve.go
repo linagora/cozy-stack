@@ -137,7 +137,7 @@ func handleIntent(c echo.Context, i *instance.Instance, webapp *app.WebappManife
 	if config.GetConfig().CSPDisabled {
 		return in, nil
 	}
-	apps, err := app.ListIntentApps(i)
+	apps, err := app.ListWebappsForIntents(i)
 	if err != nil {
 		i.Logger().WithNamespace("apps").
 			Errorf("Cannot list the apps that can frame intent %s: %s", intentID, err)
@@ -173,7 +173,7 @@ func isServicePage(c echo.Context, webapp *app.WebappManifest, route app.Route, 
 // iframes deep (e.g. a container app framing its external client, which
 // frames the intent client, which frames the service), and frame-ancestors
 // must list every ancestor in the chain. apps are the apps listed by
-// app.ListIntentApps.
+// app.ListWebappsForIntents.
 func allowIntentFrame(c echo.Context, i *instance.Instance, clientSlug string, apps []*app.WebappManifest) {
 	flags, _ := feature.GetFlags(i) // nil flags give the cozy subdomains
 	var urls []string
@@ -193,7 +193,7 @@ func allowIntentFrame(c echo.Context, i *instance.Instance, clientSlug string, a
 // allowExternalIntentServicesFrame adds to frame-src the origin of every
 // installed app whose intent services are hosted outside the cozy domain (via
 // its service_url_flag), so that any app can open their intents in an iframe.
-// apps are the apps already listed by app.ListIntentApps, if any.
+// apps are the apps already listed by app.ListWebappsForIntents, if any.
 func allowExternalIntentServicesFrame(c echo.Context, i *instance.Instance, apps []*app.WebappManifest) {
 	if config.GetConfig().CSPDisabled {
 		return
@@ -201,7 +201,7 @@ func allowExternalIntentServicesFrame(c echo.Context, i *instance.Instance, apps
 	var bases []*url.URL
 	var err error
 	if apps != nil {
-		bases, err = app.ExternalServiceURLsOf(i, apps)
+		bases, err = app.ExternalServiceURLsFromApps(i, apps)
 	} else {
 		bases, err = app.ExternalServiceURLs(i)
 	}
@@ -349,11 +349,11 @@ func ServeAppFile(c echo.Context, i *instance.Instance, fs appfs.FileServer, web
 	// The service page of an intent lists the apps once, for both of its CSP
 	// rules.
 	var intentDoc *intent.Intent
-	var intentApps []*app.WebappManifest
+	var listedApps []*app.WebappManifest
 	if intentID := c.QueryParam("intent"); intentID != "" {
-		intentDoc, intentApps = handleIntent(c, i, webapp, route, intentID)
+		intentDoc, listedApps = handleIntent(c, i, webapp, route, intentID)
 	}
-	allowExternalIntentServicesFrame(c, i, intentApps)
+	allowExternalIntentServicesFrame(c, i, listedApps)
 
 	if route.Public && slug == consts.DataProxySlug {
 		// Allow to dataproxy to be embedded in a iframe from the login page of the

@@ -272,13 +272,13 @@ func ExternalServiceURLFromFlags(ins *instance.Instance, slug, flagKey string, f
 	return u
 }
 
-// ListIntentApps lists the installed webapps with only the fields that the
-// intents read (slug, intents, client_url_flag and service_url_flag), in one
-// Mango query instead of the full manifests. The apps served from a directory
-// (development) are listed with their own manifest instead of their document,
-// as GetWebappBySlug serves them. On an error, it returns the apps read before
-// it.
-func ListIntentApps(ins *instance.Instance) ([]*WebappManifest, error) {
+// ListWebappsForIntents lists every installed webapp with only the fields that
+// the intents read (slug, intents, client_url_flag and service_url_flag), in
+// one Mango query instead of the full manifests. The apps served from a
+// directory (development) are listed with their own manifest instead of their
+// document, as GetWebappBySlug serves them. On an error, it returns the apps
+// read before it.
+func ListWebappsForIntents(ins *instance.Instance) ([]*WebappManifest, error) {
 	var apps []*WebappManifest
 	bookmark := ""
 	for {
@@ -353,23 +353,23 @@ func ExternalServiceURLs(ins *instance.Instance) ([]*url.URL, error) {
 			keys[slug] = man.ServiceURLFlag()
 		}
 	}
-	return externalServiceURLs(ins, keys)
+	return resolveServiceURLFlags(ins, keys)
 }
 
-// ExternalServiceURLsOf is ExternalServiceURLs for the apps already listed by
-// ListIntentApps.
-func ExternalServiceURLsOf(ins *instance.Instance, apps []*WebappManifest) ([]*url.URL, error) {
+// ExternalServiceURLsFromApps is ExternalServiceURLs for the apps already
+// listed by ListWebappsForIntents.
+func ExternalServiceURLsFromApps(ins *instance.Instance, apps []*WebappManifest) ([]*url.URL, error) {
 	keys := make(map[string]string)
 	for _, man := range apps {
 		if key := man.ServiceURLFlag(); key != "" {
 			keys[man.Slug()] = key
 		}
 	}
-	return externalServiceURLs(ins, keys)
+	return resolveServiceURLFlags(ins, keys)
 }
 
-// externalServiceURLs resolves the service_url_flag of each slug.
-func externalServiceURLs(ins *instance.Instance, keys map[string]string) ([]*url.URL, error) {
+// resolveServiceURLFlags resolves the service_url_flag of each slug.
+func resolveServiceURLFlags(ins *instance.Instance, keys map[string]string) ([]*url.URL, error) {
 	if len(keys) == 0 {
 		return nil, nil
 	}
