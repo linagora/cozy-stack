@@ -68,11 +68,11 @@ func (ea *EffectiveAccess) Can(verb permission.Verb) bool {
 	return false
 }
 
-// AccessForDriveRecipient resolves a trusted recipient in this drive only.
+// AccessForRecipient resolves a trusted recipient in this sharing only.
 // The caller must load the sharing on the owner and check the target's ancestry.
 // More than one ready entry for the same instance is ambiguous.
-func (s *Sharing) AccessForDriveRecipient(recipient *instance.Instance) (EffectiveAccess, error) {
-	if recipient == nil || !s.Owner || !s.Active || !s.Drive || s.EffectiveAccessMode() != AccessModeAdditive {
+func (s *Sharing) AccessForRecipient(recipient *instance.Instance) (EffectiveAccess, error) {
+	if recipient == nil || !s.Owner || !s.Active || s.EffectiveAccessMode() != AccessModeAdditive {
 		return EffectiveAccess{}, ErrInvalidSharing
 	}
 	var member *Member

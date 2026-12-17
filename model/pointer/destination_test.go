@@ -106,10 +106,35 @@ func TestValidateDriveDestination(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, share.ReadOnlyRules())
 		require.ErrorIs(t, ValidateDriveDestination(owner, recipient, share.ID(), classic.ID(), classic.ID()), sharing.ErrInvalidSharing)
-		require.ErrorIs(t, validate(classic.ID()), errDriveDestinationReadOnly)
+		leaf := mkdir("/parent/team/classic/leaf")
+		resolver := sharing.NewAccessResolver(owner)
+		checkPlacement := func(writable bool) {
+			t.Helper()
+			access, err := resolver.ResolveForRecipient(leaf.ID(), recipient)
+			require.NoError(t, err)
+			require.Equal(t, writable, access.CanWrite)
+			if writable {
+				require.NoError(t, validate(leaf.ID()))
+			} else {
+				require.ErrorIs(t, validate(leaf.ID()), errDriveDestinationReadOnly)
+			}
+		}
+		checkPlacement(true)
+		require.NoError(t, validate(classic.ID()))
+		require.ErrorIs(t, validate(plain.ID()), errDriveDestinationReadOnly)
+		share.Members[1].ReadOnly = true
+		require.NoError(t, couchdb.UpdateDoc(owner, share))
+		checkPlacement(false)
+		share.Members[1] = member
+		share.Members[1].Status = sharing.MemberStatusRevoked
+		require.NoError(t, couchdb.UpdateDoc(owner, share))
+		checkPlacement(false)
+		share.Members[1] = member
+		require.NoError(t, couchdb.UpdateDoc(owner, share))
 
 		outer.Members[1].Status = sharing.MemberStatusRevoked
 		require.NoError(t, couchdb.UpdateDoc(owner, outer))
+		require.ErrorIs(t, validate(leaf.ID()), sharing.ErrMemberNotFound, "classic access cannot replace drive membership")
 		require.ErrorIs(t, validate(deep.ID()), sharing.ErrMemberNotFound, "the nested drive cannot substitute for the named drive")
 		require.NoError(t, ValidateDriveDestination(owner, recipient, nested.ID(), inner.ID(), deep.ID()))
 
@@ -118,8 +143,8 @@ func TestValidateDriveDestination(t *testing.T) {
 		nested := editDrive(t, nested)
 		nested.Members[1].ReadOnly = true
 		require.NoError(t, couchdb.UpdateDoc(owner, nested))
-		require.ErrorIs(t, ValidateDriveDestination(owner, recipient, nested.ID(), inner.ID(), deep.ID()), errDriveDestinationReadOnly,
-			"a grant above the named root is not used")
+		require.NoError(t, ValidateDriveDestination(owner, recipient, nested.ID(), inner.ID(), deep.ID()),
+			"an enclosing drive grants write to a member of the named drive")
 	})
 
 	t.Run("nested lookups are needed only for a read-only named drive", func(t *testing.T) {
