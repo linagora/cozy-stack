@@ -6,6 +6,7 @@ package sharing
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -238,6 +239,9 @@ func (s *Sharing) CreateInteractSet() permission.Set {
 func (s *Sharing) RevokePreviewPermissions(inst *instance.Instance) error {
 	perms, err := permission.GetForSharePreview(inst, s.SID)
 	if err != nil {
+		if couchdb.IsNotFoundError(err) || errors.Is(err, permission.ErrExpiredToken) {
+			return nil
+		}
 		return err
 	}
 	now := time.Now()
@@ -250,7 +254,7 @@ func (s *Sharing) RevokePreviewPermissions(inst *instance.Instance) error {
 func (s *Sharing) RevokeInteractPermissions(inst *instance.Instance) error {
 	perms, err := permission.GetForShareInteract(inst, s.SID)
 	if err != nil {
-		if couchdb.IsNotFoundError(err) {
+		if couchdb.IsNotFoundError(err) || errors.Is(err, permission.ErrExpiredToken) {
 			return nil
 		}
 		return err
@@ -381,6 +385,10 @@ func (s *Sharing) FindMemberByCode(perms *permission.Permission, sharecode strin
 // empty string if it has none.
 func (s *Sharing) memberInteractCode(inst *instance.Instance, m *Member) (string, error) {
 	interact, err := permission.GetForShareInteract(inst, s.ID())
+	if errors.Is(err, permission.ErrExpiredToken) {
+		// A retry may follow a failed cleanup that already expired owner permissions.
+		interact, err = permission.GetPermissionByIDIncludingExpired(inst, permission.ShareInteractPermissionID(s.ID()))
+	}
 	if err != nil {
 		return "", err
 	}
