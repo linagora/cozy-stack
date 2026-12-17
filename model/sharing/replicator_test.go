@@ -96,12 +96,14 @@ func TestReplicator(t *testing.T) {
 		s := Sharing{SID: uuidv7()}
 
 		// Rule 0 is local => no copy of documents
-		settingsDocID := uuidv7()
-		createDoc(t, inst, consts.Settings, settingsDocID, map[string]interface{}{"foo": settingsDocID})
+		locals := "io.cozy.tests.locals"
+		_ = couchdb.CreateDB(inst, locals)
+		localDocID := uuidv7()
+		createDoc(t, inst, locals, localDocID, map[string]interface{}{"foo": localDocID})
 		s.Rules = append(s.Rules, Rule{
 			Title:   "A local rule",
-			DocType: consts.Settings,
-			Values:  []string{settingsDocID},
+			DocType: locals,
+			Values:  []string{localDocID},
 			Local:   true,
 		})
 		assert.NoError(t, s.InitialIndex(inst, s.Rules[len(s.Rules)-1], len(s.Rules)-1))

@@ -542,7 +542,8 @@ care of it later.
         rule)
     -   `local`: by default `false`, but it can be `true` for documents that are
         useful for the preview page but doesn’t need to be send to the
-        recipients (e.g. a setting document of the application)
+        recipients (e.g. a document of the application that the preview
+        reads); the rules on `io.cozy.settings` are refused, local or not
     -   `add`: a behavior when a new document matches this rule (the document is
         created, or it was a document that didn’t match the rule and is modified
         and the new version matches the rule):

@@ -51,6 +51,16 @@ func TestValidatesRules(t *testing.T) {
 		},
 	}
 	assert.Equal(t, ErrInvalidRule, s.ValidateRules())
+	// The preview permissions are built from the local rules too.
+	s.Rules = []Rule{
+		{
+			Title:   "a local rule on the settings",
+			DocType: consts.Settings,
+			Values:  []string{"foo"},
+			Local:   true,
+		},
+	}
+	assert.Equal(t, ErrInvalidRule, s.ValidateRules())
 	s.Rules = []Rule{
 		{
 			Title:   "add is invalid",
