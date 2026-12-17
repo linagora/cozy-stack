@@ -80,8 +80,13 @@ func notifyMember(inst *instance.Instance, s *sharing.Sharing, index int) error 
 	if index > 0 {
 		clientID = s.Credentials[index-1].InboundClientID
 	}
+	// A read-only member gets a read access, as when it joined the sharing.
+	verb := permission.ALL
+	if index > 0 && (s.ReadOnlyRules() || s.Members[index].ReadOnly) {
+		verb = permission.Verbs(permission.GET)
+	}
 	cli := &oauth.Client{ClientID: clientID}
-	newToken, err := sharing.CreateAccessToken(inst, cli, s.ID(), permission.ALL)
+	newToken, err := sharing.CreateAccessToken(inst, cli, s.ID(), verb)
 	if err != nil {
 		return err
 	}

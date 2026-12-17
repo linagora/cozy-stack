@@ -1,10 +1,16 @@
 package move
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/cozy/cozy-stack/client/auth"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/sharing"
+	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -327,4 +333,68 @@ func TestUpdateTriggersAfterMove(t *testing.T) {
 		err = sched.DeleteTrigger(inst, triggerID)
 		assert.NoError(t, err)
 	})
+}
+
+// A read-only member gets a read-only token when the owner's Cozy moves, as
+// when it joined the sharing.
+func TestNotifyMemberGivesAReadTokenToAReadOnlyMember(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	setup := testutils.NewSetup(t, t.Name())
+	inst := setup.GetTestInstance()
+
+	// safehttp blocks loopback addresses outside dev mode
+	oldBuildMode := build.BuildMode
+	build.BuildMode = build.ModeDev
+	t.Cleanup(func() { build.BuildMode = oldBuildMode })
+
+	var received struct {
+		Data struct {
+			Attributes sharing.APIMoved `json:"attributes"`
+		} `json:"data"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	reader := sharing.Member{
+		Status:   sharing.MemberStatusReady,
+		Email:    "reader@example.net",
+		Instance: srv.URL,
+		ReadOnly: true,
+	}
+	cli, err := sharing.CreateOAuthClient(inst, &reader)
+	require.NoError(t, err)
+	s := &sharing.Sharing{
+		SID:     uuidv7(),
+		Owner:   true,
+		Active:  true,
+		Members: []sharing.Member{{Status: sharing.MemberStatusOwner, Instance: inst.PageURL("", nil)}, reader},
+		Credentials: []sharing.Credentials{{
+			InboundClientID: cli.ClientID,
+			AccessToken:     &auth.AccessToken{AccessToken: "token"},
+		}},
+	}
+
+	require.NoError(t, notifyMember(inst, s, 1))
+
+	stored, err := oauth.FindClient(inst, cli.ClientID)
+	require.NoError(t, err)
+	for _, token := range []struct{ audience, value string }{
+		{consts.AccessTokenAudience, received.Data.Attributes.AccessToken},
+		{consts.RefreshTokenAudience, received.Data.Attributes.RefreshToken},
+	} {
+		claims, ok := stored.ValidToken(inst, token.audience, token.value)
+		require.True(t, ok, token.audience)
+		require.Equal(t, consts.Sharings+":GET:"+s.SID, claims.Scope, token.audience)
+	}
 }
