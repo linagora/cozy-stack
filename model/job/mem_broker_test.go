@@ -274,6 +274,17 @@ func TestMemBroker(t *testing.T) {
 		assert.NoError(t, err)
 		w.Wait()
 		assert.Equal(t, []bool{false, false, true}, lasts)
+
+		// A lower MaxExecCount in the job options wins over the worker one.
+		lasts = nil
+		w.Add(2)
+		_, err = broker.PushJob(testInstance, &job.JobRequest{
+			WorkerType: "last-attempt",
+			Options:    &job.JobOptions{MaxExecCount: 2},
+		})
+		assert.NoError(t, err)
+		w.Wait()
+		assert.Equal(t, []bool{false, true}, lasts)
 	})
 
 	t.Run("PanicRetried", func(t *testing.T) {

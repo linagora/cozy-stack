@@ -89,15 +89,15 @@ type (
 	// execution and contains specific values from the job.
 	TaskContext struct {
 		context.Context
-		Instance  *instance.Instance
-		Publisher messaging.Publisher
-		job       *Job
-		log       logger.Logger
-		id        string
-		cookie    interface{}
-		noRetry   bool
-		execCount int
-		maxExec   int
+		Instance     *instance.Instance
+		Publisher    messaging.Publisher
+		job          *Job
+		log          logger.Logger
+		id           string
+		cookie       interface{}
+		noRetry      bool
+		execCount    int
+		maxExecCount int
 	}
 )
 
@@ -171,22 +171,24 @@ func (c *TaskContext) ExecCount() int {
 }
 
 // LastAttempt tells if the job will not be retried after an error of this
-// execution. It is true for a context that was not made by the job system.
+// execution, because of its MaxExecCount or of SetNoRetry. It cannot know the
+// errors that are never retried (ErrAbort, a refusal of the ErrorHook...). It
+// is true for a context that was not made by the job system.
 func (c *TaskContext) LastAttempt() bool {
-	return c.execCount+1 >= c.maxExec
+	return c.noRetry || c.execCount+1 >= c.maxExecCount
 }
 
 func (c *TaskContext) clone() *TaskContext {
 	return &TaskContext{
-		Context:   c.Context,
-		Instance:  c.Instance,
-		Publisher: c.Publisher,
-		job:       c.job,
-		log:       c.log,
-		id:        c.id,
-		cookie:    c.cookie,
-		execCount: c.execCount,
-		maxExec:   c.maxExec,
+		Context:      c.Context,
+		Instance:     c.Instance,
+		Publisher:    c.Publisher,
+		job:          c.job,
+		log:          c.log,
+		id:           c.id,
+		cookie:       c.cookie,
+		execCount:    c.execCount,
+		maxExecCount: c.maxExecCount,
 	}
 }
 
@@ -483,7 +485,7 @@ func (t *task) run() (err error) {
 
 		ctx, cancel := t.ctx.WithTimeout(timeout)
 		ctx.execCount = t.execCount
-		ctx.maxExec = t.conf.MaxExecCount
+		ctx.maxExecCount = t.conf.MaxExecCount
 		err = t.exec(ctx)
 		if err == nil {
 			execResultLabel = metrics.WorkerExecResultSuccess

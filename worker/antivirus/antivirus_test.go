@@ -5,6 +5,7 @@ import (
 	"context"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -113,8 +114,12 @@ func TestAntivirus(t *testing.T) {
 			testTriggerScansNewContent(t, inst)
 		})
 
-		t.Run("ClamdUnreachable", func(t *testing.T) {
-			testWorkerClamdUnreachable(t, inst)
+		t.Run("RetriesClamdErrors", func(t *testing.T) {
+			testWorkerRetriesClamdErrors(t, inst)
+		})
+
+		t.Run("ErrorKeepsVerdict", func(t *testing.T) {
+			testErrorKeepsVerdict(t, inst)
 		})
 
 		t.Run("DeletedFile", func(t *testing.T) {
@@ -341,9 +346,9 @@ func testWorkerSkipsFilesAboveALoweredLimit(t *testing.T, inst *instance.Instanc
 	verifyNotificationCreated(t, inst, "lowered-limit-test.txt")
 }
 
-// testWorkerClamdUnreachable tests that the last attempt of a scan that
-// cannot reach clamd writes the error status.
-func testWorkerClamdUnreachable(t *testing.T, inst *instance.Instance) {
+// testWorkerRetriesClamdErrors tests that a scan that cannot reach clamd is
+// retried, and that only the last attempt writes the error status.
+func testWorkerRetriesClamdErrors(t *testing.T, inst *instance.Instance) {
 	fs := inst.VFS()
 	originalEnabled := antivirusEnabledValue(t)
 	t.Cleanup(func() {
@@ -352,7 +357,8 @@ func testWorkerClamdUnreachable(t *testing.T, inst *instance.Instance) {
 	// No background scan job must write a verdict during this test.
 	setAntivirusEnabled(t, false)
 
-	doc := createTestFile(t, fs, "unreachable-test.txt", []byte("This file cannot be scanned"))
+	name := "unreachable-test.txt"
+	doc := createTestFile(t, fs, name, []byte("This file cannot be scanned"))
 	defer deleteTestFile(t, fs, doc)
 	pending := doc.Clone().(*vfs.FileDoc)
 	pending.AntivirusScan = &vfs.AntivirusScan{Status: vfs.AVStatusPending}
@@ -372,24 +378,81 @@ func testWorkerClamdUnreachable(t *testing.T, inst *instance.Instance) {
 		avData["address"] = originalAddress
 	}()
 
+	type attempt struct {
+		err      error
+		status   string
+		notified bool
+	}
+	var attempts []attempt
+	var wg sync.WaitGroup
+	wg.Add(2)
+	broker := job.NewMemBroker()
+	require.NoError(t, broker.StartWorkers(job.WorkersList{{
+		WorkerType:   "antivirus-retry-test",
+		Concurrency:  1,
+		MaxExecCount: 2,
+		RetryDelay:   time.Millisecond,
+		Timeout:      time.Minute,
+		WorkerFunc: func(ctx *job.TaskContext) error {
+			defer wg.Done()
+			err := antivirus.Worker(ctx)
+			a := attempt{err: err, notified: hasNotification(t, inst, name)}
+			if got, ferr := fs.FileByID(doc.DocID); ferr == nil && got.AntivirusScan != nil {
+				a.status = got.AntivirusScan.Status
+			}
+			attempts = append(attempts, a)
+			return err
+		},
+	}}))
+	defer func() { _ = broker.ShutdownWorkers(context.Background()) }()
+
 	msg, err := job.NewMessage(&antivirus.Message{FileID: doc.DocID})
 	require.NoError(t, err)
-	j := &job.Job{
-		Domain:     inst.Domain,
-		WorkerType: "antivirus",
+	_, err = broker.PushJob(inst, &job.JobRequest{
+		WorkerType: "antivirus-retry-test",
 		Message:    msg,
-	}
-	// A task context made outside of the job system is on its last attempt.
-	ctx, cancel := job.NewTaskContext("test", j, inst)
-	defer cancel()
-	require.True(t, ctx.LastAttempt())
-	require.NoError(t, antivirus.Worker(ctx))
+	})
+	require.NoError(t, err)
+	wg.Wait()
+
+	require.Len(t, attempts, 2)
+	require.Error(t, attempts[0].err)
+	require.Equal(t, vfs.AVStatusPending, attempts[0].status)
+	require.False(t, attempts[0].notified)
+	require.NoError(t, attempts[1].err)
+	require.Equal(t, vfs.AVStatusError, attempts[1].status)
 
 	updatedDoc, err := fs.FileByID(doc.DocID)
 	require.NoError(t, err)
-	require.NotNil(t, updatedDoc.AntivirusScan)
-	require.Equal(t, vfs.AVStatusError, updatedDoc.AntivirusScan.Status)
 	require.Contains(t, updatedDoc.AntivirusScan.Error, "connection failed")
+}
+
+// testErrorKeepsVerdict tests that a scan error does not replace the verdict
+// that another job wrote for the same content.
+func testErrorKeepsVerdict(t *testing.T, inst *instance.Instance) {
+	fs := inst.VFS()
+	originalEnabled := antivirusEnabledValue(t)
+	t.Cleanup(func() {
+		setAntivirusEnabled(t, originalEnabled)
+	})
+	// No background scan job must write a verdict during this test.
+	setAntivirusEnabled(t, false)
+
+	doc := createTestFile(t, fs, "keeps-verdict-test.txt", []byte("This file was scanned"))
+	defer deleteTestFile(t, fs, doc)
+	require.NoError(t, antivirus.UpdateScanStatus(inst, doc, &vfs.AntivirusScan{
+		Status:    vfs.AVStatusInfected,
+		VirusName: "Eicar-Test-Signature",
+	}))
+	require.NoError(t, antivirus.UpdateScanStatus(inst, doc, &vfs.AntivirusScan{
+		Status: vfs.AVStatusError,
+		Error:  "connection failed",
+	}))
+
+	updatedDoc, err := fs.FileByID(doc.DocID)
+	require.NoError(t, err)
+	require.Equal(t, vfs.AVStatusInfected, updatedDoc.AntivirusScan.Status)
+	require.Equal(t, "Eicar-Test-Signature", updatedDoc.AntivirusScan.VirusName)
 }
 
 // testTriggerScansNewContent tests that the VFS writes pending with a new

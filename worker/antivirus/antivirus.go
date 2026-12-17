@@ -94,7 +94,7 @@ func Worker(ctx *job.TaskContext) error {
 	content, err := fs.OpenFile(file)
 	if err != nil {
 		log.Errorf("Failed to open file %s: %v", msg.FileID, err)
-		return scanFailed(ctx, file, err)
+		return retryOrSaveError(ctx, file, err)
 	}
 	defer content.Close()
 
@@ -103,7 +103,7 @@ func Worker(ctx *job.TaskContext) error {
 	result, err := client.Scan(ctx, content)
 	if err != nil {
 		log.Errorf("Failed to scan the file %s: %v", msg.FileID, err)
-		return scanFailed(ctx, file, err)
+		return retryOrSaveError(ctx, file, err)
 	}
 
 	// Update file with scan result
@@ -130,9 +130,10 @@ func Worker(ctx *job.TaskContext) error {
 	return updateScanStatus(inst, file, st)
 }
 
-// scanFailed returns the error so that the job is retried, as clamd or Swift
-// can be busy for a while, and writes the error status on the last attempt.
-func scanFailed(ctx *job.TaskContext, file *vfs.FileDoc, err error) error {
+// retryOrSaveError returns the error so that the job is retried, as clamd or
+// Swift can be busy for a while, and writes the error status on the last
+// attempt.
+func retryOrSaveError(ctx *job.TaskContext, file *vfs.FileDoc, err error) error {
 	if !ctx.LastAttempt() {
 		return err
 	}
@@ -163,6 +164,11 @@ func updateScanStatus(inst *instance.Instance, file *vfs.FileDoc, scan *vfs.Anti
 			inst.Logger().WithNamespace("antivirus").
 				Debugf("File %s content changed during the scan, the %s verdict goes to its versions", file.DocID, scan.Status)
 			return updateVersionsScanStatus(inst, file, scan)
+		}
+		if keepsVerdict(f.AntivirusScan, scan) {
+			inst.Logger().WithNamespace("antivirus").
+				Debugf("File %s keeps its %s verdict over the scan error", file.DocID, f.AntivirusScan.Status)
+			return nil
 		}
 		newdoc := f.Clone().(*vfs.FileDoc)
 		// Ensure that fullpath is filled because it's used in realtime/@events
@@ -197,7 +203,7 @@ func updateVersionsScanStatus(inst *instance.Instance, file *vfs.FileDoc, scan *
 		return err
 	}
 	for _, v := range versions {
-		if bytes.Equal(v.MD5Sum, file.MD5Sum) {
+		if bytes.Equal(v.MD5Sum, file.MD5Sum) && !keepsVerdict(v.AntivirusScan, scan) {
 			v.AntivirusScan = scan
 			if err := couchdb.UpdateDoc(inst, v); err != nil {
 				return err
@@ -205,6 +211,21 @@ func updateVersionsScanStatus(inst *instance.Instance, file *vfs.FileDoc, scan *
 		}
 	}
 	return nil
+}
+
+// keepsVerdict tells if the stored status must not be replaced by the new
+// scan. An error tells nothing about the content: it never replaces a verdict,
+// which another job can have written for the same content, e.g. while this
+// job was waiting for a retry.
+func keepsVerdict(stored, scan *vfs.AntivirusScan) bool {
+	if scan.Status != vfs.AVStatusError || stored == nil {
+		return false
+	}
+	switch stored.Status {
+	case vfs.AVStatusClean, vfs.AVStatusInfected, vfs.AVStatusSkipped:
+		return true
+	}
+	return false
 }
 
 // isEnabledForInstance returns true if antivirus is enabled for the given instance
