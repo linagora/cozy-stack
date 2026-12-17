@@ -1,9 +1,6 @@
 package rabbitmq
 
 import (
-	"context"
-
-	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/cozy/cozy-stack/pkg/messaging"
@@ -18,7 +15,6 @@ var log = logger.WithNamespace("rabbitmq")
 // - [NoopService] when no config is setup
 type Service interface {
 	messaging.Publisher
-	PublishDocsEvent(ctx context.Context, origin *instance.Instance, authorizedOrg string, event CloudEvent) error
 	StartManagers() ([]*RabbitMQManager, error)
 }
 
