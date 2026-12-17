@@ -521,6 +521,11 @@ for a complete example.
 
 - ClamAV daemon (`clamd`) must be running and accessible at the configured address
 - The daemon should be configured with appropriate scan limits
+- The `concurrency` of the `antivirus` worker, added up over all the stacks
+  that share a clamd, must not exceed its `MaxThreads`. Above that, clamd queues
+  the scans, stops reading the files when its queue is full, and the scans
+  fail. Use a `concurrency` of `0` on the stacks that must not scan: they still
+  push the scan jobs, which wait in the job queue for the stacks that scan.
 
 ### Allowed actions and sync clients
 
