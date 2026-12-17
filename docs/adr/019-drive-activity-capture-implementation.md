@@ -1,6 +1,6 @@
 # One capture for the activity of Drive: implementation
 
-Details of [ADR 019](019-adr-drive-activity-capture.md): the event, where it comes from, and its consumers. The names of types and functions are proposals, which the pull requests settle. The package is called `capture` below.
+Details of [ADR 019](019-adr-drive-activity-capture.md): the event, where it comes from, and its consumers. The code is in `model/capture` (the event, the consumers) and `web/middlewares/capture.go` (who makes a request).
 
 ## The event
 
@@ -8,98 +8,102 @@ An event is one action. It has no count: grouping belongs to the consumers.
 
 | Field | Holds |
 |---|---|
-| Action | one of the six words below |
+| Action | one of the four words below |
 | Item | the file or folder: its id, its type (`file` or `directory`), its name, the id of its folder, its MIME type and its class |
-| Actor | who acts, as the request resolves it (`middlewares.ResolveRequestActor`): name, email, domain, whether it is a person (`Person`), whether it is the owner of the instance, or an anonymous holder of a link. Empty when nobody is named |
-| Via | what the action went through: the personal drive, a sharing, a shared drive or a public link, with its id. For a sharing: whether this instance owns it, and whether the drive reports its activity |
+| Actor | who acts, as the request resolves it (`middlewares.ResolveRequestActor`): name, email, domain, whether it is the owner of the instance, or somebody who is not named (the visitor of a link, or the holder of a preview code who has not accepted the sharing). A member who acts with their code, a drive code included, is named by that member alone: name, email and domain |
+| Via | what the action went through: a sharing, shared drives included, or a public link, with its id. Empty when the owner of the instance acts with their own token |
 | Time | when the stack saw the action |
 
 - `directory` is the type the stack stores. People and other services say "folder": it is the same thing.
 - The MIME type and the class tell a note, a shortcut or an Office document from another file. There is no field and no action for them.
 - No IP: the public link events keep theirs in their own documents (see "Not consumers yet").
-- `capture` cannot import `web/middlewares`, `model/sharing` or `model/office`: `model/office` calls it, and `model/sharing` imports `model/office`. So the actor has its own type there, which the callers fill, and `Via` holds an id, not a `*sharing.Sharing`.
-- The request actor has no email today. The capture pull request adds it, as the digest names its members by email.
+- `capture` cannot import `web/middlewares`, `model/sharing` or `model/office`: `model/office` will call it, and `model/sharing` imports `model/office`. So the actor has its own type (`capture.Actor`), which the callers fill, and `Via` holds an id, not a `*sharing.Sharing`.
+- The request actor has no email. The event takes the name and the email of the member from the sharing, as its owner knows them: the public name, which the member chooses, is used only when the owner has no name for them. The event of the owner has no name and no email, as each write would read the settings of the instance: a consumer that needs them reads them from the instance it is given.
 
 ## Actions
 
 | Action | Means | On | Comes from |
 |---|---|---|---|
-| `created` | a file or folder appears: an upload, a copy, a new note, a new folder | file, directory | the hook |
-| `updated` | the content of a file is replaced | file | the hook for an upload over the file; `Record` for a note change and an Office save |
-| `moved` | a file or folder goes to another folder | file, directory | the hook; `Record` for a move between two drives |
-| `trashed` | a file or folder is moved to the trash | file, directory | the hook |
-| `opened` | the content of a file is fetched to be shown, or a folder is listed | file, directory | `Record` |
-| `downloaded` | a file, a folder or an archive is downloaded | file, directory | `Record` |
+| `created` | a file or folder appears: an upload, a copy, a new note, a new folder, a move to another drive | file, directory | the write routes, and the moves between drives |
+| `updated` | the content of a file is replaced | file | an upload over the file, a restored version, a note change, an Office save |
+| `opened`, planned | the content of a file is fetched to be shown, or a folder is listed | file, directory | the read routes |
+| `downloaded`, planned | a file, a folder or an archive is downloaded | file, directory | the read routes |
 
-- The words are those of the code on master: `opened` and `downloaded` in `model/publiclink`, `created` and `updated` in `model/driveactivity`.
-- Renames, restores, permanent deletions and metadata changes give no event: no consumer needs them. An action is added with the consumer that needs it.
-- `opened` and `downloaded` are told from the read routes. [ADR 016](016-adr-drive-notifications.md) (point 1) lists them, with their rules: `Dl=1`, the `Range` header, the temporary links, the document server. The read of the metadata of a file (`GET /files/:file-id`), a thumbnail and a `HEAD` are never an event.
+- The words are those used by the other features: `opened` and `downloaded` in `model/publiclink`, `created` and `updated` in `model/driveactivity`.
+- Renames, moves inside a drive, trash, restores, permanent deletions and metadata changes give no event: the notifications do not need them. An action is added with the consumer that needs it: the digest and the Drive events need `trashed`.
+- This version has `created` and `updated`. `opened` and `downloaded` come with the pull request of the reads, which adds them to `model/capture`. They are told from the read routes. [ADR 016](016-adr-drive-notifications.md) (point 1) lists them, with their rules: `Dl=1`, the `Range` header, the temporary links, the document server. The read of the metadata of a file (`GET /files/:file-id`), a thumbnail and a `HEAD` are never an event.
 
 ## Where the events come from
 
-### The hook, for writes
+Every event comes from `capture.Record`, called once the action has succeeded.
 
-- `capture` adds a listener with `couchdb.AddHook` on `io.cozy.files`, for the creations and the updates. `couchdb.RTEvent` calls it with the document the caller wrote, so a mark in memory is visible, and with the old document.
-- Every write of a file or folder document ends there: the indexer of the VFS (`model/vfs/couchdb_indexer.go`), the indexer of the replication (`model/sharing/indexer.go`, which writes with `bulkForceUpdateDoc`), and the bulk writes.
-- The listener tells the action from the two documents. The capture pull request writes these rules, with a test for each case that looks like another:
-  - an upload creates the file in two steps, a first revision with `trashed: true`, then the real one;
-  - a replicated creation is an update with no old document;
-  - the files of a folder moved to the trash or restored only change their `trashed` flag (`setTrashedForFilesInsideDir`), and give nothing;
-  - the sub-folders of a moved folder only change their `path` (`MoveDir`), and give nothing.
-- A document that is neither a `*vfs.FileDoc` nor a `*vfs.DirDoc` is ignored.
-- The listener is called while the VFS holds its lock (`afs.mu` and its S3 and Swift equivalents), which the stack processes share. It reads nothing and writes nothing: it builds the event from the two documents and the mark, and puts it in a queue in memory. One goroutine per stack process gives the events to the consumers. The queue has a limit: when it is full, the event is dropped and counted.
-- [#5464](https://github.com/linagora/cozy-stack/pull/5464) adds its own hook in `model/vfs` (`vfs.FileChanged`, `vfs.DirChanged`) for the pointer events. The capture does not need it.
-
-### The mark
-
-A write does not say who acts. The caller says it on the document it writes, in memory. #5464 has such a mark (`vfs.Gesture`), with who acts.
-
-- The mark holds the actor and `Via`, or "already recorded" when `Record` gave the event.
-- It is never stored, and it cannot come from a request: the replication decodes the file a member sends into a struct that embeds `*vfs.FileDoc` (`FileDocWithRevisions`), so the mark is not a JSON field, and the replicator sets it after the decoding.
-
-| Who marks | For | With |
+| Called from | For | Who acts |
 |---|---|---|
-| The handlers of `web/files`, `web/sharings` and `web/notes` that write a file or folder | the personal drive, the shared drives (their requests run these handlers through the proxy), the public links | `middlewares.GetActor(c)`, and the sharing or link of the request |
-| The replicator (`web/sharings/replicator.go`) | the changes a member pushes in a synchronized share | the member of the request (`requestMember`), and the sharing |
-| `writeFile` of `model/note` | every save of a note: its job, `POST /notes/:id/sync`, `PUT /notes/:id/schema` | "already recorded" |
-| The Office callback | the save of an Office document | "already recorded" |
-| The moves between two drives (`web/sharings/move.go`) | the folders and files they create on the destination | "already recorded" |
-| Nobody | the jobs and the imports: unzip, trash, `model/move`, `model/nextcloud` | the event has no actor and no `Via` |
+| The handlers of `web/files`, `web/notes` and `web/shortcuts` that write a file or folder | the personal drive, the shared drives (their requests run these handlers through the proxy), the public links | `middlewares.RecordWrite(c, action, item)`: the actor, and the sharing or link of the request |
+| The moves and copies to a shared drive of the same stack (`web/sharings/move.go`) | the folders and files they create on the destination, or the one they move between two drives of an instance | the member, as the owner of the drive knows them, and the drive |
+| The routes that read a file or list a folder, next to `RecordActivity` and the `Track*` calls of `web/publiclinkevents` (ADR 016, point 1), not yet | the reads: `opened`, `downloaded` | the actor, and the sharing or link of the request |
+| The change of a note (`PatchNote`), not yet | the notes: `updated` | the actor, and the sharing or link of the request |
+| The Office callback (ADR 016, point 2), not yet | the Office documents: `updated` | each person of the editing session |
 
-- The capture pull request lists the write routes a member or a link visitor can reach, says for each one whether it marks, and has a test for each. A route that forgets the mark gives an event that the notifications drop, and nothing else would tell.
-- A konnector or a service that writes through the API is marked as any request: its actor is the instance, with `Person` false.
+- `Record` calls, in the request, each consumer whose `wants` accepts the event. A consumer that panics is logged and stops neither the others nor the request.
+- A new content gives `updated` only when its size or its checksum changes.
+- A move that deletes its source gives its event before the deletion, which can fail.
+- A route that fails after its write gives no event, such as a new note whose trigger cannot be set up (`note.Create`). A client that retries creates a second item, which gives one.
+- The jobs and the imports (unzip, trash, `model/move`, `model/nextcloud`), and the replication of the synchronized shares, give no event.
+- A route that forgets the call gives no event, and nothing else tells.
+- A konnector or a service that writes through the API gives an event as any request: its actor is the instance.
+- The automatic writes of the flagship app of the owner (`isAutomaticWrite` in `web/files`), such as the photo backup, give no event.
 
-### `capture.Record`, for what a write cannot say
+### The write routes
 
-| Called from | Action |
+The routes that a member or the visitor of a link can reach, and that write a file or folder. `/sharings/drives/:id` gives the same routes as `/files` for a shared drive.
+
+| Route | Event |
 |---|---|
-| The routes that read a file or list a folder, next to `RecordActivity` and the `Track*` calls of `web/publiclinkevents` (ADR 016, point 1) | `opened`, `downloaded` |
-| The change of a note (`PatchNote`) | `updated` |
-| The Office callback, once per person of the editing session (ADR 016, point 2) | `updated` |
-| A move of a folder or a file between two drives, once for what is moved | `moved` |
+| `POST /files/` and `POST /files/:file-id`, for a file (an imported note included) or a folder | `created` |
+| `POST /sharings/drives/:id/` and `POST /sharings/drives/:id/:file-id` | `created` |
+| `PUT /files/:file-id`, `PUT /sharings/drives/:id/:file-id` | `updated`, when the content changes |
+| `POST /files/:file-id/copy`, `POST /sharings/drives/:id/:file-id/copy` | `created` |
+| `POST /files/revert/:file-id/:version-id` | `updated`, when the content changes |
+| `POST /notes`, `POST /sharings/drives/:id/notes` | `created` |
+| `POST /shortcuts` | `created` |
+| `POST /sharings/drives/move`, to a shared drive of another instance of the stack, or a copy in the same instance | `created`, for each folder and file |
+| `POST /sharings/drives/move`, to a shared drive of another stack | `created`, for each folder and file, on the stack of the owner, by the routes of `/sharings/drives/:id` |
+| `POST /sharings/drives/move`, a move to another drive of the same instance | `created`, for the file or folder moved |
+| `POST /sharings/drives/move`, a move inside a drive | none: only the metadata changes |
+| `POST /sharings/drives/move`, to the personal drive of the person | none: they write in their own drive |
+| `PATCH /files/:file-id`, `PATCH /files/`, `PATCH /files/metadata`, `PATCH /sharings/drives/:id/:file-id` | none: a rename, a move or another metadata |
+| `DELETE /files/:file-id`, `POST /files/trash/:file-id`, `DELETE /files/trash/:file-id`, and the same on a shared drive | none: trash, restore, deletion |
+| `POST /files/:file-id/versions`, and the same on a shared drive | none: a new version with the same content |
+| the routes of the references (`relationships`), `POST /sharings/drives/:id/:file-id/drives` | none: metadata |
+| `PATCH /notes/:id`, `PUT /notes/:id/title`, `POST /notes/:id/sync`, `PUT /notes/:id/schema` | `updated`, not yet |
+| `POST /office/callback` | `updated`, not yet |
+| `POST /office/keys/:key` | none: the conflict copy that the stack makes of a document |
+| `PUT /sharings/:sharing-id/io.cozy.files/:id` and its `/metadata`, `POST /sharings/:sharing-id/_bulk_docs` | none: the synchronized shares are not supported |
 
-`Record` queues the event as the hook does.
+A folder created with a `Path` (`POST /files/`) gives no event: it needs a permission on all the files, which neither a member nor a visitor has.
 
 ## Consumers
 
-A consumer is a function that takes the events it wants and ignores the others. It adds itself at startup:
+A consumer is a function that receives the events it wants. It adds itself at startup:
 
 ```go
-// A Consumer is called for every event, outside the lock of the VFS. It
-// returns at once for an event it does not want, and logs its own errors.
+// A Consumer is called for each event it wants, one at a time, outside the
+// request and the lock of the VFS. It logs its own errors.
 type Consumer func(inst *instance.Instance, e Event)
 
-func Register(c Consumer)
+func Register(wants func(Event) bool, consumer Consumer)
 ```
 
-- A consumer can read the flags and its settings. It first checks what costs nothing: the action, the item, `Via`, the context of the instance.
+- `wants` is called in the request, so it reads only the event, with no I/O: the action, the item, the owner, the kind of `Via`. The instance of an event is loaded (one read of the global database) only when a consumer wants it.
+- The consumer can then read the flags and its settings. It first checks what costs nothing, such as the context of the instance.
 - A consumer that groups keeps its own window in Redis, bounds it, and flushes it with its own job, as `model/driveactivity` does today (`store.add`, `scheduleFlush`, `take`, `drop`).
 
 | Consumer | Takes | Leaves out | Groups | Sends out | Turned on by | Today |
 |---|---|---|---|---|---|---|
-| Mails ([ADR 016](016-adr-drive-notifications.md)) | what the toggles of the owner select (below), through a sharing, a shared drive or a public link | what the owner does, the events without an actor, the instances that do not own the sharing, the toggles that are off | per sharing or link, by person, item and action | mails, from the journal `io.cozy.sharings.activity` | the flag `drive.sharing_activity.enabled` | proposed |
-| Shared drive digest ([ADR 010](010-adr-drive-activity-digest.md)) | `created`, `updated`, `trashed` on a file, by a member of a shared drive that reports its activity | the events without a member's email | per drive, by member and folder | one event per member and top folder on the `activity` exchange | `activity: true` on the drive | on master, with its own capture (`driveactivity.Count`) |
-| Drive events ([#5362](https://github.com/linagora/cozy-stack/pull/5362)) | `created`, `updated`, `trashed` on a file, in the personal drive | for its author to say | the updates of a file | one CloudEvent per file on the `activity` exchange | `drive_activity.file_events` in the context | open pull request, with its own capture |
+| Mails ([ADR 016](016-adr-drive-notifications.md)) | what the toggles of the owner select (below), through a shared drive or a public link | what the owner does, the synchronized shares, the instances that do not own the sharing, the toggles that are off | per sharing or link, by person, item and action | mails, from the journal `io.cozy.sharings.activity` | the flag `drive.sharing-activity.enabled` | proposed |
+| Shared drive digest ([ADR 010](010-adr-drive-activity-digest.md)) | `created`, `updated`, `trashed` (to add) on a file, by a member of a shared drive that reports its activity | the events without a member's email | per drive, by member and folder | one event per member and top folder on the `activity` exchange | `activity: true` on the drive | on master, with its own capture (`driveactivity.Count`) |
+| Drive events ([#5362](https://github.com/linagora/cozy-stack/pull/5362)) | `created`, `updated`, `trashed` (to add) on a file, in the personal drive | for its author to say | the updates of a file | one CloudEvent per file on the `activity` exchange | `drive_activity.file_events` in the context | open pull request, with its own capture |
 
 The names of what a consumer sends out, such as its CloudEvent types, are defined with that consumer, not here.
 
@@ -138,21 +142,18 @@ For reference: what leaves the stack about a drive, and whether the capture feed
 
 ## Tests
 
-- A file created, overwritten, moved and trashed through `web/files` gives one event each, with the actor and the `Via` of the request.
-- An upload gives one `created`, not one per step of its creation.
-- A folder moved or trashed with files and sub-folders inside gives one event, for the folder. A folder restored gives none.
-- A folder moved between two drives gives one `moved`, and no `created` on the destination.
-- A member who pushes a change in a synchronized share is its actor. A mark sent in the body of the request is ignored.
-- A write that nobody marked gives an event without an actor. A save of a note, by its job or by a request, and a save of an Office document give none, and `Record` gives one per person.
-- Each write route a member or a link visitor can reach gives an event with an actor.
-- The listener makes no request to CouchDB or Redis.
-- A full queue drops the event and counts it.
+- A file created and overwritten through `web/files` gives one event each, with the actor and the `Via` of the request.
+- An upload gives one `created`.
+- A rename, a move inside a drive, a trash and a restore give no event, for a file as for a folder that holds files.
+- A folder moved to the drive of another instance gives one `created` per folder and file. Moved to another drive of the same instance, it gives one.
+- The same content sent again, or restored, gives no event.
+- Each route that gives an event in "The write routes" gives it with its actor.
+- A consumer that panics stops neither the others nor the request.
 
 ## Pull requests
 
-1. The mark in `model/vfs`. It comes with #5464, or from a small pull request by its author before it.
-2. The `capture` package: the event, `Record`, the listener, the queue, `Register`, the email of the request actor, and the list of the write routes with their marks.
+1. The `capture` package (the event, `Record`, `Register`), and its calls in the write routes.
+2. `Record` for the reads, the note changes and the Office saves.
 3. The notifications of ADR 016, in the order of its rollout (point 10).
-4. The shared drive digest and the Drive events of #5362 as consumers, once question 3 of the ADR is settled.
 
-The public link events and the recents can follow, each in its own pull request.
+The shared drive digest and the Drive events of #5362 can follow, each in a pull request of its own. The public link events and the recents keep their own hooks.
