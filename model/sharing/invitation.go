@@ -53,9 +53,13 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 			link := m.InvitationLink(inst, s, state, perms)
 			if m.Instance != "" && canSendShortcut {
 				m.Status = MemberStatusPendingInvitation
-				if err := m.SendShortcut(inst, s, link); err == nil {
+				err := m.SendShortcut(inst, s, link)
+				// A recipient that already accepted has joined: no mail to send.
+				if err == nil || errors.Is(err, ErrAlreadyAccepted) {
 					return nil
 				}
+				inst.Logger().WithNamespace("sharing").
+					Warnf("Can't send the shortcut to %s, sending a mail: %s", m.Instance, err)
 				m.Status = MemberStatusMailNotSent
 			}
 			if m.Email == "" {
