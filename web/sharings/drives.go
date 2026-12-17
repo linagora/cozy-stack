@@ -227,10 +227,11 @@ func CreateSharedDrive(c echo.Context) error {
 		if err != nil {
 			return wrapDriveNameErrors(err)
 		}
-		// The permissions on the drive are checked once its folder exists:
-		// the caller must first be allowed to create this folder.
-		if err = middlewares.AllowVFS(c, permission.POST, newDir); err != nil {
-			return err
+		// No token can name the random ID of the new folder, so only a token on
+		// the whole doctype passes the drive check: run it before the folder exists.
+		whole := &sharing.Sharing{Rules: []sharing.Rule{{Title: attrs.Name, DocType: consts.Files}}}
+		if _, err = checkCreatePermissions(c, whole); err != nil {
+			return echo.NewHTTPError(http.StatusForbidden)
 		}
 		newDir.CozyMetadata = vfs.NewCozyMetadata("")
 		if err = inst.VFS().CreateDir(newDir); err != nil {

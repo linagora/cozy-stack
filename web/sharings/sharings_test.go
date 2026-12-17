@@ -2389,11 +2389,17 @@ func createSharedDoc(inst *instance.Instance, id, sharingID string) (*sharing.Sh
 	return ref, nil
 }
 
-func generateAppToken(inst *instance.Instance, slug, doctype string) string {
+// generateAppToken gives the app all the verbs on the doctype, or only the
+// given verbs.
+func generateAppToken(inst *instance.Instance, slug, doctype string, verbs ...permission.Verb) string {
+	allowed := permission.ALL
+	if len(verbs) > 0 {
+		allowed = permission.Verbs(verbs...)
+	}
 	rules := permission.Set{
 		permission.Rule{
 			Type:  doctype,
-			Verbs: permission.ALL,
+			Verbs: allowed,
 		},
 	}
 	permReq := permission.Permission{

@@ -1700,15 +1700,24 @@ func TestCreateDriveFromFolder(t *testing.T) {
 	})
 
 	t.Run("CreateDriveByNameWithoutPermissionLeavesNoFolder", func(t *testing.T) {
-		body := []byte(fmt.Sprintf(`{"data": {"type": "%s", "attributes": {"name": "AnonymousDrive"}}}`, consts.Sharings))
-		status := eOwner.POST("/sharings/drives").
-			WithHeader("Content-Type", "application/vnd.api+json").
-			WithBytes(body).
-			Expect().Raw().StatusCode
-		require.Contains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, status)
+		tokens := map[string]string{
+			"NoTokenDrive":       "",
+			"ContactsTokenDrive": generateAppToken(ownerInstance, "contacts-only", consts.Contacts),
+			"GetPostTokenDrive":  generateAppToken(ownerInstance, "files-get-post", consts.Files, permission.GET, permission.POST),
+		}
+		for name, token := range tokens {
+			body := []byte(fmt.Sprintf(`{"data": {"type": "%s", "attributes": {"name": "%s"}}}`, consts.Sharings, name))
+			req := eOwner.POST("/sharings/drives").
+				WithHeader("Content-Type", "application/vnd.api+json").
+				WithBytes(body)
+			if token != "" {
+				req = req.WithHeader("Authorization", "Bearer "+token)
+			}
+			req.Expect().Status(http.StatusForbidden)
 
-		_, err := ownerInstance.VFS().DirByPath("/AnonymousDrive")
-		require.ErrorIs(t, err, os.ErrNotExist)
+			_, err := ownerInstance.VFS().DirByPath("/" + name)
+			require.ErrorIs(t, err, os.ErrNotExist, name)
+		}
 	})
 
 	t.Run("CreateDriveWithoutRecipients", func(t *testing.T) {
