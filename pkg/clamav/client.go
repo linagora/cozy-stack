@@ -89,7 +89,10 @@ func (c *Client) Ping(ctx context.Context) error {
 		return wrapError(err, ErrConnectionFailed)
 	}
 
-	dialer := &net.Dialer{Timeout: c.timeout}
+	// One deadline for the connection and the exchange: a busy clamd can be
+	// slow to accept the connection.
+	deadline := c.deadline(ctx)
+	dialer := &net.Dialer{Deadline: deadline}
 	conn, err := dialer.DialContext(ctx, "tcp", c.address)
 	if err != nil {
 		c.log.Debugf("Failed to connect to ClamAV at %s: %v", c.address, err)
@@ -97,7 +100,7 @@ func (c *Client) Ping(ctx context.Context) error {
 	}
 	defer conn.Close()
 
-	if err := conn.SetDeadline(c.deadline(ctx)); err != nil {
+	if err := conn.SetDeadline(deadline); err != nil {
 		return wrapError(err, ErrConnectionFailed)
 	}
 
@@ -132,7 +135,10 @@ func (c *Client) Scan(ctx context.Context, r io.Reader) (*ScanResult, error) {
 	}
 
 	c.log.Debugf("Connecting to ClamAV daemon at %s", c.address)
-	dialer := &net.Dialer{Timeout: c.timeout}
+	// One deadline for the connection and the exchange: a busy clamd can be
+	// slow to accept the connection.
+	deadline := c.deadline(ctx)
+	dialer := &net.Dialer{Deadline: deadline}
 	conn, err := dialer.DialContext(ctx, "tcp", c.address)
 	if err != nil {
 		c.log.Debugf("Failed to connect to ClamAV at %s: %v", c.address, err)
@@ -140,7 +146,7 @@ func (c *Client) Scan(ctx context.Context, r io.Reader) (*ScanResult, error) {
 	}
 	defer conn.Close()
 
-	if err := conn.SetDeadline(c.deadline(ctx)); err != nil {
+	if err := conn.SetDeadline(deadline); err != nil {
 		return errorResult("failed to set deadline", err), wrapError(err, ErrConnectionFailed)
 	}
 
