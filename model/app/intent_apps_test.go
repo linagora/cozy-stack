@@ -42,7 +42,8 @@ func TestListIntentApps(t *testing.T) {
 	manifest := `{"slug": "mail", "type": "webapp", "version": "1.0.0", "permissions": {},
 	  "intents": [{"action": "OPEN", "type": ["io.cozy.mails"]}]}`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, WebappManifestName), []byte(manifest), 0o600))
-	// notes is given a directory without a manifest: its doc stays listed.
+	// notes is given a directory without a manifest: GetWebappBySlug cannot
+	// serve it, so it is left out.
 	SetupAppsDir(map[string]string{"mail": dir, "notes": t.TempDir()})
 	t.Cleanup(func() { delete(appsdir, "mail"); delete(appsdir, "notes") })
 
@@ -53,10 +54,8 @@ func TestListIntentApps(t *testing.T) {
 		require.NotContains(t, bySlug, man.Slug(), "each app is listed once")
 		bySlug[man.Slug()] = man
 	}
-	require.Len(t, bySlug, 3, "the doc that does not decode is left out")
-	require.NotNil(t, bySlug["notes"])
-	assert.False(t, bySlug["notes"].FromAppsDir)
-	assert.Equal(t, "notes.client_url", bySlug["notes"].ClientURLFlag())
+	require.Len(t, bySlug, 2, "the doc that does not decode is left out")
+	assert.NotContains(t, bySlug, "notes")
 
 	drive := bySlug["drive"]
 	assert.Equal(t, "io.cozy.apps/drive", drive.ID())
