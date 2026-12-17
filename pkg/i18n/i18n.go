@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -13,7 +14,12 @@ import (
 	"github.com/leonelquinteros/gotext"
 )
 
-var translations = make(map[string]*gotext.Po)
+// translations is read by every Translate and written by LoadLocale, which
+// runs at each render of a page or mail of a context with a dynamic locale.
+var (
+	translationsMu sync.RWMutex
+	translations   = make(map[string]*gotext.Po)
+)
 
 // LoadLocale creates the translation object for a locale from the content of a .po file
 func LoadLocale(locale, contextName string, rawPO []byte) {
@@ -23,7 +29,16 @@ func LoadLocale(locale, contextName string, rawPO []byte) {
 	if contextName != "" {
 		identifier = contextName + "/" + locale
 	}
+	translationsMu.Lock()
 	translations[identifier] = po
+	translationsMu.Unlock()
+}
+
+func lookupPo(identifier string) (*gotext.Po, bool) {
+	translationsMu.RLock()
+	defer translationsMu.RUnlock()
+	po, ok := translations[identifier]
+	return po, ok
 }
 
 // Translator returns a translation function of the locale specified
@@ -50,13 +65,13 @@ func TranslatorHTML(locale, contextName string) func(key string, vars ...interfa
 
 // Translate translates the given key on the specified locale.
 func Translate(key, locale, contextName string, vars ...interface{}) string {
-	if po, ok := translations[contextName+"/"+locale]; ok && po.IsTranslated(key) {
+	if po, ok := lookupPo(contextName + "/" + locale); ok && po.IsTranslated(key) {
 		return po.Get(key, vars...)
 	}
-	if po, ok := translations[locale]; ok && po.IsTranslated(key) {
+	if po, ok := lookupPo(locale); ok && po.IsTranslated(key) {
 		return po.Get(key, vars...)
 	}
-	if po, ok := translations[consts.DefaultLocale]; ok {
+	if po, ok := lookupPo(consts.DefaultLocale); ok {
 		translated := po.Get(key, vars...)
 		if translated != key && translated != "" {
 			return translated
