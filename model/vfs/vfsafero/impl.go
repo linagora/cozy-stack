@@ -186,9 +186,7 @@ func (afs *aferoVFS) CreateDir(doc *vfs.DirDoc, opts ...vfs.CreateOptions) error
 		return err
 	}
 	var rollback bool
-	if index, ok := afs.Indexer.(interface {
-		CreateNamedDirDocWithRollback(*vfs.DirDoc) (bool, error)
-	}); ok && doc.ID() != "" {
+	if index, ok := afs.Indexer.(vfs.NamedDirRollbackIndexer); ok && doc.ID() != "" {
 		rollback, err = index.CreateNamedDirDocWithRollback(doc)
 	} else {
 		if doc.ID() == "" {
