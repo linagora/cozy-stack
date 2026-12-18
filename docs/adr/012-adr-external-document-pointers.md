@@ -210,7 +210,7 @@ This feedback matters for shared drives because nightly reconciliation only repa
 
 The pilot uses a timestamped member list in the move event to avoid a lookup on every move. This can help avoid removing then restoring access for someone in both drives, but it exposes more identities to event recipients. Restrict distribution of that list.
 
-Under this proposal, before asking Docs to grant access or upgrade a reader to an editor, the service must request current membership and roles from the drive owner via `drive.sharing.describe` and use the owner's reply, not the event's list. This also applies during reconciliation. If the reply is missing, incomplete or stale, defer the grant. Unknown membership does not mean the drive is empty or deleted. This extra lookup does not make the check and the update in Docs atomic.
+Under this proposal, before asking Docs to grant access or upgrade a reader to an editor, the service must request current membership and roles from the drive owner via `drive.sharing.describe` and use the owner's reply, not the event's list. This also applies during reconciliation. Give each lookup a fresh request ID. The owner must echo it. Accept only the expected owner's reply for that drive and outstanding request. If the reply is missing, incomplete or stale, defer the grant. Unknown membership does not mean the drive is empty or deleted. This extra lookup does not make the check and the update in Docs atomic.
 
 ## Appendix B: Implementation reference and checks
 
@@ -282,6 +282,7 @@ A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to red
 - Move a parent after Stack reads the pointer but before it commits a corrective `ensure`, a targeted `remove` or a `sync` removal. In all three cases verify that Stack preserves the new placement, reports the refusal and applies the next valid item in the batch.
 - Stop Stack after it records a provisional shared move but before it publishes the event. With an empty DLQ, verify that the stale attempt is found and the service checks Docs. Test acceptance, refusal and an unknown outcome.
 - Deliver the same copy event to two service replicas before either receives a result. Lose one reply and replay the event. The attempt ID must identify one new document in Docs and one associated pointer. Confirmation clears `pending` only on that copy, not on a second copy of the same source.
+- Let a member leave after a move event and an initial membership lookup. Deliver the first reply during a second lookup and withhold the second reply. Verify that neither the event nor the delayed reply grants or upgrades access, both during the move and during reconciliation.
 - While a shared move is pending, a destination member not already allowed to see the entry cannot see it or its title.
 - If Docs refuses a shared move, the correction refreshes both listings without overwriting a newer move or exposing the title at the rejected destination.
 - Move a folder into a shared drive and have Docs refuse access changes for only some documents. Verify that only those pointers leave the rejected destination. Returning them to the same parent folder is not enough if that folder moved too.
