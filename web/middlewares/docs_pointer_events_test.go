@@ -97,6 +97,10 @@ func TestDocsPointerCaptureExcludedWrites(t *testing.T) {
 			next.DocName = old.DocName
 			next.Tags = []string{"tag"}
 		}},
+		{"content-only", realtime.EventUpdate, func(old, next *vfs.FileDoc) {
+			next.DocName = old.DocName
+			next.ByteSize = 42
+		}},
 		{"create-in-trash", realtime.EventCreate, func(_, next *vfs.FileDoc) { next.Trashed = true }},
 		{"rename-in-trash", realtime.EventUpdate, func(old, next *vfs.FileDoc) { old.Trashed, next.Trashed = true, true }},
 	} {
@@ -192,9 +196,19 @@ func TestDocsPointerCaptureMetadataWrites(t *testing.T) {
 				file.Metadata["externalCopyOf"] = "app metadata"
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(root, segment, file.DocName), nil, 0o600))
-			require.NoError(t, couchdb.CreateNamedDoc(capture.Instance, file))
+			prior, withinLimit := capture.Events()
+			require.True(t, withinLimit)
+			require.NoError(t, couchdb.CreateNamedDoc(capture, file))
 			before, withinLimit := capture.Events()
 			require.True(t, withinLimit)
+			if tc.pending || tc.ordinary {
+				require.Equal(t, prior, before)
+			} else {
+				require.Len(t, before, len(prior)+1)
+				created := before[len(prior)]
+				require.Equal(t, "com.twake.drive.file.created.v1", created.Type)
+				require.Equal(t, file.Rev(), created.Data.(docsPointerData).Revision)
+			}
 			name := file.DocName + ".txt"
 			if !tc.ordinary {
 				_, err := vfs.ModifyFileMetadata(fs, file, &vfs.DocPatch{Name: &name})

@@ -100,8 +100,8 @@ func (c *DocsPointerCapture) ObserveCommittedWrite(verb string, doc, oldDoc couc
 }
 
 // Events returns the captured projection for an explicitly authorized delivery
-// step outside the VFS lock. A false result means the capture exceeded its bound.
-// It never certifies that a higher-level VFS operation succeeded as a whole.
+// step outside the VFS lock. The bool only reports whether the capture stayed
+// within its size bound. A committed write with a lost reply may be absent.
 func (c *DocsPointerCapture) Events() ([]rabbitmq.CloudEvent, bool) {
 	if len(c.writes) > docsPointerCaptureLimit {
 		return nil, false
