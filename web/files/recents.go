@@ -3,6 +3,7 @@ package files
 import (
 	"strings"
 
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/recents"
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -72,6 +73,31 @@ func ActorInstance(c echo.Context) *instance.Instance {
 func recordEdit(c echo.Context, dir *vfs.DirDoc, file *vfs.FileDoc) {
 	if !isAutomaticWrite(c, file) {
 		RecordActivity(c, dir, file, recents.KindEdit)
+	}
+}
+
+// recordWrite gives the event of the file uploaded or the folder created by a
+// handler, the other one being nil. An automatic write of the owner gives none:
+// anyone else could send the metadata of a backup to hide what they write.
+func recordWrite(c echo.Context, action capture.Action, dir *vfs.DirDoc, file *vfs.FileDoc) {
+	origin := middlewares.OriginFromReq(c)
+	if origin == nil || origin.Actor.Owner && isAutomaticWrite(c, file) {
+		return
+	}
+	e := capture.Event{Action: action, Origin: *origin}
+	if file != nil {
+		e.Item = capture.FileItem(file)
+	} else {
+		e.Item = capture.DirItem(dir)
+	}
+	capture.Record(middlewares.GetInstance(c), e)
+}
+
+// recordOverwrite gives the event of a new content, and nothing when the
+// content is the same.
+func recordOverwrite(c echo.Context, newdoc, olddoc *vfs.FileDoc) {
+	if !newdoc.SameContent(olddoc) {
+		recordWrite(c, capture.Updated, nil, newdoc)
 	}
 }
 
