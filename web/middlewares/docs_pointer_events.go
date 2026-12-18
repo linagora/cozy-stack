@@ -53,12 +53,16 @@ type docsPointerData struct {
 	Trashed    bool   `json:"trashed"`
 }
 
+func isSettledDocsPointer(file *vfs.FileDoc) bool {
+	return file != nil && file.Mime == docsPointerMIME && file.Pointer != nil &&
+		file.Pointer.ExternalID != "" && file.Pointer.CopyOf == ""
+}
+
 // ObserveCommittedWrite receives the acknowledged CouchDB revision, including
 // the tombstone for a delete. Only snapshot scalars here, under the VFS lock.
 func (c *DocsPointerCapture) ObserveCommittedWrite(verb string, doc, oldDoc couchdb.Doc) {
-	file, ok := doc.(*vfs.FileDoc)
-	if !ok || file == nil || file.Mime != docsPointerMIME || file.Pointer == nil ||
-		file.Pointer.ExternalID == "" || file.Pointer.CopyOf != "" || file.ID() == "" || file.Rev() == "" {
+	file, _ := doc.(*vfs.FileDoc)
+	if !isSettledDocsPointer(file) || file.ID() == "" || file.Rev() == "" {
 		return
 	}
 	var kind string
@@ -71,9 +75,8 @@ func (c *DocsPointerCapture) ObserveCommittedWrite(verb string, doc, oldDoc couc
 	case realtime.EventDelete:
 		kind = "destroyed"
 	case realtime.EventUpdate:
-		old, ok := oldDoc.(*vfs.FileDoc)
-		if !ok || old == nil || old.ID() != file.ID() || old.Mime != docsPointerMIME ||
-			old.Pointer == nil || old.Pointer.ExternalID != file.Pointer.ExternalID || old.Pointer.CopyOf != "" {
+		old, _ := oldDoc.(*vfs.FileDoc)
+		if !isSettledDocsPointer(old) || old.ID() != file.ID() || old.Pointer.ExternalID != file.Pointer.ExternalID {
 			return
 		}
 		switch {
