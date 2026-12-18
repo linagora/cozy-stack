@@ -128,9 +128,15 @@ func TestDocsTransportBrokerReplies(t *testing.T) {
 				ctx, cancel = context.WithTimeout(ctx, time.Second)
 				defer cancel()
 			}
+			endpoint := "amqp://guest:guest@" + ln.Addr().String() + "/"
+			if tc.name == "channel-close-after-ack" {
+				// The private socket must survive its setup budget until the
+				// longer publish/cleanup deadline cancels it.
+				endpoint += "?connection_timeout=500"
+			}
 			result := make(chan error, 1)
 			go func() {
-				result <- publishThroughDocsTestBroker(ctx, "amqp://guest:guest@"+ln.Addr().String()+"/", tc.org, nil)
+				result <- publishThroughDocsTestBroker(ctx, endpoint, tc.org, nil)
 			}()
 			require.NoError(t, docsTestReceive(t, withheld), "must stall at the intended AMQP reply")
 			got := docsTestReceive(t, result)

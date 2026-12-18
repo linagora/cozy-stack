@@ -57,34 +57,48 @@ func dialDocsBrokerOnce(ctx context.Context, url string, timeout time.Duration, 
 	if tlsConfig == nil {
 		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
-	dialer := net.Dialer{Timeout: timeout}
-	closeSocket := func() {}
+	setupCtx, cancel := ctx, func() {}
+	if timeout != 0 {
+		setupCtx, cancel = context.WithTimeout(ctx, timeout)
+	}
+	defer cancel()
+
+	var dialer net.Dialer
+	var socket net.Conn
+	var stopSetup func() bool
 	conn, err := amqp.DialConfig(url, amqp.Config{
 		TLSClientConfig: tlsConfig,
 		Dial: func(network, addr string) (net.Conn, error) {
-			socket, err := dialer.DialContext(ctx, network, addr)
+			raw, err := dialer.DialContext(setupCtx, network, addr)
 			if err != nil {
 				return nil, err
 			}
-			// AMQP clears its handshake deadline on open-ok. Close the private
-			// socket on cancellation even during channel/confirm RPCs.
-			stop := context.AfterFunc(ctx, func() { _ = socket.Close() })
-			closeSocket = func() {
-				stop()
-				_ = socket.Close()
-			}
-			if timeout != 0 {
-				if err := socket.SetDeadline(time.Now().Add(timeout)); err != nil {
-					return nil, err
-				}
-			}
-			return socket, nil
+			socket = raw
+			// Closing the private socket enforces the setup budget even when
+			// AMQP changes its own socket deadlines.
+			stopSetup = context.AfterFunc(setupCtx, func() { _ = raw.Close() })
+			return raw, nil
 		},
 	})
+	if stopSetup != nil {
+		stopSetup()
+	}
+	if setupErr := setupCtx.Err(); setupErr != nil {
+		err = setupErr
+	}
 	if err != nil {
-		// Release the failed handshake's socket and callback before retrying.
-		closeSocket()
+		if socket != nil {
+			_ = socket.Close()
+		}
 		return nil, nil, err
+	}
+
+	// The URI budget is for setup only. The caller still bounds the private
+	// connection through channel/confirm setup, publishing and cleanup.
+	stop := context.AfterFunc(ctx, func() { _ = socket.Close() })
+	closeSocket := func() {
+		stop()
+		_ = socket.Close()
 	}
 	return conn, closeSocket, nil
 }
