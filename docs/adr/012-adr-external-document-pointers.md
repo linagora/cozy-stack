@@ -234,6 +234,8 @@ Under this proposal, before asking Docs to grant access or upgrade a reader to a
 
 **Proposed addition: `drive.pointer.describe`.** After a refusal or a missed event, the service can ask Stack about one pointer by instance, app, MIME type, external document ID and `fileId`. Stack checks the service's scope and the pointer's identity before returning its current `_rev`, drive (or personal space), parent folder and a version of the parent chain that changes when an ancestor moves. The service sends that version with `expectedRev` for a targeted move or removal. Only the requesting service receives the reply. A missing or unverifiable result never authorizes a write.
 
+What if the lost event was the only way to learn the `fileId`? Before sending an `ensure` that can create a pointer, the service assigns that item a unique request ID and keeps it across retries and restarts. Stack chooses the file ID. Even after a crash, the service must be able to call `drive.pointer.describe` with the original request ID instead of the unknown `fileId` and recover the actual instance and `fileId` of the pointer Stack created or reused, including after redirection. The same scope and identity checks apply. Stack must never substitute another pointer to the same document.
+
 ### Message acknowledgements and delivery guarantees
 
 Stack and `twake-docs-side-service` use two RabbitMQ mechanisms in both directions:
@@ -282,6 +284,7 @@ A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to red
 ### Tests before enabling an action that needs both systems
 
 - Move a parent after Stack reads the pointer but before it commits a corrective `ensure`, a targeted `remove` or a `sync` removal. In all three cases verify that Stack preserves the new placement, reports the refusal and applies the next valid item in the batch.
+- Have `ensure` create a pointer in Finance and lose its event. Keep another pointer to the same document in Direction. After a restart, recover the Finance pointer by request ID alone, check its current placement and permissions, then issue a targeted `remove`. Verify that only the Finance pointer disappears. Repeat with an `ensure` that reuses an existing pointer.
 - Stop Stack after it records a pending trash action. Before the next recovery scan, empty the trash manually and, in a separate run, let automatic cleanup run. In both cases verify that recovery finds the attempt and restores the pointer when Docs refuses the action.
 - Interrupt a folder move after the folder changes location but before Stack has recorded recovery details for every pointer. Verify that new viewers see no pointer titles, even for entries not yet marked `pending`. After restart, recovery must find every affected pointer. Repeat with a move that never committed in Stack and verify that the service requests no access change in Docs.
 - Stop Stack after it records a provisional shared move but before it publishes the event. With an empty DLQ, verify that the stale attempt is found and the service checks Docs. Test acceptance, refusal and an unknown outcome.
