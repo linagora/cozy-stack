@@ -38,7 +38,7 @@ Accepting this ADR does **not** activate the integration.
 
 Consequences:
 
-- A role shown in Drive is information, not a grant.
+- A personal pointer may show your role in Docs. This label does not grant access. A shared drive uses the same pointer for everyone, so it shows no Docs role.
 - Removing the pointer itself does not delete the document. Drive will not offer a separate action to permanently delete the document in Docs.
 - Drive does not offer downloads or file version history for Docs pointers. The other applicable Drive actions must work, including creating, copying, renaming, moving, trashing and restoring. A copy stays pending until Docs creates a distinct document and `twake-docs-side-service` associates it with the copied entry.
 - Ordinary Drive files do not change: they are still stored, opened and shared as before, without Docs.
@@ -198,7 +198,9 @@ The service sends the time it read the source state (`asOf`), not the time it se
 - **Parent folder moves.** Alice can move a folder from Finance into her personal drive without changing a pointer's revision or timestamp. The pointer was absent from the personal list because it was in Finance when the service built the list. If Stack cannot establish that the pointer's placement has remained unchanged since then, it must skip the `sync` removal and report the pointer to the service.
 - **Duplicates and out-of-order commands.** A matching title does not prove that Stack has already processed a command. Stack records the accepted source revision when available and the corresponding `asOf`, even when the visible state is unchanged. It rejects older updates. For example, if Alice renames A to B and back to A, accepting the newer `ensure(A)` must prevent a delayed `ensure(B)` from restoring B. A known exact replay needs no write. If two updates conflict at the same source revision (or the same `asOf` without comparable revisions), Stack refuses the conflicting update.
 
-The title belongs to the document, but the displayed role depends on the person. For each pointer, Stack tracks the title and role separately, whether it compares source revisions or `asOf` times. A title correction leaves both the role and its version untouched. If a delayed command carries an outdated title but a newer role, Stack ignores the title and applies the role.
+The title belongs to the document, but the displayed role depends on the person. For a personal pointer, Stack tracks the title and role separately, whether it compares source revisions or `asOf` times. A title correction leaves both the role and its version untouched. If a delayed command carries an outdated title but a newer role, Stack ignores the title and applies the role.
+
+A shared-drive pointer stores the title and its version, but no personal role or role version. When a personal pointer moves into a shared drive, Stack removes both role fields before members can see it.
 
 To settle a title conflict, the service gets the exact pointer's `_rev` from `drive.pointer.describe`, then rereads Docs. Since `describe` omits the title, the service always sends Stack the freshly read title, its source revision if available and `asOf`. It identifies the original conflict and sets `expectedRev` to the `_rev` it just read.
 
@@ -230,7 +232,7 @@ Under this proposal, before asking Docs to grant access or upgrade a reader to a
 
 | Operation | What Stack does |
 | --- | --- |
-| `ensure` | Create or update a pointer. Use the same operation to rename it, move it to a specified folder or update its displayed role. Set `onlyIfExists` to avoid creating a missing pointer. |
+| `ensure` | Create or update a pointer. Use the same operation to rename it, move it to a specified folder or update the displayed role on a personal pointer. Set `onlyIfExists` to avoid creating a missing pointer. |
 | `trash` | Move the pointer to the Drive trash. |
 | `restore` | Bring the pointer back from the Drive trash. |
 | `remove` | Permanently remove the pointer, not the document in Docs. |
@@ -265,7 +267,8 @@ A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to red
 - Ordinary API writes must not set those fields. Stack must exclude pointers from both initial and incremental replication in legacy Cozy-to-Cozy sharing. This restriction does not apply to Docs synchronization or shared drives.
 - Give the older source revision a later `asOf` than the newer revision. Deliver the two updates in both orders and verify that the newer revision wins each time.
 - Keep Docs at title B, revision 7. Deliver A then B in separate batches, both at revision 7, and repeat in reverse order. Verify that Stack refuses the conflicting update and ends at B in both runs, correcting A but not rewriting B. Repeat with equal `asOf` values and no source revision. Change the pointer between the service's read and the correction and verify that Stack preserves the intervening edit. Replay an accepted command exactly and verify no second write.
-- Start with title B and role editor, both at revision 7 in Stack. Refuse title A at 7. Before the service rereads Docs, change the title to C and the role to reader at 8, then change only the title back to B at 9. Verify that the title correction records B at 9 but leaves editor at 7. Deliver the delayed update from 8. Stack must keep B at 9 and apply reader at 8. Repeat with increasing `asOf` times and no source revisions.
+- Move a personal pointer with a role into a shared drive. Have two members open the same pointer, one a reader in Docs and the other an editor. Verify that the shared entry contains neither a role nor a role version, that Drive shows neither member a Docs role and that only the editor can edit the document in Docs.
+- Start with a personal pointer with title B and role editor, both at revision 7 in Stack. Refuse title A at 7. Before the service rereads Docs, change the title to C and the role to reader at 8, then change only the title back to B at 9. Verify that the title correction records B at 9 but leaves editor at 7. Deliver the delayed update from 8. Stack must keep B at 9 and apply reader at 8. Repeat with increasing `asOf` times and no source revisions.
 - Delay delivery of the revision 7 refusal until Stack accepts revision 8. Try to correct the revision 7 conflict using the current Stack `_rev` and a fresh title at revision 9. Verify that Stack refuses the obsolete correction without a write, even though neither `_rev` nor the source version is stale.
 - Keep the title conflict and Stack `_rev` current. Have a second service replica send a different title as a correction with the matching `expectedRev`, an older `asOf` and no comparable source revision. Verify that Stack refuses the correction without changing the title, its stored `asOf` or `_rev`.
 - A `sync` needs a complete personal list. Never send individual pages as complete lists. If the scan stops early or cannot fit in one `sync` (10,000 entries per list, 16 MiB per encoded batch), skip that `sync` and report the incomplete repair. Test 10,001 entries, an oversized body and an interrupted scan. No pointer may be deleted on the strength of a partial list.
