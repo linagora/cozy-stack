@@ -129,7 +129,8 @@ func validRoot(dir *vfs.DirDoc) bool {
 	return dir.ID() == consts.RootDirID && dir.Fullpath == "/" && dir.DirID == "" && dir.RestorePath == ""
 }
 
-// privateFolder returns nil without error only for a missing, trashed or exposed folder.
+// privateFolder returns nil without error only for a missing, trashed or exposed
+// folder, or one in a reserved sharing subtree.
 func privateFolder(inst *instance.Instance, id string) (*vfs.DirDoc, error) {
 	var chain []*vfs.DirDoc
 	seen := map[string]bool{}
@@ -163,7 +164,7 @@ func privateFolder(inst *instance.Instance, id string) (*vfs.DirDoc, error) {
 		}
 		id = dir.DirID
 	}
-	if seen[consts.TrashDirID] {
+	if seen[consts.TrashDirID] || seen[consts.SharedWithMeDirID] || seen[consts.NoLongerSharedDirID] {
 		return nil, nil
 	}
 	exposed, err := exposedFolders(inst, chain)
