@@ -52,8 +52,9 @@ func TestPointerForcedReplicationDoesNotObserveCommittedWrite(t *testing.T) {
 	handle, err := vfs.Create(fs, "/original.txt")
 	require.NoError(t, err)
 	_, err = handle.Write([]byte(content))
+	closeErr := handle.Close()
 	require.NoError(t, err)
-	require.NoError(t, handle.Close())
+	require.NoError(t, closeErr)
 
 	file, err := fs.FileByPath("/original.txt")
 	require.NoError(t, err)
@@ -86,6 +87,7 @@ func TestPointerForcedReplicationDoesNotObserveCommittedWrite(t *testing.T) {
 	replication.indexer = index
 	renamed := local.Clone().(*vfs.FileDoc)
 	renamed.DocName = "replicated.txt"
+	renamed.Pointer = nil
 	renamed.ResetFullpath()
 	require.NoError(t, fs.UseSharingIndexer(replication).UpdateFileDoc(local, renamed))
 

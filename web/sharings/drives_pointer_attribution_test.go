@@ -81,8 +81,6 @@ func TestSharedDrivePointerRenameAttribution(t *testing.T) {
 		{"http-proxy-drive-token-only", file.ID(), env.tsA.URL, memberToken, "", env.tsB.URL, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			before, err := env.acme.VFS().FileByID(tc.id)
-			require.NoError(t, err)
 			path := "/sharings/drives/" + env.firstSharingID + "/" + tc.id
 			if tc.ownerURL != "" {
 				recipientDrive.Members[0].Instance = tc.ownerURL
@@ -115,10 +113,10 @@ func TestSharedDrivePointerRenameAttribution(t *testing.T) {
 			saved, err := env.acme.VFS().FileByID(tc.id)
 			require.NoError(t, err)
 			require.Equal(t, name, saved.DocName)
-			require.NotEqual(t, before.Rev(), patchRev)
+			require.NotEqual(t, observed.beforeRevision, patchRev)
 			require.Equal(t, patchRev, saved.Rev())
 			if tc.id == ordinaryID || tc.id == unidentifiedID {
-				require.Equal(t, before.Mime, saved.Mime)
+				require.Equal(t, observed.beforeMIME, saved.Mime)
 				require.Nil(t, saved.Pointer)
 				require.Equal(t, "docs-checklist", saved.Metadata["externalId"])
 				require.Empty(t, observed.events)
@@ -171,6 +169,8 @@ func (f *pointerRenameFixture) record(observation pointerRenameObservation) {
 }
 
 type pointerRenameObservation struct {
+	beforeRevision      string
+	beforeMIME          string
 	events              []rabbitmq.CloudEvent
 	complete            bool
 	driveTokenAtIngress bool
@@ -211,7 +211,10 @@ func observePointerRename(armed *atomic.Pointer[pointerRenameFixture]) func(*ech
 				}
 				capture.ObserveCommittedWrite(realtime.EventUpdate, after, before)
 				events, complete := capture.Events()
-				fixture.record(pointerRenameObservation{events: events, complete: complete, driveTokenAtIngress: driveTokenAtIngress})
+				fixture.record(pointerRenameObservation{
+					beforeRevision: before.Rev(), beforeMIME: before.Mime,
+					events: events, complete: complete, driveTokenAtIngress: driveTokenAtIngress,
+				})
 				return nil
 			}
 		})
