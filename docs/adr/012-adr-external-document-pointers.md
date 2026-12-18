@@ -71,7 +71,7 @@ flowchart LR
 - **From Docs to Drive.** When someone creates, renames or shares a document, the service reads the current state from Docs and asks Stack to create, update or remove the corresponding pointers.
 - **From Drive to Docs.** Stack reports what happened to a pointer and who acted. The service determines whether to request a change in Docs on that person's behalf. For example, copying a pointer requires a new document in Docs. An event is not permission to make that change, nor proof that a command succeeded.
 - **Shared drives.** When a pointer enters a shared drive or someone joins, leaves or changes roles, the service asks Docs to update access. Before requesting new or broader access, it must ask the Stack that owns the drive for the current members and their roles. Even a recent move event can list someone who has since left. If the owner cannot confirm the current roles, the service defers the grant. Docs decides which rights each person retains. The service does not change who belongs to the drive.
-- **Periodic checks.** The service refreshes membership-based access and asks Stack to rebuild personal listings from current Docs permissions. This does not depend on receiving every event in order. Personal repair leaves shared-drive entries, replicas received from others and copies awaiting a new document alone.
+- **Periodic checks.** The service refreshes membership-based access and asks Stack to rebuild personal listings from current Docs permissions. This does not depend on receiving every event in order. Personal repair skips shared-drive entries and copies awaiting a new document.
 
 ## In a personal drive
 
@@ -136,6 +136,7 @@ A scoped HTTP API on Stack would let us authenticate each request and return a r
 4. **No early success.** Drive can report which files or folders Stack moved. That does not mean Docs accepted the access changes. For each pointer that needs a change in Docs, Drive must wait for both systems to confirm their part before showing that change as complete. Verify recovery from an interruption before enabling the action; the current implementation does not guarantee it.
 5. **Access changes from Drive.** Before enabling an action, verify who may request the change and who may authorize it in Docs under the lab's rules, including across organizations if applicable. Stack must identify who actually performed the action. If it cannot, the service must not request a change to Docs permissions on the strength of that action.
 6. **Pending entries.** Verify that replacing a pointer's metadata through the ordinary file API cannot set or clear `pending`. While a move is pending, verify that a destination member who had no prior access cannot discover the entry or its title through direct reads, folder listings, change feeds or realtime notifications.
+7. **Legacy folder sharing.** Before enabling pointer writes, verify that recipients receive neither the pointer nor its title or external ID through Cozy-to-Cozy replication. Test both a pointer already in the folder when sharing starts and one added or renamed later.
 
 ## Open question: how should Desktop open a pointer?
 
@@ -248,7 +249,7 @@ A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to red
 ### Identity and writes
 
 - The candidate uses native files with four protected fields: the external document, the displayed role, the source read time, and the origin of a pending copy.
-- Ordinary API writes must not set those fields. Replication may carry them to replicas but must not overwrite an original's fields.
+- Ordinary API writes must not set those fields. Stack must exclude pointers from both initial and incremental replication in legacy Cozy-to-Cozy sharing. This restriction does not apply to Docs synchronization or shared drives.
 - Inspect the resulting entries after stale, duplicate and partially applied batches.
 - For shared writes, its `scope: drive` searches across owned drives. Require a drive-specific target, or an exact file ID for an existing pointer.
 
