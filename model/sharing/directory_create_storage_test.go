@@ -122,7 +122,11 @@ func TestSharingDirectoryCreateStorageOnIndexFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			id := uuidv7()
 			docs := newBatch(id, tc.name)
-			lost := errors.New("test: files bulk outcome unknown")
+			var lost error = errors.New("test: files bulk outcome unknown")
+			if !tc.willCommit {
+				// A custom transport's dial-shaped error cannot prove a non-send.
+				lost = &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+			}
 			redirected := false
 			err := applyWithTransport(docs, func(upstream http.RoundTripper, req *http.Request) (*http.Response, error) {
 				if req.URL.Path == "/not-the-original-write" {
