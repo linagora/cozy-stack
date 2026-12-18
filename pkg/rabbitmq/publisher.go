@@ -92,47 +92,6 @@ func toAMQPPublishing(r PublishRequest, body []byte) amqp.Publishing {
 	}
 }
 
-func drainReturnedMessage(
-	returns <-chan amqp.Return,
-	returned *amqp.Return,
-) *amqp.Return {
-	if returned != nil {
-		return returned
-	}
-	select {
-	case ret, ok := <-returns:
-		if ok {
-			return &ret
-		}
-	default:
-	}
-	return nil
-}
-
-func publishConfirmResult(
-	exchange string,
-	routingKey string,
-	confirm amqp.Confirmation,
-	ok bool,
-	returned *amqp.Return,
-) error {
-	if returned != nil {
-		return &PublishReturnedError{
-			Exchange:   exchange,
-			RoutingKey: routingKey,
-			ReplyCode:  returned.ReplyCode,
-			ReplyText:  returned.ReplyText,
-		}
-	}
-	if !ok {
-		return fmt.Errorf("rabbitmq publish: confirm channel closed")
-	}
-	if !confirm.Ack {
-		return &PublishNackedError{Exchange: exchange, RoutingKey: routingKey}
-	}
-	return nil
-}
-
 func waitForPublishResult(
 	ctx context.Context,
 	exchange string,
@@ -140,30 +99,39 @@ func waitForPublishResult(
 	confirms <-chan amqp.Confirmation,
 	returns <-chan amqp.Return,
 ) error {
-	var returned *amqp.Return
-
-	for {
-		select {
-		case ret, ok := <-returns:
-			if !ok {
-				// Disable the select branch once RabbitMQ closes the channel.
-				returns = nil
-				continue
-			}
-			returned = &ret
-		case confirm, ok := <-confirms:
-			// The return and confirm can be buffered at the same time.
-			returned = drainReturnedMessage(returns, returned)
-			return publishConfirmResult(exchange, routingKey, confirm, ok, returned)
-		case <-ctx.Done():
-			// A return already received is definitive even without a confirm.
-			returned = drainReturnedMessage(returns, returned)
-			if returned != nil {
-				return publishConfirmResult(exchange, routingKey, amqp.Confirmation{}, false, returned)
-			}
-			return ctx.Err()
-		}
+	var confirm amqp.Confirmation
+	var confirmed bool
+	var canceled error
+	select {
+	case confirm, confirmed = <-confirms:
+	case <-ctx.Done():
+		canceled = ctx.Err()
 	}
+
+	// Each fresh channel has one publish and room for its single return.
+	// Prefer a known return, but never wait here for a new frame.
+	select {
+	case ret, ok := <-returns:
+		if ok {
+			return &PublishReturnedError{
+				Exchange:   exchange,
+				RoutingKey: routingKey,
+				ReplyCode:  ret.ReplyCode,
+				ReplyText:  ret.ReplyText,
+			}
+		}
+	default:
+	}
+	if canceled != nil {
+		return canceled
+	}
+	if !confirmed {
+		return fmt.Errorf("rabbitmq publish: confirm channel closed")
+	}
+	if !confirm.Ack {
+		return &PublishNackedError{Exchange: exchange, RoutingKey: routingKey}
+	}
+	return nil
 }
 
 // Publish performs the broker-side publish on this manager's shared connection.

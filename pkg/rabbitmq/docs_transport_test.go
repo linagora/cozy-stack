@@ -112,6 +112,7 @@ func TestDocsTransportBrokerReplies(t *testing.T) {
 		{"channel-open", docsTimeoutTestOrg, 20, 11, context.DeadlineExceeded, false, true},
 		{"confirm-select", docsTimeoutTestOrg, 85, 11, context.DeadlineExceeded, false, false},
 		{"publish-ack", docsTimeoutTestOrg, 60, 80, context.DeadlineExceeded, true, true},
+		{"publish-return-without-ack", "timeout-missing", 60, 80, rabbitmq.ErrPublishReturned, false, true},
 		{"channel-close-after-ack", docsTimeoutTestOrg, 20, 41, nil, true, true},
 		{"connection-close-after-ack", docsTimeoutTestOrg, 10, 51, nil, true, true},
 		{"channel-close-after-return", "timeout-missing", 20, 41, rabbitmq.ErrPublishReturned, false, true},
