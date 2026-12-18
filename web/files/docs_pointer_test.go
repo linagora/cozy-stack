@@ -117,7 +117,7 @@ func TestPointerOrdinaryFileWrites(t *testing.T) {
 	require.Equal(t, local, doc.Pointer)
 	require.Equal(t, metadata("patch"), doc.Metadata)
 
-	for _, name := range []string{"Plan v1.2", "Q3. Budget", "Notes 18.12.2026"} {
+	for _, name := range []string{"Plan", "Plan v1.2", "Q3. Budget", "Notes 18.12.2026"} {
 		t.Run(name, func(t *testing.T) {
 			e := testutils.CreateTestClient(t, ts.URL)
 			e.PATCH(fileURL).WithHeader("Authorization", auth).
