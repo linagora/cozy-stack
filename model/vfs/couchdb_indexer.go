@@ -3,6 +3,7 @@ package vfs
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path"
 	"strings"
@@ -333,6 +334,36 @@ func (c *couchdbIndexer) CreateDirDoc(doc *DirDoc) error {
 
 func (c *couchdbIndexer) CreateNamedDirDoc(doc *DirDoc) error {
 	return couchdb.CreateNamedDoc(c.db, doc)
+}
+
+// ShouldRollbackDirectoryCreate preserves existing rollback for other indexers.
+// A direct CouchDB create rolls back only if the write was rejected.
+func ShouldRollbackDirectoryCreate(index Indexer, doc *DirDoc, err error) bool {
+	if _, direct := index.(*couchdbIndexer); !direct {
+		return true
+	}
+	// The named create also rejects a supplied revision before sending the request.
+	if couchdb.IsRequestPreparationError(err) || (doc.ID() != "" && doc.Rev() != "") {
+		return true
+	}
+	rejection, ok := couchdb.IsCouchError(err)
+	if !ok {
+		return false
+	}
+	switch rejection.StatusCode {
+	case http.StatusBadRequest:
+		return rejection.Name == "bad_request" || rejection.Name == "bad_id"
+	case http.StatusUnauthorized:
+		return rejection.Name == "unauthorized"
+	case http.StatusForbidden:
+		return rejection.Name == "forbidden"
+	case http.StatusNotFound:
+		return couchdb.IsNoDatabaseError(err)
+	case http.StatusConflict:
+		return rejection.Name == "conflict"
+	default:
+		return false
+	}
 }
 
 func (c *couchdbIndexer) UpdateDirDoc(olddoc, newdoc *DirDoc) error {
