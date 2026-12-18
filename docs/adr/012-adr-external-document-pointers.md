@@ -106,7 +106,7 @@ Docs tracks the source of each shared-drive grant, as it already does in the pil
 
 ### What if Docs refuses the move?
 
-If Bob's move requires an access change in Docs, Stack sets `pending` in the pointer's metadata and publishes the move event. This flag is the only status Drive needs from Stack. How Drive presents it is a separate frontend decision. Drive must not reveal the entry or its title to anyone not already allowed to see them.
+If Bob's move requires an access change in Docs, Stack sets `pending` in the pointer's metadata and publishes the move event. This flag is the only status Drive needs from Stack. How Drive presents it is a separate frontend decision. Until Docs confirms the move, Stack must not reveal the entry or its title to anyone who would gain access through the move. Hiding it in Drive alone is not enough.
 
 `twake-docs-side-service` asks Docs to change access for Finance members.
 
@@ -135,6 +135,7 @@ A scoped HTTP API on Stack would let us authenticate each request and return a r
 3. **Explicit activation and measurement.** Enable commands and events explicitly for known participants before exposing the UI. Measure missed writes, retries, queue delay, differences found during repair, and stale titles. Test actual access and revocation in Docs separately.
 4. **No early success.** Drive can report which files or folders Stack moved. That does not mean Docs accepted the access changes. For each pointer that needs a change in Docs, Drive must wait for both systems to confirm their part before showing that change as complete. Verify recovery from an interruption before enabling the action; the current implementation does not guarantee it.
 5. **Access changes from Drive.** Before enabling an action, verify who may request the change and who may authorize it in Docs under the lab's rules, including across organizations if applicable. Stack must identify who actually performed the action. If it cannot, the service must not request a change to Docs permissions on the strength of that action.
+6. **Pending entries.** Verify that replacing a pointer's metadata through the ordinary file API cannot set or clear `pending`. While a move is pending, verify that a destination member who had no prior access cannot discover the entry or its title through direct reads, folder listings, change feeds or realtime notifications.
 
 ## Open question: how should Desktop open a pointer?
 
@@ -153,7 +154,7 @@ This proposal does not:
 
 ### Who handles rollback?
 
-Stack and Docs cannot commit a change together. For actions that need both systems, Stack marks the provisional entry with a `pending` field in its metadata. It clears the field when Docs confirms the action or Stack completes the correction. Drive-only changes need no confirmation from Docs.
+Stack and Docs cannot commit a change together. For actions that need both systems, Stack marks the provisional entry with a `pending` field in its metadata. Only Stack can set or clear `pending`. Ordinary writes must preserve it even when replacing all other metadata. Stack clears it when Docs confirms the action or Stack completes the correction. Drive-only changes need no confirmation from Docs.
 
 When Docs refuses an action, `twake-docs-side-service` sends Stack a command to correct the entry. For example, it asks Stack to move a pointer back after a refused move, trash a copy that Docs refused to create, or restore a pointer after a refused trash operation.
 
