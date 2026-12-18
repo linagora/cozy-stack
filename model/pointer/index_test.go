@@ -61,7 +61,7 @@ func TestPointerIndexVisibility(t *testing.T) {
 					return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 				})
 				r := ScopeResolver{inst: &instance.Instance{Domain: "pointer.example.test"}}
-				files, err := r.documentPage("text/plain", "doc", "")
+				files, err := r.documentPage("text/plain", "doc", "", legacyDocumentLookup)
 				if tc.wantError == "" {
 					require.NoError(t, err)
 					require.Len(t, files, 1)

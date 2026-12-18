@@ -13,6 +13,17 @@ import (
 
 const lookupPageSize = 100
 
+type documentLookup struct {
+	field   string
+	index   *mango.Index
+	matches func(*vfs.FileDoc, string, string) bool
+}
+
+var (
+	legacyDocumentLookup  = documentLookup{"metadata.externalId", couchdb.PointerFilesIndex, matchesDocument}
+	trustedDocumentLookup = documentLookup{"pointer.externalId", couchdb.TrustedPointerFilesIndex, matchesTrustedDocument}
+)
+
 // FindByItem returns live candidates and their lookup scope for a checked
 // item on this instance. An exact file reports its current scope, or no scope
 // on a miss. Neither the scope nor a match authorizes a write. In particular,
@@ -105,7 +116,8 @@ func matchesDocument(file *vfs.FileDoc, mime, docExternalID string) bool {
 }
 
 func matchesTrustedDocument(file *vfs.FileDoc, mime, docExternalID string) bool {
-	return file.Mime == mime && file.Pointer != nil && file.Pointer.CopyOf == "" && file.Pointer.ExternalID == docExternalID
+	return file.Type == consts.FileType && file.Mime == mime && file.Pointer != nil &&
+		file.Pointer.CopyOf == "" && file.Pointer.ExternalID == docExternalID
 }
 
 // FindByExternalID returns all live candidates for a document in an explicit
@@ -113,18 +125,29 @@ func matchesTrustedDocument(file *vfs.FileDoc, mime, docExternalID string) bool 
 // proof of origin nor permission to write. An empty result says nothing about
 // the trash or about copies still waiting for their own document ID.
 func (r *ScopeResolver) FindByExternalID(mime, docExternalID, scope string) ([]*vfs.FileDoc, error) {
+	return r.findByExternalID(mime, docExternalID, scope, legacyDocumentLookup)
+}
+
+// FindTrustedByExternalID returns all live candidates with the server-owned
+// document identity in the given scope, excluding pending copies. It does not
+// select among duplicates or establish permission to update or create a file.
+func (r *ScopeResolver) FindTrustedByExternalID(mime, docExternalID, scope string) ([]*vfs.FileDoc, error) {
+	return r.findByExternalID(mime, docExternalID, scope, trustedDocumentLookup)
+}
+
+func (r *ScopeResolver) findByExternalID(mime, docExternalID, scope string, lookup documentLookup) ([]*vfs.FileDoc, error) {
 	if mime == "" || docExternalID == "" || (scope != ScopePersonal && scope != ScopeDrive) {
 		return nil, errors.New("pointer lookup requires a MIME type, document ID and explicit scope")
 	}
 	var matches []*vfs.FileDoc
 	for after := ""; ; {
-		files, err := r.documentPage(mime, docExternalID, after)
+		files, err := r.documentPage(mime, docExternalID, after, lookup)
 		if err != nil {
 			return nil, err
 		}
 		for _, file := range files {
 			// CouchDB string collation need not imply byte equality.
-			if !matchesDocument(file, mime, docExternalID) {
+			if !lookup.matches(file, mime, docExternalID) {
 				continue
 			}
 			placement, ok, err := r.FileScope(file)
@@ -144,18 +167,17 @@ func (r *ScopeResolver) FindByExternalID(mime, docExternalID, scope string) ([]*
 
 // A Mango bookmark can skip the next file if the last row was deleted.
 // Page by file ID within the document instead.
-func (r *ScopeResolver) documentPage(mime, docExternalID, after string) ([]*vfs.FileDoc, error) {
-	index := couchdb.PointerFilesIndex
+func (r *ScopeResolver) documentPage(mime, docExternalID, after string, lookup documentLookup) ([]*vfs.FileDoc, error) {
 	req := &couchdb.FindRequest{
-		UseIndex: index.Request.DDoc,
+		UseIndex: lookup.index.Request.DDoc,
 		Selector: mango.And(
-			mango.Equal("metadata.externalId", docExternalID),
+			mango.Equal(lookup.field, docExternalID),
 			mango.Gt("_id", after),
 			mango.Equal("type", consts.FileType),
 			mango.Equal("mime", mime),
 		),
 		Sort: mango.SortBy{
-			{Field: "metadata.externalId", Direction: mango.Asc},
+			{Field: lookup.field, Direction: mango.Asc},
 			{Field: "_id", Direction: mango.Asc},
 		},
 		Limit: lookupPageSize,
@@ -163,7 +185,7 @@ func (r *ScopeResolver) documentPage(mime, docExternalID, after string) ([]*vfs.
 	var files []*vfs.FileDoc
 	err := couchdb.FindDocs(r.inst, consts.Files, req, &files)
 	if couchdb.IsNoUsableIndexError(err) {
-		if err := couchdb.DefineIndex(r.inst, index); err != nil {
+		if err := couchdb.DefineIndex(r.inst, lookup.index); err != nil {
 			return nil, err
 		}
 		err = couchdb.FindDocs(r.inst, consts.Files, req, &files)
