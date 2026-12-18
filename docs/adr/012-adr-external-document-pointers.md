@@ -51,6 +51,8 @@ The lab lists allowed pointer file types (MIME types) in `pointers.mimes`, but t
 
 Stack exposes this mapping to Drive. For a Grist pointer, Drive uses only the designated app's icon and the opening route declared for that MIME type in its manifest's `pointers` section. Drive inserts the document's external ID into that route. If the mapping is missing, the app is not installed or its manifest has no matching opening route, Drive does not open the pointer or pass the ID to another app.
 
+Renaming or copying a pointer must preserve its MIME type and the app that opens it. Stack rejects a rename or a named copy if the proposed name would change the pointer's type. For example, Alice can rename a Docs pointer from `Report` to `Annual report`, but Stack rejects `Report.txt` because Stack would classify it as plain text.
+
 ## How twake-docs-side-service works
 
 `twake-docs-side-service` implements the rules specific to Docs so Stack does not need to understand the Docs permissions model. It has no database of its own.
