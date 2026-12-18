@@ -485,12 +485,12 @@ func (afs *aferoVFS) DestroyFile(doc *vfs.FileDoc) error {
 	if err != nil {
 		return err
 	}
+	if err = afs.Indexer.DestroyFileDoc(doc); err != nil {
+		return err
+	}
 	vfs.DiskQuotaAfterDestroy(afs, diskUsage, doc.ByteSize)
 	err = afs.fs.Remove(name)
 	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	if err = afs.Indexer.DestroyFileDoc(doc); err != nil {
 		return err
 	}
 	versions, err := vfs.VersionsFor(afs, doc.DocID)
