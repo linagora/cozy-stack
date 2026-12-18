@@ -134,6 +134,10 @@ A scoped HTTP API on Stack would let us authenticate each request and return a r
 4. **No early success.** Drive can report which files or folders Stack moved. That does not mean Docs accepted the access changes. For each pointer that needs a change in Docs, Drive must wait for both systems to confirm their part before showing that change as complete. Verify recovery from an interruption before enabling the action; the current implementation does not guarantee it.
 5. **Access changes from Drive.** Before enabling an action, verify who may request the change and who may authorize it in Docs under the lab's rules, including across organizations if applicable. Stack must identify who actually performed the action. If it cannot, the service must not request a change to Docs permissions on the strength of that action.
 
+## Open question: how should Desktop open a pointer?
+
+Desktop synchronizes pointers because they are `io.cozy.files` entries. One option is to use a dedicated file extension, as Cozy Notes does with `.cozy-note`. Desktop could then show a distinct icon and open the document in the browser without downloading its contents. A `.url` shortcut would only work reliably on Windows. The local file format and opening behavior remain undecided.
+
 ## Out of scope
 
 This proposal does not:
