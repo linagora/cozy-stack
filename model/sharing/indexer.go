@@ -27,6 +27,8 @@ type sharingIndexer struct {
 	log      *logger.Entry
 }
 
+var _ vfs.NamedDirRollbackIndexer = (*sharingIndexer)(nil)
+
 // newSharingIndexer creates an Indexer for the special purpose of the sharing.
 // It intercepts some requests to force the id and revisions of some documents,
 // and proxifies other requests to the normal couchdbIndexer (reads).
@@ -318,25 +320,25 @@ func (s *sharingIndexer) CreateDirDoc(doc *vfs.DirDoc) error {
 }
 
 func (s *sharingIndexer) CreateNamedDirDoc(doc *vfs.DirDoc) error {
-	_, err := s.CreateNamedDirDocWithRollback(doc)
+	_, err := s.updateDirDoc(nil, doc, false)
 	return err
 }
 
-// CreateNamedDirDocWithRollback tells Afero whether it can undo its mkdir on
-// failure. A reference write failure cannot roll back the preceding file write.
+// CreateNamedDirDocWithRollback keeps the new path if Files may have committed,
+// including when the subsequent sharing-index write fails.
 func (s *sharingIndexer) CreateNamedDirDocWithRollback(doc *vfs.DirDoc) (rollback bool, err error) {
-	fileWriteAccepted, err := s.updateDirDoc(nil, doc)
-	return !fileWriteAccepted, err
+	return s.updateDirDoc(nil, doc, true)
 }
 
 func (s *sharingIndexer) UpdateDirDoc(olddoc, doc *vfs.DirDoc) error {
-	_, err := s.updateDirDoc(olddoc, doc)
+	_, err := s.updateDirDoc(olddoc, doc, false)
 	return err
 }
 
-func (s *sharingIndexer) updateDirDoc(olddoc, doc *vfs.DirDoc) (fileWriteAccepted bool, err error) {
+func (s *sharingIndexer) updateDirDoc(olddoc, doc *vfs.DirDoc, protectNewStorage bool) (rollback bool, err error) {
 	if s.bulkRevs == nil {
-		return false, s.indexer.UpdateDirDoc(olddoc, doc)
+		err := s.indexer.UpdateDirDoc(olddoc, doc)
+		return err != nil && vfs.ShouldRollbackCreateDir(s.indexer, doc, err), err
 	}
 
 	if olddoc != nil && doc.Fullpath != olddoc.Fullpath {
@@ -371,12 +373,16 @@ func (s *sharingIndexer) updateDirDoc(olddoc, doc *vfs.DirDoc) (fileWriteAccepte
 	doc.SetRev(s.bulkRevs.Rev)
 	s.setDirOrFileRevisions(olddoc, nil, docs[0])
 
-	if err := couchdb.BulkForceUpdateDocs(s.db, consts.Files, docs); err != nil {
+	if protectNewStorage {
+		if rollback, err := couchdb.BulkForceCreateDirDoc(s.db, docs[0]); err != nil {
+			return rollback, err
+		}
+	} else if err := couchdb.BulkForceUpdateDocs(s.db, consts.Files, docs); err != nil {
 		return false, err
 	}
 
 	if err := UpdateFileShared(s.db, s.shared, s.bulkRevs.Revisions); err != nil {
-		return true, err
+		return false, err
 	}
 
 	if olddoc != nil {
@@ -384,7 +390,7 @@ func (s *sharingIndexer) updateDirDoc(olddoc, doc *vfs.DirDoc) (fileWriteAccepte
 	} else {
 		couchdb.RTEvent(s.db, realtime.EventUpdate, doc, nil)
 	}
-	return true, nil
+	return false, nil
 }
 
 func (s *sharingIndexer) DeleteDirDoc(doc *vfs.DirDoc) error {
