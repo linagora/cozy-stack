@@ -162,13 +162,13 @@ func TestPointerLookup(t *testing.T) {
 		require.Empty(t, scope)
 	})
 
-	page, err := r.documentPage(mime, "doc", "")
+	page, err := r.documentPage(mime, "doc", "", legacyDocumentLookup)
 	require.NoError(t, err)
 	require.Len(t, page, 100)
 	last := page[len(page)-1]
 	require.Equal(t, "copy-099", last.ID())
 	require.NoError(t, couchdb.DeleteDoc(inst, last))
-	next, err := r.documentPage(mime, "doc", last.ID())
+	next, err := r.documentPage(mime, "doc", last.ID(), legacyDocumentLookup)
 	require.NoError(t, err)
 	require.NotEmpty(t, next)
 	require.Equal(t, "personal", next[0].ID())
@@ -177,7 +177,7 @@ func TestPointerLookup(t *testing.T) {
 		f := file("collation", consts.RootDirID)
 		f.Metadata["externalId"] = "i\u200bd"
 		require.NoError(t, couchdb.CreateNamedDoc(inst, f))
-		page, err := r.documentPage(mime, "id", "")
+		page, err := r.documentPage(mime, "id", "", legacyDocumentLookup)
 		require.NoError(t, err)
 		require.Len(t, page, 1)
 		require.Equal(t, f.ID(), page[0].ID())
