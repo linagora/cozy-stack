@@ -1,11 +1,30 @@
 package couchdb
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
+
+func TestIsRequestNotSent(t *testing.T) {
+	cause := errors.New("request failed")
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"request construction", newRequestError(cause), true},
+		{"ID validation", newBadIDError(""), true},
+		{"unknown transport phase", newConnectionError(cause), false},
+		{"response read", newIOReadError(cause), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, IsRequestNotSent(fmt.Errorf("wrapped: %w", tc.err)))
+		})
+	}
+}
 
 func TestError_JSON(t *testing.T) {
 	couchError := Error{

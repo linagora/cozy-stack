@@ -1244,14 +1244,16 @@ func (c *contexter) GetContextName() string { return c.context }
 
 func makeAferoFS(t *testing.T) vfs.VFS {
 	t.Helper()
-
-	tempdir := t.TempDir()
-
 	db := &contexter{0, "swift.testvfs.example.org", "swift.testvfs.example.org", "cozy_beta"}
-	index := vfs.NewCouchdbIndexer(db)
 	mutex = config.Lock().ReadWrite(db, "vfs-afero-test")
-	aferoFs, err := vfsafero.New(db, index, &diskImpl{}, mutex,
-		&url.URL{Scheme: "file", Host: "localhost", Path: tempdir}, "io.cozy.vfs.test")
+	return makeAferoFSAt(t, db, mutex, t.TempDir(), "io.cozy.vfs.test")
+}
+
+func makeAferoFSAt(t *testing.T, db vfs.Prefixer, mu lock.ErrorRWLocker, storage, segment string) vfs.VFS {
+	t.Helper()
+	index := vfs.NewCouchdbIndexer(db)
+	aferoFs, err := vfsafero.New(db, index, &diskImpl{}, mu,
+		&url.URL{Scheme: "file", Host: "localhost", Path: storage}, segment)
 	require.NoError(t, err)
 
 	require.NoError(t, couchdb.ResetDB(db, consts.Files))

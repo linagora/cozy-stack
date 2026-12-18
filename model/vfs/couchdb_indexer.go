@@ -335,6 +335,16 @@ func (c *couchdbIndexer) CreateNamedDirDoc(doc *DirDoc) error {
 	return couchdb.CreateNamedDoc(c.db, doc)
 }
 
+// ShouldRollbackCreateDir preserves existing rollback for other indexers.
+// A direct CouchDB create rolls back only if it was not sent or was rejected.
+func ShouldRollbackCreateDir(index Indexer, doc *DirDoc, err error) bool {
+	if _, direct := index.(*couchdbIndexer); !direct {
+		return true
+	}
+	return couchdb.IsRequestNotSent(err) || (doc.ID() != "" && doc.Rev() != "") ||
+		couchdb.IsDirectoryCreateRejected(err)
+}
+
 func (c *couchdbIndexer) UpdateDirDoc(olddoc, newdoc *DirDoc) error {
 	newdoc.SetID(olddoc.ID())
 	newdoc.SetRev(olddoc.Rev())
