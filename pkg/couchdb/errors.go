@@ -62,6 +62,10 @@ type Error struct {
 	Name        string `json:"error"`
 	Reason      string `json:"reason"`
 	Original    error  `json:"-"`
+
+	requestNotSent             bool
+	directResponse             bool
+	directoryCreateSetupFailed bool
 }
 
 func (e *Error) Error() string {
@@ -205,11 +209,9 @@ func isBadArgError(err error) bool {
 	return strings.Contains(couchErr.Reason, "badarg")
 }
 
-const requestBuildFailure = "could not create a request to the server"
-
-// IsRequestPreparationError reports failures before sending a request.
-// Encoding errors are distinct from response decoding and transport errors.
-func IsRequestPreparationError(err error) bool {
+// IsRequestNotSent reports failures known to precede a CouchDB write.
+// Encoding failures are distinct from response decoding and transport errors.
+func IsRequestNotSent(err error) bool {
 	var marshaler *json.MarshalerError
 	var unsupportedType *json.UnsupportedTypeError
 	var unsupportedValue *json.UnsupportedValueError
@@ -217,19 +219,76 @@ func IsRequestPreparationError(err error) bool {
 		return true
 	}
 	couchErr, ok := IsCouchError(err)
-	return ok && couchErr.Name == "no_couch" && couchErr.Reason == requestBuildFailure && couchErr.Original != nil
+	return ok && couchErr.requestNotSent
+}
+
+// IsDirectoryCreateConflict reports a confirmed CouchDB conflict on a directory create.
+func IsDirectoryCreateConflict(err error) bool {
+	couchErr, ok := IsCouchError(err)
+	return ok && couchErr.directResponse && couchErr.StatusCode == http.StatusConflict && couchErr.Name == "conflict"
+}
+
+// directoryCreateSetupError means the initial write found no database and
+// database setup failed before another directory write could be attempted.
+type directoryCreateSetupError struct{ error }
+
+func (e directoryCreateSetupError) Unwrap() error { return e.error }
+
+func markDirectoryCreateSetupFailed(err error) error {
+	// Keep the concrete type used by the HTTP error handler.
+	if couchErr, ok := err.(*Error); ok {
+		rejection := *couchErr
+		rejection.directoryCreateSetupFailed = true
+		return &rejection
+	}
+	return directoryCreateSetupError{err}
+}
+
+// IsDirectoryCreateRejected reports a recognized rejection of the directory write.
+func IsDirectoryCreateRejected(err error) bool {
+	var setupErr directoryCreateSetupError
+	if errors.As(err, &setupErr) {
+		return true
+	}
+	couchErr, ok := IsCouchError(err)
+	if !ok {
+		return false
+	}
+	if couchErr.directoryCreateSetupFailed {
+		return true
+	}
+	if !couchErr.directResponse {
+		return false
+	}
+	switch couchErr.StatusCode {
+	case http.StatusBadRequest:
+		return couchErr.Name == "bad_request"
+	case http.StatusUnauthorized:
+		return couchErr.Name == "unauthorized"
+	case http.StatusForbidden:
+		return couchErr.Name == "forbidden"
+	case http.StatusNotFound:
+		return IsNoDatabaseError(err)
+	case http.StatusConflict:
+		return IsDirectoryCreateConflict(err)
+	case http.StatusRequestEntityTooLarge:
+		return couchErr.Name == "document_too_large"
+	default:
+		return false
+	}
 }
 
 func newRequestError(originalError error) error {
 	return &Error{
-		StatusCode: http.StatusServiceUnavailable,
-		Name:       "no_couch",
-		Reason:     requestBuildFailure,
-		Original:   cleanURLError(originalError),
+		StatusCode:     http.StatusServiceUnavailable,
+		Name:           "no_couch",
+		Reason:         "could not create a request to the server",
+		Original:       cleanURLError(originalError),
+		requestNotSent: true,
 	}
 }
 
-func newConnectionError(originalError error) error {
+func newConnectionError(originalError error) *Error {
 	return &Error{
 		StatusCode: http.StatusServiceUnavailable,
 		Name:       "no_couch",
@@ -257,9 +316,10 @@ func newDefinedIDError() error {
 
 func newBadIDError(id string) error {
 	return &Error{
-		StatusCode: http.StatusBadRequest,
-		Name:       "bad_id",
-		Reason:     fmt.Sprintf("Unsuported couchdb operation %s", id),
+		StatusCode:     http.StatusBadRequest,
+		Name:           "bad_id",
+		Reason:         fmt.Sprintf("Unsuported couchdb operation %s", id),
+		requestNotSent: true,
 	}
 }
 

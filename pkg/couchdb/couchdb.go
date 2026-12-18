@@ -3,14 +3,18 @@ package couchdb
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	build "github.com/cozy/cozy-stack/pkg/config"
@@ -292,6 +296,11 @@ func makeRequest(db prefixer.Prefixer, doctype, method, path string, reqbody int
 	return makeRequestWithContext(context.Background(), db, doctype, method, path, reqbody, resbody)
 }
 
+func isDirectoryDoc(doc any) bool {
+	dir, ok := doc.(interface{ IsDir() bool })
+	return ok && dir.IsDir()
+}
+
 func makeRequestWithContext(ctx context.Context, db prefixer.Prefixer, doctype, method, path string, reqbody interface{}, resbody interface{}) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -320,17 +329,45 @@ func makeRequestWithContext(ctx context.Context, db prefixer.Prefixer, doctype, 
 		return err
 	}
 
+	client := config.CouchClient()
+	doc, isDoc := reqbody.(Doc)
+	createDir := doctype == consts.Files && isDoc && doc.Rev() == "" && isDirectoryDoc(doc) &&
+		(method == http.MethodPost || method == http.MethodPut)
+	if createDir {
+		// A gateway can redirect after CouchDB has already committed.
+		singleRequest := *client
+		singleRequest.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+		client = &singleRequest
+	}
+	transport := client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	_, standardTransport := transport.(*http.Transport)
+	var gotConn atomic.Bool
+	traceCreate := createDir && standardTransport
+	if traceCreate {
+		// Record whether the transport acquired a connection for the request.
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotConn: func(httptrace.GotConnInfo) { gotConn.Store(true) },
+		})
+	}
 	start := time.Now()
-	resp, err := config.CouchClient().Do(req.WithContext(ctx))
+	resp, err := client.Do(req.WithContext(ctx))
 	elapsed := time.Since(start)
-	// Possible err = mostly connection failure
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		err = newConnectionError(err)
-		log.Error(err.Error())
-		return err
+		couchErr := newConnectionError(err)
+		var opErr *net.OpError
+		var certErr *tls.CertificateVerificationError
+		couchErr.requestNotSent = traceCreate && !gotConn.Load() &&
+			((errors.As(err, &opErr) && opErr.Op == "dial") || errors.As(err, &certErr))
+		log.Error(couchErr.Error())
+		return couchErr
 	}
 	defer func() {
 		// Flush the body, so that the connection can be reused by keep-alive
@@ -344,6 +381,9 @@ func makeRequestWithContext(ctx context.Context, db prefixer.Prefixer, doctype, 
 
 	err = handleResponseError(db, resp)
 	if err != nil {
+		if couchErr, ok := IsCouchError(err); ok && traceCreate {
+			couchErr.directResponse = resp.Request != nil && resp.Request.Response == nil
+		}
 		return err
 	}
 	if resbody == nil {
@@ -750,13 +790,17 @@ func Upsert(db prefixer.Prefixer, doc Doc) error {
 
 func createDocOrDB(ctx context.Context, db prefixer.Prefixer, doc Doc, response interface{}) error {
 	doctype := doc.DocType()
+	createDir := doctype == consts.Files && isDirectoryDoc(doc)
 	err := makeRequestWithContext(ctx, db, doctype, http.MethodPost, "", doc, response)
-	if err == nil || !IsNoDatabaseError(err) {
+	if !IsNoDatabaseError(err) || (createDir && !IsDirectoryCreateRejected(err)) {
 		return err
 	}
 	err = createDB(ctx, db, doctype)
 	if err == nil || IsFileExists(err) {
-		err = makeRequestWithContext(ctx, db, doctype, http.MethodPost, "", doc, response)
+		return makeRequestWithContext(ctx, db, doctype, http.MethodPost, "", doc, response)
+	}
+	if createDir {
+		return markDirectoryCreateSetupFailed(err)
 	}
 	return err
 }
