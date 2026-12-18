@@ -95,20 +95,18 @@ func toAMQPPublishing(r PublishRequest, body []byte) amqp.Publishing {
 func drainReturnedMessage(
 	returns <-chan amqp.Return,
 	returned *amqp.Return,
-) (<-chan amqp.Return, *amqp.Return) {
-	if returned != nil || returns == nil {
-		return returns, returned
+) *amqp.Return {
+	if returned != nil {
+		return returned
 	}
-
 	select {
 	case ret, ok := <-returns:
-		if !ok {
-			return nil, returned
+		if ok {
+			return &ret
 		}
-		return returns, &ret
 	default:
-		return returns, returned
 	}
+	return nil
 }
 
 func publishConfirmResult(
@@ -154,10 +152,15 @@ func waitForPublishResult(
 			}
 			returned = &ret
 		case confirm, ok := <-confirms:
-			// race-protection path, returns and confirms are ready at the same time, final darin before "trust this confirm"
-			returns, returned = drainReturnedMessage(returns, returned)
+			// The return and confirm can be buffered at the same time.
+			returned = drainReturnedMessage(returns, returned)
 			return publishConfirmResult(exchange, routingKey, confirm, ok, returned)
 		case <-ctx.Done():
+			// A return already received is definitive even without a confirm.
+			returned = drainReturnedMessage(returns, returned)
+			if returned != nil {
+				return publishConfirmResult(exchange, routingKey, amqp.Confirmation{}, false, returned)
+			}
 			return ctx.Err()
 		}
 	}
