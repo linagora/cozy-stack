@@ -205,11 +205,26 @@ func isBadArgError(err error) bool {
 	return strings.Contains(couchErr.Reason, "badarg")
 }
 
+const requestBuildFailure = "could not create a request to the server"
+
+// IsRequestPreparationError reports failures before sending a request.
+// Encoding errors are distinct from response decoding and transport errors.
+func IsRequestPreparationError(err error) bool {
+	var marshaler *json.MarshalerError
+	var unsupportedType *json.UnsupportedTypeError
+	var unsupportedValue *json.UnsupportedValueError
+	if errors.As(err, &marshaler) || errors.As(err, &unsupportedType) || errors.As(err, &unsupportedValue) {
+		return true
+	}
+	couchErr, ok := IsCouchError(err)
+	return ok && couchErr.Name == "no_couch" && couchErr.Reason == requestBuildFailure && couchErr.Original != nil
+}
+
 func newRequestError(originalError error) error {
 	return &Error{
 		StatusCode: http.StatusServiceUnavailable,
 		Name:       "no_couch",
-		Reason:     "could not create a request to the server",
+		Reason:     requestBuildFailure,
 		Original:   cleanURLError(originalError),
 	}
 }
