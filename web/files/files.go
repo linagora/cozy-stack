@@ -2586,7 +2586,7 @@ func wrapVfsError(err error) *jsonapi.Error {
 		return jsonapi.NotFound(err)
 	case vfs.ErrForbiddenDocMove:
 		return jsonapi.PreconditionFailed("dir-id", err)
-	case vfs.ErrIllegalFilename:
+	case vfs.ErrIllegalFilename, vfs.ErrPointerMimeChange:
 		return jsonapi.InvalidParameter("name", err)
 	case vfs.ErrIllegalPath:
 		return jsonapi.InvalidParameter("path", err)

@@ -58,7 +58,7 @@ type docsPointerData struct {
 func (c *DocsPointerCapture) ObserveCommittedWrite(verb string, doc, oldDoc couchdb.Doc) {
 	file, ok := doc.(*vfs.FileDoc)
 	if !ok || file == nil || file.Mime != docsPointerMIME || file.Pointer == nil ||
-		file.Pointer.ExternalID == "" || file.ID() == "" || file.Rev() == "" {
+		file.Pointer.ExternalID == "" || file.Pointer.CopyOf != "" || file.ID() == "" || file.Rev() == "" {
 		return
 	}
 	var kind string
@@ -73,7 +73,7 @@ func (c *DocsPointerCapture) ObserveCommittedWrite(verb string, doc, oldDoc couc
 	case realtime.EventUpdate:
 		old, ok := oldDoc.(*vfs.FileDoc)
 		if !ok || old == nil || old.ID() != file.ID() || old.Mime != docsPointerMIME ||
-			old.Pointer == nil || old.Pointer.ExternalID != file.Pointer.ExternalID {
+			old.Pointer == nil || old.Pointer.ExternalID != file.Pointer.ExternalID || old.Pointer.CopyOf != "" {
 			return
 		}
 		switch {

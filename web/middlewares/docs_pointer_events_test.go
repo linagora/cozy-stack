@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/model/vfs/vfsafero"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -32,7 +35,7 @@ func docsCaptureContext(inst *instance.Instance) echo.Context {
 
 func docsFixtureFile(id, dirID string) *vfs.FileDoc {
 	return &vfs.FileDoc{Type: consts.FileType, DocID: id, DocName: id, DirID: dirID,
-		Mime: docsTestMIME, Pointer: &vfs.Pointer{ExternalID: "docs-" + id, Role: "editor", CopyOf: "private-copy-id"},
+		Mime: docsTestMIME, Pointer: &vfs.Pointer{ExternalID: "docs-" + id, Role: "editor"},
 		Metadata: vfs.Metadata{"externalId": "not-the-docs-id", "secret": "private value"},
 	}
 }
@@ -48,11 +51,16 @@ func TestDocsPointerCaptureAttribution(t *testing.T) {
 		{name: "owner", perm: permission.TypeWebapp, actor: inst.Domain, claims: permission.Claims{SessionID: "session"}},
 		{name: "link", perm: permission.TypeShareByLink},
 		{name: "transport-only", perm: permission.TypeShareInteract},
+		{name: "transport-only-with-named-member"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := docsCaptureContext(inst)
-			c.Set("claims", tc.claims)
-			require.NoError(t, ResolveRequestActor(c, inst, &permission.Permission{Type: tc.perm}))
+			if tc.perm == "" {
+				SetActor(c, &Actor{Domain: "bob.example.org", Person: true, origin: ActorUnknown})
+			} else {
+				c.Set("claims", tc.claims)
+				require.NoError(t, ResolveRequestActor(c, inst, &permission.Permission{Type: tc.perm}))
+			}
 			capture := NewDocsPointerCapture(c)
 			file := docsFixtureFile("pointer", consts.RootDirID)
 			file.SetRev("1-insert")
@@ -64,6 +72,52 @@ func TestDocsPointerCaptureAttribution(t *testing.T) {
 		})
 	}
 	require.Nil(t, NewDocsPointerCapture(docsCaptureContext(&instance.Instance{Domain: inst.Domain})))
+}
+
+func TestDocsPointerCaptureExcludedWrites(t *testing.T) {
+	for _, tc := range []struct {
+		name, verb string
+		set        func(old, next *vfs.FileDoc)
+	}{
+		{"pending-create", realtime.EventCreate, func(_, next *vfs.FileDoc) { next.Pointer.CopyOf = "source" }},
+		{"pending-purge", realtime.EventDelete, func(_, next *vfs.FileDoc) { next.Pointer.CopyOf = "source" }},
+		{"pending-rename", realtime.EventUpdate, func(old, next *vfs.FileDoc) {
+			old.Pointer.CopyOf, next.Pointer.CopyOf = "source", "source"
+		}},
+		{"pending-to-settled", realtime.EventUpdate, func(old, _ *vfs.FileDoc) { old.Pointer.CopyOf = "source" }},
+		{"settled-to-pending", realtime.EventUpdate, func(_, next *vfs.FileDoc) { next.Pointer.CopyOf = "source" }},
+		{"pending-trash", realtime.EventUpdate, func(_, next *vfs.FileDoc) { next.Trashed, next.Pointer.CopyOf = true, "source" }},
+		{"pending-restore", realtime.EventUpdate, func(old, _ *vfs.FileDoc) { old.Trashed, old.Pointer.CopyOf = true, "source" }},
+		{"mime-change-away", realtime.EventUpdate, func(_, next *vfs.FileDoc) { next.Mime = "text/plain" }},
+		{"mime-change-to-docs", realtime.EventUpdate, func(old, _ *vfs.FileDoc) { old.Mime = "text/plain" }},
+		{"move-and-rename", realtime.EventUpdate, func(_, next *vfs.FileDoc) { next.DirID = "other" }},
+		{"move", realtime.EventUpdate, func(old, next *vfs.FileDoc) { next.DirID, next.DocName = "other", old.DocName }},
+		{"identity-change", realtime.EventUpdate, func(_, next *vfs.FileDoc) { next.Pointer.ExternalID = "other" }},
+		{"metadata-only", realtime.EventUpdate, func(old, next *vfs.FileDoc) {
+			next.DocName = old.DocName
+			next.Tags = []string{"tag"}
+		}},
+		{"create-in-trash", realtime.EventCreate, func(_, next *vfs.FileDoc) { next.Trashed = true }},
+		{"rename-in-trash", realtime.EventUpdate, func(old, next *vfs.FileDoc) { old.Trashed, next.Trashed = true, true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capture := NewDocsPointerCapture(docsCaptureContext(&instance.Instance{Domain: "alice.example.org", OrgID: "alpha"}))
+			old := docsFixtureFile("pointer", consts.RootDirID)
+			old.SetRev("1-insert")
+			next := docsFixtureFile(old.ID(), old.DirID)
+			next.DocName = "renamed"
+			next.SetRev("2-write")
+			tc.set(old, next)
+			if tc.verb == realtime.EventUpdate {
+				capture.ObserveCommittedWrite(tc.verb, next, old)
+			} else {
+				capture.ObserveCommittedWrite(tc.verb, next, nil)
+			}
+			events, withinLimit := capture.Events()
+			require.True(t, withinLimit)
+			require.Empty(t, events)
+		})
+	}
 }
 
 func TestDocsPointerCaptureBound(t *testing.T) {
@@ -104,6 +158,95 @@ func docsIntegrationCapture(t *testing.T) (*DocsPointerCapture, vfs.Indexer) {
 	return capture, index
 }
 
+func TestDocsPointerCaptureMetadataWrites(t *testing.T) {
+	capture, index := docsIntegrationCapture(t)
+	require.NoError(t, couchdb.CreateDB(capture.Instance, consts.FilesVersions))
+	t.Cleanup(func() { require.NoError(t, couchdb.DeleteDB(capture.Instance, consts.FilesVersions)) })
+	root := t.TempDir()
+	const segment = "files"
+	storage := &url.URL{Scheme: "file", Path: root}
+	fs, err := vfsafero.New(capture, index, capture.Instance,
+		config.Lock().ReadWrite(capture.Instance, "vfs"), storage, segment)
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(filepath.Join(root, segment), 0o700))
+
+	for _, tc := range []struct {
+		name, wantMIME, wantClass string
+		pending, ordinary         bool
+	}{
+		{name: "settled", wantMIME: docsTestMIME, wantClass: "document"},
+		{name: "pending", wantMIME: docsTestMIME, wantClass: "document", pending: true},
+		{name: "ordinary", wantMIME: "text/plain", wantClass: "text", ordinary: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := docsFixtureFile(tc.name, consts.RootDirID)
+			file.Mime, file.Class = docsTestMIME, "document"
+			if tc.pending {
+				file.Pointer.CopyOf = "source"
+			}
+			if tc.ordinary {
+				file.Pointer = nil
+				file.Mime, file.Class = "application/pdf", "pdf"
+			} else {
+				// An ordinary metadata key is not the protected copy marker.
+				file.Metadata["externalCopyOf"] = "app metadata"
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(root, segment, file.DocName), nil, 0o600))
+			require.NoError(t, couchdb.CreateNamedDoc(capture.Instance, file))
+			before, withinLimit := capture.Events()
+			require.True(t, withinLimit)
+			name := file.DocName + ".txt"
+			if !tc.ordinary {
+				_, err := vfs.ModifyFileMetadata(fs, file, &vfs.DocPatch{Name: &name})
+				require.ErrorIs(t, err, vfs.ErrPointerMimeChange)
+				unchanged, err := fs.FileByID(file.ID())
+				require.NoError(t, err)
+				require.Equal(t, file.DocName, unchanged.DocName)
+				require.Equal(t, file.Mime, unchanged.Mime)
+				require.Equal(t, file.Rev(), unchanged.Rev())
+				_, err = os.Stat(filepath.Join(root, segment, name))
+				require.ErrorIs(t, err, os.ErrNotExist)
+				after, withinLimit := capture.Events()
+				require.True(t, withinLimit)
+				require.Equal(t, before, after)
+				name = "renamed-" + file.DocName
+			}
+			class := "image"
+			changed, err := vfs.ModifyFileMetadata(fs, file, &vfs.DocPatch{Name: &name, Class: &class})
+			require.NoError(t, err)
+			saved, err := fs.FileByID(file.ID())
+			require.NoError(t, err)
+			require.Equal(t, name, saved.DocName)
+			require.Equal(t, tc.wantMIME, saved.Mime)
+			require.Equal(t, tc.wantClass, saved.Class)
+			require.Equal(t, file.Pointer, saved.Pointer)
+			require.Equal(t, changed.Rev(), saved.Rev())
+			require.NotEqual(t, file.Rev(), saved.Rev())
+			_, err = os.Stat(filepath.Join(root, segment, name))
+			require.NoError(t, err)
+			require.NoError(t, fs.DestroyFile(saved))
+			_, err = os.Stat(filepath.Join(root, segment, name))
+			require.ErrorIs(t, err, os.ErrNotExist)
+			_, err = fs.FileByID(file.ID())
+			require.ErrorIs(t, err, os.ErrNotExist)
+
+			events, withinLimit := capture.Events()
+			require.True(t, withinLimit)
+			if tc.pending || tc.ordinary {
+				require.Equal(t, before, events)
+				return
+			}
+			require.Len(t, events, len(before)+2)
+			updated, destroyed := events[len(before)], events[len(before)+1]
+			require.Equal(t, "com.twake.drive.file.updated.v1", updated.Type)
+			require.Equal(t, changed.Rev(), updated.Data.(docsPointerData).Revision)
+			require.Equal(t, name, updated.Data.(docsPointerData).Name)
+			require.Equal(t, "com.twake.drive.file.destroyed.v1", destroyed.Type)
+			require.Equal(t, saved.Rev(), destroyed.Data.(docsPointerData).Revision)
+		})
+	}
+}
+
 func TestDocsPointerCaptureDelivery(t *testing.T) {
 	capture, index := docsIntegrationCapture(t)
 	inst := capture.Instance
@@ -120,12 +263,12 @@ func TestDocsPointerCaptureDelivery(t *testing.T) {
 	require.NotEqual(t, createdRev, saved.Rev())
 
 	// All three negatives commit, but don't belong in the Docs stream.
-	ordinary := docsFixtureFile("forged", consts.RootDirID)
-	require.NoError(t, index.CreateNamedFileDoc(ordinary)) // strips the attempted identity
-	forged, err := index.FileByID(ordinary.ID())
+	forgery := docsFixtureFile("forged", consts.RootDirID)
+	require.NoError(t, index.CreateNamedFileDoc(forgery)) // strips the attempted identity
+	forged, err := index.FileByID(forgery.ID())
 	require.NoError(t, err)
 	require.Nil(t, forged.Pointer)
-	wrongMIME := docsFixtureFile("ordinary", consts.RootDirID)
+	wrongMIME := docsFixtureFile("wrong-mime", consts.RootDirID)
 	wrongMIME.Mime = "text/plain"
 	require.NoError(t, couchdb.CreateNamedDoc(capture, wrongMIME))
 	command := docsFixtureFile("command", consts.RootDirID)
