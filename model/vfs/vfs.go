@@ -158,6 +158,12 @@ type FilePather interface {
 	FilePath(doc *FileDoc) (string, error)
 }
 
+// NamedDirRollbackIndexer is an optional indexer contract for Afero. It
+// reports whether the new physical directory can be removed after a write error.
+type NamedDirRollbackIndexer interface {
+	CreateNamedDirDocWithRollback(*DirDoc) (rollback bool, err error)
+}
+
 // Indexer is an interface providing a common set of method for indexing layer
 // of our VFS.
 //

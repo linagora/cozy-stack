@@ -185,14 +185,20 @@ func (afs *aferoVFS) CreateDir(doc *vfs.DirDoc, opts ...vfs.CreateOptions) error
 	if err != nil {
 		return err
 	}
-	if doc.ID() == "" {
-		err = afs.Indexer.CreateDirDoc(doc)
+	var rollback bool
+	if index, ok := afs.Indexer.(vfs.NamedDirRollbackIndexer); ok && doc.ID() != "" {
+		rollback, err = index.CreateNamedDirDocWithRollback(doc)
 	} else {
-		err = afs.Indexer.CreateNamedDirDoc(doc)
+		if doc.ID() == "" {
+			err = afs.Indexer.CreateDirDoc(doc)
+		} else {
+			err = afs.Indexer.CreateNamedDirDoc(doc)
+		}
+		// A lookup can miss a write still in flight, so don't remove an
+		// unconfirmed path for a direct CouchDB create.
+		rollback = err != nil && vfs.ShouldRollbackCreateDir(afs.Indexer, doc, err)
 	}
-	// A failed response can follow a committed index write. A lookup can
-	// also miss a write still in flight, so don't remove an unconfirmed path.
-	if err != nil && vfs.ShouldRollbackCreateDir(afs.Indexer, doc, err) {
+	if err != nil && rollback {
 		_ = afs.fs.Remove(doc.Fullpath)
 	}
 	return err
