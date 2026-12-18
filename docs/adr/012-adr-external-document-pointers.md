@@ -135,7 +135,7 @@ A scoped HTTP API on Stack would let us authenticate each request and return a r
 3. **Explicit activation and measurement.** Enable commands and events explicitly for known participants before exposing the UI. Measure missed writes, retries, queue delay, differences found during repair, and stale titles. Test actual access and revocation in Docs separately.
 4. **No early success.** Drive can report which files or folders Stack moved. That does not mean Docs accepted the access changes. For each pointer that needs a change in Docs, Drive must wait for both systems to confirm their part before showing that change as complete. Verify recovery from an interruption before enabling the action; the current implementation does not guarantee it.
 5. **Access changes from Drive.** Before enabling an action, verify who may request the change and who may authorize it in Docs under the lab's rules, including across organizations if applicable. Stack must identify who actually performed the action. If it cannot, the service must not request a change to Docs permissions on the strength of that action.
-6. **Pending entries.** Verify that replacing a pointer's metadata through the ordinary file API cannot set or clear `pending`. While a move is pending, verify that a destination member who had no prior access cannot discover the entry or its title through direct reads, folder listings, change feeds or realtime notifications.
+6. **Pending entries.** Verify that replacing a pointer's metadata through the ordinary file API cannot set or clear `pending`. While a move is pending, verify that a destination member who had no prior access cannot discover the entry or its title through direct reads, folder listings, search, change feeds or realtime notifications.
 7. **Legacy folder sharing.** Before enabling pointer writes, verify that recipients receive neither the pointer nor its title or external ID through Cozy-to-Cozy replication. Test both a pointer already in the folder when sharing starts and one added or renamed later.
 
 ## Open question: how should Desktop open a pointer?
@@ -252,6 +252,7 @@ A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to red
 
 ### Identity and writes
 
+- Copy `Report` without supplying a name. Verify that Stack creates `Report (copy)` with the source MIME type and app instead of inferring a type from the generated name. Request `Report.txt` explicitly and verify that Stack rejects it without creating an entry.
 - The candidate uses native files with four protected fields: the external document, the displayed role, the source read time, and the origin of a pending copy.
 - Ordinary API writes must not set those fields. Stack must exclude pointers from both initial and incremental replication in legacy Cozy-to-Cozy sharing. This restriction does not apply to Docs synchronization or shared drives.
 - Send conflicting titles in separate batches with the same `asOf` and no source revision, in both orders. Verify refusal and convergence after a fresh source read. Replay an accepted command exactly and verify no second write.
@@ -283,7 +284,7 @@ A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to red
 - Stop Stack after it records a provisional shared move but before it publishes the event. With an empty DLQ, verify that the stale attempt is found and the service checks Docs. Test acceptance, refusal and an unknown outcome.
 - Deliver the same copy event to two service replicas before either receives a result. Lose one reply and replay the event. The attempt ID must identify one new document in Docs and one associated pointer. Confirmation clears `pending` only on that copy, not on a second copy of the same source.
 - Let a member leave after a move event and an initial membership lookup. Deliver the first reply during a second lookup and withhold the second reply. Verify that neither the event nor the delayed reply grants or upgrades access, both during the move and during reconciliation.
-- While a shared move is pending, a destination member not already allowed to see the entry cannot see it or its title.
+- Refresh the search index during a pending move of a pointer or its parent folder. A destination member with no prior access must get no hit from `POST /files/search` until confirmation. After refusal, the title must remain hidden.
 - If Docs refuses a shared move, the correction refreshes both listings without overwriting a newer move or exposing the title at the rejected destination.
 - Move a folder into a shared drive and have Docs refuse access changes for only some documents. Verify that only those pointers leave the rejected destination. Returning them to the same parent folder is not enough if that folder moved too.
 - A confirmed folder deletion allows safe recreation only when current permissions and visibility permit it. An inaccessible folder or failed check does not trigger recreation.
