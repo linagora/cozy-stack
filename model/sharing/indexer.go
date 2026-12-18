@@ -338,7 +338,7 @@ func (s *sharingIndexer) UpdateDirDoc(olddoc, doc *vfs.DirDoc) error {
 func (s *sharingIndexer) updateDirDoc(olddoc, doc *vfs.DirDoc, protectNewStorage bool) (rollback bool, err error) {
 	if s.bulkRevs == nil {
 		err := s.indexer.UpdateDirDoc(olddoc, doc)
-		return err != nil && vfs.ShouldRollbackCreateDir(s.indexer, doc, err), err
+		return protectNewStorage && err != nil && vfs.ShouldRollbackCreateDir(s.indexer, doc, err), err
 	}
 
 	if olddoc != nil && doc.Fullpath != olddoc.Fullpath {
