@@ -302,6 +302,10 @@ func isDirectoryDoc(doc any) bool {
 }
 
 func makeRequestWithContext(ctx context.Context, db prefixer.Prefixer, doctype, method, path string, reqbody interface{}, resbody interface{}) error {
+	return makeRequestWithWriteOutcome(ctx, db, doctype, method, path, reqbody, resbody, false)
+}
+
+func makeRequestWithWriteOutcome(ctx context.Context, db prefixer.Prefixer, doctype, method, path string, reqbody interface{}, resbody interface{}, bulkDirCreate bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -333,7 +337,8 @@ func makeRequestWithContext(ctx context.Context, db prefixer.Prefixer, doctype, 
 	doc, isDoc := reqbody.(Doc)
 	createDir := doctype == consts.Files && isDoc && doc.Rev() == "" && isDirectoryDoc(doc) &&
 		(method == http.MethodPost || method == http.MethodPut)
-	if createDir {
+	trackWrite := createDir || bulkDirCreate
+	if trackWrite {
 		// A gateway can redirect after CouchDB has already committed.
 		singleRequest := *client
 		singleRequest.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -347,7 +352,7 @@ func makeRequestWithContext(ctx context.Context, db prefixer.Prefixer, doctype, 
 	}
 	_, standardTransport := transport.(*http.Transport)
 	var gotConn atomic.Bool
-	traceCreate := createDir && standardTransport
+	traceCreate := trackWrite && standardTransport
 	if traceCreate {
 		// Record whether the transport acquired a connection for the request.
 		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{

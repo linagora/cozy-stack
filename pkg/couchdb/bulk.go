@@ -1,6 +1,7 @@
 package couchdb
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb/revision"
 	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
@@ -387,6 +389,20 @@ func BulkDeleteDocs(db prefixer.Prefixer, doctype string, docs []Doc) error {
 // BulkForceUpdateDocs is used to update several docs in one call, and to force
 // the revisions history. It is used by replications.
 func BulkForceUpdateDocs(db prefixer.Prefixer, doctype string, docs []map[string]interface{}) error {
+	return bulkForceUpdateDocs(db, doctype, docs, false)
+}
+
+// BulkForceCreateDirDoc forces the revision of one replicated directory.
+// Rollback is safe only when the request was not sent or no files database existed.
+func BulkForceCreateDirDoc(db prefixer.Prefixer, doc map[string]interface{}) (rollback bool, err error) {
+	err = bulkForceUpdateDocs(db, consts.Files, []map[string]interface{}{doc}, true)
+	couchErr, ok := IsCouchError(err)
+	missingDB := ok && couchErr.directResponse && couchErr.StatusCode == http.StatusNotFound &&
+		couchErr.Name == "not_found" && IsNoDatabaseError(err)
+	return IsRequestNotSent(err) || missingDB, err
+}
+
+func bulkForceUpdateDocs(db prefixer.Prefixer, doctype string, docs []map[string]interface{}, bulkDirCreate bool) error {
 	if len(docs) == 0 {
 		return nil
 	}
@@ -400,7 +416,7 @@ func BulkForceUpdateDocs(db prefixer.Prefixer, doctype string, docs []map[string
 	logBulk(db, "BulkForceUpdateDocs", doctype, docs)
 	// XXX CouchDB returns just an empty array when new_edits is false, so we
 	// ignore the response
-	return makeRequest(db, doctype, http.MethodPost, "_bulk_docs", body, nil)
+	return makeRequestWithWriteOutcome(context.Background(), db, doctype, http.MethodPost, "_bulk_docs", body, nil, bulkDirCreate)
 }
 
 func logBulk(db prefixer.Prefixer, prefix, doctype string, docs interface{}) {
