@@ -54,6 +54,14 @@ func RTEvent(db prefixer.Prefixer, verb string, doc, oldDoc Doc) {
 	go realtime.GetHub().Publish(db, verb, docClone, oldDoc)
 }
 
+func committedWriteEvent(db prefixer.Prefixer, verb string, doc, oldDoc Doc) {
+	// A write-scoped observer must not do I/O here: the VFS can still hold its lock.
+	if observer, ok := db.(interface{ ObserveCommittedWrite(string, Doc, Doc) }); ok {
+		observer.ObserveCommittedWrite(verb, doc, oldDoc)
+	}
+	RTEvent(db, verb, doc, oldDoc)
+}
+
 func cloneDoc(doc Doc) Doc {
 	cloned := doc.Clone()
 	if jsonDoc, ok := cloned.(*JSONDoc); ok {
@@ -596,7 +604,7 @@ func DeleteDoc(db prefixer.Prefixer, doc Doc) error {
 		return err
 	}
 	doc.SetRev(res.Rev)
-	RTEvent(db, realtime.EventDelete, doc, old)
+	committedWriteEvent(db, realtime.EventDelete, doc, old)
 	return nil
 }
 
@@ -645,7 +653,7 @@ func UpdateDoc(db prefixer.Prefixer, doc Doc) error {
 		return err
 	}
 	doc.SetRev(res.Rev)
-	RTEvent(db, realtime.EventUpdate, doc, oldDoc)
+	committedWriteEvent(db, realtime.EventUpdate, doc, oldDoc)
 	return nil
 }
 
@@ -674,7 +682,7 @@ func UpdateDocWithOld(db prefixer.Prefixer, doc, oldDoc Doc) error {
 		return err
 	}
 	doc.SetRev(res.Rev)
-	RTEvent(db, realtime.EventUpdate, doc, oldDoc)
+	committedWriteEvent(db, realtime.EventUpdate, doc, oldDoc)
 	return nil
 }
 
@@ -704,7 +712,7 @@ func CreateNamedDoc(db prefixer.Prefixer, doc Doc) error {
 		return err
 	}
 	doc.SetRev(res.Rev)
-	RTEvent(db, realtime.EventCreate, doc, nil)
+	committedWriteEvent(db, realtime.EventCreate, doc, nil)
 	return nil
 }
 
@@ -786,7 +794,7 @@ func CreateDocWithContext(ctx context.Context, db prefixer.Prefixer, doc Doc) er
 
 	doc.SetID(res.ID)
 	doc.SetRev(res.Rev)
-	RTEvent(db, realtime.EventCreate, doc, nil)
+	committedWriteEvent(db, realtime.EventCreate, doc, nil)
 	return nil
 }
 

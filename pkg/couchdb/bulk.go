@@ -338,7 +338,8 @@ func bulkUpdateDocs(db prefixer.Prefixer, doctype string, docs, olddocs []interf
 				logger.WithDomain(db.DomainName()).WithNamespace("couchdb").
 					Warnf("bulkUpdateDocs error for %s %s: %s - %s", doctype, update.ID, update.Error, update.Reason)
 			}
-			if update.ID == "" || update.Rev == "" || !update.Ok {
+			if update.Error != "" || update.ID == "" || update.Rev == "" || !update.Ok ||
+				(d.ID() != "" && d.ID() != update.ID) {
 				continue
 			}
 			event := realtime.EventUpdate
@@ -348,9 +349,9 @@ func bulkUpdateDocs(db prefixer.Prefixer, doctype string, docs, olddocs []interf
 			}
 			d.SetRev(update.Rev)
 			if old, ok := olddocs[i].(Doc); ok {
-				RTEvent(db, realtime.EventUpdate, d, old)
+				committedWriteEvent(db, realtime.EventUpdate, d, old)
 			} else {
-				RTEvent(db, event, d, nil)
+				committedWriteEvent(db, event, d, nil)
 			}
 		}
 	}
@@ -376,11 +377,18 @@ func BulkDeleteDocs(db prefixer.Prefixer, doctype string, docs []Doc) error {
 	if err := makeRequest(db, doctype, http.MethodPost, "_bulk_docs", body, &res); err != nil {
 		return err
 	}
-	for i, doc := range docs {
-		doc.SetRev(res[i].Rev)
-		RTEvent(db, realtime.EventDelete, doc, nil)
+	if len(res) != len(docs) {
+		return errors.New("BulkDeleteDocs received an unexpected number of responses")
 	}
-	logBulk(db, "BulkDeleteDocs", doctype, docs)
+	for i, doc := range docs {
+		deleted := res[i]
+		if deleted.ID != doc.ID() || deleted.Rev == "" || !deleted.Ok || deleted.Error != "" {
+			continue
+		}
+		doc.SetRev(deleted.Rev)
+		committedWriteEvent(db, realtime.EventDelete, doc, nil)
+	}
+	logBulk(db, "BulkDeleteDocs", doctype, res)
 	return nil
 }
 
@@ -405,13 +413,7 @@ func BulkForceUpdateDocs(db prefixer.Prefixer, doctype string, docs []map[string
 
 func logBulk(db prefixer.Prefixer, prefix, doctype string, docs interface{}) {
 	extracted := make([]string, 0, 1000)
-	if documents, ok := docs.([]Doc); ok {
-		for _, doc := range documents {
-			id := doc.ID()
-			rev := revision.Generation(doc.Rev())
-			extracted = append(extracted, fmt.Sprintf("%s (%d)", id, rev))
-		}
-	} else if updates, ok := docs.([]UpdateResponse); ok {
+	if updates, ok := docs.([]UpdateResponse); ok {
 		for _, update := range updates {
 			id := update.ID
 			rev := revision.Generation(update.Rev)
