@@ -79,6 +79,16 @@ func TestPointerOrdinaryFileWrites(t *testing.T) {
 	fileURL := "/files/" + id
 	e.PATCH(fileURL).WithHeader("Authorization", auth).
 		WithJSON(map[string]any{"data": map[string]any{"type": consts.Files, "id": id, "attributes": map[string]any{
+			"name": "ordinary.pdf",
+		}}}).
+		Expect().Status(422).JSON(apiJSON).Path("$.errors[0].source.parameter").String().Equal("name")
+	unchanged := readFile()
+	require.Equal(t, doc.Rev(), unchanged.Rev())
+	require.Equal(t, "ordinary.txt", unchanged.DocName)
+	require.Equal(t, "text/plain", unchanged.Mime)
+
+	e.PATCH(fileURL).WithHeader("Authorization", auth).
+		WithJSON(map[string]any{"data": map[string]any{"type": consts.Files, "id": id, "attributes": map[string]any{
 			"metadata": metadata("patch"), "pointer": map[string]any{
 				"externalId": "remote-doc", "role": "owner", "asOf": "2026-12-16T13:00:00Z", "copyOf": "remote-file",
 			},
