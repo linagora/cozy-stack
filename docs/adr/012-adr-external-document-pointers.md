@@ -91,7 +91,7 @@ Docs checks Alice's current rights on every open. If her access was revoked a mi
 
 **Seeing the title does not grant access.** Like other native files, a pointer and its title are visible to people who can see that entry under normal Drive permissions, including existing Drive sharing. The proposal accepts that they may see the title even if Docs denies them access to the document.
 
-Sharing a document with a person is handled directly by Docs. Folder sharing is handled through shared drives.
+Docs handles individual document sharing. Drive can offer a Share action that opens the Docs sharing dialog, but Stack must reject a pointer as the root of a single-file shared drive. This keeps individual sharing in Docs without changing how people share folders or ordinary files in Drive.
 
 ## In a shared drive
 
@@ -269,6 +269,7 @@ A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to red
 - Ordinary API writes must not set those fields. Stack must exclude pointers from both initial and incremental replication in legacy Cozy-to-Cozy sharing. This restriction does not apply to Docs synchronization or shared drives.
 - Give the older source revision a later `asOf` than the newer revision. Deliver the two updates in both orders and verify that the newer revision wins each time.
 - Keep Docs at title B, revision 7. Deliver A then B in separate batches, both at revision 7, and repeat in reverse order. Verify that Stack refuses the conflicting update and ends at B in both runs, correcting A but not rewriting B. Repeat with equal `asOf` values and no source revision. Change the pointer between the service's read and the correction and verify that Stack preserves the intervening edit. Replay an accepted command exactly and verify no second write.
+- Call `POST /sharings/drives` with a personal pointer as `file_id`. Verify that Stack rejects the request, creates no drive and leaves the pointer unchanged. Repeat with an eligible ordinary file and verify that Stack creates the single-file drive.
 - Move a personal pointer with a role into a shared drive. Have two members open the same pointer, one a reader in Docs and the other an editor. Verify that the shared entry contains neither a role nor a role version, that Drive shows neither member a Docs role and that only the editor can edit the document in Docs.
 - Start with a personal pointer showing reader at revision 8. Before sharing, have the service send editor at 9 but delay the first delivery. Turn the existing folder into a shared drive without moving the pointer. Verify that the first shared read returns neither role nor role version. Make the same pointer personal again, then deliver editor at 9 before the service rereads Docs. The role must stay blank. A fresh read returns reader at 10. Verify that Stack applies it and keeps it on redelivery of the old command.
 - Run that scenario separately for `ensure` and `sync` (`Wanted.Role`). Repeat both without comparable revisions, with clock skew making the pre-sharing read’s `asOf` later than the fresh read’s `asOf`. The same results must hold.
