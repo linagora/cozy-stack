@@ -170,34 +170,21 @@ func TestDocsTransportBrokerReplies(t *testing.T) {
 		})
 	}
 
-	t.Run("URI timeout releases handshake before retry", func(t *testing.T) {
+	t.Run("URI timeout releases open after heartbeat setup before retry", func(t *testing.T) {
 		purge(t)
 		ln := docsTestListener(t)
-		firstClosed := make(chan error, 1)
-		go func() {
-			conn, err := ln.Accept()
-			if err != nil {
-				firstClosed <- err
-				return
-			}
-			defer conn.Close()
-			_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-			// Read the AMQP header but never answer this first handshake.
-			if _, err := io.ReadFull(conn, make([]byte, 8)); err != nil {
-				firstClosed <- err
-				return
-			}
-			_, err = io.Copy(io.Discard, conn)
-			firstClosed <- err
-		}()
-
+		// Tune starts the client's heartbeater before the broker sends open-ok.
+		withheld, firstClosed := proxyDocsBroker(ln, node.MappedAMQP, 10, 41, false)
+		start := time.Now()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		result := make(chan error, 1)
 		go func() {
 			result <- publishThroughDocsTestBroker(ctx, "amqp://guest:guest@"+ln.Addr().String()+"/?connection_timeout=500", docsTimeoutTestOrg, nil)
 		}()
-		require.NoError(t, docsTestReceive(t, firstClosed), "the first handshake must see EOF before the fallback deadline")
+		require.NoError(t, docsTestReceive(t, withheld), "the first handshake must reach connection.open-ok")
+		require.NoError(t, docsTestReceive(t, firstClosed), "the first peer must see EOF")
+		require.Less(t, time.Since(start), 3*time.Second, "setup must close before the fallback deadline")
 		_, closed := proxyDocsBroker(ln, node.MappedAMQP, 0, 0, false)
 		require.NoError(t, docsTestReceive(t, result))
 		require.NoError(t, docsTestReceive(t, closed))
