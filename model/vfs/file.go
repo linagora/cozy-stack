@@ -15,6 +15,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/filetype"
 	"github.com/labstack/echo/v4"
 )
 
@@ -367,8 +368,8 @@ func ModifyFileMetadata(fs VFS, olddoc *FileDoc, patch *DocPatch) (*FileDoc, err
 	if olddoc.Pointer != nil {
 		// The stored type determines which app opens the pointer.
 		if extensionChanged {
-			inferred, _ := ExtractMimeAndClassFromFilename(newname)
-			if inferred != mime {
+			inferred := filetype.ByExtension(path.Ext(newname))
+			if inferred != "" && inferred != mime {
 				return nil, ErrPointerMimeChange
 			}
 		}

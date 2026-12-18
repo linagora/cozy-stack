@@ -223,7 +223,7 @@ func TestDocsPointerCaptureMetadataWrites(t *testing.T) {
 				after, withinLimit := capture.Events()
 				require.True(t, withinLimit)
 				require.Equal(t, before, after)
-				name = "renamed-" + file.DocName
+				name = "renamed-" + file.DocName + " v1.2"
 			}
 			class := "image"
 			changed, err := vfs.ModifyFileMetadata(fs, file, &vfs.DocPatch{Name: &name, Class: &class})

@@ -116,4 +116,21 @@ func TestPointerOrdinaryFileWrites(t *testing.T) {
 	doc = readFile()
 	require.Equal(t, local, doc.Pointer)
 	require.Equal(t, metadata("patch"), doc.Metadata)
+
+	for _, name := range []string{"Plan v1.2", "Q3. Budget", "Notes 18.12.2026"} {
+		t.Run(name, func(t *testing.T) {
+			e := testutils.CreateTestClient(t, ts.URL)
+			e.PATCH(fileURL).WithHeader("Authorization", auth).
+				WithJSON(map[string]any{"data": map[string]any{"type": consts.Files, "id": id, "attributes": map[string]any{
+					"name": name,
+				}}}).
+				Expect().Status(200).JSON(apiJSON).Path("$.data.attributes.name").String().Equal(name)
+			saved, err := inst.VFS().FileByID(id)
+			require.NoError(t, err)
+			require.Equal(t, name, saved.DocName)
+			require.Equal(t, doc.Mime, saved.Mime)
+			require.Equal(t, doc.Class, saved.Class)
+			require.Equal(t, local, saved.Pointer)
+		})
+	}
 }
