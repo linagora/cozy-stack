@@ -163,7 +163,9 @@ When Docs refuses an action, `twake-docs-side-service` sends Stack a command to 
 
 The service retries transient failures. If retries run out, RabbitMQ keeps the failed message in the service's **dead-letter queue (DLQ)**. Once the cause is fixed, an operator can replay the message. This runs the handler again, including sending the correction if it is still needed. Putting a message in the queue does not itself undo a change.
 
-**For the first rollout, we consider retries and DLQ replay sufficient for rollback. We do not propose a separate rollback service in Stack.** This assumes the failed message reached the queue. Replay cannot recover an event Stack never published or a command Stack discarded after delivery (see Appendix B).
+**If Stack crashes before publication, there is nothing to replay.** In the same write that sets `pending`, Stack records a unique attempt ID and enough protected context to retry or correct that action, including the original placement for a move. These details are not part of the public file metadata.
+
+Stack periodically looks for stale pending actions in both personal and shared drives and resends them to the service with the same attempt ID. This also covers a discarded correction. The service checks the outcome with Docs before confirming, correcting or retrying the same attempt. If the outcome remains unknown, the entry stays pending. Stack only accepts a confirmation or correction for the current attempt. This check is separate from nightly personal reconciliation and does not require a separate rollback service.
 
 When automatic recovery fails, the operations team investigates using existing logs and replays queued messages where appropriate. The first rollout adds no dedicated administration interface.
 
@@ -277,8 +279,8 @@ A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to red
 ### Tests before enabling an action that needs both systems
 
 - Move a parent after Stack reads the pointer but before it commits a corrective `ensure`, a targeted `remove` or a `sync` removal. In all three cases verify that Stack preserves the new placement, reports the refusal and applies the next valid item in the batch.
-- Stack writes, then crashes before sending the event.
-- Docs applies the change, then its reply is lost.
+- Stop Stack after it records a provisional shared move but before it publishes the event. With an empty DLQ, verify that the stale attempt is found and the service checks Docs. Test acceptance, refusal and an unknown outcome.
+- Deliver the same copy event to two service replicas before either receives a result. Lose one reply and replay the event. The attempt ID must identify one new document in Docs and one associated pointer. Confirmation clears `pending` only on that copy, not on a second copy of the same source.
 - While a shared move is pending, a destination member not already allowed to see the entry cannot see it or its title.
 - If Docs refuses a shared move, the correction refreshes both listings without overwriting a newer move or exposing the title at the rejected destination.
 - Move a folder into a shared drive and have Docs refuse access changes for only some documents. Verify that only those pointers leave the rejected destination. Returning them to the same parent folder is not enough if that folder moved too.
