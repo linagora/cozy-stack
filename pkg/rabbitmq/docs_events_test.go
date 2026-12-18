@@ -83,7 +83,6 @@ func TestDriveEventDelivery(t *testing.T) {
 
 	inst := &instance.Instance{OrgID: "alpha", ContextName: "twake"}
 	connection := rabbitmq.NewRabbitMQConnection(node.AMQPURL)
-	defer connection.Close()
 	manager := rabbitmq.NewRabbitMQManager(connection, nil)
 	svc := &rabbitmq.RabbitMQService{Managers: map[string]*rabbitmq.RabbitMQManager{"twake": manager}}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
