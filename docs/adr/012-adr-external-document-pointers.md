@@ -252,7 +252,7 @@ A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to red
 
 ### Identity and writes
 
-- Copy `Report` without supplying a name. Verify that Stack creates `Report (copy)` with the source MIME type and app instead of inferring a type from the generated name. Request `Report.txt` explicitly and verify that Stack rejects it without creating an entry.
+- On an English instance where `Report (copy)` is available, copy `Report` without supplying a name. Verify that Stack creates `Report (copy)` with the source MIME type and app instead of inferring a type from the generated name. Request `Report.txt` explicitly and verify that Stack rejects it without creating an entry.
 - The candidate uses native files with four protected fields: the external document, the displayed role, the source read time, and the origin of a pending copy.
 - Ordinary API writes must not set those fields. Stack must exclude pointers from both initial and incremental replication in legacy Cozy-to-Cozy sharing. This restriction does not apply to Docs synchronization or shared drives.
 - Give the older source revision a later `asOf` than the newer revision. Deliver the two updates in both orders and verify that the newer revision wins each time.
@@ -287,7 +287,7 @@ A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to red
 - Stop Stack after it records a provisional shared move but before it publishes the event. With an empty DLQ, verify that the stale attempt is found and the service checks Docs. Test acceptance, refusal and an unknown outcome.
 - Deliver the same copy event to two service replicas before either receives a result. Lose one reply and replay the event. The attempt ID must identify one new document in Docs and one associated pointer. Confirmation clears `pending` only on that copy, not on a second copy of the same source.
 - Let a member leave after a move event and an initial membership lookup. Deliver the first reply during a second lookup and withhold the second reply. Verify that neither the event nor the delayed reply grants or upgrades access, both during the move and during reconciliation.
-- Refresh the search index during a pending move of a pointer or its parent folder. A destination member with no prior access must get no hit from `POST /files/search` until confirmation. After refusal, the title must remain hidden.
+- Move a pointer or its parent folder. While the move is pending, have a destination member with no prior access search via `POST /files/search`. Wait for a regular file added to the same destination folder after the move to appear before checking that the pointer is absent. After refusal, verify that the title stays hidden. In a separate run, confirm the move and verify that the pointer appears once indexed.
 - If Docs refuses a shared move, the correction refreshes both listings without overwriting a newer move or exposing the title at the rejected destination.
 - Move a folder into a shared drive and have Docs refuse access changes for only some documents. Verify that only those pointers leave the rejected destination. Returning them to the same parent folder is not enough if that folder moved too.
 - A confirmed folder deletion allows safe recreation only when current permissions and visibility permit it. An inaccessible folder or failed check does not trigger recreation.
