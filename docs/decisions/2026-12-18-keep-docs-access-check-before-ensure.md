@@ -1,0 +1,6 @@
+## 2026-12-18, [Tech] Keep the Docs access check before personal pointer commands
+
+- Decision: Keep the access recheck in Docs before sending a personal pointer command, without requiring an atomic access recheck and write across Docs and Stack.
+- Decided by: repository owner, when choosing the scope of the [prototype port](https://github.com/linagora/cozy-stack/pull/5464).
+- Why: Docs still decides access to the document. Stack's command rules cannot tell if access was revoked between the service's read and the pointer write.
+- Scope: Personal pointer creation only. A lookup miss or an event is not authorization. The internal creation check can reject an existing-only command or one older than a known applicable personal sync mark; otherwise it returns no decision. A zero mark means no applicable mark is known. This check neither reads nor writes marks. In the prototype, the mark is per instance and MIME, and [sync attempts to write it only after its steps finish without transient errors](https://github.com/linagora/cozy-stack/blob/5f3eadfc9aeddf1527b3b6205e41febc7fcfb092/model/pointer/sync.go#L95-L109). A removal loses the pointer's last applied timestamp, so a replay can recreate it unless an applicable newer mark blocks it. This check does not enable synchronization or guarantee durable recovery or exactly-once delivery.
