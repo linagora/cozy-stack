@@ -15,6 +15,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/filetype"
 	"github.com/labstack/echo/v4"
 )
 
@@ -361,16 +362,19 @@ func ModifyFileMetadata(fs VFS, olddoc *FileDoc, patch *DocPatch) (*FileDoc, err
 		return nil, err
 	}
 
-	// in case of a renaming of the file, if the extension of the file has
-	// changed, we consider recalculating the mime and class attributes, using
-	// the new extension.
 	newname := *patch.Name
-	oldname := olddoc.DocName
-	var mime, class string
-	if patch.Class != nil || (rename && path.Ext(newname) != path.Ext(oldname)) {
+	extensionChanged := rename && path.Ext(newname) != path.Ext(olddoc.DocName)
+	mime, class := olddoc.Mime, olddoc.Class
+	if olddoc.Pointer != nil {
+		// The stored type determines which app opens the pointer.
+		if extensionChanged {
+			inferred := filetype.ByExtension(path.Ext(newname))
+			if inferred != "" && inferred != mime {
+				return nil, ErrPointerMimeChange
+			}
+		}
+	} else if patch.Class != nil || extensionChanged {
 		mime, class = ExtractMimeAndClassFromFilename(newname)
-	} else {
-		mime, class = olddoc.Mime, olddoc.Class
 	}
 
 	if trashed && olddoc.DirID != *patch.DirID {

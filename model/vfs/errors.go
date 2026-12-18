@@ -15,6 +15,8 @@ var (
 	ErrIllegalPath = errors.New("Invalid path: too many levels")
 	// ErrIllegalMime is used when the mime-type of a file is invalid
 	ErrIllegalMime = errors.New("Invalid Content-Type")
+	// ErrPointerMimeChange is used when a rename would change a pointer's type.
+	ErrPointerMimeChange = errors.New("A pointer rename cannot change its MIME type")
 	// ErrIllegalTime is used when a time given (creation or
 	// modification) is not allowed
 	ErrIllegalTime = errors.New("Invalid time given")

@@ -53,12 +53,16 @@ type docsPointerData struct {
 	Trashed    bool   `json:"trashed"`
 }
 
+func isSettledDocsPointer(file *vfs.FileDoc) bool {
+	return file != nil && file.Mime == docsPointerMIME && file.Pointer != nil &&
+		file.Pointer.ExternalID != "" && file.Pointer.CopyOf == ""
+}
+
 // ObserveCommittedWrite receives the acknowledged CouchDB revision, including
 // the tombstone for a delete. Only snapshot scalars here, under the VFS lock.
 func (c *DocsPointerCapture) ObserveCommittedWrite(verb string, doc, oldDoc couchdb.Doc) {
-	file, ok := doc.(*vfs.FileDoc)
-	if !ok || file == nil || file.Mime != docsPointerMIME || file.Pointer == nil ||
-		file.Pointer.ExternalID == "" || file.ID() == "" || file.Rev() == "" {
+	file, _ := doc.(*vfs.FileDoc)
+	if !isSettledDocsPointer(file) || file.ID() == "" || file.Rev() == "" {
 		return
 	}
 	var kind string
@@ -71,9 +75,8 @@ func (c *DocsPointerCapture) ObserveCommittedWrite(verb string, doc, oldDoc couc
 	case realtime.EventDelete:
 		kind = "destroyed"
 	case realtime.EventUpdate:
-		old, ok := oldDoc.(*vfs.FileDoc)
-		if !ok || old == nil || old.ID() != file.ID() || old.Mime != docsPointerMIME ||
-			old.Pointer == nil || old.Pointer.ExternalID != file.Pointer.ExternalID {
+		old, _ := oldDoc.(*vfs.FileDoc)
+		if !isSettledDocsPointer(old) || old.ID() != file.ID() || old.Pointer.ExternalID != file.Pointer.ExternalID {
 			return
 		}
 		switch {
@@ -100,8 +103,8 @@ func (c *DocsPointerCapture) ObserveCommittedWrite(verb string, doc, oldDoc couc
 }
 
 // Events returns the captured projection for an explicitly authorized delivery
-// step outside the VFS lock. A false result means the capture exceeded its bound.
-// It never certifies that a higher-level VFS operation succeeded as a whole.
+// step outside the VFS lock. The bool only reports whether the capture stayed
+// within its size bound. A committed write with a lost reply may be absent.
 func (c *DocsPointerCapture) Events() ([]rabbitmq.CloudEvent, bool) {
 	if len(c.writes) > docsPointerCaptureLimit {
 		return nil, false
