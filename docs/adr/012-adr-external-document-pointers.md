@@ -70,7 +70,7 @@ flowchart LR
 
 - **From Docs to Drive.** When someone creates, renames or shares a document, the service reads the current state from Docs and asks Stack to create, update or remove the corresponding pointers.
 - **From Drive to Docs.** Stack reports what happened to a pointer and who acted. The service determines whether to request a change in Docs on that person's behalf. For example, copying a pointer requires a new document in Docs. An event is not permission to make that change, nor proof that a command succeeded.
-- **Shared drives.** When a pointer enters a shared drive, Stack includes the destination drive's members and their roles in the move event. The service uses this list to request access in Docs if it is complete and recent enough. Otherwise it asks the drive owner for current membership. It does not change who belongs to the drive. When membership changes, the service asks Docs to update access based on that drive's membership. Docs decides which rights each person retains.
+- **Shared drives.** When a pointer enters a shared drive or someone joins, leaves or changes roles, the service asks Docs to update access. Before requesting new or broader access, it must ask the Stack that owns the drive for the current members and their roles. Even a recent move event can list someone who has since left. If the owner cannot confirm the current roles, the service defers the grant. Docs decides which rights each person retains. The service does not change who belongs to the drive.
 - **Periodic checks.** The service refreshes membership-based access and asks Stack to rebuild personal listings from current Docs permissions. This does not depend on receiving every event in order. Personal repair leaves shared-drive entries, replicas received from others and copies awaiting a new document alone.
 
 ## In a personal drive
@@ -203,9 +203,9 @@ This feedback matters for shared drives because nightly reconciliation only repa
 
 ### Verifying shared-drive membership
 
-The pilot uses the timestamped member list in the move event rather than asking the owner on every move. This saves a lookup and helps avoid removing then restoring access for someone in both drives. It also exposes more identities to event recipients, so restrict distribution and check the list's age and completeness before using it.
+The pilot uses a timestamped member list in the move event to avoid a lookup on every move. This can help avoid removing then restoring access for someone in both drives, but it exposes more identities to event recipients. Restrict distribution of that list.
 
-If the list is missing, incomplete or too old, the service requests current membership from the drive owner via `drive.sharing.describe`. It can also use this request during reconciliation. Until it has a valid list, the service must not change access based on that list. A missing list or reply means membership is unknown, not that the drive is empty or deleted. The implementation sets the size and age limits.
+Under this proposal, before asking Docs to grant access or upgrade a reader to an editor, the service must request current membership and roles from the drive owner via `drive.sharing.describe` and use the owner's reply, not the event's list. This also applies during reconciliation. If the reply is missing, incomplete or stale, defer the grant. Unknown membership does not mean the drive is empty or deleted. This extra lookup does not make the check and the update in Docs atomic.
 
 ## Appendix B: Implementation reference and checks
 
