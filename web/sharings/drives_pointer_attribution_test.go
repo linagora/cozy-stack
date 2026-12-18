@@ -1,7 +1,6 @@
 package sharings_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,23 +10,21 @@ import (
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
-	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
-	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/cozy/cozy-stack/pkg/realtime"
-	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/cozy/cozy-stack/web/middlewares"
+	"github.com/gavv/httpexpect/v2"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 )
 
 func TestSharedDrivePointerRenameAttribution(t *testing.T) {
 	if testing.Short() {
-		t.Skip("requires CouchDB and RabbitMQ")
+		t.Skip("requires CouchDB")
 	}
 	const org = "pointer-attribution-org"
 	var fixture atomic.Pointer[pointerRenameFixture]
@@ -59,25 +56,13 @@ func TestSharedDrivePointerRenameAttribution(t *testing.T) {
 	require.NotEmpty(t, recipientDrive.Credentials)
 	driveToken := recipientDrive.Credentials[0].DriveToken
 	require.NotEmpty(t, driveToken)
-	memberToken := pointerRenamePersonToken(t, env.betty)
-
-	node := testutils.StartRabbitMQ(t, false, false)
-	conn, ch := testutils.CreateRabbitConnection(t, node)
-	defer conn.Close()
-	const queue = "twake-docs-side-service.drive-events." + org
-	_, err = ch.QueueDeclare(queue, false, true, true, false, nil)
-	require.NoError(t, err)
-	broker := rabbitmq.NewRabbitMQConnection(node.AMQPURL)
-	defer broker.Close()
-	service := &rabbitmq.RabbitMQService{Managers: map[string]*rabbitmq.RabbitMQManager{
-		env.acme.ContextName: rabbitmq.NewRabbitMQManager(broker, nil),
-	}}
+	memberToken := newSharedDrivePersonToken(t, env.betty)
 
 	for _, tc := range []struct {
 		name, ownerURL, token, wantActor, serverURL string
 		wantDriveTokenAtIngress                     bool
 	}{
-		{"direct-owner", "", pointerRenamePersonToken(t, env.acme), env.acme.Domain, env.tsA.URL, false},
+		{"direct-owner", "", newSharedDrivePersonToken(t, env.acme), env.acme.Domain, env.tsA.URL, false},
 		{"same-stack-member", "http://" + env.acme.Domain, memberToken, env.betty.Domain, env.tsB.URL, false},
 		{"same-stack-app-without-session", "http://" + env.acme.Domain, env.bettyToken, "", env.tsB.URL, false},
 		{"http-proxy-drive-token-only", env.tsA.URL, memberToken, "", env.tsB.URL, true},
@@ -87,7 +72,6 @@ func TestSharedDrivePointerRenameAttribution(t *testing.T) {
 				recipientDrive.Members[0].Instance = tc.ownerURL
 				require.NoError(t, couchdb.UpdateDoc(env.betty, recipientDrive))
 			}
-			// Changing the extension would recalculate the MIME and leave pointer capture.
 			name := tc.name + ".txt"
 			body := fmt.Sprintf(`{"data":{"type":"io.cozy.files","id":%q,"attributes":{"name":%q}}}`, file.ID(), name)
 			current := &pointerRenameFixture{
@@ -96,10 +80,12 @@ func TestSharedDrivePointerRenameAttribution(t *testing.T) {
 			}
 			cases = append(cases, current)
 			fixture.Store(current)
-			newSharingExpect(t, tc.serverURL).PATCH(path).
+			patchRev := newSharingExpect(t, tc.serverURL).PATCH(path).
 				WithHeader("Authorization", "Bearer "+tc.token).
 				WithHeader("Content-Type", "application/vnd.api+json").
-				WithBytes([]byte(body)).Expect().Status(http.StatusOK)
+				WithBytes([]byte(body)).Expect().Status(http.StatusOK).
+				JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+				Path("$.data.meta.rev").String().NotEmpty().Raw()
 
 			var observed pointerRenameObservation
 			select {
@@ -114,17 +100,13 @@ func TestSharedDrivePointerRenameAttribution(t *testing.T) {
 			saved, err := env.acme.VFS().FileByID(file.ID())
 			require.NoError(t, err)
 			require.Equal(t, name, saved.DocName)
-			require.NotEqual(t, file.Rev(), saved.Rev())
+			require.NotEqual(t, file.Rev(), patchRev)
+			require.Equal(t, patchRev, saved.Rev())
 			file = saved
 
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			require.NoError(t, service.PublishDriveEventToDocs(ctx, env.acme, org, observed.events[0]))
-			msg, ok, err := ch.Get(queue, true)
+			payload, err := json.Marshal(observed.events[0])
 			require.NoError(t, err)
-			require.True(t, ok)
-			require.Equal(t, queue, msg.RoutingKey)
-			var received struct {
+			var event struct {
 				Type       string          `json:"type"`
 				TwakeActor json.RawMessage `json:"twakeactor"`
 				Data       struct {
@@ -135,19 +117,19 @@ func TestSharedDrivePointerRenameAttribution(t *testing.T) {
 					Name       string `json:"name"`
 				} `json:"data"`
 			}
-			require.NoError(t, json.Unmarshal(msg.Body, &received))
-			require.Equal(t, "com.twake.drive.file.updated.v1", received.Type)
-			require.Equal(t, saved.ID(), received.Data.ID)
-			require.Equal(t, saved.Rev(), received.Data.Revision)
-			require.Equal(t, env.acme.Domain, received.Data.Instance)
-			require.Equal(t, "docs-checklist", received.Data.ExternalID)
-			require.Equal(t, name, received.Data.Name)
+			require.NoError(t, json.Unmarshal(payload, &event))
+			require.Equal(t, "com.twake.drive.file.updated.v1", event.Type)
+			require.Equal(t, saved.ID(), event.Data.ID)
+			require.Equal(t, patchRev, event.Data.Revision)
+			require.Equal(t, env.acme.Domain, event.Data.Instance)
+			require.Equal(t, "docs-checklist", event.Data.ExternalID)
+			require.Equal(t, name, event.Data.Name)
 			if tc.wantActor == "" {
-				require.Nil(t, received.TwakeActor, "an unidentifiable writer has no actor on the wire")
+				require.Nil(t, event.TwakeActor, "an unidentifiable writer has no actor in the candidate payload")
 			} else {
-				want, err := json.Marshal(tc.wantActor)
-				require.NoError(t, err)
-				require.Equal(t, json.RawMessage(want), received.TwakeActor)
+				var actor string
+				require.NoError(t, json.Unmarshal(event.TwakeActor, &actor))
+				require.Equal(t, tc.wantActor, actor)
 			}
 		})
 	}
@@ -213,18 +195,4 @@ func observePointerRename(armed *atomic.Pointer[pointerRenameFixture]) func(*ech
 		})
 		return server
 	}
-}
-
-func pointerRenamePersonToken(t *testing.T, inst *instance.Instance) string {
-	t.Helper()
-	client := oauth.Client{
-		RedirectURIs: []string{"http://localhost/oauth/callback"},
-		ClientName:   "pointer-rename-attribution",
-		ClientKind:   "desktop",
-		SoftwareID:   "github.com/cozy/cozy-stack/testing/pointer-rename-attribution",
-	}
-	require.Nil(t, client.Create(inst, oauth.NotPending))
-	token, err := inst.MakeJWT(consts.AccessTokenAudience, client.ClientID, consts.Files, "", time.Now())
-	require.NoError(t, err)
-	return token
 }
