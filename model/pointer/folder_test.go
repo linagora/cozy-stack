@@ -1,6 +1,8 @@
 package pointer
 
 import (
+	"io"
+	"os"
 	"testing"
 
 	"github.com/cozy/cozy-stack/model/app"
@@ -197,6 +199,88 @@ func TestDocsFolderReplacesMissingOrTrashed(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDocsFolderReplacesBindingUnderReservedFolders(t *testing.T) {
+	for _, reservedID := range []string{consts.SharedWithMeDirID, consts.NoLongerSharedDirID} {
+		t.Run(reservedID, func(t *testing.T) {
+			inst := docsInstance(t, "Docs")
+			fs := inst.VFS()
+			old, err := EnsureDocsFolder(inst)
+			require.NoError(t, err)
+
+			// No longer shared can also be at the root, independently of Shared with me.
+			reserved, err := vfs.NewDirDocWithPath("Received", consts.RootDirID, "/", nil)
+			require.NoError(t, err)
+			reserved.DocID = reservedID
+			require.NoError(t, fs.CreateDir(reserved))
+			parent, err := vfs.Mkdir(fs, "/Received/Parent", nil)
+			require.NoError(t, err)
+			parentID := parent.ID()
+			moved, err := vfs.ModifyDirMetadata(fs, old, &vfs.DocPatch{DirID: &parentID})
+			require.NoError(t, err)
+			file, err := vfs.Create(fs, moved.Fullpath+"/keep.txt")
+			require.NoError(t, err)
+			_, err = io.WriteString(file, "Keep this content")
+			require.NoError(t, err)
+			require.NoError(t, file.Close())
+			storedFile, err := fs.FileByPath(moved.Fullpath + "/keep.txt")
+			require.NoError(t, err)
+
+			got, err := EnsureDocsFolder(inst)
+			require.NoError(t, err)
+			require.NotEqual(t, old.ID(), got.ID())
+			require.Equal(t, "/Documents", got.Fullpath)
+			again, err := EnsureDocsFolder(inst)
+			require.NoError(t, err)
+			require.Equal(t, got.ID(), again.ID())
+
+			var binding couchdb.JSONDoc
+			require.NoError(t, couchdb.GetDoc(inst, consts.PointerFolders, "docs", &binding))
+			require.Equal(t, got.ID(), binding.M["directory_id"])
+			storedDir, err := fs.DirByID(moved.ID())
+			require.NoError(t, err)
+			require.Equal(t, moved.Rev(), storedDir.Rev())
+			require.Equal(t, moved.Fullpath, storedDir.Fullpath)
+			kept, err := fs.FileByPath(moved.Fullpath + "/keep.txt")
+			require.NoError(t, err)
+			require.Equal(t, storedFile.ID(), kept.ID())
+			require.Equal(t, storedFile.Rev(), kept.Rev())
+			content, err := fs.OpenFile(kept)
+			require.NoError(t, err)
+			defer content.Close()
+			data, err := io.ReadAll(content)
+			require.NoError(t, err)
+			require.Equal(t, "Keep this content", string(data))
+		})
+	}
+}
+
+func TestDocsFolderKeepsBindingWhenReservedAncestryIsUnreadable(t *testing.T) {
+	inst := docsInstance(t, "Docs")
+	old, err := EnsureDocsFolder(inst)
+	require.NoError(t, err)
+	reserved, err := sharing.EnsureSharedWithMeDir(inst)
+	require.NoError(t, err)
+	reservedID := reserved.ID()
+	fs := inst.VFS()
+	_, err = vfs.ModifyDirMetadata(fs, old, &vfs.DocPatch{DirID: &reservedID})
+	require.NoError(t, err)
+	// Model a missing parent without moving or deleting any VFS data.
+	reserved.DirID = "missing"
+	require.NoError(t, couchdb.UpdateDoc(inst, reserved))
+	var before couchdb.JSONDoc
+	require.NoError(t, couchdb.GetDoc(inst, consts.PointerFolders, "docs", &before))
+
+	got, err := EnsureDocsFolder(inst)
+	require.True(t, couchdb.IsNotFoundError(err), "%v", err)
+	require.Nil(t, got)
+	var after couchdb.JSONDoc
+	require.NoError(t, couchdb.GetDoc(inst, consts.PointerFolders, "docs", &after))
+	require.Equal(t, before.Rev(), after.Rev())
+	require.Equal(t, old.ID(), after.M["directory_id"])
+	_, err = fs.DirByPath("/Documents")
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestDocsFolderWrongBindingType(t *testing.T) {
