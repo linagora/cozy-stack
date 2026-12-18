@@ -192,7 +192,7 @@ func (afs *aferoVFS) CreateDir(doc *vfs.DirDoc, opts ...vfs.CreateOptions) error
 	}
 	// A failed response can follow a committed index write. A lookup can
 	// also miss a write still in flight, so don't remove an unconfirmed path.
-	if err != nil && vfs.ShouldRollbackDirectoryCreate(afs.Indexer, doc, err) {
+	if err != nil && vfs.ShouldRollbackCreateDir(afs.Indexer, doc, err) {
 		_ = afs.fs.Remove(doc.Fullpath)
 	}
 	return err

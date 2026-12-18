@@ -282,13 +282,21 @@ func (s *Sharing) CreateDirForSharing(inst *instance.Instance, rule *Rule, paren
 		if err = fs.CreateDir(dir, vfs.AllowCreationInTrash); err == nil {
 			return dir, nil
 		}
-		if couchdb.IsConflictError(err) || errors.Is(err, os.ErrExist) {
-			doc, err := fs.DirByID(dir.DocID)
-			if err == nil {
-				doc.AddReferencedBy(s.DocReference())
-				_ = couchdb.UpdateDoc(inst, doc)
-				return doc, nil
-			}
+		nameTaken := errors.Is(err, os.ErrExist)
+		if !nameTaken && !couchdb.IsDirectoryCreateConflict(err) {
+			break
+		}
+		doc, lookupErr := fs.DirByID(dir.DocID)
+		if lookupErr == nil {
+			doc.AddReferencedBy(s.DocReference())
+			_ = couchdb.UpdateDoc(inst, doc)
+			return doc, nil
+		}
+		if !errors.Is(lookupErr, os.ErrNotExist) {
+			return nil, lookupErr
+		}
+		if !nameTaken {
+			break
 		}
 		dir.DocName = fmt.Sprintf("%s (%d)", basename, i)
 		dir.Fullpath = path.Join(parent.Fullpath, dir.DocName)
