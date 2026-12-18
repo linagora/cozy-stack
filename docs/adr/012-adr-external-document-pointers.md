@@ -196,7 +196,7 @@ The service sends the time it read the source state (`asOf`), not the time it se
 - **Parent folder moves.** Alice can move a folder from Finance into her personal drive without changing a pointer's revision or timestamp. The pointer was absent from the personal list because it was in Finance when the service built the list. If Stack cannot establish that the pointer's placement has remained unchanged since then, it must skip the `sync` removal and report the pointer to the service.
 - **Duplicates and out-of-order commands.** A matching title does not prove that Stack has already processed a command. For each pointer, Stack records the latest accepted `asOf` even when the visible state is unchanged, and rejects older commands. For example, if Alice renames A to B and back to A, accepting the newer `ensure(A)` must prevent a delayed `ensure(B)` from restoring B. Only a known replay of an already accepted command counts as complete without another write or refusal.
 
-Otherwise, on a revision conflict or unsafe removal, Stack skips and logs only that item, tells the service which operation it refused and why, then continues with the batch. The refusal neither retries the batch nor sends it to the DLQ. The service checks the pointer's current location in Stack and the current permissions in Docs, then sends a fresh targeted command only if the change is still needed. It must preserve Alice's chosen folder while current permissions still justify the entry. Before applying a targeted `remove`, Stack must recheck both the pointer's revision and the chain of parent folders. If either no longer matches the intended target or cannot be verified, Stack refuses the removal.
+Otherwise, on a revision conflict or unsafe removal, Stack skips and logs only that item, tells the service which operation it refused and why, then continues with the batch. The refusal neither retries the batch nor sends it to the DLQ. The service checks the pointer's current location in Stack and the current permissions in Docs, then sends a fresh targeted command only if the change is still needed. It must preserve Alice's chosen folder while current permissions still justify the entry. For a targeted `remove`, a `sync` removal or an `ensure` that moves an existing pointer, the placement check must hold through the write. Checking the parents once and then writing against `_rev` alone is not enough.
 
 This feedback matters for shared drives because nightly reconciliation only repairs personal entries. Suppose Bob loses access in Docs and renames a pointer in Finance before Stack applies `remove`. If Stack refuses the stale removal, the service checks Docs again. If the pointer still needs to be removed, the service sends a new `remove` for it. Bob's loss of access in Docs takes effect independently of this cleanup.
 
@@ -229,6 +229,8 @@ Under this proposal, before asking Docs to grant access or upgrade a reader to a
 | `sync` | Reconcile personal pointers with the complete list supplied by the service. Stack can remove duplicates and pointers not on that list. It does not repair shared drives. |
 
 **`drive.sharing.describe`** asks the instance that owns a shared drive to report its current membership and roles. The owner replies with a `com.twake.drive.sharing.drive.state.v1` event. An instance that does not own the drive sends no reply. Silence does not mean the drive has no members.
+
+**Proposed addition: `drive.pointer.describe`.** After a refusal or a missed event, the service can ask Stack about one pointer by instance, app, MIME type, external document ID and `fileId`. Stack checks the service's scope and the pointer's identity before returning its current `_rev`, drive (or personal space), parent folder and a version of the parent chain that changes when an ancestor moves. The service sends that version with `expectedRev` for a targeted move or removal. Only the requesting service receives the reply. A missing or unverifiable result never authorizes a write.
 
 ### Message acknowledgements and delivery guarantees
 
@@ -274,6 +276,7 @@ A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to red
 
 ### Tests before enabling an action that needs both systems
 
+- Move a parent after Stack reads the pointer but before it commits a corrective `ensure`, a targeted `remove` or a `sync` removal. In all three cases verify that Stack preserves the new placement, reports the refusal and applies the next valid item in the batch.
 - Stack writes, then crashes before sending the event.
 - Docs applies the change, then its reply is lost.
 - While a shared move is pending, a destination member not already allowed to see the entry cannot see it or its title.
