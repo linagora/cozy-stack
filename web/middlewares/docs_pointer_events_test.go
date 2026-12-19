@@ -74,6 +74,28 @@ func TestDocsPointerCaptureAttribution(t *testing.T) {
 	require.Nil(t, NewDocsPointerCapture(docsCaptureContext(&instance.Instance{Domain: inst.Domain})))
 }
 
+func TestDocsPointerCaptureOrganization(t *testing.T) {
+	inst := &instance.Instance{Domain: "alice.example.org", OrgID: "alpha"}
+	capture := NewDocsPointerCapture(docsCaptureContext(inst))
+	require.NotNil(t, capture)
+	inst.OrgID = "beta"
+
+	file := docsFixtureFile("pointer", consts.RootDirID)
+	file.SetRev("1-insert")
+	capture.ObserveCommittedWrite(realtime.EventCreate, file, nil)
+	events, complete := capture.Events()
+	require.True(t, complete)
+	require.Len(t, events, 1)
+	require.Equal(t, "alpha", events[0].TwakeOrg)
+
+	// No brokers are configured: matching organizations reach manager lookup,
+	// but mismatched organizations must be rejected before transport.
+	service := &rabbitmq.RabbitMQService{}
+	require.ErrorIs(t, service.PublishDriveEventToDocs(t.Context(), inst, "beta", events[0]), rabbitmq.ErrDriveEventNotAuthorized)
+	original := &instance.Instance{Domain: inst.Domain, OrgID: "alpha"}
+	require.ErrorIs(t, service.PublishDriveEventToDocs(t.Context(), original, "alpha", events[0]), rabbitmq.ErrManagerNotFound)
+}
+
 func TestDocsPointerCaptureExcludedWrites(t *testing.T) {
 	for _, tc := range []struct {
 		name, verb string
@@ -314,6 +336,7 @@ func TestDocsPointerCaptureDelivery(t *testing.T) {
 	} {
 		event := events[0]
 		events = events[1:]
+		require.Equal(t, "capture-alpha", event.TwakeOrg)
 		require.NoError(t, service.PublishDriveEventToDocs(ctx, inst, "capture-alpha", event))
 		msg, ok, err := ch.Get(queue, true)
 		require.NoError(t, err)

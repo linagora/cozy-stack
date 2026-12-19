@@ -23,10 +23,11 @@ const docsPointerCaptureLimit = 1000
 type DocsPointerCapture struct {
 	*instance.Instance
 	actor  string
+	orgID  string
 	writes []docsPointerWrite
 }
 
-// NewDocsPointerCapture snapshots attribution before observing any VFS writes.
+// NewDocsPointerCapture snapshots attribution and the source organization before observing any VFS writes.
 // A nil capture means no organization instance context is available for routing.
 func NewDocsPointerCapture(c echo.Context) *DocsPointerCapture {
 	inst, ok := GetInstanceSafe(c)
@@ -34,7 +35,7 @@ func NewDocsPointerCapture(c echo.Context) *DocsPointerCapture {
 		return nil
 	}
 	_, actor := RequestAttribution(c)
-	return &DocsPointerCapture{Instance: inst, actor: actor}
+	return &DocsPointerCapture{Instance: inst, actor: actor, orgID: inst.OrgID}
 }
 
 type docsPointerWrite struct {
@@ -115,7 +116,7 @@ func (c *DocsPointerCapture) Events() ([]rabbitmq.CloudEvent, bool) {
 		key := fmt.Sprintf("%q/%q/%q/%q", data.Instance, data.ID, data.Revision, write.kind)
 		events = append(events, rabbitmq.CloudEvent{
 			ID: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Type: "com.twake.drive.file." + write.kind + ".v1",
-			Time: write.at, TwakeActor: c.actor, Data: data,
+			Time: write.at, TwakeOrg: c.orgID, TwakeActor: c.actor, Data: data,
 		})
 	}
 	return events, true
