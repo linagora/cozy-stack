@@ -81,7 +81,7 @@ func TestDriveEventDelivery(t *testing.T) {
 	_, err := ch.QueueDeclare(other, false, false, false, false, nil)
 	require.NoError(t, err)
 
-	inst := &instance.Instance{OrgID: "alpha", ContextName: "twake"}
+	inst := &instance.Instance{Domain: "owner.example.test", OrgID: "alpha", ContextName: "twake"}
 	connection := rabbitmq.NewRabbitMQConnection(node.AMQPURL)
 	defer connection.Close()
 	manager := rabbitmq.NewRabbitMQManager(connection, nil)
@@ -118,6 +118,9 @@ func TestDriveEventDelivery(t *testing.T) {
 		require.Equal(t, event.ID, received.ID)
 		require.Equal(t, event.Type, received.Type)
 		require.Equal(t, map[string]any{"fileId": "file-1"}, received.Data)
+		var payload map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(msg.Body, &payload))
+		require.NotContains(t, payload, "twakeactor")
 	}
 	_, ok, err := ch.Get(other, true)
 	require.NoError(t, err)

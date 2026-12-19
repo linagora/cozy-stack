@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -39,6 +40,20 @@ func captureActors(ts *httptest.Server) <-chan capturedActor {
 	return actors
 }
 
+func newSharedDrivePersonToken(t *testing.T, inst *instance.Instance) string {
+	t.Helper()
+	client := oauth.Client{
+		RedirectURIs: []string{"http://localhost/oauth/callback"},
+		ClientName:   "shared-drive-person",
+		ClientKind:   "desktop",
+		SoftwareID:   "github.com/cozy/cozy-stack/testing/shared-drive-person",
+	}
+	require.Nil(t, client.Create(inst, oauth.NotPending))
+	token, err := inst.MakeJWT(consts.AccessTokenAudience, client.ClientID, consts.Files, "", time.Now())
+	require.NoError(t, err)
+	return token
+}
+
 func TestSharedDriveProxyActor(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
@@ -56,15 +71,7 @@ func TestSharedDriveProxyActor(t *testing.T) {
 
 	// A token of a client of the desktop kind stands for Betty, whereas
 	// env.bettyToken is an app token with no session, which does not.
-	client := oauth.Client{
-		RedirectURIs: []string{"http://localhost/oauth/callback"},
-		ClientName:   "drive-proxy-actor",
-		ClientKind:   "desktop",
-		SoftwareID:   "github.com/cozy/cozy-stack/testing/drive-proxy-actor",
-	}
-	require.Nil(t, client.Create(env.betty, oauth.NotPending))
-	personToken, err := env.betty.MakeJWT(consts.AccessTokenAudience, client.ClientID, consts.Files, "", time.Now())
-	require.NoError(t, err)
+	personToken := newSharedDrivePersonToken(t, env.betty)
 
 	actors := captureActors(env.tsB)
 	nextActor := func(t *testing.T, captured <-chan capturedActor) capturedActor {

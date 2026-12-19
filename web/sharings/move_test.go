@@ -67,9 +67,11 @@ func setupSharedDrivesEnv(t *testing.T) *sharedDrivesEnv {
 	return setupSharedDrivesEnvWithOwnerOptions(t, nil)
 }
 
-func setupSharedDrivesEnvWithOwnerOptions(t *testing.T, ownerOptions *lifecycle.Options) *sharedDrivesEnv {
+func setupSharedDrivesEnvWithOwnerOptions(t *testing.T, ownerOptions *lifecycle.Options,
+	middleware ...func(*echo.Echo) *echo.Echo,
+) *sharedDrivesEnv {
 	t.Helper()
-	env := setupSharedDriveRoot(t, ownerOptions)
+	env := setupSharedDriveRoot(t, ownerOptions, middleware...)
 	eA := newSharingExpect(t, env.tsA.URL)
 
 	env.productDirID = createDirectory(t, eA, env.firstRootDirID, "Product", env.acmeToken)
@@ -79,9 +81,11 @@ func setupSharedDrivesEnvWithOwnerOptions(t *testing.T, ownerOptions *lifecycle.
 	return env
 }
 
-func setupSharedDriveRoot(t *testing.T, ownerOptions *lifecycle.Options) *sharedDrivesEnv {
+func setupSharedDriveRoot(t *testing.T, ownerOptions *lifecycle.Options,
+	middleware ...func(*echo.Echo) *echo.Echo,
+) *sharedDrivesEnv {
 	t.Helper()
-	env := setupSharedDriveParticipants(t, ownerOptions)
+	env := setupSharedDriveParticipants(t, ownerOptions, middleware...)
 	env.rootDirName = "One More Shared Drive " + crypto.GenerateRandomString(1000)
 	env.firstSharingID, env.firstRootDirID, _ = createSharedDrive(t, DriveCreationMethodLegacy,
 		env.acme, env.acmeToken, env.tsA.URL, env.rootDirName, "One more Shared drive description", nil)
@@ -89,7 +93,9 @@ func setupSharedDriveRoot(t *testing.T, ownerOptions *lifecycle.Options) *shared
 	return env
 }
 
-func setupSharedDriveParticipants(t *testing.T, ownerOptions *lifecycle.Options) *sharedDrivesEnv {
+func setupSharedDriveParticipants(t *testing.T, ownerOptions *lifecycle.Options,
+	middleware ...func(*echo.Echo) *echo.Echo,
+) *sharedDrivesEnv {
 	t.Helper()
 
 	config.UseTestFile(t)
@@ -112,6 +118,7 @@ func setupSharedDriveParticipants(t *testing.T, ownerOptions *lifecycle.Options)
 			"/notes":       notes.Routes,
 			"/permissions": permissions.Routes,
 		},
+		middleware...,
 	)
 	betty, bettyToken, tsB := newDriveRecipientTestServer(
 		t,
@@ -120,6 +127,7 @@ func setupSharedDriveParticipants(t *testing.T, ownerOptions *lifecycle.Options)
 		"Betty",
 		render,
 		nil,
+		middleware...,
 	)
 	dave, daveToken, tsD := newDriveRecipientTestServer(
 		t,
