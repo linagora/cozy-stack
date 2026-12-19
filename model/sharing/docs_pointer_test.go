@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -28,6 +31,93 @@ func TestPointerDecodeIncomingFile(t *testing.T) {
 	require.Nil(t, file.Pointer)
 	require.Equal(t, "ordinary-id", file.Metadata["externalId"])
 	require.Equal(t, RevsStruct{Start: 2, IDs: []string{"new", "old"}}, file.Revisions)
+}
+
+// Both writes use the same VFS and observer, so the control detects a broken
+// observation seam independently of the absence of a production capture.
+func TestPointerForcedReplicationDoesNotObserveCommittedWrite(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	root := t.TempDir()
+	cfg := config.GetConfig()
+	oldURL := cfg.Fs.URL
+	cfg.Fs.URL = &url.URL{Scheme: "file", Host: "localhost", Path: root}
+	t.Cleanup(func() { cfg.Fs.URL = oldURL })
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+	fs := inst.VFS()
+	const content = "local content"
+	handle, err := vfs.Create(fs, "/original.txt")
+	require.NoError(t, err)
+	_, err = handle.Write([]byte(content))
+	closeErr := handle.Close()
+	require.NoError(t, err)
+	require.NoError(t, closeErr)
+
+	file, err := fs.FileByPath("/original.txt")
+	require.NoError(t, err)
+	file.Mime = "application/vnd.twake.docs"
+	file.Pointer = &vfs.Pointer{ExternalID: "local-document"}
+	require.NoError(t, couchdb.UpdateDoc(inst, file))
+
+	observer := &fileWriteObserver{Instance: inst}
+	index := vfs.NewCouchdbIndexer(observer)
+	local := file.Clone().(*vfs.FileDoc)
+	local.DocName = "local.txt"
+	local.ResetFullpath()
+	require.NoError(t, fs.UseSharingIndexer(index).UpdateFileDoc(file, local))
+	local, err = fs.FileByPath("/local.txt")
+	require.NoError(t, err)
+	require.NotEqual(t, file.Rev(), local.Rev())
+	require.Equal(t, file.Mime, local.Mime)
+	require.Equal(t, file.Pointer, local.Pointer)
+	require.Equal(t, []string{local.Rev()}, observer.revisions)
+
+	observer.revisions = nil
+	gen := revision.Generation(local.Rev()) + 1
+	remoteRev := fmt.Sprintf("%d-%s", gen, strings.Repeat("a", 32))
+	replication := newSharingIndexer(inst, &bulkRevs{
+		Rev: remoteRev, Revisions: revsChainToStruct([]string{local.Rev(), remoteRev}),
+	}, nil)
+	// Keep the observer reachable from either indexer write path: skipping it
+	// must come from the forced write, not from detaching the observer.
+	replication.db = observer
+	replication.indexer = index
+	renamed := local.Clone().(*vfs.FileDoc)
+	renamed.DocName = "replicated.txt"
+	renamed.Pointer = nil
+	renamed.ResetFullpath()
+	require.NoError(t, fs.UseSharingIndexer(replication).UpdateFileDoc(local, renamed))
+
+	saved, err := fs.FileByPath("/replicated.txt")
+	require.NoError(t, err)
+	require.Equal(t, local.ID(), saved.ID())
+	require.Equal(t, remoteRev, saved.Rev())
+	require.Equal(t, local.DirID, saved.DirID)
+	require.Equal(t, local.Mime, saved.Mime)
+	require.Equal(t, local.Pointer, saved.Pointer)
+	_, err = fs.FileByPath("/local.txt")
+	require.ErrorIs(t, err, os.ErrNotExist)
+	reader, err := fs.OpenFile(saved)
+	require.NoError(t, err)
+	body, err := io.ReadAll(reader)
+	require.NoError(t, reader.Close())
+	require.NoError(t, err)
+	require.Equal(t, content, string(body))
+	require.Empty(t, observer.revisions)
+}
+
+type fileWriteObserver struct {
+	*instance.Instance
+	revisions []string
+}
+
+func (o *fileWriteObserver) ObserveCommittedWrite(_ string, doc, _ couchdb.Doc) {
+	if doc.DocType() == consts.Files {
+		o.revisions = append(o.revisions, doc.Rev())
+	}
 }
 
 func TestPointerIncomingFileReplication(t *testing.T) {

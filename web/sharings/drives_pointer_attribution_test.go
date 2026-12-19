@@ -50,7 +50,17 @@ func TestSharedDrivePointerRenameAttribution(t *testing.T) {
 	file.Mime = "application/vnd.twake.docs"
 	file.Pointer = &vfs.Pointer{ExternalID: "docs-checklist"}
 	require.NoError(t, couchdb.UpdateDoc(env.acme, file))
-	path := "/sharings/drives/" + env.firstSharingID + "/" + file.ID()
+	ordinaryID := createFile(t, newSharingExpect(t, env.tsA.URL), env.meetingsDirID, "Ordinary.txt", env.acmeToken)
+	ordinary, err := env.acme.VFS().FileByID(ordinaryID)
+	require.NoError(t, err)
+	ordinary.Metadata = vfs.Metadata{"externalId": "docs-checklist"}
+	require.NoError(t, couchdb.UpdateDoc(env.acme, ordinary))
+	unidentifiedID := createFile(t, newSharingExpect(t, env.tsA.URL), env.meetingsDirID, "Unidentified.txt", env.acmeToken)
+	unidentified, err := env.acme.VFS().FileByID(unidentifiedID)
+	require.NoError(t, err)
+	unidentified.Mime = file.Mime
+	unidentified.Metadata = vfs.Metadata{"externalId": "docs-checklist"}
+	require.NoError(t, couchdb.UpdateDoc(env.acme, unidentified))
 	recipientDrive, err := sharing.FindSharing(env.betty, env.firstSharingID)
 	require.NoError(t, err)
 	require.NotEmpty(t, recipientDrive.Credentials)
@@ -58,24 +68,28 @@ func TestSharedDrivePointerRenameAttribution(t *testing.T) {
 	require.NotEmpty(t, driveToken)
 	memberToken := newSharedDrivePersonToken(t, env.betty)
 
+	ownerToken := newSharedDrivePersonToken(t, env.acme)
 	for _, tc := range []struct {
-		name, ownerURL, token, wantActor, serverURL string
-		wantDriveTokenAtIngress                     bool
+		name, id, ownerURL, token, wantActor, serverURL string
+		wantDriveTokenAtIngress                         bool
 	}{
-		{"direct-owner", "", newSharedDrivePersonToken(t, env.acme), env.acme.Domain, env.tsA.URL, false},
-		{"same-stack-member", "http://" + env.acme.Domain, memberToken, env.betty.Domain, env.tsB.URL, false},
-		{"same-stack-app-without-session", "http://" + env.acme.Domain, env.bettyToken, "", env.tsB.URL, false},
-		{"http-proxy-drive-token-only", env.tsA.URL, memberToken, "", env.tsB.URL, true},
+		{"direct-owner", file.ID(), "", ownerToken, env.acme.Domain, env.tsA.URL, false},
+		{"ordinary-file", ordinaryID, "", ownerToken, "", env.tsA.URL, false},
+		{"docs-mime-without-pointer", unidentifiedID, "", ownerToken, "", env.tsA.URL, false},
+		{"same-stack-member", file.ID(), "http://" + env.acme.Domain, memberToken, env.betty.Domain, env.tsB.URL, false},
+		{"same-stack-app-without-session", file.ID(), "http://" + env.acme.Domain, env.bettyToken, "", env.tsB.URL, false},
+		{"http-proxy-drive-token-only", file.ID(), env.tsA.URL, memberToken, "", env.tsB.URL, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			path := "/sharings/drives/" + env.firstSharingID + "/" + tc.id
 			if tc.ownerURL != "" {
 				recipientDrive.Members[0].Instance = tc.ownerURL
 				require.NoError(t, couchdb.UpdateDoc(env.betty, recipientDrive))
 			}
 			name := tc.name + ".txt"
-			body := fmt.Sprintf(`{"data":{"type":"io.cozy.files","id":%q,"attributes":{"name":%q}}}`, file.ID(), name)
+			body := fmt.Sprintf(`{"data":{"type":"io.cozy.files","id":%q,"attributes":{"name":%q}}}`, tc.id, name)
 			current := &pointerRenameFixture{
-				owner: env.acme, name: tc.name, path: path, id: file.ID(), driveToken: driveToken,
+				owner: env.acme, name: tc.name, path: path, id: tc.id, driveToken: driveToken,
 				first: make(chan pointerRenameObservation, 1),
 			}
 			cases = append(cases, current)
@@ -96,14 +110,20 @@ func TestSharedDrivePointerRenameAttribution(t *testing.T) {
 			require.NoError(t, observed.err)
 			require.Equal(t, tc.wantDriveTokenAtIngress, observed.driveTokenAtIngress)
 			require.True(t, observed.complete)
-			require.Len(t, observed.events, 1)
-			saved, err := env.acme.VFS().FileByID(file.ID())
+			saved, err := env.acme.VFS().FileByID(tc.id)
 			require.NoError(t, err)
 			require.Equal(t, name, saved.DocName)
-			require.NotEqual(t, file.Rev(), patchRev)
+			require.NotEqual(t, observed.beforeRevision, patchRev)
 			require.Equal(t, patchRev, saved.Rev())
-			file = saved
+			if tc.id == ordinaryID || tc.id == unidentifiedID {
+				require.Equal(t, observed.beforeMIME, saved.Mime)
+				require.Nil(t, saved.Pointer)
+				require.Equal(t, "docs-checklist", saved.Metadata["externalId"])
+				require.Empty(t, observed.events)
+				return
+			}
 
+			require.Len(t, observed.events, 1)
 			payload, err := json.Marshal(observed.events[0])
 			require.NoError(t, err)
 			var event struct {
@@ -149,6 +169,8 @@ func (f *pointerRenameFixture) record(observation pointerRenameObservation) {
 }
 
 type pointerRenameObservation struct {
+	beforeRevision      string
+	beforeMIME          string
 	events              []rabbitmq.CloudEvent
 	complete            bool
 	driveTokenAtIngress bool
@@ -189,7 +211,10 @@ func observePointerRename(armed *atomic.Pointer[pointerRenameFixture]) func(*ech
 				}
 				capture.ObserveCommittedWrite(realtime.EventUpdate, after, before)
 				events, complete := capture.Events()
-				fixture.record(pointerRenameObservation{events: events, complete: complete, driveTokenAtIngress: driveTokenAtIngress})
+				fixture.record(pointerRenameObservation{
+					beforeRevision: before.Rev(), beforeMIME: before.Mime,
+					events: events, complete: complete, driveTokenAtIngress: driveTokenAtIngress,
+				})
 				return nil
 			}
 		})
