@@ -1,6 +1,7 @@
 package pointer
 
 import (
+	"context"
 	"errors"
 	"runtime"
 	"time"
@@ -9,7 +10,9 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
+	"github.com/gofrs/uuid/v5"
 )
 
 // WorkerEvents publishes the events of the pointer files on the activity
@@ -18,9 +21,17 @@ const WorkerEvents = "pointer-events"
 
 // eventTypes are the CloudEvent types of the actions on a pointer file.
 var eventTypes = map[capture.Action]string{
-	capture.Trashed:  "com.twake.drive.file.trashed.v1",
-	capture.Restored: "com.twake.drive.file.restored.v1",
+	capture.Trashed:  rabbitmq.RoutingKeyDriveFileTrashed,
+	capture.Restored: rabbitmq.RoutingKeyDriveFileRestored,
 }
+
+// Who acts, in the by field of an event.
+const (
+	byOwner  = "owner"
+	byMember = "member"
+	byLink   = "link"
+	byOther  = "other"
+)
 
 func init() {
 	capture.Register(wantsEvent, consumeEvent)
@@ -30,7 +41,11 @@ func init() {
 		MaxExecCount: 5,
 		Reserved:     true,
 		Timeout:      time.Minute,
-		WorkerFunc:   workEvent,
+		// 10, 20, 40 and 80 s, enough for a broker restart.
+		RetryDelay: 10 * time.Second,
+		// Unroutable until a side service binds its queue: a retry cannot help.
+		ErrorHook:  func(err error) bool { return !errors.Is(err, rabbitmq.ErrPublishReturned) },
+		WorkerFunc: workEvent,
 	})
 }
 
@@ -39,12 +54,16 @@ func wantsEvent(e capture.Event) bool {
 	return ok && e.Item.Type == consts.FileType && e.Item.Pointer != nil
 }
 
-// consumeEvent pushes a job per event, so that a restart of the stack or an
-// outage of the broker loses no event.
+// consumeEvent pushes a job per event, so that an outage of the broker loses
+// no event.
 func consumeEvent(inst *instance.Instance, e capture.Event) {
-	msg, err := job.NewMessage(e)
+	msg, err := newEventMessage(e)
+	var raw job.Message
 	if err == nil {
-		_, err = job.System().PushJob(inst, &job.JobRequest{WorkerType: WorkerEvents, Message: msg})
+		raw, err = job.NewMessage(msg)
+	}
+	if err == nil {
+		_, err = job.System().PushJob(inst, &job.JobRequest{WorkerType: WorkerEvents, Message: raw})
 	}
 	if err != nil {
 		inst.Logger().WithNamespace("pointer").
@@ -53,19 +72,33 @@ func consumeEvent(inst *instance.Instance, e capture.Event) {
 }
 
 func workEvent(ctx *job.TaskContext) error {
-	var e capture.Event
-	if err := ctx.UnmarshalMessage(&e); err != nil {
+	var msg eventMessage
+	if err := ctx.UnmarshalMessage(&msg); err != nil {
 		return err
 	}
-	// The e-mail only helps Docs find the owner: the event goes without it.
-	email, _ := ctx.Instance.SettingsEMail()
-	// The ID of the job stays the same on a retry, so the event keeps its ID.
-	err := ctx.Publisher.Publish(ctx, eventRequest(ctx.Instance, ctx.ID(), email, e))
+	return publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+}
+
+func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) error {
+	var email string
+	if ownerSub(inst, msg.Data.By) != "" {
+		// The e-mail only helps the side service find the owner.
+		email, _ = inst.SettingsEMail()
+	}
+	err := pub.Publish(ctx, eventRequest(inst, email, msg))
 	// Without RabbitMQ, no side service reads the events.
 	if errors.Is(err, rabbitmq.ErrNotConfigured) {
 		return nil
 	}
 	return err
+}
+
+// eventMessage is the message of a pointer-events job: the CloudEvent, made
+// when the action is done, so that a retry sends the same ID.
+type eventMessage struct {
+	ID   string   `json:"id"`
+	Type string   `json:"type"`
+	Data fileData `json:"data"`
 }
 
 // fileData is the data of a com.twake.drive.file event, as the side services
@@ -79,14 +112,16 @@ type fileData struct {
 	Metadata map[string]string `json:"metadata"`
 	// By is who acts: owner, member, link or other.
 	By string `json:"by"`
-	// Actor is the owner of the instance, absent on an organization instance.
-	Actor *eventActor `json:"actor,omitempty"`
+	// Owner is the owner of the instance, for the actions of the owner and of
+	// the members of their drives. It is absent for link and other, and on an
+	// organization instance.
+	Owner *eventOwner `json:"actor,omitempty"`
 	// Author is the member of a shared drive who acts.
 	Author    *eventAuthor `json:"author,omitempty"`
 	UpdatedAt time.Time    `json:"updated_at"`
 }
 
-type eventActor struct {
+type eventOwner struct {
 	Sub   string `json:"sub"`
 	Email string `json:"email,omitempty"`
 }
@@ -96,34 +131,65 @@ type eventAuthor struct {
 	Email    string `json:"email,omitempty"`
 }
 
-func eventRequest(inst *instance.Instance, id, ownerEmail string, e capture.Event) rabbitmq.PublishRequest {
-	at := e.Time.UTC()
+func newEventMessage(e capture.Event) (*eventMessage, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return nil, err
+	}
+	// The time of the write orders the events of a file: the capture comes
+	// after the other work of the request.
+	at := e.Item.UpdatedAt
+	if at.IsZero() {
+		at = e.Time
+	}
 	data := fileData{
 		ID:        e.Item.ID,
-		Instance:  inst.Domain,
 		DirID:     e.Item.DirID,
 		Name:      e.Item.Name,
 		Mime:      e.Item.Mime,
 		Metadata:  pointerMetadata(e.Item),
-		By:        "other",
-		UpdatedAt: at,
+		By:        actedBy(e.Origin),
+		UpdatedAt: at.UTC(),
 	}
-	switch actor := e.Actor; {
+	if data.By == byMember {
+		data.Author = &eventAuthor{Instance: e.Actor.Domain, Email: e.Actor.Email}
+	}
+	return &eventMessage{ID: id.String(), Type: eventTypes[e.Action], Data: data}, nil
+}
+
+func actedBy(origin capture.Origin) string {
+	switch actor := origin.Actor; {
+	case actor.Service:
+		return byOther
 	case actor.Owner:
-		data.By = "owner"
-	case e.Via.Type == capture.ViaLink:
-		data.By = "link"
-	case e.Via.Type == capture.ViaSharing && !actor.Anonymous:
-		data.By = "member"
-		data.Author = &eventAuthor{Instance: actor.Domain, Email: actor.Email}
+		return byOwner
+	case origin.Via.Type == capture.ViaLink:
+		return byLink
+	case origin.Via.Type == capture.ViaSharing && !actor.Anonymous:
+		return byMember
+	default:
+		return byOther
 	}
-	if (data.By == "owner" || data.By == "member") && inst.OIDCID != "" {
-		data.Actor = &eventActor{Sub: inst.OIDCID, Email: ownerEmail}
+}
+
+// ownerSub is the OIDC subject of the owner, when the event names them.
+func ownerSub(inst *instance.Instance, by string) string {
+	if (by == byOwner || by == byMember) && !inst.IsOrganizationInstance() {
+		return inst.OIDCID
+	}
+	return ""
+}
+
+func eventRequest(inst *instance.Instance, ownerEmail string, msg *eventMessage) rabbitmq.PublishRequest {
+	data := msg.Data
+	data.Instance = inst.Domain
+	if sub := ownerSub(inst, data.By); sub != "" {
+		data.Owner = &eventOwner{Sub: sub, Email: ownerEmail}
 	}
 	return rabbitmq.ActivityRequest(inst.ContextName, rabbitmq.CloudEvent{
-		ID:       id,
-		Type:     eventTypes[e.Action],
-		Time:     at,
+		ID:       msg.ID,
+		Type:     msg.Type,
+		Time:     data.UpdatedAt,
 		TwakeOrg: inst.OrgID,
 		Data:     data,
 	})

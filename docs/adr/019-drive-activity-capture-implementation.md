@@ -26,12 +26,14 @@ An event is one action. It has no count: grouping belongs to the consumers.
 |---|---|---|---|
 | `created` | a file or folder appears: an upload, a copy, a new note, a new folder, a move to another drive | file, directory | the write routes, and the moves between drives |
 | `updated` | the content of a file is replaced | file | an upload over the file, a restored version, a note change, an Office save |
+| `trashed` | a file or folder is moved to the trash | file, directory | the trash routes, and `move_to_trash` in a `PATCH` |
+| `restored` | a file or folder is taken out of the trash | file, directory | the restore routes |
 | `opened`, planned | the content of a file is fetched to be shown, or a folder is listed | file, directory | the read routes |
 | `downloaded`, planned | a file, a folder or an archive is downloaded | file, directory | the read routes |
 
 - The words are those used by the other features: `opened` and `downloaded` in `model/publiclink`, `created` and `updated` in `model/driveactivity`.
-- Renames, moves inside a drive, trash, restores, permanent deletions and metadata changes give no event: the notifications do not need them. An action is added with the consumer that needs it: the digest and the Drive events need `trashed`.
-- This version has `created` and `updated`. `opened` and `downloaded` come with the pull request of the reads, which adds them to `model/capture`. They are told from the read routes. [ADR 016](016-adr-drive-notifications.md) (point 1) lists them, with their rules: `Dl=1`, the `Range` header, the temporary links, the document server. The read of the metadata of a file (`GET /files/:file-id`), a thumbnail and a `HEAD` are never an event.
+- Renames, moves inside a drive, permanent deletions and metadata changes give no event: the notifications do not need them. An action is added with the consumer that needs it: the pointer events added `trashed` and `restored`. A folder gives one event, not one per file it holds.
+- This version has `created`, `updated`, `trashed` and `restored`. `opened` and `downloaded` come with the pull request of the reads, which adds them to `model/capture`. They are told from the read routes. [ADR 016](016-adr-drive-notifications.md) (point 1) lists them, with their rules: `Dl=1`, the `Range` header, the temporary links, the document server. The read of the metadata of a file (`GET /files/:file-id`), a thumbnail and a `HEAD` are never an event.
 
 ## Where the events come from
 
@@ -72,7 +74,7 @@ The routes that a member or the visitor of a link can reach, and that write a fi
 | `POST /sharings/drives/move`, a move to another drive of the same instance | `created`, for the file or folder moved |
 | `POST /sharings/drives/move`, a move inside a drive | none: only the metadata changes |
 | `POST /sharings/drives/move`, to the personal drive of the person | none: they write in their own drive |
-| `PATCH /files/:file-id`, `PATCH /files/`, `PATCH /files/metadata`, `PATCH /sharings/drives/:id/:file-id` | none: a rename, a move or another metadata |
+| `PATCH /files/:file-id`, `PATCH /files/`, `PATCH /files/metadata`, `PATCH /sharings/drives/:id/:file-id` | `trashed` with `move_to_trash`, else none: a rename, a move or another metadata |
 | `DELETE /files/:file-id`, and the same on a shared drive | `trashed` |
 | `POST /files/trash/:file-id`, and the same on a shared drive | `restored` |
 | `DELETE /files/trash/:file-id`, and the same on a shared drive | none: a deletion |
@@ -141,13 +143,15 @@ For reference: what leaves the stack about a drive, and whether the capture feed
 | `activity` | a sharing received | no: it is not an action on a file | #5362 |
 | `activity` | an organization drive ready or removed | no: the answer to a command | [ADR 009](009-adr-org-drive-provisioning.md) |
 | `quota` | the usage of a drive | no: a measure | `model/driveusage` |
-| `integrations` | the pointer events | no: integration events | #5464, [ADR 077 of twake-adr](https://github.com/linagora/twake-adr/pull/11) |
+| `activity` | the trash and restore of a pointer file | yes | `model/pointer/events.go` |
 
 ## Tests
 
 - A file created and overwritten through `web/files` gives one event each, with the actor and the `Via` of the request.
 - An upload gives one `created`.
-- A rename, a move inside a drive, a trash and a restore give no event, for a file as for a folder that holds files.
+- A rename and a move inside a drive give no event, for a file as for a folder that holds files.
+- A trash and a restore give one event, for a file as for a folder that holds files.
+- A token that stands for no person gives an event whose actor is a service, also through the shared drive proxy of the same stack.
 - A folder moved to the drive of another instance gives one `created` per folder and file. Moved to another drive of the same instance, it gives one.
 - The same content sent again, or restored, gives no event.
 - Each route that gives an event in "The write routes" gives it with its actor.

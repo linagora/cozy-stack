@@ -33,10 +33,16 @@ func OriginFromReq(c echo.Context) *capture.Origin {
 	if !ok {
 		return nil
 	}
-	return &capture.Origin{
+	origin := &capture.Origin{
 		Actor: captureActor(c, GetInstance(c), actor),
 		Via:   captureVia(pdoc),
 	}
+	// Kept through the shared drive proxy of the same stack, where the actor
+	// comes from the instance of the member.
+	if attribution, _ := RequestAttribution(c); attribution == ActorNonPerson {
+		origin.Actor.Service = true
+	}
+	return origin
 }
 
 // CaptureActorFromMember returns the actor of an event for a member of a sharing,

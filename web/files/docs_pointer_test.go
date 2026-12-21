@@ -146,15 +146,27 @@ func TestPointerTrashCapture(t *testing.T) {
 
 	e.DELETE("/files/"+doc.ID()).WithHeader("Authorization", auth).Expect().Status(200)
 	e.POST("/files/trash/"+doc.ID()).WithHeader("Authorization", auth).Expect().Status(200)
+	e.PATCH("/files/"+doc.ID()).WithHeader("Authorization", auth).
+		WithHeader("Content-Type", "application/vnd.api+json").
+		WithBytes([]byte(`{"data": {"type": "io.cozy.files", "id": "` + doc.ID() + `", "attributes": {"move_to_trash": true}}}`)).
+		Expect().Status(200)
 
 	var actions []capture.Action
+	var dirIDs []string
+	var last time.Time
 	for _, ev := range events(t) {
 		if ev.Item.ID != doc.ID() || (ev.Action != capture.Trashed && ev.Action != capture.Restored) {
 			continue
 		}
 		actions = append(actions, ev.Action)
+		dirIDs = append(dirIDs, ev.Item.DirID)
 		require.Equal(t, pointer, ev.Item.Pointer)
 		require.True(t, ev.Actor.Owner)
+		require.False(t, ev.Actor.Service)
+		// The time of the write, which orders the events of the file.
+		require.True(t, ev.Item.UpdatedAt.After(last))
+		last = ev.Item.UpdatedAt
 	}
-	require.Equal(t, []capture.Action{capture.Trashed, capture.Restored}, actions)
+	require.Equal(t, []capture.Action{capture.Trashed, capture.Restored, capture.Trashed}, actions)
+	require.Equal(t, []string{consts.TrashDirID, consts.RootDirID, consts.TrashDirID}, dirIDs)
 }
