@@ -38,6 +38,19 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 	}
 	sharer, desc := s.getSharerAndDescription(inst)
 	canSendShortcut := s.Rules[0].DocType != consts.BitwardenOrganizations
+	if s.Drive {
+		var indexes []int
+		for i, m := range s.Members {
+			if i > 0 && m.Status == MemberStatusMailNotSent && m.Instance != "" {
+				indexes = append(indexes, i)
+			}
+		}
+		// On a failure, each shortcut still creates its own code.
+		if err := s.createInteractCodes(inst, indexes); err != nil {
+			inst.Logger().WithNamespace("sharing").
+				Warnf("Can't create the interact codes of %d members: %s", len(indexes), err)
+		}
+	}
 
 	g, _ := errgroup.WithContext(context.Background())
 	for i := range s.Members {
