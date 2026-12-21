@@ -167,6 +167,7 @@ jobs:
   #   - "service":           launching services
   #   - "migrations":        transforming a VFS with Swift to layout v3
   #   - "notes-save":        saving notes to the VFS
+  #   - "pointer-events":    publishing the events of the Docs and Grist pointers
   #   - "rag-index":         send data to the RAG server for being indexed
   #   - "rag-query":         send a query to the RAG server
   #   - "recents-sync":      updating the personal recents rows of changed items
