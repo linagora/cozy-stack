@@ -31,12 +31,13 @@ const (
 	// Time allowed to read the next pong message from the peer
 	pongWait = 60 * time.Second
 
-	// Send pings to peer with this period (must be less than pongWait)
-	pingPeriod = (pongWait * 9) / 10
-
 	// Maximum message size allowed from peer
 	maxMessageSize = 1024
 )
+
+// Send pings to peer with this period (must be less than pongWait). The code
+// of a share is checked again with each ping. A var for the tests.
+var pingPeriod = (pongWait * 9) / 10
 
 var upgrader = websocket.Upgrader{
 	// Don't check the origin of the connexion, we check authorization later
@@ -183,7 +184,7 @@ func withoutSecrets(doc realtime.Doc) interface{} {
 }
 
 func readPump(ctx context.Context, c echo.Context, i *instance.Instance, ws *websocket.Conn,
-	ds *realtime.Subscriber, errc chan *wsError, withAuthentication bool, hidePaths *atomic.Bool) {
+	ds *realtime.Subscriber, errc chan *wsError, withAuthentication bool, share *atomic.Pointer[shareCode]) {
 	defer close(errc)
 
 	var err error
@@ -210,7 +211,7 @@ func readPump(ctx context.Context, c echo.Context, i *instance.Instance, ws *web
 		}
 		switch pdoc.Type {
 		case permission.TypeShareByLink, permission.TypeSharePreview, permission.TypeShareInteract:
-			hidePaths.Store(true)
+			share.Store(&shareCode{code: auth["payload"], rev: pdoc.Rev()})
 		}
 	}
 
@@ -279,6 +280,27 @@ func readPump(ctx context.Context, c echo.Context, i *instance.Instance, ws *web
 	}
 }
 
+// shareCode is the code of a share (link, preview or interact) that opened a
+// socket. A socket does not check the events it sends against the share, so
+// the code is checked again with each ping, and a socket whose share was
+// revoked, changed or expired is closed.
+type shareCode struct {
+	code string
+	rev  string
+}
+
+func (s *shareCode) stillWorks(c echo.Context, i *instance.Instance) bool {
+	pdoc, err := middlewares.ParseJWT(c, i, s.code)
+	return err == nil && pdoc.Rev() == s.rev
+}
+
+// closeShareSocket tells the client why: cozy-realtime opens a new socket,
+// which works if the code still does.
+func closeShareSocket(ws *websocket.Conn) {
+	msg := websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "the share has changed")
+	_ = ws.WriteControl(websocket.CloseMessage, msg, time.Now().Add(writeWait))
+}
+
 // Ws is the API handler for realtime via a websocket connection.
 func Ws(c echo.Context) error {
 	var db prefixer.Prefixer
@@ -312,8 +334,8 @@ func Ws(c echo.Context) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errc := make(chan *wsError)
-	var hidePaths atomic.Bool
-	go readPump(ctx, c, inst, ws, ds, errc, withAuthentication, &hidePaths)
+	var share atomic.Pointer[shareCode]
+	go readPump(ctx, c, inst, ws, ds, errc, withAuthentication, &share)
 
 	ticker := time.NewTicker(pingPeriod)
 	defer ticker.Stop()
@@ -335,7 +357,7 @@ func Ws(c echo.Context) error {
 				return err
 			}
 			doc := e.Doc
-			if hidePaths.Load() && doc.DocType() == consts.Files {
+			if share.Load() != nil && doc.DocType() == consts.Files {
 				doc = vfs.RewriteEventPaths(doc, func(_, _, _ string) string { return "" })
 			}
 			res := wsResponse{
@@ -350,6 +372,10 @@ func Ws(c echo.Context) error {
 				return nil
 			}
 		case <-ticker.C:
+			if s := share.Load(); s != nil && !s.stillWorks(c, inst) {
+				closeShareSocket(ws)
+				return nil
+			}
 			if err := ws.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
 				return err
 			}

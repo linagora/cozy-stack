@@ -1,0 +1,6 @@
+## 2026-12-21, [Tech] Close the realtime socket of a share when the share changes
+
+- Decision: A realtime socket opened with the code of a share checks this code again with each ping, about every minute, as at `AUTH`. The stack closes the socket when the code no longer works (share revoked or expired, code removed, member of the sharing revoked) or when the permission of the share has changed. The events on the socket are not checked against the share. A file that leaves a shared folder keeps sending its events to a socket opened before, until the page subscribes again.
+- Decided by: Anton Shepilov, in a session with an agent (Claude Code), 2026-12-21
+- Why: checking the access to the file for each event costs a read for each event. Watching the permission in the realtime hub would close the socket at once, but it misses the revocation of a member, which does not change the permission of a preview, and a notification that Redis loses; a check with each ping does not depend on them, for one or two reads per minute and socket. cozy-realtime reconnects after a close, and a code that still works subscribes again.
+- Scope: `web/realtime` (`/realtime/` route). The realtime of a shared drive (`web/sharings/realtime.go`) is not changed.
