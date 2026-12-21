@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/office"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -121,6 +122,7 @@ func TestDownloadDuringAnEditingSession(t *testing.T) {
 		assert.Equal(t, int32(0), oo.commands.Load())
 	})
 
+	events := testutils.CaptureEvents(inst)
 	document := e.GET("/office/"+fileID+"/open").
 		WithHeader("Authorization", "Bearer "+token).
 		Expect().Status(200).
@@ -128,6 +130,13 @@ func TestDownloadDuringAnEditingSession(t *testing.T) {
 		Object().Path("$.data.attributes.onlyoffice.document").Object()
 	docServerURL, err := url.Parse(document.Value("url").String().Raw())
 	require.NoError(t, err)
+
+	t.Run("CaptureTheOpening", func(t *testing.T) {
+		got := events(t)
+		require.Len(t, got, 1)
+		assert.Equal(t, capture.Opened, got[0].Action)
+		assert.Equal(t, fileID, got[0].Item.ID)
+	})
 
 	t.Run("NothingToSave", func(t *testing.T) {
 		oo.result.Store(4)
@@ -193,6 +202,7 @@ func TestDownloadDuringAnEditingSession(t *testing.T) {
 	})
 
 	t.Run("DownloadByTheDocumentServer", func(t *testing.T) {
+		events(t)
 		assert.Equal(t, "1", docServerURL.Query().Get(office.DocumentServerParam))
 		fileRef, err := vfs.GetStore().GetFile(inst, path.Base(path.Dir(docServerURL.Path)))
 		require.NoError(t, err)
@@ -201,6 +211,7 @@ func TestDownloadDuringAnEditingSession(t *testing.T) {
 			WithQueryString(docServerURL.RawQuery).
 			Expect().Status(200).
 			Body().Raw())
+		assert.Empty(t, events(t))
 		assert.Equal(t, int32(4), oo.commands.Load())
 	})
 

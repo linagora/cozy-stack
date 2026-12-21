@@ -418,26 +418,36 @@ func TestCaptureOfWrites(t *testing.T) {
 		events(t)
 		defer forceCrossStack(t, env.tsA.URL)()
 
-		moveTo := func(source string) *httpexpect.Object {
-			return postMove(t, eB, env.bettyToken, fmt.Sprintf(`{
+		moveTo := func(source string) {
+			postMove(t, eB, env.bettyToken, fmt.Sprintf(`{
 				"source": {%s},
 				"dest": {"instance": "https://%s", "sharing_id": %q, "dir_id": %q}
 			}`, source, env.acme.Domain, driveID, dirID))
 		}
 
-		moved := moveTo(fmt.Sprintf(`"file_id": %q`, fileID))
-		item := requireEvent(t, capture.Created, betty, throughDrive)
-		assert.Equal(t, moved.Path("$.data.id").String().Raw(), item.ID)
+		// The stack of the member lists the destination with the drive token: for
+		// the owner, the member opens the drive.
+		requireWrites := func(expected ...string) {
+			t.Helper()
+			var names []string
+			for _, e := range events(t) {
+				assert.Equal(t, betty, e.Actor)
+				assert.Equal(t, throughDrive, e.Via)
+				if e.Action == capture.Opened {
+					assert.Equal(t, env.firstRootDirID, e.Item.ID)
+					continue
+				}
+				assert.Equal(t, capture.Created, e.Action)
+				names = append(names, e.Item.Name)
+			}
+			assert.Equal(t, expected, names)
+		}
+
+		moveTo(fmt.Sprintf(`"file_id": %q`, fileID))
+		requireWrites("crossed.txt")
 
 		moveTo(fmt.Sprintf(`"dir_id": %q`, treeID))
-		var names []string
-		for _, e := range events(t) {
-			assert.Equal(t, capture.Created, e.Action)
-			assert.Equal(t, betty, e.Actor)
-			assert.Equal(t, throughDrive, e.Via)
-			names = append(names, e.Item.Name)
-		}
-		assert.Equal(t, []string{"crossed tree", "leaf.txt"}, names)
+		requireWrites("crossed tree", "leaf.txt")
 	})
 
 	t.Run("MoveToThePersonalDrive", func(t *testing.T) {

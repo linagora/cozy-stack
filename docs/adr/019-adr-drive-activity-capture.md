@@ -51,7 +51,7 @@ The fields of the event, the capture points and the consumers are listed in the 
 
 - An event is one action: who did what, to which item, through what.
 - It has four parts, and no name with dots:
-  - the action: `created` and `updated` in this version, `opened` and `downloaded` with the reads. Another word, such as `moved` or `trashed`, comes with the consumer that needs it;
+  - the action: `created`, `updated`, `trashed`, `restored`, `opened` and `downloaded` in this version. Another word, such as `moved`, comes with the consumer that needs it;
   - the item, a file or a folder, with what its document already says of it: its type, its MIME type, its class;
   - the actor, as the request resolves it (`middlewares.ResolveRequestActor`);
   - what the action went through: a sharing, shared drives included, or a public link. It is empty when the owner of the instance acts with their own token.
@@ -62,14 +62,14 @@ The fields of the event, the capture points and the consumers are listed in the 
 
 - Every event comes from one function, `Record`, that a route calls once its action has succeeded, where the person who acts is known. The helpers of `web/middlewares` take the person, and the sharing or the link, from the request.
 - The route knows the action: an upload creates a file, or replaces its content. The same content sent again gives no event.
-- What no route of a person writes, such as a job, an import or the replication, gives no event: the notifications, the only consumer of the first version, would drop an event with no actor.
+- What no route of a person writes, such as a job, an import or the replication, gives no event: the notifications would drop an event with no actor.
 - Two cases are not supported: the synchronized shares, where each member has their own copy, and the move of an instance to another stack.
 - The save of a note or an Office document does not say who edited it: `Record` is called where the people are known, not from the save.
 - `Record` gives the event to the consumers in the request, with no queue. Each consumer does one cheap write (Redis or memory), never fails the request, and logs its own errors, as `driveactivity.Count` does today.
 
 ### 3. A folder is one event
 
-- An action on a folder is one event about that folder, whatever it holds. Moving or trashing a folder of 200,000 files writes many documents, but only the folder changes its place: the others give no event. In the first version, a folder moved inside a drive or trashed gives none either, as `moved` and `trashed` are not captured.
+- An action on a folder is one event about that folder, whatever it holds. Moving or trashing a folder of 200,000 files writes many documents, but only the folder changes its place: the others give no event. A folder moved inside a drive gives none either, as `moved` is not captured.
 - A move to the drive of another instance is not a move for the stack: it creates the tree again on the destination and deletes the source. Each folder and file it creates in a shared drive is `created`, as in a copy. Between two stacks, the owner's stack only sees uploads, so both cases say the same thing.
 - A move to another drive of the same instance is one `created` event, for the file or folder moved: what the folder holds stays in it.
 - So a folder uploaded, copied or moved file by file is one event per file. A consumer that cannot take that many groups them itself (point 4).
@@ -100,8 +100,8 @@ The fields of the event, the capture points and the consumers are listed in the 
 ## Consequences
 
 - A route has one call for the capture, whatever the number of consumers. A new consumer adds itself, with no new hook in the routes.
-- An action added later, such as `moved` or `trashed`, needs a call in its routes, not one per feature.
-- A route that forgets the call gives no event, and nothing else tells. So the implementation notes list the write routes and say for each one which event it gives, and each route that gives one has a test.
+- An action added later, such as `moved`, needs a call in its routes, not one per feature.
+- A route that forgets the call gives no event, and nothing else tells. So the implementation notes list the write routes and the read routes, and say for each one which event it gives, and each route that gives one has a test.
 - An event is lost when the request fails between the write and the call, so the call comes right after the write.
 - A folder of 200,000 files copied or moved to the drive of another instance is 200,000 events, each one a write of each consumer that wants it, in the request that copies or moves. The consumers group them.
 - A slow consumer slows the write routes: a consumer that needs more than one cheap write hands the rest to a job.

@@ -45,6 +45,12 @@ func OriginFromReq(c echo.Context) *capture.Origin {
 	return origin
 }
 
+// OriginFromLink returns who opens the public page of a link, which is served
+// without checking a permission.
+func OriginFromLink(c echo.Context, link *permission.Permission) capture.Origin {
+	return capture.Origin{Actor: captureVisitor(c, GetInstance(c)), Via: captureVia(link)}
+}
+
 // CaptureActorFromMember returns the actor of an event for a member of a sharing,
 // as its owner knows them: the public name, which the member chooses, is used
 // only when the owner has no name for them. Every field comes from the member,
@@ -65,11 +71,7 @@ func captureActor(c echo.Context, inst *instance.Instance, pdoc *permission.Perm
 		return CaptureActorFromMember(member)
 	}
 	if actor.Kind == vfs.TrashedByKindAnonymousShare {
-		// The owner can open their own link: only their session tells.
-		if sess, ok := GetSession(c); ok && sess.BelongsTo(inst) {
-			return capture.Actor{Domain: inst.Domain, Owner: true}
-		}
-		return capture.Actor{Anonymous: true}
+		return captureVisitor(c, inst)
 	}
 	if member != nil {
 		return CaptureActorFromMember(member)
@@ -80,6 +82,14 @@ func captureActor(c echo.Context, inst *instance.Instance, pdoc *permission.Perm
 		return capture.Actor{Domain: inst.Domain, Owner: true}
 	}
 	return capture.Actor{Name: actor.DisplayName(), Domain: actor.Domain}
+}
+
+func captureVisitor(c echo.Context, inst *instance.Instance) capture.Actor {
+	// The owner can open their own link: only their session tells.
+	if sess, ok := GetSession(c); ok && sess.BelongsTo(inst) {
+		return capture.Actor{Domain: inst.Domain, Owner: true}
+	}
+	return capture.Actor{Anonymous: true}
 }
 
 func captureVia(pdoc *permission.Permission) capture.Via {

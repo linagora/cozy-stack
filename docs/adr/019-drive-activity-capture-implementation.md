@@ -8,7 +8,7 @@ An event is one action. It has no count: grouping belongs to the consumers.
 
 | Field | Holds |
 |---|---|
-| Action | one of the four words below |
+| Action | one of the words of "Actions" below |
 | Item | the file or folder: its id, its type (`file` or `directory`), its name, the id of its folder, its MIME type and its class |
 | Actor | who acts, as the request resolves it (`middlewares.ResolveRequestActor`): name, email, domain, whether it is the owner of the instance, or somebody who is not named (the visitor of a link, or the holder of a preview code who has not accepted the sharing). A member who acts with their code, a drive code included, is named by that member alone: name, email and domain. Somebody who writes in a shared drive through a link of a member uses the drive code of that member, so the event names the member |
 | Via | what the action went through: a sharing, shared drives included, or a public link, with its id. Empty when the owner of the instance acts with their own token |
@@ -28,12 +28,12 @@ An event is one action. It has no count: grouping belongs to the consumers.
 | `updated` | the content of a file is replaced | file | an upload over the file, a restored version, a note change, an Office save |
 | `trashed` | a file or folder is moved to the trash | file, directory | the trash routes, and `move_to_trash` in a `PATCH` |
 | `restored` | a file or folder is taken out of the trash | file, directory | the restore routes |
-| `opened`, planned | the content of a file is fetched to be shown, or a folder is listed | file, directory | the read routes |
-| `downloaded`, planned | a file, a folder or an archive is downloaded | file, directory | the read routes |
+| `opened` | the content of a file is read to be shown, a folder of a shared drive is listed, or the public page of a link is served | file, directory | the read routes |
+| `downloaded` | a file, a folder or an archive is downloaded | file, directory | the read routes |
 
 - The words are those used by the other features: `opened` and `downloaded` in `model/publiclink`, `created` and `updated` in `model/driveactivity`.
 - Renames, moves inside a drive, permanent deletions and metadata changes give no event: the notifications do not need them. An action is added with the consumer that needs it: the pointer events added `trashed` and `restored`. A folder gives one event, not one per file it holds.
-- This version has `created`, `updated`, `trashed` and `restored`. `opened` and `downloaded` come with the pull request of the reads, which adds them to `model/capture`. They are told from the read routes. [ADR 016](016-adr-drive-notifications.md) (point 1) lists them, with their rules: `Dl=1`, the `Range` header, the temporary links, the document server. The read of the metadata of a file (`GET /files/:file-id`), a thumbnail and a `HEAD` are never an event.
+- `opened` and `downloaded` are told from the read routes (see "The read routes"), with the rules of [ADR 016](016-adr-drive-notifications.md) (point 1): `Dl=1`, the `Range` header, the temporary links. The read of the metadata of a file (`GET /files/:file-id`), a thumbnail and a `HEAD` are never an event.
 
 ## Where the events come from
 
@@ -43,7 +43,8 @@ Every event comes from `capture.Record`, called once the action has succeeded.
 |---|---|---|
 | The handlers of `web/files`, `web/notes` and `web/shortcuts` that write a file or folder | the personal drive, the shared drives (their requests run these handlers through the proxy), the public links | `middlewares.RecordWrite(c, action, item)`: the actor, and the sharing or link of the request |
 | The moves and copies to a shared drive of the same stack (`web/sharings/move.go`) | the folders and files they create on the destination, or the one they move between two drives of an instance | the member, as the owner of the drive knows them, and the drive |
-| The routes that read a file or list a folder, next to `RecordActivity` and the `Track*` calls of `web/publiclinkevents` (ADR 016, point 1), not yet | the reads: `opened`, `downloaded` | the actor, and the sharing or link of the request |
+| The routes that read a file or list a folder of a drive, next to `RecordActivity` and the `Track*` calls of `web/publiclinkevents` (ADR 016, point 1) | the reads: `opened`, `downloaded` | `files.RecordRead(c, action, item)`: the actor, and the sharing or link of the request, or those of the request that asked for the temporary link |
+| The public page of a link (`web/apps/serve.go`) | `opened`, on what the link shares | the owner with their session, else nobody, and the link |
 | The change of a note (`PatchNote`), not yet | the notes: `updated` | the actor, and the sharing or link of the request |
 | The Office callback (ADR 016, point 2), not yet | the Office documents: `updated` | each person of the editing session |
 
@@ -87,6 +88,35 @@ The routes that a member or the visitor of a link can reach, and that write a fi
 | `PUT /sharings/:sharing-id/io.cozy.files/:id` and its `/metadata`, `POST /sharings/:sharing-id/_bulk_docs` | none: the synchronized shares are not supported |
 
 A folder created with a `Path` (`POST /files/`) needs a permission on all the files, which the visitor of a link can have. With `Recursive`, the folder at the end of the path gives the event, not the parents created with it.
+
+### The read routes
+
+The routes that read a file, or list a folder. `/sharings/drives/:id` gives the same routes as `/files` for a shared drive, unless the table says otherwise.
+
+| Route | Event |
+|---|---|
+| `GET /files/download/:file-id`, `GET /files/download` | `opened`, or `downloaded` with `Dl=1` |
+| `POST /files/downloads` | none: it only gives a temporary link |
+| `GET /files/downloads/:secret/:name` | as a content, for the person who asked for the link |
+| `POST /files/archive` | `downloaded`, for each file or folder asked for |
+| `GET /files/archive/:secret/:name` | none: the archive was counted when it was asked for |
+| `GET /sharings/drives/:id/:file-id`, for a folder | `opened`, on the root of the drive; none for the visitor of a link, whose public page gives it |
+| `GET /files/:file-id` for a file or a folder, `GET /files/metadata`, the other lists, the searches and `size` | none: metadata |
+| `GET /files/download/:file-id/:version-id`, and the temporary link of an old version | none |
+| `GET /files/:file-id/thumbnails/:secret/:format` | none |
+| `GET /notes/:id` | `opened` |
+| `GET /notes/:id/open`, `GET /editor/:file-id/open` | none: the read that follows gives the event |
+| `GET /notes/:id/text`, `GET /notes/texts`, `GET /notes/:id/steps`, the images of a note | none: only `GET /notes/:id` is the opening of a note |
+| `GET /office/:file-id/open` | `opened`; the document server then reads the content through a temporary link that nobody asked for, which gives nothing |
+| `GET /shortcuts/:file-id` | none: Drive reads each shortcut to show its icon in a list |
+| The public page of a link | `opened`, on the file or folder that the link shares; none for a link that shares several of them |
+
+- A content gives its event when it starts to be sent, as the public link events do: a download stopped halfway counts.
+- A content read by ranges gives its event with the range that starts at `bytes=0-`.
+- What a link shares gives no second `opened` when its content is read: its public page has given it.
+- The desktop client gives none of these events. `middlewares.Actor` tells it (`Desktop`). For an owner on another stack, the drive proxy sends it in `X-Cozy-Client-Kind`, and deletes the one that a client sends to it. A member who calls the stack of the owner with their drive code can send the header themselves, as a client can declare the `desktop` kind: these reads are a best effort, not an audit trail. A stack without this header counts the reads of its desktop clients.
+- The person who asks for a temporary link is kept in the download store (`SetFileReader`), under a key that no secret gives access to, with the expiry of the secret. Nothing is kept for the owner nor for the desktop client, so their temporary links give no event.
+- A copy or a move between a drive and another stack reads the drive with the token of the member: the owner sees the files copied out as `opened`, and the drive as `opened` when files come in. On the same stack, neither is.
 
 ## Consumers
 
@@ -149,6 +179,9 @@ For reference: what leaves the stack about a drive, and whether the capture feed
 - A folder moved to the drive of another instance gives one `created` per folder and file. Moved to another drive of the same instance, it gives one.
 - The same content sent again, or restored, gives no event.
 - Each route that gives an event in "The write routes" gives it with its actor.
+- Each route that gives an event in "The read routes" gives it with its actor, on the two proxies of the shared drives, through a link and for the owner.
+- A temporary link names the person who asked for it, whoever uses it.
+- The desktop client gives no read on the two proxies, and a client that sends the header to the proxy of its stack does not hide its reads.
 - A consumer or a `wants` that panics stops neither the others nor the request.
 - A folder created by its path gives one event, and none when it already exists.
 - A link of a member gives the same actor on the two proxies of the shared drives.

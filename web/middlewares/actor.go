@@ -14,6 +14,15 @@ import (
 
 const contextRequestActor = "request_actor"
 
+// ClientKindHeader tells the owner of a shared drive on another stack that the
+// request of a member comes from their desktop client: the drive token that the
+// proxy sends does not say it. The proxy deletes the one a client sends to it; a
+// request made to the stack of the owner with a drive code can still carry it.
+const (
+	ClientKindHeader  = "X-Cozy-Client-Kind"
+	ClientKindDesktop = "desktop"
+)
+
 // ActorOrigin classifies a request for attribution, not for authorization.
 type ActorOrigin string
 
@@ -53,6 +62,11 @@ type Actor struct {
 	// of the request, which the proxy has replaced with the sharing key. It is
 	// false for every other actor.
 	Flagship bool
+	// Desktop tells that the original token of the request is one of an OAuth
+	// client of the desktop kind, which reads files to synchronize them. Like
+	// Person, it survives the token swap of the shared drive proxy, and the
+	// proxy to another stack sends it in ClientKindHeader.
+	Desktop bool
 
 	// origin is relative to the instance that resolved the actor. Use
 	// RequestAttribution to read it relative to the instance serving the request.
@@ -136,6 +150,7 @@ func ResolveRequestActor(c echo.Context, inst *instance.Instance, pdoc *permissi
 		actor := actorFromInstance(inst)
 		actor.Person = isPersonToken(c, pdoc)
 		actor.Flagship = isFlagshipToken(c, pdoc)
+		actor.Desktop = isDesktopToken(pdoc)
 		if !actor.Person {
 			actor.origin = ActorNonPerson
 		} else if inst.Domain != "" && !inst.IsOrganizationInstance() {
@@ -155,6 +170,9 @@ func ResolveRequestActor(c echo.Context, inst *instance.Instance, pdoc *permissi
 		// A drive's interact code may have been substituted by the HTTP proxy.
 		if !codeMember.Drive && member != nil && member.Status == sharing.MemberStatusReady && actor.Domain != "" {
 			actor.origin = ActorMember
+		}
+		if codeMember.Drive && actor != nil {
+			actor.Desktop = c.Request().Header.Get(ClientKindHeader) == ClientKindDesktop
 		}
 		SetActor(c, actor)
 		return nil
@@ -213,8 +231,7 @@ func isPersonToken(c echo.Context, pdoc *permission.Permission) bool {
 	case permission.TypeOauth:
 		// The flagship app and cozy-desktop act for their user. The desktop kind
 		// is declared by the client itself: any client declaring it counts.
-		if client, ok := pdoc.Client.(*oauth.Client); ok &&
-			(client.Flagship || client.ClientKind == "desktop") {
+		if client, ok := pdoc.Client.(*oauth.Client); ok && client.Flagship || isDesktopToken(pdoc) {
 			return true
 		}
 		// Only the flagship app asks for the "*" scope: it is not certified
@@ -242,6 +259,11 @@ func isFlagshipToken(c echo.Context, pdoc *permission.Permission) bool {
 	}
 	claims, ok := c.Get("claims").(permission.Claims)
 	return ok && claims.Scope == "*"
+}
+
+func isDesktopToken(pdoc *permission.Permission) bool {
+	client, ok := pdoc.Client.(*oauth.Client)
+	return ok && client.ClientKind == ClientKindDesktop
 }
 
 func actorFromMember(inst *instance.Instance, member *sharing.Member) *Actor {
