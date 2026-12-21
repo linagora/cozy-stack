@@ -22,13 +22,6 @@ func TestFindTrustedByExternalID(t *testing.T) {
 	testutils.NeedCouchdb(t)
 	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
 	const mime = "application/vnd.twake.docs"
-	team, err := vfs.NewDirDocWithPath("team", consts.RootDirID, "/", nil)
-	require.NoError(t, err)
-	require.NoError(t, couchdb.CreateDoc(inst, team))
-	drive := &sharing.Sharing{Owner: true, Active: true, Drive: true,
-		Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{team.ID()}}}}
-	require.NoError(t, couchdb.CreateDoc(inst, drive))
-
 	save := func(t *testing.T, id, parent, mime string, identity *vfs.Pointer, metadata vfs.Metadata) {
 		t.Helper()
 		// Populate already-trusted records directly: ordinary VFS creates strip Pointer.
@@ -45,7 +38,16 @@ func TestFindTrustedByExternalID(t *testing.T) {
 	}
 	save(t, "personal-with-ordinary-metadata", consts.RootDirID, mime, trusted,
 		vfs.Metadata{"externalId": "other", "externalCopyOf": "ordinary data"})
-	save(t, "team", team.ID(), mime, trusted, nil)
+	wantDrive := []string{"team", "other-team"}
+	for _, name := range wantDrive {
+		root, err := vfs.NewDirDocWithPath(name, consts.RootDirID, "/", nil)
+		require.NoError(t, err)
+		require.NoError(t, couchdb.CreateDoc(inst, root))
+		drive := &sharing.Sharing{Owner: true, Active: true, Drive: true,
+			Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{root.ID()}}}}
+		require.NoError(t, couchdb.CreateDoc(inst, drive))
+		save(t, name, root.ID(), mime, trusted, nil)
+	}
 	save(t, "legacy", consts.RootDirID, mime, nil, vfs.Metadata{"externalId": "doc"})
 	save(t, "wrong-identity", consts.RootDirID, mime, &vfs.Pointer{ExternalID: "other"}, nil)
 	save(t, "wrong-mime", consts.RootDirID, "text/plain", trusted, nil)
@@ -77,7 +79,7 @@ func TestFindTrustedByExternalID(t *testing.T) {
 		return len(docs) == 1 && docs[0].ID == id
 	}
 	trustedIndex := couchdb.TrustedPointerFilesIndex.Request.DDoc
-	legacyIndex := couchdb.PointerFilesIndex.Request.DDoc
+	legacyIndex := couchdb.LegacyPointerFilesIndex.Request.DDoc
 	require.False(t, hasIndex(t, trustedIndex))
 	require.False(t, hasIndex(t, legacyIndex))
 	t.Run("all live personal candidates across pages", func(t *testing.T) {
@@ -86,11 +88,20 @@ func TestFindTrustedByExternalID(t *testing.T) {
 		assertIDs(t, matches, wantPersonal)
 		require.True(t, hasIndex(t, trustedIndex))
 		require.False(t, hasIndex(t, legacyIndex))
+
+		page, err := r.documentPage(mime, "doc", "", trustedDocumentLookup)
+		require.NoError(t, err)
+		ids := make([]string, 0, len(page))
+		for _, file := range page {
+			ids = append(ids, file.ID())
+		}
+		require.Contains(t, ids, "different-bytes")
+		require.Contains(t, ids, "different-type")
 	})
-	t.Run("owned drive scope", func(t *testing.T) {
+	t.Run("multiple owned drives in scope", func(t *testing.T) {
 		matches, err := r.FindTrustedByExternalID(mime, "doc", ScopeDrive)
 		require.NoError(t, err)
-		assertIDs(t, matches, []string{"team"})
+		assertIDs(t, matches, wantDrive)
 	})
 	t.Run("legacy discovery remains separate", func(t *testing.T) {
 		matches, err := r.FindByExternalID(mime, "doc", ScopePersonal)

@@ -20,7 +20,7 @@ type documentLookup struct {
 }
 
 var (
-	legacyDocumentLookup  = documentLookup{"metadata.externalId", couchdb.PointerFilesIndex, matchesDocument}
+	legacyDocumentLookup  = documentLookup{"metadata.externalId", couchdb.LegacyPointerFilesIndex, matchesDocument}
 	trustedDocumentLookup = documentLookup{"pointer.externalId", couchdb.TrustedPointerFilesIndex, matchesTrustedDocument}
 )
 
@@ -129,8 +129,9 @@ func (r *ScopeResolver) FindByExternalID(mime, docExternalID, scope string) ([]*
 }
 
 // FindTrustedByExternalID returns all live candidates with the server-owned
-// document identity in the given scope, excluding pending copies. It does not
-// select among duplicates or establish permission to update or create a file.
+// document identity in the given scope, excluding pending copies. ScopeDrive
+// can include several owned drives. This lookup neither selects among matches
+// nor establishes permission to update or create a file.
 func (r *ScopeResolver) FindTrustedByExternalID(mime, docExternalID, scope string) ([]*vfs.FileDoc, error) {
 	return r.findByExternalID(mime, docExternalID, scope, trustedDocumentLookup)
 }

@@ -1406,7 +1406,7 @@ func TestData(t *testing.T) {
 	})
 
 	t.Run("ProtectLazyPointerIndexes", func(t *testing.T) {
-		for _, index := range []*mango.Index{couchdb.PointerFilesIndex, couchdb.TrustedPointerFilesIndex} {
+		for _, index := range []*mango.Index{couchdb.LegacyPointerFilesIndex, couchdb.TrustedPointerFilesIndex} {
 			name := index.Request.DDoc
 			t.Run(name, func(t *testing.T) {
 				e := testutils.CreateTestClient(t, ts.URL)
