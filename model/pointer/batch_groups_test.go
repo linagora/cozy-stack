@@ -19,9 +19,12 @@ func TestByInstance(t *testing.T) {
 		releaseAlias := make(chan struct{})
 		releaseOther := make(chan struct{})
 		started := make(chan string, len(items))
-		result := make(chan [][]*BatchItem, 1)
+		done := make(chan struct{})
+		var groups [][]*BatchItem
+		var err error
 		go func() {
-			result <- byInstance(items, func(domain string) string {
+			defer close(done)
+			groups, err = byInstance(items, func(domain string) string {
 				started <- domain
 				switch domain {
 				case alias:
@@ -47,7 +50,8 @@ func TestByInstance(t *testing.T) {
 		}
 		close(releaseAlias)
 
-		groups := <-result
+		<-done
+		require.NoError(t, err)
 		require.ElementsMatch(t, []string{alias, other}, first)
 		require.Equal(t, []string{canonical}, remaining)
 		require.Equal(t, [][]*BatchItem{{&items[0], &items[2]}, {&items[1], &items[3]}}, groups)
