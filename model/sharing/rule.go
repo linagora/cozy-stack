@@ -51,6 +51,13 @@ func isIDSelector(selector string) bool {
 	return selector == "" || selector == "id" || selector == "_id"
 }
 
+// neverShared tells if no sharing may carry the doctype: the stack would open a
+// box sealed by another instance (account credentials, the organization key in
+// the settings), and a peer would write the instance settings.
+func neverShared(doctype string) bool {
+	return doctype == consts.Accounts || doctype == consts.Settings
+}
+
 // ValidateRules returns an error if the rules are invalid (the doctype is
 // missing for example)
 func (s *Sharing) ValidateRules() error {
@@ -98,11 +105,7 @@ func (s *Sharing) ValidateRules() error {
 			}
 		} else if permission.CheckWritable(rule.DocType) != nil {
 			return ErrInvalidRule
-		} else if rule.DocType == consts.Accounts {
-			// The stack would decrypt a credentials box sealed by another instance.
-			return ErrInvalidRule
-		} else if rule.DocType == consts.Settings {
-			// A peer would write the instance settings, or an organization key sealed by another instance.
+		} else if neverShared(rule.DocType) {
 			return ErrInvalidRule
 		}
 		if rule.Add == "" {

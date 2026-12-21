@@ -97,7 +97,6 @@ func TestReplicator(t *testing.T) {
 
 		// Rule 0 is local => no copy of documents
 		locals := "io.cozy.tests.locals"
-		_ = couchdb.CreateDB(inst, locals)
 		localDocID := uuidv7()
 		createDoc(t, inst, locals, localDocID, map[string]interface{}{"foo": localDocID})
 		s.Rules = append(s.Rules, Rule{
@@ -280,7 +279,6 @@ func TestReplicator(t *testing.T) {
 	})
 
 	t.Run("GetMissingDocsLeavesTheSettingsAndAccounts", func(t *testing.T) {
-		_ = couchdb.CreateDB(inst, consts.Accounts)
 		missings := make(Missings)
 		for _, doctype := range []string{consts.Settings, consts.Accounts} {
 			id := uuidv7()

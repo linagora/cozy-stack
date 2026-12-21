@@ -581,7 +581,7 @@ func (s *Sharing) getMissingDocs(inst *instance.Instance, missings *Missings, ch
 		}
 		doctype := parts[0]
 		// A sharing created before the rules refused them must not send them.
-		if doctype == consts.Accounts || doctype == consts.Settings {
+		if neverShared(doctype) {
 			continue
 		}
 		if _, ok := changes.Removed[key]; ok {
@@ -688,9 +688,8 @@ func (s *Sharing) ApplyBulkDocs(inst *instance.Instance, payload DocsByDoctype) 
 	for doctype, docs := range payload {
 		inst.Logger().WithNamespace("replicator").
 			Debugf("Apply bulk docs %s: %#v", doctype, docs)
-		// A sharing created before the rules refused the accounts and the settings
-		// must not bring a box sealed by another instance.
-		if doctype == consts.Accounts || doctype == consts.Settings {
+		// A sharing created before the rules refused them must not bring them.
+		if neverShared(doctype) {
 			continue
 		}
 		if doctype == consts.Files {
