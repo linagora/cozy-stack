@@ -3,11 +3,15 @@ package sharings_test
 import (
 	"fmt"
 	"net/url"
+	"path"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cozy/cozy-stack/model/capture"
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
+	"github.com/cozy/cozy-stack/model/session"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -97,6 +101,14 @@ func (w captureWriter) patch(fileID, attributes string) {
 	w.write("PATCH", w.files+"/"+fileID, nil, "application/vnd.api+json", body)
 }
 
+// sessionToken is a token of the Drive app that stands for the person.
+func sessionToken(t *testing.T, inst *instance.Instance) string {
+	t.Helper()
+	sess, err := session.New(inst, session.LongRun, "")
+	require.NoError(t, err)
+	return inst.BuildAppToken("drive", sess.ID())
+}
+
 func TestCaptureOfWrites(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
@@ -107,6 +119,11 @@ func TestCaptureOfWrites(t *testing.T) {
 	driveID, dirID := env.firstSharingID, env.productDirID
 	driveRoute := "/sharings/drives/" + driveID
 	events := testutils.CaptureEvents(env.acme)
+	// The people write from their session. The tokens of the setup have none:
+	// they stand for no person, see ServiceTokens.
+	acmeService, bettyService := env.acmeToken, env.bettyToken
+	env.acmeToken = sessionToken(t, env.acme)
+	env.bettyToken = sessionToken(t, env.betty)
 
 	// requireEvent checks that there is one event, and returns its item.
 	requireEvent := func(t *testing.T, action capture.Action, actor capture.Actor, via capture.Via) capture.Item {
@@ -117,7 +134,10 @@ func TestCaptureOfWrites(t *testing.T) {
 		assert.Equal(t, actor, got[0].Actor)
 		assert.Equal(t, via, got[0].Via)
 		assert.NotZero(t, got[0].Time)
-		return got[0].Item
+		item := got[0].Item
+		// The time of the write is checked where it is read: the pointer events.
+		item.UpdatedAt = time.Time{}
+		return item
 	}
 
 	// The URL the owner has for Betty is not the domain of her requests on this
@@ -166,11 +186,26 @@ func TestCaptureOfWrites(t *testing.T) {
 		w.patch(folderID, `{"name": "renamed"}`)
 		assert.Empty(t, events(t), "renames and moves inside the drive")
 
-		// The other people create the same names.
-		for _, id := range []string{folderID, copyID, importedID} {
+		// The other people create the same names. A folder that holds a file
+		// gives one event, for the folder.
+		for id, typ := range map[string]string{folderID: consts.DirType, copyID: consts.FileType, importedID: consts.FileType} {
 			w.write("DELETE", w.files+"/"+id, nil, "", "")
+			item = requireEvent(t, capture.Trashed, actor, via)
+			assert.Equal(t, id, item.ID)
+			assert.Equal(t, typ, item.Type)
+			assert.Equal(t, consts.TrashDirID, item.DirID)
 		}
-		assert.Empty(t, events(t), "trash, for a folder that holds a file and for files")
+	}
+
+	// testRestore restores a file of the trash: a visitor of a link cannot.
+	testRestore := func(t *testing.T, w captureWriter, actor capture.Actor, via capture.Via) {
+		fileID := w.create(dirID, path.Base(t.Name())+".txt", consts.FileType, "restored")
+		w.write("DELETE", w.files+"/"+fileID, nil, "", "")
+		require.Len(t, events(t), 2)
+		w.write("POST", w.files+"/trash/"+fileID, nil, "", "")
+		item := requireEvent(t, capture.Restored, actor, via)
+		assert.Equal(t, fileID, item.ID)
+		assert.Equal(t, dirID, item.DirID)
 	}
 
 	testNote := func(t *testing.T, w captureWriter, route string, actor capture.Actor, via capture.Via) {
@@ -181,6 +216,7 @@ func TestCaptureOfWrites(t *testing.T) {
 	t.Run("MemberOfAnotherStack", func(t *testing.T) {
 		w := captureWriter{t, eB, env.bettyToken, driveRoute}
 		testWrites(t, w, betty, throughDrive)
+		testRestore(t, w, betty, throughDrive)
 		testNote(t, w, driveRoute+"/notes", betty, throughDrive)
 	})
 
@@ -194,7 +230,22 @@ func TestCaptureOfWrites(t *testing.T) {
 	t.Run("MemberOfTheSameStack", func(t *testing.T) {
 		w := captureWriter{t, eB, env.bettyToken, driveRoute}
 		testWrites(t, w, betty, throughDrive)
+		testRestore(t, w, betty, throughDrive)
 		testNote(t, w, driveRoute+"/notes", betty, throughDrive)
+	})
+
+	t.Run("ServiceTokens", func(t *testing.T) {
+		owner := captureWriter{t, eA, acmeService, "/files"}
+		owner.create(dirID, "owner-service.txt", consts.FileType, "service")
+		requireEvent(t, capture.Created, capture.Actor{Domain: env.acme.Domain, Owner: true, Service: true}, capture.Via{})
+
+		// Through the shortcut of the drive proxy, the token of the member's
+		// instance still tells.
+		member := captureWriter{t, eB, bettyService, driveRoute}
+		member.create(dirID, "member-service.txt", consts.FileType, "service")
+		service := betty
+		service.Service = true
+		requireEvent(t, capture.Created, service, throughDrive)
 	})
 
 	t.Run("VisitorOfALink", func(t *testing.T) {
@@ -244,9 +295,15 @@ func TestCaptureOfWrites(t *testing.T) {
 		trashedID := w.create(dirID, "trashed", consts.DirType, "")
 		w.create(trashedID, "inside.txt", consts.FileType, "inside")
 		require.Len(t, events(t), 2)
+		// One event for the folder, none for the file it holds.
 		w.write("DELETE", "/files/"+trashedID, nil, "", "")
+		item := requireEvent(t, capture.Trashed, owner, capture.Via{})
+		assert.Equal(t, trashedID, item.ID)
+		assert.Equal(t, consts.DirType, item.Type)
 		w.write("POST", "/files/trash/"+trashedID, nil, "", "")
-		assert.Empty(t, events(t), "trash and restore of a folder that holds a file")
+		item = requireEvent(t, capture.Restored, owner, capture.Via{})
+		assert.Equal(t, trashedID, item.ID)
+		assert.Equal(t, dirID, item.DirID)
 	})
 
 	t.Run("AutomaticWrite", func(t *testing.T) {

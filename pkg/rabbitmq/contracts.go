@@ -52,6 +52,8 @@ const (
 	RoutingKeyOrgDriveReady               = "com.twake.drive.org_drive.ready.v1"
 	RoutingKeyOrgDriveRemoved             = "com.twake.drive.org_drive.removed.v1"
 	RoutingKeyDriveFolderChanged          = "com.twake.drive.folder.changed.v1"
+	RoutingKeyDriveFileTrashed            = "com.twake.drive.file.trashed.v1"
+	RoutingKeyDriveFileRestored           = "com.twake.drive.file.restored.v1"
 	RoutingKeyQuotaPoolChanged            = "com.twake.quota.pool.changed.v1"
 	RoutingKeyQuotaMemberChanged          = "com.twake.quota.member.changed.v1"
 	RoutingKeyStorageUsageReported        = "storage.usage.reported"

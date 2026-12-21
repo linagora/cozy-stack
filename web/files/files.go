@@ -852,10 +852,14 @@ func applyPatch(c echo.Context, fs vfs.VFS, patch *docPatch) (err error) {
 	} else if patch.Trash {
 		if dir != nil {
 			UpdateDirTrashCozyMetadata(c, dir)
-			dir, err = vfs.TrashDir(fs, dir)
+			if dir, err = vfs.TrashDir(fs, dir); err == nil {
+				middlewares.RecordWrite(c, capture.Trashed, capture.DirItem(dir))
+			}
 		} else {
 			UpdateFileTrashCozyMetadata(c, file)
-			file, err = vfs.TrashFile(fs, file)
+			if file, err = vfs.TrashFile(fs, file); err == nil {
+				middlewares.RecordWrite(c, capture.Trashed, capture.FileItem(file))
+			}
 		}
 	} else {
 		if dir != nil {
@@ -922,10 +926,14 @@ func applyPatches(c echo.Context, fs vfs.VFS, patches []*docPatch) (errors []*js
 		} else if patch.Trash {
 			if dir != nil {
 				UpdateDirTrashCozyMetadata(c, dir)
-				_, errp = vfs.TrashDir(fs, dir)
+				if dir, errp = vfs.TrashDir(fs, dir); errp == nil {
+					middlewares.RecordWrite(c, capture.Trashed, capture.DirItem(dir))
+				}
 			} else if file != nil {
 				UpdateFileTrashCozyMetadata(c, file)
-				_, errp = vfs.TrashFile(fs, file)
+				if file, errp = vfs.TrashFile(fs, file); errp == nil {
+					middlewares.RecordWrite(c, capture.Trashed, capture.FileItem(file))
+				}
 			}
 		} else if dir != nil {
 			oldDirName := dir.DocName

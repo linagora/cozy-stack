@@ -299,6 +299,10 @@ CloudEvents read by other apps, with the event type as routing key and
   see below.
 - `com.twake.drive.folder.changed.v1`: the activity digest of an organization
   drive, see below.
+- `com.twake.drive.file.trashed.v1` and `com.twake.drive.file.restored.v1`:
+  a pointer file of Docs or Grist moved to the trash or taken out of it, read
+  by their side services. The jobs that publish them retry, so the events of a
+  file can arrive out of order: order them by `time`, the time of the write.
 
 #### `quota` exchange
 

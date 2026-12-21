@@ -37,6 +37,10 @@ type Item struct {
 	Class string
 	// Pointer is the server-owned identity of a pointer file, nil otherwise.
 	Pointer *vfs.Pointer
+	// UpdatedAt is the time of the write, from the cozyMetadata of the
+	// document: it follows the order of the writes, the time of the event does
+	// not.
+	UpdatedAt time.Time
 }
 
 // Event is one action of one actor on one item.
@@ -69,6 +73,10 @@ type Actor struct {
 	// Owner tells that the actor is the owner of the instance that holds the
 	// file or the folder.
 	Owner bool
+	// Service tells that the token of the request stands for no person: an
+	// app without a session, a konnector, an OAuth client of a service. The
+	// other fields still say whose token it is.
+	Service bool
 }
 
 // Via is what the action goes through. It is empty when the owner of the
@@ -104,15 +112,22 @@ func FileItem(file *vfs.FileDoc) Item {
 		pointer := *file.Pointer
 		item.Pointer = &pointer
 	}
+	if file.CozyMetadata != nil {
+		item.UpdatedAt = file.CozyMetadata.UpdatedAt
+	}
 	return item
 }
 
 // DirItem returns the item of an event on a folder.
 func DirItem(dir *vfs.DirDoc) Item {
-	return Item{
+	item := Item{
 		ID:    dir.DocID,
 		Type:  consts.DirType,
 		Name:  dir.DocName,
 		DirID: dir.DirID,
 	}
+	if dir.CozyMetadata != nil {
+		item.UpdatedAt = dir.CozyMetadata.UpdatedAt
+	}
+	return item
 }

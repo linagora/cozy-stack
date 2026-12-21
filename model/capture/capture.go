@@ -10,7 +10,8 @@ import (
 
 // A Consumer is called in the request, for each event it wants. It does one
 // cheap write (Redis or memory), never fails the request, and logs its own
-// errors.
+// errors. A consumer that must not lose an event, as one that publishes it on
+// RabbitMQ, may push a job instead: one CouchDB write.
 type Consumer func(inst *instance.Instance, e Event)
 
 type registration struct {
