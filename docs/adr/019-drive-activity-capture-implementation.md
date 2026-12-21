@@ -28,12 +28,12 @@ An event is one action. It has no count: grouping belongs to the consumers.
 | `updated` | the content of a file is replaced | file | an upload over the file, a restored version, a note change, an Office save |
 | `trashed` | a file or folder is moved to the trash | file, directory | the trash routes, and `move_to_trash` in a `PATCH` |
 | `restored` | a file or folder is taken out of the trash | file, directory | the restore routes |
-| `opened` | the content of a file is read to be shown, a folder of a shared drive is listed, or the public page of a link is served | file, directory | the read routes |
+| `opened` | the content of a file or its big thumbnail is read to be shown, a folder of a shared drive is listed, or the public page of a link is served | file, directory | the read routes |
 | `downloaded` | a file, a folder or an archive is downloaded | file, directory | the read routes |
 
 - The words are those used by the other features: `opened` and `downloaded` in `model/publiclink`, `created` and `updated` in `model/driveactivity`.
 - Renames, moves inside a drive, permanent deletions and metadata changes give no event: the notifications do not need them. An action is added with the consumer that needs it: the pointer events added `trashed` and `restored`. A folder gives one event, not one per file it holds.
-- `opened` and `downloaded` are told from the read routes (see "The read routes"), with the rules of [ADR 016](016-adr-drive-notifications.md) (point 1): `Dl=1`, the `Range` header, the temporary links. The read of the metadata of a file (`GET /files/:file-id`), a thumbnail and a `HEAD` are never an event.
+- `opened` and `downloaded` are told from the read routes (see "The read routes"), with the rules of [ADR 016](016-adr-drive-notifications.md) (point 1): `Dl=1`, the `Range` header, the temporary links. The read of the metadata of a file (`GET /files/:file-id`), a `tiny` or `small` thumbnail and a `HEAD` are never an event.
 
 ## Where the events come from
 
@@ -43,7 +43,7 @@ Every event comes from `capture.Record`, called once the action has succeeded.
 |---|---|---|
 | The handlers of `web/files`, `web/notes` and `web/shortcuts` that write a file or folder | the personal drive, the shared drives (their requests run these handlers through the proxy), the public links | `middlewares.RecordWrite(c, action, item)`: the actor, and the sharing or link of the request |
 | The moves and copies to a shared drive of the same stack (`web/sharings/move.go`) | the folders and files they create on the destination, or the one they move between two drives of an instance | the member, as the owner of the drive knows them, and the drive |
-| The routes that read a file or list a folder of a drive, next to `RecordActivity` and the `Track*` calls of `web/publiclinkevents` (ADR 016, point 1) | the reads: `opened`, `downloaded` | `files.RecordRead(c, action, item)`: the actor, and the sharing or link of the request, or those of the request that asked for the temporary link |
+| The routes that read a file or list a folder of a drive, next to `RecordActivity` and the `Track*` calls of `web/publiclinkevents` (ADR 016, point 1) | the reads: `opened`, `downloaded` | `files.RecordRead(c, action, item)`: the actor, and the sharing or link of the request, or those of the request that asked for the temporary link or the thumbnail |
 | The public page of a link (`web/apps/serve.go`) | `opened`, on what the link shares | the owner with their session, else nobody, and the link |
 | The change of a note (`PatchNote`), not yet | the notes: `updated` | the actor, and the sharing or link of the request |
 | The Office callback (ADR 016, point 2), not yet | the Office documents: `updated` | each person of the editing session |
@@ -103,7 +103,7 @@ The routes that read a file, or list a folder. `/sharings/drives/:id` gives the 
 | `GET /sharings/drives/:id/:file-id`, for a folder | `opened`, on the root of the drive; none for the visitor of a link, whose public page gives it |
 | `GET /files/:file-id` for a file or a folder, `GET /files/metadata`, the other lists, the searches and `size` | none: metadata |
 | `GET /files/download/:file-id/:version-id`, and the temporary link of an old version | none |
-| `GET /files/:file-id/thumbnails/:secret/:format` | none |
+| `GET /files/:file-id/thumbnails/:secret/:format` | `opened` for `medium` and `large`, for the person who asked for the listing or the file; none for `tiny` and `small`, nor for a thumbnail not made yet |
 | `GET /notes/:id` | `opened` |
 | `GET /notes/:id/open`, `GET /editor/:file-id/open` | none: the read that follows gives the event |
 | `GET /notes/:id/text`, `GET /notes/texts`, `GET /notes/:id/steps`, the images of a note | none: only `GET /notes/:id` is the opening of a note |
@@ -113,9 +113,10 @@ The routes that read a file, or list a folder. `/sharings/drives/:id` gives the 
 
 - A content gives its event when it starts to be sent, as the public link events do: a download stopped halfway counts.
 - A content read by ranges gives its event with the range that starts at `bytes=0-`.
-- What a link shares gives no second `opened` when its content is read: its public page has given it.
+- What a link shares gives no second `opened` when its content or its thumbnail is read: its public page has given it.
 - The desktop client gives none of these events. `middlewares.Actor` tells it (`Desktop`). For an owner on another stack, the drive proxy sends it in `X-Cozy-Client-Kind`, and deletes the one that a client sends to it. A member who calls the stack of the owner with their drive code can send the header themselves, as a client can declare the `desktop` kind: these reads are a best effort, not an audit trail. A stack without this header counts the reads of its desktop clients.
-- The person who asks for a temporary link is kept in the download store (`SetFileReader`), under a key that no secret gives access to, with the expiry of the secret. Nothing is kept for the owner nor for the desktop client, so their temporary links give no event.
+- The person who asks for a temporary link, or for files with the links of their thumbnails, is kept in the download store (`SetFileReaders`), under a key that no secret gives access to, with the expiry of the secret. Nothing is kept for the owner nor for the desktop client, so their secrets give no event.
+- A thumbnail that the browser shows from its cache without a request gives no event. One that it checks again gives one, even when the answer is `304 Not Modified`, as for a content.
 - A copy or a move between a drive and another stack reads the drive with the token of the member: the owner sees the files copied out as `opened`, and the drive as `opened` when files come in. On the same stack, neither is.
 
 ## Consumers
@@ -181,6 +182,7 @@ For reference: what leaves the stack about a drive, and whether the capture feed
 - Each route that gives an event in "The write routes" gives it with its actor.
 - Each route that gives an event in "The read routes" gives it with its actor, on the two proxies of the shared drives, through a link and for the owner.
 - A temporary link names the person who asked for it, whoever uses it.
+- A `medium` or `large` thumbnail names the person who asked for the listing or the file, for each listing that a member or a visitor can ask for. A `tiny` or `small` one gives no event.
 - The desktop client gives no read on the two proxies, and a client that sends the header to the proxy of its stack does not hide its reads.
 - A consumer or a `wants` that panics stops neither the others nor the request.
 - A folder created by its path gives one event, and none when it already exists.

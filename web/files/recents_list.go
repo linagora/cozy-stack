@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/recents"
@@ -308,6 +309,10 @@ func resolveDriveRecents(ownerDomain string, member *sharing.Member, group []*re
 		t.File.ResetFullpath()
 		f := NewFile(t.File, owner, scope.Sharing)
 		f.paths.Drive = nil
+		f.reader = &reader{Origin: capture.Origin{
+			Actor: middlewares.CaptureActorFromMember(scope.Member),
+			Via:   capture.Via{Type: capture.ViaSharing, ID: scope.Sharing.ID()},
+		}}
 		f.IncludePath(fixedPath(shown))
 		if t.File.Class == "image" || t.File.Class == "pdf" {
 			thumbs = append(thumbs, f)
@@ -336,7 +341,7 @@ func trashedItemDrive(resolver *sharing.AccessResolver, fs vfs.VFS, t sharing.Ac
 }
 
 // setThumbSecrets creates the secrets of the thumbnail links of files in
-// batch, on the instance that serves them.
+// batch, on the instance that serves them, and keeps who gets them.
 func setThumbSecrets(inst *instance.Instance, files []*file) {
 	if len(files) == 0 {
 		return
@@ -346,11 +351,14 @@ func setThumbSecrets(inst *instance.Instance, files []*file) {
 		ids[i] = f.ID()
 	}
 	secrets, _ := vfs.GetStore().AddThumbs(inst, ids)
+	readers := make(map[string]*reader, len(secrets))
 	for _, f := range files {
 		if secret, ok := secrets[f.ID()]; ok {
 			f.SetThumbSecret(secret)
+			readers[secret] = f.reader
 		}
 	}
+	rememberReaders(inst, readers)
 }
 
 // parseRecentsLimit returns the size of the page: an invalid value is rejected,

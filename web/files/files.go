@@ -133,6 +133,7 @@ func Create(c echo.Context, sharedDrive *sharing.Sharing) (*vfs.FileDoc, error) 
 		o.paths = scope
 	case *file:
 		o.paths = scope
+		o.reader = readerFromReq(c, o.ID())
 	}
 	return created, jsonapi.Data(c, http.StatusCreated, doc, nil)
 }
@@ -1279,6 +1280,7 @@ func ThumbnailHandler(c echo.Context) error {
 		}
 		return serveThumbnailPlaceholder(c.Response(), c.Request(), doc, format)
 	}
+	recordThumbnail(instance, secret, format, doc)
 	return nil
 }
 
@@ -1584,7 +1586,7 @@ func FileDownload(c echo.Context, sharedDrive *sharing.Sharing, checkRead func(s
 
 	if versionID == "" {
 		publiclinkevents.TrackPreparedFile(c, instance, doc.ID())
-		rememberReader(c, instance, secret, doc.ID())
+		rememberReaders(instance, map[string]*reader{secret: readerFromReq(c, doc.ID())})
 	}
 
 	filename := c.QueryParam("Filename")
@@ -1980,6 +1982,7 @@ func GetAllDocs(c echo.Context) error {
 		} else {
 			file := NewFile(f, inst, nil)
 			file.IncludePath(fp)
+			file.reader = readerFromReq(c, f.ID())
 			if f.Class == "image" || f.Class == "pdf" {
 				thumbs = append(thumbs, file)
 			}
@@ -2113,6 +2116,7 @@ func FindFilesMango(c echo.Context) error {
 				if includePath {
 					file.IncludePath(fp)
 				}
+				file.file.reader = readerFromReq(c, f.ID())
 				if f.Class == "image" || f.Class == "pdf" {
 					thumbs = append(thumbs, file.file)
 				}
@@ -2122,6 +2126,7 @@ func FindFilesMango(c echo.Context) error {
 				if includePath {
 					file.IncludePath(fp)
 				}
+				file.reader = readerFromReq(c, f.ID())
 				if f.Class == "image" || f.Class == "pdf" {
 					thumbs = append(thumbs, file)
 				}

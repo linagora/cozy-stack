@@ -22,6 +22,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/crypto"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/cozy/cozy-stack/web"
+	"github.com/cozy/cozy-stack/web/data"
 	"github.com/cozy/cozy-stack/web/editor"
 	"github.com/cozy/cozy-stack/web/middlewares"
 	"github.com/cozy/cozy-stack/web/notes"
@@ -109,6 +110,7 @@ func setupSharedDriveParticipants(t *testing.T, ownerOptions *lifecycle.Options)
 		ownerOptions,
 		render,
 		map[string]func(*echo.Group){
+			"/data":        data.Routes,
 			"/editor":      editor.Routes,
 			"/notes":       notes.Routes,
 			"/permissions": permissions.Routes,

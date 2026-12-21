@@ -4,14 +4,19 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cozy/cozy-stack/model/capture"
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
+	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/utils"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/cozy/cozy-stack/web/middlewares"
 	"github.com/gavv/httpexpect/v2"
@@ -59,6 +64,59 @@ func (r captureReader) prepare(route string, query url.Values, body string) stri
 		Object().Path("$.links.related").String().NotEmpty().Raw()
 }
 
+// thumbnails lists files, and returns the links of the thumbnails of one of them.
+func (r captureReader) thumbnails(path, fileID string) map[string]interface{} {
+	r.t.Helper()
+	// The references give their files only when asked to.
+	return thumbnailsIn(r.t, r.get(path, url.Values{"include": {"files"}}), fileID)
+}
+
+// search is thumbnails for the listings asked for with a body.
+func (r captureReader) search(path, body, fileID string) map[string]interface{} {
+	r.t.Helper()
+	res := r.request("POST", path, nil).
+		WithHeader("Content-Type", "application/json").WithBytes([]byte(body)).
+		Expect().Status(200)
+	return thumbnailsIn(r.t, res, fileID)
+}
+
+func thumbnailsIn(t *testing.T, res *httpexpect.Response, fileID string) map[string]interface{} {
+	t.Helper()
+	body := res.JSON(httpexpect.ContentOpts{MediaType: jsonAPIContentType}).Object().Raw()
+	docs, _ := body["included"].([]interface{})
+	if list, ok := body["data"].([]interface{}); ok {
+		docs = append(docs, list...)
+	} else {
+		docs = append(docs, body["data"])
+	}
+	for _, doc := range docs {
+		doc := doc.(map[string]interface{})
+		if links, ok := doc["links"].(map[string]interface{}); ok && doc["id"] == fileID {
+			return links
+		}
+	}
+	require.Fail(t, "the file is not listed")
+	return nil
+}
+
+// createImage stores an image without its content, which the thumbnail worker
+// cannot read: only the thumbnails given here exist.
+func createImage(t *testing.T, inst *instance.Instance, name, dirID string, formats []string, refs ...couchdb.DocReference) string {
+	t.Helper()
+	doc, err := vfs.NewFileDoc(name, dirID, 3, nil, "image/jpeg", "image", time.Now(), false, false, false, nil)
+	require.NoError(t, err)
+	doc.ReferencedBy = refs
+	require.NoError(t, inst.VFS().CreateFileDoc(doc))
+	for _, format := range formats {
+		thumb, err := inst.ThumbsFS().CreateThumb(doc, format)
+		require.NoError(t, err)
+		_, err = thumb.Write([]byte("foo"))
+		require.NoError(t, err)
+		require.NoError(t, thumb.Commit())
+	}
+	return doc.ID()
+}
+
 func TestCaptureOfReads(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
@@ -72,6 +130,9 @@ func TestCaptureOfReads(t *testing.T) {
 	fileID := createFile(t, eA, dirID, "read.txt", acmeToken)
 	subDirID := createDirectory(t, eA, dirID, "read", acmeToken)
 	noteID := createNoteInDrive(t, eA, driveID, dirID, "Read", acmeToken)
+	const albums = "io.cozy.photos.albums"
+	imageID := createImage(t, env.acme, "read.jpg", dirID, vfs.ThumbnailFormatNames,
+		couchdb.DocReference{Type: albums, ID: "album"})
 	download := url.Values{"Dl": {"1"}}
 
 	betty := capture.Actor{Name: "Betty", Email: "betty@example.net", Domain: strings.TrimPrefix(env.tsB.URL, "http://")}
@@ -90,9 +151,8 @@ func TestCaptureOfReads(t *testing.T) {
 		assert.Equal(t, actor, got[0].Actor)
 		assert.Equal(t, via, got[0].Via)
 	}
-	link := func(t *testing.T, name, itemID string) (string, capture.Via) {
+	linkWith := func(t *testing.T, name string, perms permission.Set) (string, capture.Via) {
 		t.Helper()
-		perms := permission.Set{{Type: consts.Files, Verbs: permission.Verbs(permission.GET), Values: []string{itemID}}}
 		code, err := env.acme.CreateShareCode(name, "")
 		require.NoError(t, err)
 		pdoc, err := permission.CreateShareSet(env.acme,
@@ -100,6 +160,10 @@ func TestCaptureOfReads(t *testing.T) {
 			map[string]string{name: code}, nil, permission.Permission{Permissions: perms}, nil, false)
 		require.NoError(t, err)
 		return code, capture.Via{Type: capture.ViaLink, ID: pdoc.ID()}
+	}
+	link := func(t *testing.T, name, itemID string) (string, capture.Via) {
+		t.Helper()
+		return linkWith(t, name, permission.Set{{Type: consts.Files, Verbs: permission.Verbs(permission.GET), Values: []string{itemID}}})
 	}
 	archiveOf := func(attributes string) string {
 		return fmt.Sprintf(`{"data": {"type": %q, "attributes": {%s}}}`, consts.Archives, attributes)
@@ -158,6 +222,21 @@ func TestCaptureOfReads(t *testing.T) {
 		requireEvent(t, capture.Opened, fileID, actor, via)
 	}
 
+	// A thumbnail is asked for without a token, as an image of a page.
+	testThumbnails := func(t *testing.T, client *httpexpect.Expect, links map[string]interface{}, actor capture.Actor, via capture.Via) {
+		t.Helper()
+		events(t)
+		anybody := captureReader{t: t, client: client}
+		for _, format := range []string{"tiny", "small"} {
+			anybody.get(links[format].(string), nil)
+			assert.Empty(t, events(t), "the %s thumbnail of a list", format)
+		}
+		for _, format := range []string{"medium", "large"} {
+			anybody.get(links[format].(string), nil)
+			requireEvent(t, capture.Opened, imageID, actor, via)
+		}
+	}
+
 	testDriveReads := func(t *testing.T, r captureReader, actor capture.Actor) {
 		for _, id := range []string{rootID, subDirID} {
 			r.get(driveRoute+"/"+id, nil)
@@ -177,6 +256,22 @@ func TestCaptureOfReads(t *testing.T) {
 		testReads(t, member, betty, throughDrive)
 		testTemporaryLink(t, member, betty, throughDrive)
 		testDriveReads(t, member, betty)
+		testThumbnails(t, eB, member.thumbnails(driveRoute+"/"+dirID, imageID), betty, throughDrive)
+		testThumbnails(t, eB, member.thumbnails(driveRoute+"/"+imageID, imageID), betty, throughDrive)
+
+		// Its thumbnails are not made yet, so only the secret is checked.
+		uploaded := member.request("POST", driveRoute+"/"+dirID, url.Values{"Type": {"file"}, "Name": {utils.RandomString(8) + ".jpg"}}).
+			WithHeader("Content-Type", "image/jpeg").WithBytes([]byte("foo")).
+			Expect().Status(201).JSON(httpexpect.ContentOpts{MediaType: jsonAPIContentType}).
+			Object().Path("$.data.links.large").String().Raw()
+		_, err := vfs.GetStore().GetFileReader(env.acme, path.Base(path.Dir(uploaded)))
+		require.NoError(t, err)
+		events(t)
+
+		notMade := createImage(t, env.acme, utils.RandomString(8)+".jpg", dirID, nil)
+		links := member.thumbnails(driveRoute+"/"+notMade, notMade)
+		member.request("GET", links["large"].(string), nil).Expect().Status(404)
+		assert.Empty(t, events(t), "a thumbnail not made yet")
 
 		// The proxy does not forward the header that a client sends.
 		member.headers = map[string]string{middlewares.ClientKindHeader: middlewares.ClientKindDesktop}
@@ -188,7 +283,9 @@ func TestCaptureOfReads(t *testing.T) {
 		desktop.get(driveRoute+"/"+subDirID, nil)
 		desktop.prepare("/archive", nil, archiveOf(fmt.Sprintf(`"ids": [%q]`, fileID)))
 		path := desktop.prepare("/downloads", url.Values{"Id": {fileID}}, "")
-		(captureReader{t: t, client: eB}).get(path, download)
+		anybody := captureReader{t: t, client: eB}
+		anybody.get(path, download)
+		anybody.get(desktop.thumbnails(driveRoute+"/"+dirID, imageID)["large"].(string), nil)
 		assert.Empty(t, events(t), "the desktop client")
 	}
 	t.Run("MemberOfAnotherStack", testMember)
@@ -210,6 +307,37 @@ func TestCaptureOfReads(t *testing.T) {
 		requireEvent(t, capture.Opened, noteID, visitor, throughLink)
 		r.get(driveRoute+"/"+subDirID, nil)
 		assert.Empty(t, events(t), "the public page has given the opening of the link")
+		for _, listing := range []string{dirID, dirID + "/relationships/contents", imageID} {
+			testThumbnails(t, eA, r.thumbnails("/files/"+listing, imageID), visitor, throughLink)
+		}
+	})
+
+	t.Run("VisitorOfALinkOnAnAlbum", func(t *testing.T) {
+		code, throughLink := linkWith(t, "album", permission.Set{
+			{Type: albums, Verbs: permission.Verbs(permission.GET), Values: []string{"album"}},
+			{Type: consts.Files, Verbs: permission.Verbs(permission.GET), Selector: "referenced_by", Values: []string{albums + "/album"}},
+		})
+		r := captureReader{t: t, client: eA, token: code}
+		testThumbnails(t, eA, r.thumbnails("/data/"+albums+"/album/relationships/references", imageID), visitor, throughLink)
+	})
+
+	t.Run("VisitorOfALinkOnAllTheFiles", func(t *testing.T) {
+		code, throughLink := linkWith(t, "whole", permission.Set{{Type: consts.Files, Verbs: permission.Verbs(permission.GET, permission.POST)}})
+		r := captureReader{t: t, client: eA, token: code}
+		for _, search := range [][2]string{
+			{"/files/_all_docs", fmt.Sprintf(`{"keys": [%q]}`, imageID)},
+			{"/files/_find", fmt.Sprintf(`{"selector": {"dir_id": %q}}`, dirID)},
+			{"/files/_find", fmt.Sprintf(`{"selector": {"dir_id": %q}, "fields": ["name"]}`, dirID)},
+		} {
+			testThumbnails(t, eA, r.search(search[0], search[1], imageID), visitor, throughLink)
+		}
+	})
+
+	t.Run("VisitorOfALinkOnAnImage", func(t *testing.T) {
+		code, _ := link(t, "image", imageID)
+		r := captureReader{t: t, client: eA, token: code}
+		r.get(r.thumbnails("/files/"+imageID, imageID)["large"].(string), nil)
+		assert.Empty(t, events(t), "the public page has given the opening of the link")
 	})
 
 	t.Run("VisitorOfALinkOnAFile", func(t *testing.T) {
@@ -228,7 +356,8 @@ func TestCaptureOfReads(t *testing.T) {
 		r := captureReader{t: t, client: eA, token: acmeToken, files: "/files"}
 		testReads(t, r, owner, capture.Via{})
 		r.get(r.prepare("/downloads", url.Values{"Id": {fileID}}, ""), download)
-		assert.Empty(t, events(t), "nobody is kept for a temporary link of the owner")
+		r.get(r.thumbnails("/files/"+dirID, imageID)["large"].(string), nil)
+		assert.Empty(t, events(t), "nobody is kept for a secret of the owner")
 	})
 
 	t.Run("PagesOfAFile", func(t *testing.T) {

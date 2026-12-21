@@ -57,7 +57,7 @@ func TestStore(t *testing.T) {
 		assert.Equal(t, path, path3)
 
 		reader := []byte(`{"name": "Alice"}`)
-		assert.NoError(t, store.SetFileReader(dbA, key1, reader))
+		assert.NoError(t, store.SetFileReaders(dbA, map[string][]byte{key1: reader}))
 		reader2, err := store.GetFileReader(dbA, key1)
 		assert.NoError(t, err)
 		assert.Equal(t, reader, reader2)
@@ -136,7 +136,7 @@ func TestStore(t *testing.T) {
 		assert.Equal(t, path, path3)
 
 		reader := []byte(`{"name": "Alice"}`)
-		assert.NoError(t, store.SetFileReader(dbA, key1, reader))
+		assert.NoError(t, store.SetFileReaders(dbA, map[string][]byte{key1: reader}))
 		reader2, err := store.GetFileReader(dbA, key1)
 		assert.NoError(t, err)
 		assert.Equal(t, reader, reader2)

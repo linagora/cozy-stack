@@ -169,6 +169,7 @@ func ListReferencesHandler(c echo.Context) error {
 			case *file:
 				doc.paths = scope
 				err = middlewares.AllowVFS(c, permission.GET, doc.doc)
+				doc.reader = readerFromReq(c, doc.ID())
 				if doc.doc.Class == "image" || doc.doc.Class == "pdf" {
 					thumbs = append(thumbs, doc)
 				}

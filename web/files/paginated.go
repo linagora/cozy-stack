@@ -59,6 +59,8 @@ type file struct {
 	driveRootID string
 	ownerReader bool
 	paths       sharing.FilePathScope
+	// reader is who gets the links of the thumbnails.
+	reader *reader
 }
 
 type fileJSON struct {
@@ -204,6 +206,7 @@ func DirData(c echo.Context, statusCode int, doc *vfs.DirDoc, sharedDrive *shari
 		} else {
 			file := NewFile(f, instance, sharedDrive)
 			file.paths = scope
+			file.reader = readerFromReq(c, f.ID())
 			if f.Class == "image" || f.Class == "pdf" {
 				thumbs = append(thumbs, file)
 			}
@@ -300,6 +303,7 @@ func dirDataList(c echo.Context, statusCode int, doc *vfs.DirDoc, sharedDrive *s
 		} else {
 			ff := NewFile(f, instance, sharedDrive)
 			ff.paths = scope
+			ff.reader = readerFromReq(c, f.ID())
 			if f.Class == "image" || f.Class == "pdf" {
 				thumbs = append(thumbs, ff)
 			}
@@ -329,7 +333,7 @@ func NewFile(doc *vfs.FileDoc, i *instance.Instance, sharedDrive *sharing.Sharin
 		driveId = sharedDrive.ID()
 		driveRootID, _ = sharedDrive.DriveRootID()
 	}
-	return &file{doc, i, nil, nil, &fileJSON{}, "", false, driveId, driveRootID, false, sharing.FilePathScope{Drive: sharedDrive}}
+	return &file{doc, i, nil, nil, &fileJSON{}, "", false, driveId, driveRootID, false, sharing.FilePathScope{Drive: sharedDrive}, nil}
 }
 
 // FileData returns a jsonapi representation of the given file.
@@ -344,6 +348,7 @@ func FileData(c echo.Context, statusCode int, doc *vfs.FileDoc, withVersions boo
 		f.ownerReader = isDriveOwnerReader(c)
 	}
 	f.paths = scope
+	f.reader = readerFromReq(c, doc.ID())
 	if withVersions {
 		if versions, err := vfs.VersionsFor(instance, doc.ID()); err == nil {
 			f.versions = versions
@@ -479,6 +484,7 @@ func (f *file) Links() *jsonapi.LinksList {
 		if f.thumbSecret == "" {
 			if secret, err := vfs.GetStore().AddThumb(f.instance, f.doc.DocID); err == nil {
 				f.thumbSecret = secret
+				rememberReaders(f.instance, map[string]*reader{secret: f.reader})
 			}
 		}
 		if f.thumbSecret != "" {

@@ -13,7 +13,7 @@ import (
 )
 
 // reader is who reads a file or a folder. It is kept with the secret of a
-// temporary link, which is used without a token.
+// temporary link or of a thumbnail, which is used without a token.
 type reader struct {
 	Origin capture.Origin
 	// LinkRoot tells that the item is what the link shares: its public page has
@@ -81,21 +81,34 @@ func recordArchive(c echo.Context, entries []vfs.ArchiveEntry) {
 	}
 }
 
-// rememberReader keeps who asks for a temporary link: the event is given when
-// the link is used, by a request that names nobody. Nothing is kept for the
-// owner. The secret must not be logged.
-func rememberReader(c echo.Context, inst *instance.Instance, secret, fileID string) {
-	r := readerFromReq(c, fileID)
-	if r == nil || r.Origin.Actor.Owner {
+// recordThumbnail gives the event of a thumbnail that has been sent. The viewers
+// show an image, and a PDF on a small screen, by a big thumbnail, while the lists
+// ask for the small ones.
+func recordThumbnail(inst *instance.Instance, secret, format string, file *vfs.FileDoc) {
+	if format == "medium" || format == "large" {
+		rememberedReader(inst, secret).record(inst, capture.Opened, capture.FileItem(file))
+	}
+}
+
+// rememberReaders keeps who asks for each secret of a temporary link or of a
+// thumbnail: the event is given when the secret is used, by a request that names
+// nobody. Nothing is kept for the owner. The secrets must not be logged.
+func rememberReaders(inst *instance.Instance, readers map[string]*reader) {
+	kept := make(map[string][]byte)
+	for secret, r := range readers {
+		if r == nil || r.Origin.Actor.Owner {
+			continue
+		}
+		if data, err := json.Marshal(r); err == nil {
+			kept[secret] = data
+		}
+	}
+	if len(kept) == 0 {
 		return
 	}
-	data, err := json.Marshal(r)
-	if err == nil {
-		err = vfs.GetStore().SetFileReader(inst, secret, data)
-	}
-	if err != nil {
+	if err := vfs.GetStore().SetFileReaders(inst, kept); err != nil {
 		inst.Logger().WithNamespace("capture").
-			Warnf("Cannot keep who asks for a temporary link: %s", err)
+			Warnf("Cannot keep who asks for the secret of a file: %s", err)
 	}
 }
 
@@ -110,7 +123,7 @@ func rememberedReader(inst *instance.Instance, secret string) *reader {
 	}
 	if err != nil {
 		inst.Logger().WithNamespace("capture").
-			Warnf("Cannot find who asked for a temporary link: %s", err)
+			Warnf("Cannot find who asked for the secret of a file: %s", err)
 		return nil
 	}
 	return &r

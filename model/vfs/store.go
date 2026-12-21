@@ -24,9 +24,9 @@ type Store interface {
 	AddVersion(db prefixer.Prefixer, versionID string) (string, error)
 	AddArchive(db prefixer.Prefixer, archive *Archive) (string, error)
 	AddMetadata(db prefixer.Prefixer, metadata *Metadata) (string, error)
-	// SetFileReader keeps who asked for the secret of a file, as long as the
-	// secret.
-	SetFileReader(db prefixer.Prefixer, key string, reader []byte) error
+	// SetFileReaders keeps who asked for each secret of a file or a thumbnail, as
+	// long as the secret.
+	SetFileReaders(db prefixer.Prefixer, readers map[string][]byte) error
 	GetFile(db prefixer.Prefixer, key string) (string, error)
 	// GetFileReader returns ErrWrongToken when nobody was kept for the secret.
 	GetFileReader(db prefixer.Prefixer, key string) ([]byte, error)
@@ -171,12 +171,14 @@ func (s *memStore) AddMetadata(db prefixer.Prefixer, metadata *Metadata) (string
 	return key, nil
 }
 
-func (s *memStore) SetFileReader(db prefixer.Prefixer, key string, reader []byte) error {
+func (s *memStore) SetFileReaders(db prefixer.Prefixer, readers map[string][]byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.vals[fileReaderKey(db, key)] = &memRef{
-		val: reader,
-		exp: time.Now().Add(storeTTL),
+	for key, reader := range readers {
+		s.vals[fileReaderKey(db, key)] = &memRef{
+			val: reader,
+			exp: time.Now().Add(storeTTL),
+		}
 	}
 	return nil
 }
@@ -367,8 +369,13 @@ func (s *redisStore) AddMetadata(db prefixer.Prefixer, metadata *Metadata) (stri
 	return key, nil
 }
 
-func (s *redisStore) SetFileReader(db prefixer.Prefixer, key string, reader []byte) error {
-	return s.c.Set(s.ctx, fileReaderKey(db, key), reader, storeTTL).Err()
+func (s *redisStore) SetFileReaders(db prefixer.Prefixer, readers map[string][]byte) error {
+	pipe := s.c.Pipeline()
+	for key, reader := range readers {
+		pipe.Set(s.ctx, fileReaderKey(db, key), reader, storeTTL)
+	}
+	_, err := pipe.Exec(s.ctx)
+	return err
 }
 
 func (s *redisStore) GetFileReader(db prefixer.Prefixer, key string) ([]byte, error) {
