@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -109,5 +110,48 @@ func testStoreParticipants(t *testing.T, store Store) {
 		participants, err := store.GetParticipants(db, key)
 		require.NoError(t, err)
 		assert.Empty(t, participants)
+	})
+
+	drive := capture.Via{Type: capture.ViaSharing, ID: "drive"}
+	alice := capture.Origin{Actor: capture.Actor{Name: "Alice", Email: "alice@example.net", Domain: "alice.example.net"}, Via: drive}
+
+	t.Run("OneEditorPerPerson", func(t *testing.T) {
+		key := newSession(t)
+		withoutEmail := capture.Origin{Actor: capture.Actor{Name: "Bob", Domain: "bob.example.net"}, Via: drive}
+		visitor := capture.Origin{Actor: capture.Actor{Anonymous: true}, Via: capture.Via{Type: capture.ViaLink, ID: "link"}}
+		otherLink := visitor
+		otherLink.Via.ID = "other-link"
+		nestedDrive := alice
+		nestedDrive.Via.ID = "nested-drive"
+		for _, origin := range []capture.Origin{alice, withoutEmail, visitor, otherLink, nestedDrive, visitor} {
+			require.NoError(t, store.AddEditor(db, key, origin))
+		}
+
+		editors, err := store.GetEditors(db, key)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []capture.Origin{alice, withoutEmail, visitor, otherLink}, editors)
+	})
+
+	t.Run("RemovedEditorsKeepTheSession", func(t *testing.T) {
+		key := newSession(t)
+		require.NoError(t, store.AddEditor(db, key, alice))
+		require.NoError(t, store.RemoveEditors(db, key))
+
+		editors, err := store.GetEditors(db, key)
+		require.NoError(t, err)
+		assert.Empty(t, editors)
+		detector, err := store.GetDoc(db, key)
+		require.NoError(t, err)
+		assert.NotNil(t, detector)
+	})
+
+	t.Run("RemovedSessionHasNoEditor", func(t *testing.T) {
+		key := newSession(t)
+		require.NoError(t, store.AddEditor(db, key, alice))
+		require.NoError(t, store.RemoveDoc(db, key))
+
+		editors, err := store.GetEditors(db, key)
+		require.NoError(t, err)
+		assert.Empty(t, editors)
 	})
 }
