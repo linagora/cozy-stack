@@ -24,7 +24,12 @@ type Store interface {
 	AddVersion(db prefixer.Prefixer, versionID string) (string, error)
 	AddArchive(db prefixer.Prefixer, archive *Archive) (string, error)
 	AddMetadata(db prefixer.Prefixer, metadata *Metadata) (string, error)
+	// SetFileReader keeps who asked for the secret of a file, as long as the
+	// secret.
+	SetFileReader(db prefixer.Prefixer, key string, reader []byte) error
 	GetFile(db prefixer.Prefixer, key string) (string, error)
+	// GetFileReader returns ErrWrongToken when nobody was kept for the secret.
+	GetFileReader(db prefixer.Prefixer, key string) ([]byte, error)
 	GetThumb(db prefixer.Prefixer, key string) (string, error)
 	GetVersion(db prefixer.Prefixer, key string) (string, error)
 	GetArchive(db prefixer.Prefixer, key string) (*Archive, error)
@@ -34,6 +39,12 @@ type Store interface {
 // FileIDPrefix is put before the file ID given to AddFile, as a bare ID is what
 // the secret of a thumbnail has. No document ID can start with an underscore.
 const FileIDPrefix = "_id:"
+
+// fileReaderKey does not start with the prefix of the instance, as the other
+// keys do: no secret given in a URL can read it.
+func fileReaderKey(db prefixer.Prefixer, key string) string {
+	return "file-reader:" + db.DBPrefix() + ":" + key
+}
 
 // storeTTL is time after which the data in the store will be considered stale.
 var storeTTL = 10 * time.Minute
@@ -158,6 +169,35 @@ func (s *memStore) AddMetadata(db prefixer.Prefixer, metadata *Metadata) (string
 		exp: time.Now().Add(storeTTL),
 	}
 	return key, nil
+}
+
+func (s *memStore) SetFileReader(db prefixer.Prefixer, key string, reader []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.vals[fileReaderKey(db, key)] = &memRef{
+		val: reader,
+		exp: time.Now().Add(storeTTL),
+	}
+	return nil
+}
+
+func (s *memStore) GetFileReader(db prefixer.Prefixer, key string) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key = fileReaderKey(db, key)
+	ref, ok := s.vals[key]
+	if !ok {
+		return nil, ErrWrongToken
+	}
+	if time.Now().After(ref.exp) {
+		delete(s.vals, key)
+		return nil, ErrWrongToken
+	}
+	reader, ok := ref.val.([]byte)
+	if !ok {
+		return nil, ErrWrongToken
+	}
+	return reader, nil
 }
 
 func (s *memStore) GetFile(db prefixer.Prefixer, key string) (string, error) {
@@ -325,6 +365,18 @@ func (s *redisStore) AddMetadata(db prefixer.Prefixer, metadata *Metadata) (stri
 		return "", err
 	}
 	return key, nil
+}
+
+func (s *redisStore) SetFileReader(db prefixer.Prefixer, key string, reader []byte) error {
+	return s.c.Set(s.ctx, fileReaderKey(db, key), reader, storeTTL).Err()
+}
+
+func (s *redisStore) GetFileReader(db prefixer.Prefixer, key string) ([]byte, error) {
+	reader, err := s.c.Get(s.ctx, fileReaderKey(db, key)).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil, ErrWrongToken
+	}
+	return reader, err
 }
 
 func (s *redisStore) GetFile(db prefixer.Prefixer, key string) (string, error) {
