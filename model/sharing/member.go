@@ -154,6 +154,9 @@ type Credentials struct {
 	// PreviousInboundClientIDs are the clients of older answers that are
 	// still to delete
 	PreviousInboundClientIDs []string `json:"previous_inbound_client_ids,omitempty"`
+
+	// Batch marks, on the owner, a member that the batch invites and accepts
+	Batch bool `json:"batch,omitempty"`
 }
 
 // AddGroupsAndContacts adds a list of contacts on the sharer cozy
