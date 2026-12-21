@@ -1964,6 +1964,7 @@ func GetAllDocs(c echo.Context) error {
 	}
 
 	out := make([]jsonapi.Object, 0)
+	var thumbs []*file
 	fp := vfs.NewFilePatherWithCache(inst.VFS())
 	for _, result := range results {
 		if result.DirDoc == nil {
@@ -1979,9 +1980,13 @@ func GetAllDocs(c echo.Context) error {
 		} else {
 			file := NewFile(f, inst, nil)
 			file.IncludePath(fp)
+			if f.Class == "image" || f.Class == "pdf" {
+				thumbs = append(thumbs, file)
+			}
 			out = append(out, file)
 		}
 	}
+	setThumbSecrets(inst, thumbs)
 	return jsonapi.DataList(c, http.StatusOK, out, nil)
 }
 
@@ -2090,24 +2095,7 @@ func FindFilesMango(c echo.Context) error {
 		total = skip + len(results) // let the client know its done.
 	}
 
-	// Create secrets for thumbnail links in batch for performance reasons
-	var thumbIDs []string
-	for _, dof := range results {
-		_, f := dof.Refine()
-		if f != nil {
-			if f.Class == "image" || f.Class == "pdf" {
-				thumbIDs = append(thumbIDs, f.ID())
-			}
-		}
-	}
-	var secrets map[string]string
-	if len(thumbIDs) > 0 {
-		secrets, _ = vfs.GetStore().AddThumbs(instance, thumbIDs)
-	}
-	if secrets == nil {
-		secrets = make(map[string]string)
-	}
-
+	var thumbs []*file
 	fp := vfs.NewFilePatherWithCache(instance.VFS())
 	out := make([]jsonapi.Object, len(results))
 	fields, ok := findRequest["fields"].([]string)
@@ -2125,8 +2113,8 @@ func FindFilesMango(c echo.Context) error {
 				if includePath {
 					file.IncludePath(fp)
 				}
-				if secret, ok := secrets[f.ID()]; ok {
-					file.SetThumbSecret(secret)
+				if f.Class == "image" || f.Class == "pdf" {
+					thumbs = append(thumbs, file.file)
 				}
 				out[i] = file
 			} else {
@@ -2134,13 +2122,14 @@ func FindFilesMango(c echo.Context) error {
 				if includePath {
 					file.IncludePath(fp)
 				}
-				if secret, ok := secrets[f.ID()]; ok {
-					file.SetThumbSecret(secret)
+				if f.Class == "image" || f.Class == "pdf" {
+					thumbs = append(thumbs, file)
 				}
 				out[i] = file
 			}
 		}
 	}
+	setThumbSecrets(instance, thumbs)
 
 	meta := jsonapi.Meta{
 		Count:          &total,

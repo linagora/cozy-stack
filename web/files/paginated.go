@@ -188,26 +188,9 @@ func DirData(c echo.Context, statusCode int, doc *vfs.DirDoc, sharedDrive *shari
 		return err
 	}
 
-	// Create secrets for thumbnail links in batch for performance reasons
-	var thumbIDs []string
-	for _, child := range children {
-		_, f := child.Refine()
-		if f != nil {
-			if f.Class == "image" || f.Class == "pdf" {
-				thumbIDs = append(thumbIDs, f.ID())
-			}
-		}
-	}
-	var secrets map[string]string
-	if len(thumbIDs) > 0 {
-		secrets, _ = vfs.GetStore().AddThumbs(instance, thumbIDs)
-	}
-	if secrets == nil {
-		secrets = make(map[string]string)
-	}
-
 	relsData := make([]couchdb.DocReference, 0)
 	included := make([]jsonapi.Object, 0)
+	var thumbs []*file
 	for _, child := range children {
 		if child.ID() == consts.TrashDirID {
 			continue
@@ -221,12 +204,13 @@ func DirData(c echo.Context, statusCode int, doc *vfs.DirDoc, sharedDrive *shari
 		} else {
 			file := NewFile(f, instance, sharedDrive)
 			file.paths = scope
-			if secret, ok := secrets[f.ID()]; ok {
-				file.SetThumbSecret(secret)
+			if f.Class == "image" || f.Class == "pdf" {
+				thumbs = append(thumbs, file)
 			}
 			included = append(included, file)
 		}
 	}
+	setThumbSecrets(instance, thumbs)
 
 	d := NewDir(doc, sharedDrive)
 	prefix := linksPrefix(d.driveId)
@@ -303,6 +287,7 @@ func dirDataList(c echo.Context, statusCode int, doc *vfs.DirDoc, sharedDrive *s
 	}
 
 	included := make([]jsonapi.Object, 0)
+	var thumbs []*file
 	for _, child := range children {
 		if child.ID() == consts.TrashDirID {
 			continue
@@ -315,9 +300,13 @@ func dirDataList(c echo.Context, statusCode int, doc *vfs.DirDoc, sharedDrive *s
 		} else {
 			ff := NewFile(f, instance, sharedDrive)
 			ff.paths = scope
+			if f.Class == "image" || f.Class == "pdf" {
+				thumbs = append(thumbs, ff)
+			}
 			included = append(included, ff)
 		}
 	}
+	setThumbSecrets(instance, thumbs)
 
 	var links jsonapi.LinksList
 	if cursor.HasMore() {
@@ -558,7 +547,6 @@ type findFile struct {
 	ReferencedBy *interface{} `json:"referenced_by,omitempty"`
 }
 
-func (f *findFile) SetThumbSecret(secret string)           { f.file.SetThumbSecret(secret) }
 func (f *findFile) Relationships() jsonapi.RelationshipMap { return f.file.Relationships() }
 func (f *findFile) Included() []jsonapi.Object             { return f.file.Included() }
 func (f *findFile) Links() *jsonapi.LinksList              { return f.file.Links() }
