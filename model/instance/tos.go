@@ -44,6 +44,19 @@ func (i *Instance) CheckInstanceBlocked() bool {
 	return i.Blocked
 }
 
+// TOSDeadlineExpired tells if the routes of the instance refuse the requests
+// because the deadline to sign the terms of service has passed.
+func (i *Instance) TOSDeadlineExpired() bool {
+	if len(i.RegisterToken) > 0 {
+		return false
+	}
+	if u, _ := i.ManagerURL(ManagerTOSURL); u == "" {
+		return false
+	}
+	notSigned, deadline := i.CheckTOSNotSignedAndDeadline()
+	return notSigned && deadline == TOSBlocked
+}
+
 // CheckTOSNotSigned checks whether or not the current Term of Services have
 // been signed by the user.
 func (i *Instance) CheckTOSNotSigned(args ...string) (notSigned bool) {
