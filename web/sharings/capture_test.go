@@ -251,6 +251,25 @@ func TestCaptureOfWrites(t *testing.T) {
 		requireEvent(t, capture.Created, service, throughDrive)
 	})
 
+	t.Run("FolderCreatedByItsPath", func(t *testing.T) {
+		code, throughLink := wholeLink(t, env.acme)
+		w := captureWriter{t, eA, code, "/files"}
+		visitor := capture.Actor{Anonymous: true}
+		createAt := func(path, recursive string) string {
+			query := url.Values{"Path": {path}, "Type": {consts.DirType}, "Recursive": {recursive}}
+			return w.write("POST", "/files/", query, "", "")
+		}
+
+		folderID := createAt("/by path", "")
+		assert.Equal(t, folderID, requireEvent(t, capture.Created, visitor, throughLink).ID)
+
+		leafID := createAt("/by path/new/leaf", "true")
+		assert.Equal(t, leafID, requireEvent(t, capture.Created, visitor, throughLink).ID)
+
+		assert.Equal(t, leafID, createAt("/by path/new/leaf", "true"))
+		assert.Empty(t, events(t), "the folder already exists")
+	})
+
 	t.Run("VisitorOfALink", func(t *testing.T) {
 		perms := permission.Set{{Type: consts.Files, Verbs: permission.ALL, Values: []string{env.firstRootDirID}}}
 		code, err := env.acme.CreateShareCode("link", "")
