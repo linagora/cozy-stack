@@ -186,6 +186,53 @@ func (s *Sharing) GetInteractCode(inst *instance.Instance, member *Member, membe
 	return "", fmt.Errorf("share-interact code for %s was not stored in sharing %s", key, s.SID)
 }
 
+// createInteractCodes writes in one go the share-interact codes that the
+// members at these indexes miss. Written one by one, the codes of a large add
+// queue on the lock of the permission doc, past its wait timeout.
+func (s *Sharing) createInteractCodes(inst *instance.Instance, indexes []int) error {
+	if len(indexes) == 0 {
+		return nil
+	}
+	interact, err := permission.GetForShareInteract(inst, s.ID())
+	if err != nil && !couchdb.IsNotFoundError(err) {
+		return err
+	}
+	doc := permission.Permission{Permissions: s.CreateInteractSet()}
+	if interact != nil {
+		doc.Metadata = interact.Metadata
+	} else {
+		doc.Metadata = metadata.New()
+		doc.Metadata.CreatedByApp = s.AppSlug
+	}
+	codes := make(map[string]string)
+	for _, i := range indexes {
+		m := &s.Members[i]
+		if interact != nil && hasInteractCode(interact, m, i) {
+			continue
+		}
+		key := cmp.Or(m.Email, m.Instance, keyFromMemberIndex(i))
+		code, err := inst.CreateShareCode("interact:"+s.SID+":"+key, permission.ShareInteractPermissionID(s.SID))
+		if err != nil {
+			return err
+		}
+		codes[key] = code
+	}
+	if len(codes) == 0 && (interact == nil || doc.Permissions.HasSameRules(interact.Permissions)) {
+		return nil
+	}
+	_, err = permission.CreateShareInteractSet(inst, s.SID, codes, doc)
+	return err
+}
+
+func hasInteractCode(interact *permission.Permission, m *Member, index int) bool {
+	for _, key := range []string{m.Instance, m.Email, keyFromMemberIndex(index)} {
+		if _, ok := interact.Codes[key]; ok && key != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Sharing) createInteractPermissions(inst *instance.Instance, m *Member) (string, error) {
 	key := m.Email
 	if key == "" {

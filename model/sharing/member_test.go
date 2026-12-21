@@ -1393,6 +1393,42 @@ func TestSendInvitationsSkipsMailWhenShortcutAlreadyAccepted(t *testing.T) {
 	assert.Equal(t, MemberStatusPendingInvitation, stored.Members[1].Status)
 }
 
+func TestSendInvitationsWritesTheDriveCodesOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+
+	// safehttp blocks loopback addresses outside dev mode
+	oldBuildMode := build.BuildMode
+	build.BuildMode = build.ModeDev
+	t.Cleanup(func() { build.BuildMode = oldBuildMode })
+
+	// The recipients answer that they already accepted: no mail to send.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+	}))
+	defer srv.Close()
+
+	const n = 20
+	s := createDriveSharingForGroupTest(t, inst, "Many members")
+	for i := range n {
+		s.Members = append(s.Members, Member{
+			Status: MemberStatusMailNotSent, Email: fmt.Sprintf("member%d@cozy.tools", i), Instance: srv.URL,
+		})
+		s.Credentials = append(s.Credentials, Credentials{State: fmt.Sprintf("state%d", i), XorKey: MakeXorKey()})
+	}
+	require.NoError(t, couchdb.UpdateDoc(inst, s))
+
+	require.NoError(t, s.SendInvitations(inst, nil))
+	interact, err := permission.GetForShareInteract(inst, s.SID)
+	require.NoError(t, err)
+	assert.Len(t, interact.Codes, n)
+	assert.True(t, strings.HasPrefix(interact.Rev(), "1-"), "one write for all the codes, got %s", interact.Rev())
+}
+
 func TestSendInvitationsMailLimits(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
