@@ -464,6 +464,19 @@ func TestRealtime(t *testing.T) {
 			ws.Expect().CloseMessage().Code(websocket.ClosePolicyViolation)
 		})
 
+		t.Run("ClosedWhileSubscribing", func(t *testing.T) {
+			perm, ws := openLink(t, "closed-subscribing", nil)
+			// The reader keeps subscribing while the socket closes.
+			for i := 0; i < 200; i++ {
+				ws.WriteText(fmt.Sprintf(`{"method": "SUBSCRIBE", "payload": { "type": "io.cozy.files", "id": "%s" }}`, shared.ID()))
+			}
+			require.NoError(t, perm.Revoke(inst))
+			for i := 0; i < 200; i++ {
+				ws.WriteText(fmt.Sprintf(`{"method": "SUBSCRIBE", "payload": { "type": "io.cozy.files", "id": "%s" }}`, shared.ID()))
+			}
+			ws.Expect().CloseMessage().Code(websocket.ClosePolicyViolation)
+		})
+
 		t.Run("PreviewOfARevokedMember", func(t *testing.T) {
 			s := &sharing.Sharing{
 				Active: true,

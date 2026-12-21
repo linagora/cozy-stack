@@ -336,6 +336,20 @@ func Ws(c echo.Context) error {
 	errc := make(chan *wsError)
 	var share atomic.Pointer[shareCode]
 	go readPump(ctx, c, inst, ws, ds, errc, withAuthentication, &share)
+	// readPump may still subscribe: it must stop before ds.Close, and reading
+	// the events keeps the hub from blocking a subscription meanwhile.
+	defer func() {
+		_ = ws.Close()
+		for {
+			select {
+			case _, ok := <-errc:
+				if !ok {
+					return
+				}
+			case <-ds.Channel:
+			}
+		}
+	}()
 
 	ticker := time.NewTicker(pingPeriod)
 	defer ticker.Stop()
