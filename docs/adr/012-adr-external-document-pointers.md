@@ -16,7 +16,7 @@ Docs is the first integration. Grist illustrates the test for the design: adding
 
 Accepting this ADR does **not** activate the integration.
 
-**What the lab already does:** `twake-docs-side-service` keeps Docs and Drive in sync for personal and shared drives. It already handles some refusals, such as a rejected move, and supports retries and manual replay. The `pending` field and the safeguards in [Appendix A](#appendix-a-recovering-from-incomplete-operations) are requirements of this proposal, not guarantees of the lab.
+**What changes for the service?** The existing Docs service can keep using its messages. For example, Stack can protect the document ID without changing how it sends it. But the service cannot yet confirm a particular move after a timeout. The [rollout rules](#how-the-first-rollout-works) distinguish compatible additions from actions that need both sides to change.
 
 ## Terms
 
@@ -118,9 +118,13 @@ If Bob's move requires an access change in Docs, Stack sets `pending` in the poi
 
 ## How the first rollout works
 
-**Proof of concept.** The Docs pilot can run without `pending` in a development environment. A successful demonstration does not prove that Drive and Docs stay consistent after a refusal or a timeout.
+**Proof of concept.** The Docs lab already handles some refusals, such as a rejected move, and supports retries and manual replay. It can run without `pending`. A successful demonstration does not prove that Drive and Docs stay consistent after a refusal or a timeout.
 
-**First production rollout.** Docs pointers are in scope for both personal and shared drives. Before enabling an action that requires a change in Docs, including a move into a shared drive that changes access, Stack must track the provisional entry with `pending`. Drive may show the move to the person who made it, but must not expose the title to new viewers or report success before confirmation. Actions that only change Drive need no confirmation from Docs.
+**Keep the existing messages.** Document the wire format once in the [RabbitMQ reference](../rabbitmq.md). The baseline is what the current service sends and understands, not a claim that Stack implements it all. Stack already publishes pointer trash and restore events on the shared `activity` exchange ([#5720](https://github.com/linagora/cozy-stack/pull/5720)). It reads the document ID from the protected `pointer` field and sends it as `metadata.externalId`. The service also understands an event reporting a pointer it asked Stack to create and a refusal of a stale command. Stack still needs to send both.
+
+**Extend without breaking older senders.** Add optional fields where possible. For example, Stack checks `expectedRev` whenever supplied, without a feature flag. Older commands remain valid without it, but its absence is not evidence that a write is safe. The appendices propose further extensions: [look up a pointer](#existing-commands-and-proposed-safeguards) with `drive.pointer.describe` after a missed event and [verify that a role was read after the pointer became personal again](#when-a-command-arrives-after-a-user-move). Neither is available in the current service.
+
+**Enable `pending` and confirmation together.** In both personal and shared drives, an action that requires a change in Docs must stay disabled in production until Stack can mark the entry `pending` and both systems can recover the same attempt after an interruption. The service must explicitly confirm or correct that attempt. Drive may show the move to the person who made it, but must not expose the title to new viewers or report success before confirmation. Actions that only change Drive need no confirmation from Docs.
 
 **Why use RabbitMQ for Stack?** The proposal keeps the lab's message-based interface for Stack.
 
@@ -131,7 +135,7 @@ A scoped HTTP API on Stack would let us authenticate each request and return a r
 ## Conditions for enabling actions in production
 
 1. **Restricted service account.** Give `twake-docs-side-service` its own broker credentials, and limit what it can send and receive to the intended deployment. On a shared deployment, Stack enforces which apps, pointer file types and instances the service may act on. An app name in a message does not authenticate its sender.
-2. **Restricted events.** Agree who may receive events and which fields they need. Restrict routing, retention and logging of titles, member identities, evidence of who acted, and recovery data.
+2. **Restricted events.** Verify who may publish and receive events on `activity` and which fields they need. The first rollout does not isolate transport by organization ([#5716](https://github.com/linagora/cozy-stack/issues/5716)). Do not enable actions that require that isolation. Restrict routing, retention and logging of titles, member identities, evidence of who acted, and recovery data.
 3. **Explicit activation and measurement.** Enable commands and events explicitly for known participants before exposing the UI. Measure missed writes, retries, queue delay, differences found during repair, and stale titles. Test actual access and revocation in Docs separately.
 4. **No early success.** Drive can report which files or folders Stack moved. That does not mean Docs accepted the access changes. For each pointer that needs a change in Docs, Drive must wait for both systems to confirm their part before showing that change as complete. Verify recovery from an interruption before enabling the action; the current implementation does not guarantee it.
 5. **Access changes from Drive.** Before enabling an action, verify who may request the change and who may authorize it in Docs under the lab's rules, including across organizations if applicable. Stack must identify who actually performed the action. If it cannot, the service must not request a change to Docs permissions on the strength of that action.
@@ -212,7 +216,7 @@ Otherwise, on a revision conflict or unsafe removal, Stack skips and logs only t
 
 This feedback matters for shared drives because nightly reconciliation only repairs personal entries. Suppose Bob loses access in Docs and renames a pointer in Finance before Stack applies `remove`. If Stack refuses the stale removal, the service checks Docs again. If the pointer still needs to be removed, the service sends a new `remove` for it. Bob's loss of access in Docs takes effect independently of this cleanup.
 
-**Current implementation ([#5464](https://github.com/linagora/cozy-stack/pull/5464)):** Stack compares `asOf` with the source read time of the last applied command. A person's edit does not advance that timestamp. Stack also checks for later file changes when removing pointers during `sync`, but not for a direct `remove`. The service gets no per-item result, so it cannot tell from delivery whether Stack skipped the change.
+**Candidate implementation ([#5464](https://github.com/linagora/cozy-stack/pull/5464)):** Stack compares `asOf` with the source read time of the last applied command. A person's edit does not advance that timestamp. Stack also checks for later file changes when removing pointers during `sync`, but not for a direct `remove`. That candidate sends no per-item result. The current service already handles `stale` refusals by rereading Docs, but this alone cannot tell it whether Alice moved the pointer.
 
 **Before activation:** Stack must also protect a direct `remove` against later file changes and report refused operations to the service as described above.
 
@@ -224,9 +228,9 @@ Under this proposal, before asking Docs to grant access or upgrade a reader to a
 
 ## Appendix B: Implementation reference and checks
 
-[#5464](https://github.com/linagora/cozy-stack/pull/5464) is a candidate implementation, not an approval of the design. Its [message contract at the reviewed revision](https://github.com/linagora/cozy-stack/blob/5f3eadfc9aeddf1527b3b6205e41febc7fcfb092/docs/rabbitmq.md#pointers) describes the wire format. The earlier Docs–Drive prototype does not validate that revision: check the exact versions proposed for each rollout. The first rollout needs commands and events for eligible entries in both kinds of drive. Shared writes must identify the exact target. Review membership and link events separately; enable them only if an action needs them and they meet the disclosure rules above.
+[#5464](https://github.com/linagora/cozy-stack/pull/5464) is a candidate implementation, not an approval of the design. The [reviewed revision](https://github.com/linagora/cozy-stack/blob/5f3eadfc9aeddf1527b3b6205e41febc7fcfb092/docs/rabbitmq.md#pointers) describes that candidate only. The earlier Docs–Drive prototype does not validate that revision: check the exact versions proposed for each rollout. The first rollout needs commands and events for eligible entries in both kinds of drive. Shared writes must identify the exact target. Review membership and link events separately; enable them only if an action needs them and they meet the disclosure rules above.
 
-### Commands sent to Stack
+### Existing commands and proposed safeguards
 
 `twake-docs-side-service` sends two RabbitMQ commands to Stack in the candidate implementation.
 
@@ -264,6 +268,7 @@ A transient error on one item in `drive.pointer.batch` can cause RabbitMQ to red
 
 ### Identity and writes
 
+- Send a command without `expectedRev` and verify that Stack still applies the usual authorization and placement checks. Repeat with an outdated `expectedRev` on an otherwise valid write. Verify that Stack leaves the pointer unchanged and reports the refusal.
 - On an English instance where `Report (copy)` is available, copy `Report` without supplying a name. Verify that Stack creates `Report (copy)` with the source MIME type and app instead of inferring a type from the generated name. Request `Report.txt` explicitly and verify that Stack rejects it without creating an entry.
 - The candidate uses native files with four protected fields: the external document, the displayed role, the source read time, and the origin of a pending copy.
 - Ordinary API writes must not set those fields. Stack must exclude pointers from both initial and incremental replication in legacy Cozy-to-Cozy sharing. This restriction does not apply to Docs synchronization or shared drives.
