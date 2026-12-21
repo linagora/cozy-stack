@@ -1406,9 +1406,18 @@ func TestSendInvitationsWritesTheDriveCodesOnce(t *testing.T) {
 	build.BuildMode = build.ModeDev
 	t.Cleanup(func() { build.BuildMode = oldBuildMode })
 
-	// The recipients answer that they already accepted: no mail to send.
+	// Each recipient gets its token and invitation state in the request.
+	var mu sync.Mutex
+	tokens := make(map[string]string)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusConflict)
+		var req Sharing
+		if _, err := jsonapi.Bind(r.Body, &req); err != nil || len(req.Credentials) != 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		tokens[req.Credentials[0].State] += req.Credentials[0].DriveToken
 	}))
 	defer srv.Close()
 
@@ -1425,8 +1434,83 @@ func TestSendInvitationsWritesTheDriveCodesOnce(t *testing.T) {
 	require.NoError(t, s.SendInvitations(inst, nil))
 	interact, err := permission.GetForShareInteract(inst, s.SID)
 	require.NoError(t, err)
-	assert.Len(t, interact.Codes, n)
 	assert.True(t, strings.HasPrefix(interact.Rev(), "1-"), "one write for all the codes, got %s", interact.Rev())
+	stored, err := FindSharing(inst, s.SID)
+	require.NoError(t, err)
+	assert.Len(t, tokens, n)
+	for i := range n {
+		email := fmt.Sprintf("member%d@cozy.tools", i)
+		assert.NotEmpty(t, interact.Codes[email])
+		assert.Equal(t, interact.Codes[email], tokens[fmt.Sprintf("state%d", i)], "one request with the stored token")
+		assert.Empty(t, invitationStates(t, inst, email))
+		assert.Equal(t, MemberStatusPendingInvitation, stored.Members[i+1].Status)
+	}
+}
+
+func TestSendShortcutWithItsTokenCreatesNoCode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+
+	// safehttp blocks loopback addresses outside dev mode
+	oldBuildMode := build.BuildMode
+	build.BuildMode = build.ModeDev
+	t.Cleanup(func() { build.BuildMode = oldBuildMode })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+
+	s := createDriveSharingForGroupTest(t, inst, "Revoked before its shortcut")
+	s.Members = append(s.Members, Member{Status: MemberStatusMailNotSent, Email: "bob@cozy.tools", Instance: srv.URL})
+	s.Credentials = append(s.Credentials, Credentials{State: "state", XorKey: MakeXorKey()})
+	require.NoError(t, couchdb.UpdateDoc(inst, s))
+	codes, err := s.createInteractCodes(inst, []int{1})
+	require.NoError(t, err)
+	token := interactCodeOf(codes, &s.Members[1], 1)
+	require.NotEmpty(t, token)
+
+	// The owner revokes the member before its shortcut goes out.
+	require.NoError(t, s.RemoveInteractPermissionsForAMember(inst, &s.Members[1], 1))
+	require.NoError(t, s.Members[1].SendShortcut(inst, s, "", token))
+	interact, err := permission.GetForShareInteract(inst, s.SID)
+	require.NoError(t, err)
+	assert.Empty(t, interactCodeOf(interact.Codes, &s.Members[1], 1))
+}
+
+func TestUpdateMemberStatusesKeepsAChangeMadeMeanwhile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+
+	for name, change := range map[string]func(s *Sharing){
+		"revoked": func(s *Sharing) {
+			s.Members[1].Status = MemberStatusRevoked
+			s.Credentials[0] = Credentials{}
+		},
+		"invited again": func(s *Sharing) { s.Credentials[0].State = "new-state" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := createDriveSharingForGroupTest(t, inst, name)
+			s.Members = append(s.Members, Member{Status: MemberStatusMailNotSent, Email: "bob@cozy.tools"})
+			s.Credentials = append(s.Credentials, Credentials{State: "state"})
+			require.NoError(t, couchdb.UpdateDoc(inst, s))
+			other, err := FindSharing(inst, s.SID)
+			require.NoError(t, err)
+			change(other)
+			require.NoError(t, couchdb.UpdateDoc(inst, other))
+
+			s.Members[1].Status = MemberStatusPendingInvitation
+			require.NoError(t, s.updateMemberStatusesWithRetry(inst))
+			stored, err := FindSharing(inst, s.SID)
+			require.NoError(t, err)
+			assert.Equal(t, other.Members[1].Status, stored.Members[1].Status)
+		})
+	}
 }
 
 func TestSendInvitationsMailLimits(t *testing.T) {

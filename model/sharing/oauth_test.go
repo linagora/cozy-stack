@@ -109,7 +109,7 @@ func TestCreateSharingRequestPropagatesAccessMode(t *testing.T) {
 		require.NoError(t, err)
 
 		s := newSharing(AccessModeLimitedAccess)
-		require.NoError(t, (&s.Members[0]).CreateSharingRequest(inst, s, &s.Credentials[0], u))
+		require.NoError(t, (&s.Members[0]).CreateSharingRequest(inst, s, &s.Credentials[0], u, ""))
 
 		attrs := extractAttrs(t, <-bodyCh)
 		require.Equal(t, AccessModeLimitedAccess, attrs["access_mode"])
@@ -122,7 +122,7 @@ func TestCreateSharingRequestPropagatesAccessMode(t *testing.T) {
 		require.NoError(t, err)
 
 		s := newSharing("")
-		require.NoError(t, (&s.Members[0]).CreateSharingRequest(inst, s, &s.Credentials[0], u))
+		require.NoError(t, (&s.Members[0]).CreateSharingRequest(inst, s, &s.Credentials[0], u, ""))
 
 		attrs := extractAttrs(t, <-bodyCh)
 		_, present := attrs["access_mode"]

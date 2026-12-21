@@ -187,15 +187,16 @@ func (s *Sharing) GetInteractCode(inst *instance.Instance, member *Member, membe
 }
 
 // createInteractCodes writes in one go the share-interact codes that the
-// members at these indexes miss. Written one by one, the codes of a large add
-// queue on the lock of the permission doc, past its wait timeout.
-func (s *Sharing) createInteractCodes(inst *instance.Instance, indexes []int) error {
+// members at these indexes miss, and returns the stored codes. Written one by
+// one, the codes of a large add queue on the lock of the permission doc, past
+// its wait timeout.
+func (s *Sharing) createInteractCodes(inst *instance.Instance, indexes []int) (map[string]string, error) {
 	if len(indexes) == 0 {
-		return nil
+		return nil, nil
 	}
 	interact, err := permission.GetForShareInteract(inst, s.ID())
 	if err != nil && !couchdb.IsNotFoundError(err) {
-		return err
+		return nil, err
 	}
 	doc := permission.Permission{Permissions: s.CreateInteractSet()}
 	if interact != nil {
@@ -207,30 +208,34 @@ func (s *Sharing) createInteractCodes(inst *instance.Instance, indexes []int) er
 	codes := make(map[string]string)
 	for _, i := range indexes {
 		m := &s.Members[i]
-		if interact != nil && hasInteractCode(interact, m, i) {
+		if interact != nil && interactCodeOf(interact.Codes, m, i) != "" {
 			continue
 		}
 		key := cmp.Or(m.Email, m.Instance, keyFromMemberIndex(i))
 		code, err := inst.CreateShareCode("interact:"+s.SID+":"+key, permission.ShareInteractPermissionID(s.SID))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		codes[key] = code
 	}
-	if len(codes) == 0 && (interact == nil || doc.Permissions.HasSameRules(interact.Permissions)) {
-		return nil
+	if len(codes) == 0 && interact != nil && doc.Permissions.HasSameRules(interact.Permissions) {
+		return interact.Codes, nil
 	}
-	_, err = permission.CreateShareInteractSet(inst, s.SID, codes, doc)
-	return err
+	stored, err := permission.CreateShareInteractSet(inst, s.SID, codes, doc)
+	if err != nil {
+		return nil, err
+	}
+	return stored.Codes, nil
 }
 
-func hasInteractCode(interact *permission.Permission, m *Member, index int) bool {
+// interactCodeOf returns the share-interact code of a member, or "".
+func interactCodeOf(codes map[string]string, m *Member, index int) string {
 	for _, key := range []string{m.Instance, m.Email, keyFromMemberIndex(index)} {
-		if _, ok := interact.Codes[key]; ok && key != "" {
-			return true
+		if code := codes[key]; key != "" && code != "" {
+			return code
 		}
 	}
-	return false
+	return ""
 }
 
 func (s *Sharing) createInteractPermissions(inst *instance.Instance, m *Member) (string, error) {

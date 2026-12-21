@@ -31,8 +31,10 @@ import (
 
 const InteractiveSharingQueryParam = "interactive"
 
-// CreateSharingRequest sends information about the sharing to the recipient's cozy
-func (m *Member) CreateSharingRequest(inst *instance.Instance, s *Sharing, c *Credentials, u *url.URL) error {
+// CreateSharingRequest sends information about the sharing to the recipient's
+// cozy. For a drive, driveToken is the recipient's share-interact code, or
+// empty to look it up.
+func (m *Member) CreateSharingRequest(inst *instance.Instance, s *Sharing, c *Credentials, u *url.URL, driveToken string) error {
 	if len(c.XorKey) == 0 {
 		return ErrInvalidSharing
 	}
@@ -87,11 +89,19 @@ func (m *Member) CreateSharingRequest(inst *instance.Instance, s *Sharing, c *Cr
 		}
 	}
 
+	// The request invites its recipient.
+	if memberIndex > 0 && members[memberIndex].Status == MemberStatusMailNotSent {
+		members[memberIndex].Status = MemberStatusPendingInvitation
+	}
+
 	var creds *interface{}
 	if s.Drive {
-		token, err := s.GetInteractCode(inst, &s.Members[memberIndex], memberIndex)
-		if err != nil {
-			return err
+		token := driveToken
+		if token == "" {
+			var err error
+			if token, err = s.GetInteractCode(inst, &s.Members[memberIndex], memberIndex); err != nil {
+				return err
+			}
 		}
 		var list interface{} = []Credentials{{
 			DriveToken: token,
@@ -239,7 +249,7 @@ func (s *Sharing) registerCozyURL(inst *instance.Instance, m *Member, cozyURL st
 	if creds == nil {
 		return ErrInvalidSharing
 	}
-	if err = m.CreateSharingRequest(inst, s, creds, u); err != nil {
+	if err = m.CreateSharingRequest(inst, s, creds, u, ""); err != nil {
 		inst.Logger().WithNamespace("sharing").Warnf("Error on sharing request: %s", err)
 		if errors.Is(err, ErrAlreadyAccepted) {
 			return err
