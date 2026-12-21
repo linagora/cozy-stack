@@ -1480,7 +1480,7 @@ func TestSendShortcutWithItsTokenCreatesNoCode(t *testing.T) {
 	require.NoError(t, couchdb.UpdateDoc(inst, s))
 	codes, err := s.createInteractCodes(inst, []int{1})
 	require.NoError(t, err)
-	token := interactCodeOf(codes, &s.Members[1], 1)
+	token := s.interactCodeOf(codes, &s.Members[1], 1)
 	require.NotEmpty(t, token)
 
 	// The owner revokes the member before its shortcut goes out.
@@ -1488,7 +1488,7 @@ func TestSendShortcutWithItsTokenCreatesNoCode(t *testing.T) {
 	require.NoError(t, s.Members[1].SendShortcut(inst, s, "", token))
 	interact, err := permission.GetForShareInteract(inst, s.SID)
 	require.NoError(t, err)
-	assert.Empty(t, interactCodeOf(interact.Codes, &s.Members[1], 1))
+	assert.Empty(t, s.interactCodeOf(interact.Codes, &s.Members[1], 1))
 }
 
 func TestUpdateMemberStatusesKeepsAChangeMadeMeanwhile(t *testing.T) {
