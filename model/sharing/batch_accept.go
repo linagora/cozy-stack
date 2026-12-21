@@ -170,7 +170,7 @@ func AcceptLocalMembers(ctx context.Context, inst *instance.Instance, msg BatchA
 			}
 			m := s.Members[i]
 			tried[state] = true
-			done, failure := s.acceptLocalMember(inst, i, interactCodeOf(codes, &m, i), nbFiles)
+			done, failure := s.acceptLocalMember(inst, i, s.interactCodeOf(codes, &m, i), nbFiles)
 			switch {
 			case failure == nil && done:
 				accepted++
