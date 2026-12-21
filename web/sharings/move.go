@@ -920,20 +920,26 @@ func moveFileToSharedDriveCore(inst *instance.Instance,
 		return nil, err
 	}
 
-	srcHandle, err := inst.VFS().OpenFile(localSrcFile)
-	if err != nil {
-		return nil, files.WrapVfsError(err)
-	}
-	defer srcHandle.Close()
-
 	// Optimistic upload with conflict retry
 	dstParent, err := dstClient.GetDirByID(targetDirID)
 	if err != nil {
 		return nil, wrapRemoteErr(inst, err, "could not read destination directory on the remote stack")
 	}
-	uploaded, err := uploadWithConflictRetry(dstClient, dstParent.Attrs.Fullpath, targetDirID, localSrcFile.DocName, localSrcFile.MD5Sum, srcHandle, localSrcFile.Mime, localSrcFile.ByteSize)
+	uploaded, err := uploadWithConflictRetry(inst, dstClient, dstParent.Attrs.Fullpath, client.Upload{
+		Name:          localSrcFile.DocName,
+		DirID:         targetDirID,
+		ContentMD5:    localSrcFile.MD5Sum,
+		ContentType:   localSrcFile.Mime,
+		ContentLength: localSrcFile.ByteSize,
+	}, func() (io.ReadCloser, error) {
+		srcHandle, err := inst.VFS().OpenFile(localSrcFile)
+		if err != nil {
+			return nil, files.WrapVfsError(err)
+		}
+		return srcHandle, nil
+	})
 	if err != nil {
-		return nil, wrapRemoteErr(inst, err, "could not upload file to the remote stack")
+		return nil, err
 	}
 
 	if delete {
@@ -1063,19 +1069,26 @@ func moveDirBetweenSharedDrives(c echo.Context, sourceInstanceURL, sourceDirID s
 		if err != nil {
 			return wrapRemoteErr(inst, err, "could not read source file on the remote stack")
 		}
-		srcReader, err := sourceClient.DownloadByID(f.ID)
-		if err != nil {
-			return wrapRemoteErr(inst, err, "could not download source file on the remote stack")
-		}
-		defer srcReader.Close()
 		// Optimistic upload with conflict retry
 		dstParent, err := destClient.GetDirByID(destParentID)
 		if err != nil {
 			return wrapRemoteErr(inst, err, "could not read destination directory on the remote stack")
 		}
-		_, err = uploadWithConflictRetry(destClient, dstParent.Attrs.Fullpath, destParentID, srcFile.Attrs.Name, srcFile.Attrs.MD5Sum, srcReader, srcFile.Attrs.Mime, srcFile.Attrs.Size)
+		_, err = uploadWithConflictRetry(inst, destClient, dstParent.Attrs.Fullpath, client.Upload{
+			Name:          srcFile.Attrs.Name,
+			DirID:         destParentID,
+			ContentMD5:    srcFile.Attrs.MD5Sum,
+			ContentType:   srcFile.Attrs.Mime,
+			ContentLength: srcFile.Attrs.Size,
+		}, func() (io.ReadCloser, error) {
+			srcReader, err := sourceClient.DownloadByID(srcFile.ID)
+			if err != nil {
+				return nil, wrapRemoteErr(inst, err, "could not download source file on the remote stack")
+			}
+			return srcReader, nil
+		})
 		if err != nil {
-			return wrapRemoteErr(inst, err, "could not upload file to the remote stack")
+			return err
 		}
 	}
 
@@ -1402,36 +1415,30 @@ func ensureRemoteUniqueChildName(c *client.FilesClient, parentFullpath, name str
 // uploadWithConflictRetry attempts an upload with the provided name first; if the
 // server responds with a 409/Conflict, it retries with an auto-generated unique
 // name under parentFullpath. Returns the created file metadata.
-func uploadWithConflictRetry(c *client.FilesClient, parentFullpath, dirID, name string, md5sum []byte, contents io.Reader, contentType string, contentLength int64) (*client.File, error) {
-	// First, optimistic attempt with original name
-	f, err := c.Upload(&client.Upload{
-		Name:          name,
-		DirID:         dirID,
-		ContentMD5:    md5sum,
-		Contents:      contents,
-		ContentType:   contentType,
-		ContentLength: contentLength,
-	})
-	if err == nil {
-		return f, nil
+//
+// open is called for each attempt, as the HTTP client closes the contents it
+// sends. Its error is returned as is, so it must be a response for the caller.
+func uploadWithConflictRetry(inst *instance.Instance, c *client.FilesClient, parentFullpath string, upload client.Upload, open func() (io.ReadCloser, error)) (*client.File, error) {
+	for retried := false; ; retried = true {
+		contents, err := open()
+		if err != nil {
+			return nil, err
+		}
+		upload.Contents = contents
+		uploaded, err := c.Upload(&upload)
+		contents.Close()
+		if err == nil {
+			return uploaded, nil
+		}
+		reqErr, ok := err.(*request.Error)
+		if retried || !ok || reqErr.Title != http.StatusText(http.StatusConflict) {
+			return nil, wrapRemoteErr(inst, err, "could not upload file to the remote stack")
+		}
+		upload.Name, err = ensureRemoteUniqueChildName(c, parentFullpath, upload.Name, true)
+		if err != nil {
+			return nil, wrapRemoteErr(inst, err, "could not resolve name conflict on the remote stack")
+		}
 	}
-	// If it's not an HTTP 409/Conflict error, just return it
-	if reqErr, ok := err.(*request.Error); !ok || reqErr.Title != http.StatusText(http.StatusConflict) {
-		return nil, err
-	}
-	// Compute a unique name and retry once
-	uniqueName, uerr := ensureRemoteUniqueChildName(c, parentFullpath, name, true)
-	if uerr != nil {
-		return nil, uerr
-	}
-	return c.Upload(&client.Upload{
-		Name:          uniqueName,
-		DirID:         dirID,
-		ContentMD5:    md5sum,
-		Contents:      contents,
-		ContentType:   contentType,
-		ContentLength: contentLength,
-	})
 }
 
 // planLocalTree builds a flat list of directories and files to move starting at srcRoot.
