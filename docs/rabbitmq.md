@@ -299,13 +299,8 @@ CloudEvents read by other apps, with the event type as routing key and
   see below.
 - `com.twake.drive.folder.changed.v1`: the activity digest of an organization
   drive, see below.
-- `com.twake.drive.file.trashed.v1` and `com.twake.drive.file.restored.v1`:
-  a pointer file of Docs or Grist moved to the trash or taken out of it, read
-  by their side services. The jobs that publish them retry, so the events of a
-  file can arrive out of order. `time`, the time of the write on the stack
-  node that made it, is only a hint: with clock skew between nodes, check the
-  current state of the file, as
-  [ADR 012](adr/012-adr-external-document-pointers.md) says.
+- [Pointer file events](#drive-pointers-and-the-docs-side-service): trash and
+  restore for Docs and Grist.
 
 #### `quota` exchange
 
@@ -344,16 +339,103 @@ Quota, which would drop its report. The payload is the `StorageUsageReportedMess
   The reports fail until Twake Quota has bound its queue to the routing key:
   turn the setting on once Twake Quota runs.
 
-#### Drive events sent to Docs (not enabled)
+### Drive pointers and the Docs side service
 
-Configure a node for each participating instance context. An empty context
-means `default`; a named context never falls back to that node.
+A pointer is a Drive file that refers to a document in Docs. Stack reports
+what happened to the **file**. Docs decides who can access the **document**.
+The side service reads events and sends commands back to Stack.
 
-The stack needs write access to `amq.default` in the selected vhost. This
-allows publishing to **every queue** there, not just the organization's
-queue. Before enabling delivery, isolate the vhost so only the stack can
-write to `amq.default` and only the intended service can consume its queue.
-Do not use the event's source or organization fields to authenticate a sender.
+This describes [Stack's pointer code](../model/pointer/) and the
+[Docs side service at 508d2ce](https://github.com/linagora/twake-docs-side-service/tree/508d2ce840ab63db8a043ca65b0553c9e912a2cd/src).
+**Only trash and restore have both a Stack publisher and a service reader
+here.** A queue name, a parser or a service binding does not mean that Stack
+handles the command or emits the corresponding event.
+
+#### File events published by Stack
+
+Stack publishes CloudEvents on `activity`. The service binds its
+`twake-docs-side-service` queue to the event types and checks the exchange
+and routing key. For these two events the routing key and `type` are
+`com.twake.drive.file.trashed.v1` or `com.twake.drive.file.restored.v1`.
+
+The envelope has `specversion: "1.0"`, `source: "twake://drive"`, an event
+`id`, `type`, `time`, optional `twakeorg` and `data`:
+
+- `data.instance` and `data.id` identify the Stack instance and file.
+  Stack also sends `name`, `mime`, `updated_at` and, when present, `dir_id`.
+- `data.metadata.externalId` identifies the Docs document. Stack builds
+  this metadata from the file's protected `pointer` field, not user-supplied
+  metadata. It includes `externalRole` and `externalCopyOf` when set. The
+  service ignores a different MIME type or a missing or invalid external ID.
+  A role shown in Drive does not grant access in Docs.
+- `data.by` is `owner`, `member`, `link` or `other` (including service writes).
+  For owner and member actions, `actor.sub` identifies the instance owner
+  when available, not the acting member. There is no such owner on an
+  organization instance. For a member, `author.instance` identifies the
+  member. Both objects can include `email`. The service does not attribute
+  link, other or unattributed actions to the owner.
+
+The publisher selects the instance context's RabbitMQ node, falling back
+to `default` if no exact match exists. Restrict who can publish and consume
+on the broker: neither `source` nor `twakeorg` authenticates a sender.
+Retries reuse the event ID but can reorder events. `time` uses the file's
+write time or, if missing, the capture time. Clocks can differ across nodes;
+check current state rather than treating timestamps as proof of order.
+
+#### Commands sent by the service
+
+The service publishes plain JSON on `drive`. Stack defines the queue name
+`stack.drive.pointers` and both routing keys in
+[command.go](../model/pointer/command.go), but has no registered consumer
+for them here. A broker confirmation is not a result from Stack.
+
+- `drive.pointer.batch`: `app`, `mime`, `folder` and `items`. Stack's parser
+  accepts 1 to 200 items. Each item names an `instance`, an operation
+  (`op`) and `asOf`, when the service read the state it is sending.
+  - `ensure`, `remove`, `trash` and `restore` name an `externalId`. A
+    `fileId` targets a particular file. Without one, `scope: "drive"`
+    selects shared drives owned by the instance. An `ensure` can carry
+    `name`, `role`, `dirId`, `member`, `fallback` (`instance`, `folder`),
+    `proof`, `onlyIfExists` and `trashed`.
+  - `sync` sends the desired personal set (`scope: "personal"`, `wanted`).
+    Each entry has `externalId`, `name` and optionally `role`,
+    `onlyIfExists` and `trashed`. This is not a list of changes.
+- `drive.sharing.describe`: `instance` (the drive owner) and `sharing_id`.
+  The service expects a drive state event, not an inline reply.
+
+#### Events the service reads but Stack does not publish here
+
+These are also bindings on `activity`. The fields below are in `data`.
+
+- **Creation echo** (`com.twake.drive.file.created.v1`). The service
+  recognizes its own write when `written_by` matches its configured app
+  and `by` is absent or empty. Setting `by: "other"` does not work.
+  For an `ensure` with `dirId` and `proof`, the service expects that proof
+  as `creation_proof` only on the resulting creation. It passes the proof
+  and, if present, the drive identified by `drive_id` to Docs for validation.
+  Without the proof it ignores its own creation. Stack's trash and restore
+  events contain neither `written_by` nor `creation_proof`.
+- **Other file changes**: `com.twake.drive.file.updated.v1`,
+  `com.twake.drive.file.copied.v1`, `com.twake.drive.file.moved.v1` and
+  `com.twake.drive.file.destroyed.v1`. For a move, the service compares
+  `from.drive_id` with `drive_id` to detect a change of drive.
+- **Sharing**: `com.twake.drive.sharing.member.added.v1`,
+  `com.twake.drive.sharing.member.updated.v1` and
+  `com.twake.drive.sharing.member.removed.v1` identify the sharing with
+  `sharing_id` and include an `owner` flag. The expected reply to a describe
+  command is `com.twake.drive.sharing.drive.state.v1` with `sharing_id`,
+  `members` and `at`.
+- **Refusal** (`com.twake.drive.pointer.refused.v1`). The service reads
+  `app`, `mime`, `reason` and a `command` object with `op`, `instance`,
+  `external_id`, `as_of` and optional `id`, `file_id` and `scope`. Only
+  `reason: "stale"` for its own app and MIME type triggers a delayed
+  reread of Docs. The service can then reconcile the document on that
+  instance rather than replay the old command. It limits repeats in
+  memory per replica.
+
+Silence is not success. These messages do not provide per-attempt results,
+an `expectedRev` check, durable pending operations or guaranteed recovery.
+See [ADR 012](adr/012-adr-external-document-pointers.md) for the proposal.
 
 ### Handlers
 
