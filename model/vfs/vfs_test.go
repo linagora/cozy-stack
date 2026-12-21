@@ -105,6 +105,41 @@ func TestAbortFileUpload(t *testing.T) {
 	}
 }
 
+// racedVFS creates the folder, then answers like another request created it
+// first.
+type racedVFS struct{ vfs.VFS }
+
+func (fs racedVFS) CreateDir(doc *vfs.DirDoc, opts ...vfs.CreateOptions) error {
+	if err := fs.VFS.CreateDir(doc, opts...); err != nil {
+		return err
+	}
+	return os.ErrExist
+}
+
+func TestMkdirAllCreated(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	fs := makeAferoFS(t)
+
+	dir, created, err := vfs.MkdirAllCreated(fs, "/a/b")
+	require.NoError(t, err)
+	assert.True(t, created)
+	assert.Equal(t, "/a/b", dir.Fullpath)
+
+	dir, created, err = vfs.MkdirAllCreated(fs, "/a/b")
+	require.NoError(t, err)
+	assert.False(t, created, "the folder already exists")
+	assert.Equal(t, "/a/b", dir.Fullpath)
+
+	dir, created, err = vfs.MkdirAllCreated(racedVFS{fs}, "/a/c/d")
+	require.NoError(t, err)
+	assert.False(t, created, "another request created the folder")
+	assert.Equal(t, "/a/c/d", dir.Fullpath)
+}
+
 func TestQuotaExceededRefusesWrites(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires CouchDB")
