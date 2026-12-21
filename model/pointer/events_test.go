@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -115,6 +116,14 @@ func TestEventRequest(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, written, msg.Data.UpdatedAt)
 	})
+}
+
+func TestEventRetry(t *testing.T) {
+	require.True(t, retryEvent(errors.New("broker down")))
+	require.True(t, retryEvent(fmt.Errorf("rabbitmq publish: %w", context.DeadlineExceeded)))
+	require.False(t, retryEvent(&rabbitmq.PublishReturnedError{}))
+	require.False(t, retryEvent(fmt.Errorf("%w: %q", rabbitmq.ErrManagerNotFound, "twake")))
+	require.False(t, retryEvent(fmt.Errorf("rabbitmq publish: connect: %w", context.Canceled)))
 }
 
 type fakePublisher struct {

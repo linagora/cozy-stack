@@ -9,9 +9,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/capture"
-	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
-	"github.com/cozy/cozy-stack/model/session"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -101,14 +99,6 @@ func (w captureWriter) patch(fileID, attributes string) {
 	w.write("PATCH", w.files+"/"+fileID, nil, "application/vnd.api+json", body)
 }
 
-// sessionToken is a token of the Drive app that stands for the person.
-func sessionToken(t *testing.T, inst *instance.Instance) string {
-	t.Helper()
-	sess, err := session.New(inst, session.LongRun, "")
-	require.NoError(t, err)
-	return inst.BuildAppToken("drive", sess.ID())
-}
-
 func TestCaptureOfWrites(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
@@ -119,11 +109,10 @@ func TestCaptureOfWrites(t *testing.T) {
 	driveID, dirID := env.firstSharingID, env.productDirID
 	driveRoute := "/sharings/drives/" + driveID
 	events := testutils.CaptureEvents(env.acme)
-	// The people write from their session. The tokens of the setup have none:
-	// they stand for no person, see ServiceTokens.
+	// The tokens of the setup stand for no person, see ServiceTokens.
 	acmeService, bettyService := env.acmeToken, env.bettyToken
-	env.acmeToken = sessionToken(t, env.acme)
-	env.bettyToken = sessionToken(t, env.betty)
+	env.acmeToken = desktopToken(t, env.acme)
+	env.bettyToken = desktopToken(t, env.betty)
 
 	// requireEvent checks that there is one event, and returns its item.
 	requireEvent := func(t *testing.T, action capture.Action, actor capture.Actor, via capture.Via) capture.Item {
@@ -246,6 +235,16 @@ func TestCaptureOfWrites(t *testing.T) {
 		service := betty
 		service.Service = true
 		requireEvent(t, capture.Created, service, throughDrive)
+
+		// And for a copy from the personal drive of the member.
+		personalID := captureWriter{t, eB, bettyService, "/files"}.
+			create("", "personal-service.txt", consts.FileType, "service")
+		postMove(t, eB, bettyService, fmt.Sprintf(`{
+			"source": {"file_id": %q},
+			"dest": {"instance": "https://%s", "sharing_id": %q, "dir_id": %q},
+			"copy": true
+		}`, personalID, env.acme.Domain, driveID, dirID))
+		requireEvent(t, capture.Created, service, throughDrive)
 	})
 
 	t.Run("VisitorOfALink", func(t *testing.T) {
@@ -328,7 +327,7 @@ func TestCaptureOfWrites(t *testing.T) {
 
 	t.Run("MoveBetweenDrivesOfTheSameInstance", func(t *testing.T) {
 		otherID, otherRootID, _ := createSharedDrive(t, DriveCreationMethodLegacy,
-			env.acme, env.acmeToken, env.tsA.URL, "Other drive", "Other drive", nil)
+			env.acme, acmeService, env.tsA.URL, "Other drive", "Other drive", nil)
 		acceptSharedDriveForBetty(t, env.acme, env.betty, env.tsA.URL, env.tsB.URL, otherID)
 		w := captureWriter{t, eB, env.bettyToken, driveRoute}
 		fileID := w.create(dirID, "moved.txt", consts.FileType, "moved")

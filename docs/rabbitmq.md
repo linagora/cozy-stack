@@ -302,7 +302,10 @@ CloudEvents read by other apps, with the event type as routing key and
 - `com.twake.drive.file.trashed.v1` and `com.twake.drive.file.restored.v1`:
   a pointer file of Docs or Grist moved to the trash or taken out of it, read
   by their side services. The jobs that publish them retry, so the events of a
-  file can arrive out of order: order them by `time`, the time of the write.
+  file can arrive out of order. `time`, the time of the write on the stack
+  node that made it, is only a hint: with clock skew between nodes, check the
+  current state of the file, as
+  [ADR 012](adr/012-adr-external-document-pointers.md) says.
 
 #### `quota` exchange
 

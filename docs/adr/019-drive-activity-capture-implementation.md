@@ -74,7 +74,8 @@ The routes that a member or the visitor of a link can reach, and that write a fi
 | `POST /sharings/drives/move`, a move to another drive of the same instance | `created`, for the file or folder moved |
 | `POST /sharings/drives/move`, a move inside a drive | none: only the metadata changes |
 | `POST /sharings/drives/move`, to the personal drive of the person | none: they write in their own drive |
-| `PATCH /files/:file-id`, `PATCH /files/`, `PATCH /files/metadata`, `PATCH /sharings/drives/:id/:file-id` | `trashed` with `move_to_trash`, else none: a rename, a move or another metadata |
+| `PATCH /files/:file-id`, `PATCH /files/`, `PATCH /files/metadata` | `trashed` with `move_to_trash`, else none: a rename, a move or another metadata |
+| `PATCH /sharings/drives/:id/:file-id` | none: a rename, a move or another metadata. It ignores `move_to_trash`: a member trashes with `DELETE` |
 | `DELETE /files/:file-id`, and the same on a shared drive | `trashed` |
 | `POST /files/trash/:file-id`, and the same on a shared drive | `restored` |
 | `DELETE /files/trash/:file-id`, and the same on a shared drive | none: a deletion |

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -17,6 +18,22 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 )
+
+// desktopToken is a token of a client of the desktop kind, which stands for
+// the person with no session, unlike the app tokens of the setup.
+func desktopToken(t *testing.T, inst *instance.Instance) string {
+	t.Helper()
+	client := oauth.Client{
+		RedirectURIs: []string{"http://localhost/oauth/callback"},
+		ClientName:   "drive-person",
+		ClientKind:   "desktop",
+		SoftwareID:   "github.com/cozy/cozy-stack/testing/drive-person",
+	}
+	require.Nil(t, client.Create(inst, oauth.NotPending))
+	token, err := inst.MakeJWT(consts.AccessTokenAudience, client.ClientID, consts.Files, "", time.Now())
+	require.NoError(t, err)
+	return token
+}
 
 type capturedActor struct {
 	*middlewares.Actor
@@ -54,17 +71,8 @@ func TestSharedDriveProxyActor(t *testing.T) {
 	bettySharing.Members[0].Instance = "http://" + env.acme.Domain
 	require.NoError(t, couchdb.UpdateDoc(env.betty, bettySharing))
 
-	// A token of a client of the desktop kind stands for Betty, whereas
-	// env.bettyToken is an app token with no session, which does not.
-	client := oauth.Client{
-		RedirectURIs: []string{"http://localhost/oauth/callback"},
-		ClientName:   "drive-proxy-actor",
-		ClientKind:   "desktop",
-		SoftwareID:   "github.com/cozy/cozy-stack/testing/drive-proxy-actor",
-	}
-	require.Nil(t, client.Create(env.betty, oauth.NotPending))
-	personToken, err := env.betty.MakeJWT(consts.AccessTokenAudience, client.ClientID, consts.Files, "", time.Now())
-	require.NoError(t, err)
+	// env.bettyToken is an app token with no session, which stands for no one.
+	personToken := desktopToken(t, env.betty)
 
 	actors := captureActors(env.tsB)
 	nextActor := func(t *testing.T, captured <-chan capturedActor) capturedActor {

@@ -512,8 +512,10 @@ func destDriveOrigin(c echo.Context, destInst *instance.Instance, destSharing *s
 			Warnf("Cannot find who moves to the drive %s: %s", destSharing.SID, err)
 		return nil
 	}
+	actor := middlewares.CaptureActorFromMember(member)
+	actor.Service = origin.Actor.Service
 	return &capture.Origin{
-		Actor: middlewares.CaptureActorFromMember(member),
+		Actor: actor,
 		Via:   capture.Via{Type: capture.ViaSharing, ID: destSharing.SID},
 	}
 }
