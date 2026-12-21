@@ -186,6 +186,30 @@ func TestPointerLookup(t *testing.T) {
 		require.Empty(t, matches)
 	})
 
+	t.Run("exact file type after CouchDB collation", func(t *testing.T) {
+		const externalID = "legacy-file-type"
+		canonical := file("canonical-type", consts.RootDirID)
+		canonical.Metadata["externalId"] = externalID
+		noncanonical := file("noncanonical-type", consts.RootDirID)
+		noncanonical.Metadata["externalId"] = externalID
+		noncanonical.Type = "fi\u200ble"
+		require.NoError(t, couchdb.CreateNamedDoc(inst, canonical))
+		require.NoError(t, couchdb.CreateNamedDoc(inst, noncanonical))
+
+		page, err := r.documentPage(mime, externalID, "", legacyDocumentLookup)
+		require.NoError(t, err)
+		var ids []string
+		for _, f := range page {
+			ids = append(ids, f.ID())
+		}
+		require.ElementsMatch(t, []string{canonical.ID(), noncanonical.ID()}, ids)
+
+		matches, err := r.FindByExternalID(mime, externalID, ScopePersonal)
+		require.NoError(t, err)
+		require.Len(t, matches, 1)
+		require.Equal(t, canonical.ID(), matches[0].ID())
+	})
+
 	t.Run("broken paths in reserved folders keep eligible matches", func(t *testing.T) {
 		for i, reservedID := range []string{consts.SharedWithMeDirID, consts.NoLongerSharedDirID} {
 			// The child path has been rewritten but its parent's rename was not stored.

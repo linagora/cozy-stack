@@ -116,7 +116,7 @@ func matchesDocument(file *vfs.FileDoc, mime, docExternalID string) bool {
 }
 
 func matchesTrustedDocument(file *vfs.FileDoc, mime, docExternalID string) bool {
-	return file.Type == consts.FileType && file.Mime == mime && file.Pointer != nil &&
+	return file.Mime == mime && file.Pointer != nil &&
 		file.Pointer.CopyOf == "" && file.Pointer.ExternalID == docExternalID
 }
 
@@ -148,7 +148,7 @@ func (r *ScopeResolver) findByExternalID(mime, docExternalID, scope string, look
 		}
 		for _, file := range files {
 			// CouchDB string collation need not imply byte equality.
-			if !lookup.matches(file, mime, docExternalID) {
+			if file.Type != consts.FileType || !lookup.matches(file, mime, docExternalID) {
 				continue
 			}
 			placement, ok, err := r.FileScope(file)
