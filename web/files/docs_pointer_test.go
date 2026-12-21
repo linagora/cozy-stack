@@ -150,6 +150,15 @@ func TestPointerTrashCapture(t *testing.T) {
 		WithHeader("Content-Type", "application/vnd.api+json").
 		WithBytes([]byte(`{"data": {"type": "io.cozy.files", "id": "` + doc.ID() + `", "attributes": {"move_to_trash": true}}}`)).
 		Expect().Status(200)
+	e.POST("/files/trash/"+doc.ID()).WithHeader("Authorization", auth).Expect().Status(200)
+	// A batch where only the pointer exists: one event, for the pointer.
+	e.PATCH("/files/").WithHeader("Authorization", auth).
+		WithHeader("Content-Type", "application/vnd.api+json").
+		WithBytes([]byte(`{"data": [
+			{"type": "io.cozy.files", "id": "` + doc.ID() + `", "attributes": {"move_to_trash": true}},
+			{"type": "io.cozy.files", "id": "missing", "attributes": {"move_to_trash": true}}
+		]}`)).
+		Expect().Status(404)
 
 	var actions []capture.Action
 	var dirIDs []string
@@ -167,6 +176,6 @@ func TestPointerTrashCapture(t *testing.T) {
 		require.True(t, ev.Item.UpdatedAt.After(last))
 		last = ev.Item.UpdatedAt
 	}
-	require.Equal(t, []capture.Action{capture.Trashed, capture.Restored, capture.Trashed}, actions)
-	require.Equal(t, []string{consts.TrashDirID, consts.RootDirID, consts.TrashDirID}, dirIDs)
+	require.Equal(t, []capture.Action{capture.Trashed, capture.Restored, capture.Trashed, capture.Restored, capture.Trashed}, actions)
+	require.Equal(t, []string{consts.TrashDirID, consts.RootDirID, consts.TrashDirID, consts.RootDirID, consts.TrashDirID}, dirIDs)
 }

@@ -43,10 +43,18 @@ func init() {
 		Timeout:      time.Minute,
 		// 10, 20, 40 and 80 s, enough for a broker restart.
 		RetryDelay: 10 * time.Second,
-		// Unroutable until a side service binds its queue: a retry cannot help.
-		ErrorHook:  func(err error) bool { return !errors.Is(err, rabbitmq.ErrPublishReturned) },
+		ErrorHook:  retryEvent,
 		WorkerFunc: workEvent,
 	})
+}
+
+// retryEvent tells if a failed publish is worth another try. It is not when
+// no side service has bound its queue yet, when the context of the instance
+// has no RabbitMQ, or when the stack shuts down. A timeout is.
+func retryEvent(err error) bool {
+	return !errors.Is(err, rabbitmq.ErrPublishReturned) &&
+		!errors.Is(err, rabbitmq.ErrManagerNotFound) &&
+		!errors.Is(err, context.Canceled)
 }
 
 func wantsEvent(e capture.Event) bool {
