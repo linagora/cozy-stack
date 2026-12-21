@@ -65,7 +65,7 @@ The fields of the event, the capture points and the consumers are listed in the 
 - What no route of a person writes, such as a job, an import or the replication, gives no event: the notifications, the only consumer of the first version, would drop an event with no actor.
 - Two cases are not supported: the synchronized shares, where each member has their own copy, and the move of an instance to another stack.
 - The save of a note or an Office document does not say who edited it: `Record` is called where the people are known, not from the save.
-- `Record` gives the event to the consumers in the request, with no queue. Each consumer does one cheap write (Redis or memory), never fails the request, and logs its own errors, as `driveactivity.Count` does today.
+- `Record` gives the event to the consumers in the request, with no queue. Each consumer does one cheap write (Redis or memory), never fails the request, and logs its own errors, as `driveactivity.Count` does today. A consumer that groups the events also schedules the flush of its window in the request, once per window: one more write, in CouchDB.
 
 ### 3. A folder is one event
 

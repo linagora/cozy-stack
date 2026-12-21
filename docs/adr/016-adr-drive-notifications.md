@@ -121,13 +121,38 @@ sequenceDiagram
 ```
 
 - The notifications are one consumer of the capture of [ADR 019](019-adr-drive-activity-capture.md), next to the shared drive digest (ADR 010) and the Drive events (#5362), which keep their own events and settings. An event names the actor, the action, the item and the sharing or link it went through. The rule of point 3 applies to the notifications only, after the capture: the Drive events also report what the owner does.
-- The notifications keep their own window, as each consumer of the capture does (ADR 019, point 4): `drive_activity.window`, one per sharing or link, as for ADR 010. Per action, the cost is a few single-key Redis commands. As in ADR 010 too, the notifications count nothing without Redis, and a Redis error drops the count: a read never turns into a CouchDB write.
-- New doctype `io.cozy.sharings.activity`, on the owner's instance: the queue of what is to be mailed, not a log of every event. One document per sharing or link and per window holds the shared item (the file or folder at the root of the sharing or link: id, type, name), the window's start and the rows. A row holds the actor (kind, name, email, domain), the item (id, type, name, parent id), the action, the count, and the names of the first files for created files (5 at most, kept in the window with the count, as `samples` in `model/driveactivity/store.go`). Only the actions whose switch is on are written: the names and emails of the others are not kept, and turning a switch on does not mail what happened before.
-- A window has 500 entries at most. Beyond them, the counts are added to one entry per actor and action, without item or name: at most one more per member of the sharing and per action, and the visitors of a link are one anonymous actor. The limit is applied in the window, in Redis, so that a visitor who opens thousands of files decides neither the size of the window nor that of the document, which has one row per entry whose switch is on.
+- The notifications keep their own window, as each consumer of the capture does (ADR 019, point 4), one per sharing or link. It lasts `drive_activity.journal_window` in the context, 5 minutes by default, and not `drive_activity.window`, the 30 s of ADR 010: a drive active all day gives fewer documents, and a person who reads for 10 minutes is not counted 20 times. Per action, the cost is a few single-key Redis commands, and the reading of the flag (Consequences). When the flush cannot be scheduled, the window is closed and the action is not counted: the next action opens a window and tries again. The first action of a window also schedules its flush in the request, as in ADR 010: one CouchDB write per window, for a read too. As in ADR 010 again, the notifications count nothing without Redis, and a Redis error drops the count.
+- New doctype `io.cozy.sharings.activity`, on the owner's instance: the queue of what is to be mailed, not a log of every event. One document per sharing or link and per window holds the shared item (the file or folder at the root of the sharing or link: id, type, name), the window's start and the rows. A row holds the actor, the action, its target, the item, the count, the time of the last action, and the names of the first files for created files (5 at most, kept in the window with the count, as `samples` in `model/driveactivity/store.go`). Only the actions whose switch is on are written: the names and emails of the others are not kept, and turning a switch on does not mail what happened before.
+- The format of a document:
+
+```json
+{
+  "_id": "20261221T100000.000Z-sharing-<sharing id>",
+  "via": { "type": "sharing", "id": "<sharing id>" },
+  "window_start": "2026-12-21T10:00:00Z",
+  "shared_item": { "id": "…", "type": "directory", "name": "Project", "dir_id": "…", "mime": "", "class": "" },
+  "rows": [
+    {
+      "actor": { "name": "Bob", "email": "bob@example.net", "domain": "bob.example.net", "anonymous": false },
+      "action": "created",
+      "target": "file",
+      "item": { "id": "…", "type": "directory", "name": "Photos", "dir_id": "…", "mime": "", "class": "" },
+      "count": 3,
+      "last_at": "2026-12-21T10:03:12.5Z",
+      "names": ["a.jpg", "b.jpg", "c.jpg"]
+    }
+  ]
+}
+```
+
+- `via.type` is `sharing` or `link`, and `action` is a word of the capture (`opened`, `downloaded`, `updated`, `created`). `target` is the type of what the action was done on, `file` or `directory`: it tells the created files, whose item is their folder, from a created folder. A row has no `item` beyond the limit below, nor when the folder of the created files no longer exists.
+- A document without the mark of the mails (point 7) is not mailed yet.
+- Nothing is written for a sharing or link that no longer exists at the end of the window, nor for a link without a single root, as the one of an album.
+- A window has 500 entries at most. Beyond them, the counts are added to one entry per actor, action and target, without item or name: a few more per member of the sharing, and the visitors of a link are one anonymous actor. The limit is applied in the window, in Redis, so that a visitor who opens thousands of files decides neither the size of the window nor that of the document, which has one row per entry whose switch is on.
 - The document's id derives from the sharing or link and the window, and a `409 Conflict` counts as written: a flush that runs again, as that of ADR 010 does (`MaxExecCount: 5`), writes nothing twice.
 - The name is outside `io.cozy.files.*`, which Drive can fully read and write. The doctype is closed where `io.cozy.public_links.events` is: `model/permission/doctype.go` (data API), `web/realtime/realtime.go` (subscriptions), `model/job/scheduler.go` and `model/job/trigger_event.go` (event triggers), each with its test, as `WSPrivatePublicLinkEvents` for the realtime.
 - The journal is neither exported nor imported with an instance, as `io.cozy.files.recents` (`model/move/export.go`, `model/move/importer.go`): after a move to another stack, the activity still to mail is lost. The importer writes the doctypes it does not know, so both have to skip it by name: a crafted archive could otherwise plant rows that are then mailed.
-- Retention 15 days for every document, mailed or not: a weekly digest holds documents up to 7 days old, which leaves a week for a mail job that runs late or fails, and no name or email is kept forever when the mails never go out. A purge job per instance deletes the older documents: a document schedules it when none is pending, and it runs every day while documents remain. It also schedules the mail job when documents are not mailed yet and none is pending.
+- Retention 15 days for every document, mailed or not: a weekly digest holds documents up to 7 days old, which leaves a week for a mail job that runs late or fails, and no name or email is kept forever when the mails never go out. A purge job per instance deletes the older documents: a document schedules it when none is pending, and it runs every day while documents remain. A trigger older than its delay is not pending: Redis has lost it, and it is replaced. It also schedules the mail job when documents are not mailed yet and none is pending.
 - Public link events stay as they are for the per-link report. The two can differ: for a link to a single file, the report counts a download when the temporary link is prepared (`TrackPreparedFile` in `web/publiclinkevents/download.go`), so a file only shown in the viewer is a download in the report and an access in the mail. Their purge is out of this feature: they are still never deleted.
 
 ### 5. A bulk action is one event
@@ -136,7 +161,7 @@ sequenceDiagram
 - Files created in the same folder by the same person in the same window are one row, whose item is that folder, with a count and the names of the first files ("Added 3 files", then their names).
 - The mails group the rows as the mockups do: per shared item, then per person and action, with the counts summed ("Opened folder 2 times") and the names of the first files or subfolders concerned, 5 at most, then "and 4,980 more".
 - A mail has 50 lines at most, then the number of the others. In the first version, the details of these others are not shown anywhere: the mail has no CSV file and no "see more" button. The counters of a digest include them. The job reads the journal by pages, as `publiclink.ForEachEvent` does: what an outsider does through a link cannot make a mail too big to be sent.
-- A file is accessed again only after the window: reading the pages of a PDF is one access.
+- A file is accessed again only after the window: reading the pages of a PDF is one access. A file is modified again only after the window too, as a note changes many times while a person types. Downloads and creations add up. Beyond the limit of the window (point 4), where the files are not known, each action counts.
 
 ### 6. Preferences
 
@@ -164,7 +189,7 @@ sequenceDiagram
 
 ### 7. Delivery
 
-- Instant: the flush job only writes the journal. It then schedules one `@in` mail job for the owner when documents are not mailed yet and no job is pending, even if it wrote none itself. The mail job mails these documents: one mail per shared item and action, as in the mockups ("Your shared folder {name} was accessed"), with one line per person. Its delay is `drive_activity.mail_window` in the context, 5 minutes by default, so that a busy hour does not send a mail every 30 s.
+- Instant: the flush job only writes the journal. It then schedules one `@in` mail job for the owner when documents are not mailed yet and no job is pending, even if it wrote none itself. The mail job mails these documents: one mail per shared item and action, as in the mockups ("Your shared folder {name} was accessed"), with one line per person. Its delay is `drive_activity.mail_window` in the context, 5 minutes by default. With the window of the journal (point 4), a mail leaves up to 10 minutes after the action.
 - Daily and weekly: in the same conditions, the flush job schedules one `@at` job for the end of the period. It mails one digest of the documents not mailed yet, with one block per shared item: a counter per action, then the lines. An instance with no activity pays nothing. A daily sweep of every instance, as the drive usage reports do, would read instances that have nothing to send.
 - A mail leaves out the rows whose switch was turned off since they were written.
 - A document is marked once handled: the mail job reads the documents without a mark, sends the mails, then marks the documents with the actions it mailed. When unmarked documents remain at the end, it schedules the next job. This last check, those of the flush job and of the purge job, and the change of frequency take the same lock, so that no document is left without a job, or with the job of the previous frequency.
@@ -195,7 +220,7 @@ This mail covers the synchronized shares (`MaybeNotifyFileCreated`) and the file
 
 - An owner learns who opened, downloaded, changed or added what they share, in a shared drive or through a public link, by mail, as it happens or in a digest.
 - A synchronized share sends none of the new notifications, and the activity still to mail does not follow an instance moved to another stack.
-- Every action captured in a shared drive or through a public link costs a few single-key Redis commands. CouchDB is written per window with activity on a sharing or link, whatever the number of files read: the trigger and the job of the flush, one journal document, its mark and its deletion, then the trigger and the job of the mail when none is pending.
+- Every action captured in a shared drive or through a public link costs a few single-key Redis commands. The flag is read first: from the instance, the flags of the Manager (in cache) or the config of the context when one of them sets it, else with one or two reads of the global settings in CouchDB. CouchDB is written per window with activity on a sharing or link, whatever the number of files read: the trigger and the job of the flush, one journal document, its mark and its deletion, then the trigger and the job of the mail when none is pending.
 - The shared drive digest and the Drive events share the capture of ADR 019 with the notifications, instead of one hook per feature in each route. The public link events and the recents keep their own hooks for now.
 - An owner who gets the `sharing-file-changed` mail today for the files and folders added through a public link stops getting it once the flag is on: "Files uploaded to my folders" and "Subfolders created", off by default, replace it. They still get the one of the synchronized shares.
 - The activity in an organization drive notifies nobody.

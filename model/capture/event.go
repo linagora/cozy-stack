@@ -22,6 +22,10 @@ const (
 	Trashed Action = "trashed"
 	// Restored is for a file or a folder taken out of the trash.
 	Restored Action = "restored"
+	// Opened is for a file whose content is shown, or a folder that is listed.
+	Opened Action = "opened"
+	// Downloaded is for a file or a folder that somebody asks to download.
+	Downloaded Action = "downloaded"
 )
 
 // Item is the file or the folder of an event, as it was at that time.

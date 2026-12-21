@@ -161,6 +161,11 @@ func TestExport(t *testing.T) {
 			},
 		})
 		assert.NoError(t, err)
+		err = couchdb.CreateNamedDocWithDB(inst, &couchdb.JSONDoc{
+			Type: consts.SharingsActivity,
+			M:    map[string]interface{}{"_id": "20261221T100000.000Z-sharing-id"},
+		})
+		assert.NoError(t, err)
 
 		exportDoc := &ExportDoc{PartsSize: 10}
 		var buf bytes.Buffer
@@ -178,6 +183,8 @@ func TestExport(t *testing.T) {
 			assert.NoError(t, err)
 			assert.False(t, strings.HasPrefix(header.Name, consts.FilesRecents),
 				"the recents must not be exported, found %s", header.Name)
+			assert.False(t, strings.HasPrefix(header.Name, consts.SharingsActivity),
+				"the sharing activity must not be exported, found %s", header.Name)
 		}
 	})
 }
