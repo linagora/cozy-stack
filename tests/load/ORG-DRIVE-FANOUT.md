@@ -150,6 +150,11 @@ maximum. All passing levels give a lower bound. Configuration errors, uncertain
 mutations, failed observations or unverified revocation make the result
 inconclusive rather than a claimed capacity limit.
 
+On the local Stack, the Infrastructure tab of the Capacity Overview shows the
+sharing requests by route and the write conflicts on sharing documents. With the
+same-stack batch of ADR 014, members on the Stack get no `PUT /sharings/:id` or
+`POST /sharings/:id/answer`, and the batched answers do not conflict.
+
 The runner exits 0 for a lower bound or a bracket, 1 when the first level
 misses its deadline, and 2 when the result is inconclusive, as campaigns
 classify it ([README](README.md#campaigns)).

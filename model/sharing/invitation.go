@@ -23,6 +23,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/limits"
 	"github.com/cozy/cozy-stack/pkg/mail"
+	"github.com/cozy/cozy-stack/pkg/metrics"
 	"github.com/cozy/cozy-stack/pkg/shortcut"
 	"golang.org/x/sync/errgroup"
 )
@@ -132,7 +133,11 @@ func (s *Sharing) updateMemberStatusesWithRetry(inst *instance.Instance, statuse
 	maxRetries := 3
 	for attempt := 0; ; attempt++ {
 		err := couchdb.UpdateDoc(inst, s)
-		if err == nil || !couchdb.IsConflictError(err) || attempt >= maxRetries {
+		if err == nil || !couchdb.IsConflictError(err) {
+			return err
+		}
+		metrics.SharingConflicts.Inc()
+		if attempt >= maxRetries {
 			return err
 		}
 		latest, err := FindSharing(inst, s.SID)
