@@ -82,6 +82,11 @@ func TestCreateRequestKeepsTheMode(t *testing.T) {
 			Rules:       []Rule{{Title: "dir", DocType: consts.Files, Values: []string{"dir"}}},
 			Members:     []Member{{Status: MemberStatusOwner, Instance: "https://alice.example.net"}, {Status: MemberStatusReady}},
 			Credentials: []Credentials{{State: "state"}},
+			// The sender's own fields, which the recipient must not keep
+			Reference:       &Reference{ID: "sender-file"},
+			ShortcutID:      "sender-shortcut",
+			MovedFrom:       "https://old.example.net",
+			MembersRevision: 7,
 		}
 	}
 	for id, drive := range map[string]bool{"was-a-drive": true, "was-synchronized": false} {
@@ -91,6 +96,10 @@ func TestCreateRequestKeepsTheMode(t *testing.T) {
 		s, err := FindSharing(inst, id)
 		require.NoError(t, err)
 		require.Equal(t, drive, s.Drive)
+		require.Nil(t, s.Reference)
+		require.Empty(t, s.ShortcutID)
+		require.Empty(t, s.MovedFrom)
+		require.Zero(t, s.MembersRevision)
 	}
 }
 

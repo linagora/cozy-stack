@@ -525,6 +525,11 @@ func (s *Sharing) CreateRequest(inst *instance.Instance) error {
 
 	s.Active = false
 	s.Owner = false
+	// These fields are the recipient's own, never the sender's
+	s.Reference = nil
+	s.ShortcutID = ""
+	s.MovedFrom = ""
+	s.MembersRevision = 0
 	s.UpdatedAt = time.Now()
 	if !s.Drive {
 		s.Credentials = make([]Credentials, 1)
