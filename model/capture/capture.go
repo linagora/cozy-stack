@@ -8,10 +8,11 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 )
 
-// A Consumer is called in the request, for each event it wants. It does one
-// cheap write (Redis or memory), never fails the request, and logs its own
-// errors. A consumer that must not lose an event, as one that publishes it on
-// RabbitMQ, may push a job instead: one CouchDB write.
+// A Consumer is called in the request, for each event it wants, so several
+// requests can call it at the same time. It does one cheap write (Redis or
+// memory), never fails the request, and logs its own errors. A consumer that
+// must not lose an event, as one that publishes it on RabbitMQ, may push a job
+// instead: one CouchDB write.
 type Consumer func(inst *instance.Instance, e Event)
 
 type registration struct {
@@ -24,8 +25,8 @@ var (
 	consumers   []registration
 )
 
-// Register adds a consumer. It is called when the stack starts. wants reads
-// only the event and does no I/O.
+// Register adds a consumer. It is called when the stack starts. wants is called
+// like the consumer, reads only the event and does no I/O.
 func Register(wants func(Event) bool, consumer Consumer) {
 	consumersMu.Lock()
 	defer consumersMu.Unlock()
