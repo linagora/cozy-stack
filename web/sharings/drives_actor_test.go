@@ -196,27 +196,10 @@ func captureProxiedActors(ts *httptest.Server) <-chan proxiedActors {
 	return captured
 }
 
-// The proxy swaps the token of the request for the drive token, on the same
-// echo context. The member found for the former token, on the instance of the
-// recipient, must not outlive that token.
-func TestSharedDriveProxyKeptMember(t *testing.T) {
-	if testing.Short() {
-		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
-	}
-
-	env := setupSharedDrivesEnv(t)
-	eA, eB, _ := env.createClients(t)
-
-	// Betty's copy points to the owner's domain, so that the request takes the
-	// same stack shortcut instead of the HTTP proxy.
-	bettySharing, err := sharing.FindSharing(env.betty, env.firstSharingID)
-	require.NoError(t, err)
-	bettySharing.Members[0].Instance = "http://" + env.acme.Domain
-	require.NoError(t, couchdb.UpdateDoc(env.betty, bettySharing))
-	driveToken := bettySharing.Credentials[0].DriveToken
-
-	// A sharing of Betty with Dave, unrelated to the drive. Its codes cover all
-	// the files, so that the proxy accepts them on the instance of Betty.
+// driveProxyOtherMemberCodes creates a sharing of Betty with Dave, unrelated
+// to the drive. Its codes cover all files so the proxy accepts them on Betty.
+func driveProxyOtherMemberCodes(t *testing.T, env *sharedDrivesEnv) (string, string) {
+	t.Helper()
 	const daveEmail = "dave@example.net"
 	wholeFiles := permission.Permission{
 		Permissions: permission.Set{permission.Rule{Type: consts.Files, Verbs: permission.ALL}},
@@ -253,6 +236,28 @@ func TestSharedDriveProxyKeptMember(t *testing.T) {
 	_, err = permission.CreateSharePreviewSet(env.betty, daveSharing.SID,
 		map[string]string{daveEmail: previewCode}, nil, wholeFiles)
 	require.NoError(t, err)
+	return interactCode, previewCode
+}
+
+// The proxy swaps the token of the request for the drive token, on the same
+// echo context. The member found for the former token, on the instance of the
+// recipient, must not outlive that token.
+func TestSharedDriveProxyKeptMember(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	env := setupSharedDrivesEnv(t)
+	eA, eB, _ := env.createClients(t)
+
+	// Betty's copy points to the owner's domain, so that the request takes the
+	// same stack shortcut instead of the HTTP proxy.
+	bettySharing, err := sharing.FindSharing(env.betty, env.firstSharingID)
+	require.NoError(t, err)
+	bettySharing.Members[0].Instance = "http://" + env.acme.Domain
+	require.NoError(t, couchdb.UpdateDoc(env.betty, bettySharing))
+	driveToken := bettySharing.Credentials[0].DriveToken
+	interactCode, previewCode := driveProxyOtherMemberCodes(t, env)
 
 	nextActors := func(t *testing.T, captured <-chan proxiedActors) proxiedActors {
 		t.Helper()

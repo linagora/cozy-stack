@@ -16,7 +16,30 @@ import (
 // OriginFromReq, it gives nothing when the request has no actor.
 func RecordWrite(c echo.Context, action capture.Action, item capture.Item) {
 	if origin := OriginFromReq(c); origin != nil {
+		if action == capture.Renamed && !canAttributeRename(c, origin) {
+			origin.Actor = capture.Actor{Anonymous: true}
+		}
 		capture.Record(GetInstance(c), capture.Event{Action: action, Item: item, Origin: *origin})
+	}
+}
+
+// The member from the drive credential is not always the original actor.
+func canAttributeRename(c echo.Context, origin *capture.Origin) bool {
+	attribution, domain := RequestAttribution(c)
+	switch attribution {
+	case ActorUnknown:
+		return false
+	case ActorMember:
+		if domain == "" || origin.Actor.Domain == "" {
+			return false
+		}
+		if origin.Actor.Domain == domain {
+			return true
+		}
+		actor, _ := GetActor(c)
+		return actor.Instance != nil && actor.Instance.Domain == domain && actor.Instance.HasDomain(origin.Actor.Domain)
+	default:
+		return true
 	}
 }
 

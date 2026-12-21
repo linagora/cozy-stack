@@ -15,10 +15,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/driveactivity"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/permission"
+	"github.com/cozy/cozy-stack/model/pointer"
 	"github.com/cozy/cozy-stack/model/publiclink"
 	"github.com/cozy/cozy-stack/model/recents"
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -772,16 +774,17 @@ func applyPatch(c echo.Context, inst *instance.Instance, s *sharing.Sharing, pat
 			sharing.UpdateSharingDescriptionIfNeeded(middlewares.GetInstance(c), dir.ReferencedBy, dir.DocName)
 		}
 	} else {
-		oldFileName := file.DocName
+		old := file
 		files.UpdateFileCozyMetadata(c, file, false)
 		file, err = vfs.ModifyFileMetadata(fs, file, &patch.DocPatch)
 		if err != nil {
 			return err
 		}
-		if patch.Name != nil && oldFileName != *patch.Name {
+		if patch.Name != nil && old.DocName != *patch.Name {
 			// Update sharing description if this file is a file-root sharing root
 			sharing.UpdateSharingDescriptionIfNeeded(middlewares.GetInstance(c), file.ReferencedBy, file.DocName)
 		}
+		captureDriveRename(c, inst, s, old, file)
 	}
 
 	// The root itself may have been renamed or moved
@@ -790,6 +793,27 @@ func applyPatch(c echo.Context, inst *instance.Instance, s *sharing.Sharing, pat
 		return files.DirData(c, http.StatusOK, dir, s)
 	}
 	return files.FileData(c, http.StatusOK, file, false, nil, s)
+}
+
+func captureDriveRename(c echo.Context, inst *instance.Instance, s *sharing.Sharing, old, file *vfs.FileDoc) {
+	if file.Trashed || file.DocName == old.DocName || file.DirID != old.DirID || file.Mime != old.Mime ||
+		!pointer.ShouldCaptureRename(inst, file) {
+		return
+	}
+	root, err := s.DriveRootID()
+	if err != nil || (s.HasFileDriveRoot() && root != file.ID()) {
+		return
+	}
+	// The owner's own token can write outside this drive. Only report files
+	// still within the drive, without changing the route's permission check.
+	dirs, err := sharing.DriveDirectoryAncestry(inst, file.DirID)
+	if err != nil {
+		inst.Logger().WithNamespace("pointer").Warnf("Cannot verify drive scope of rename for %s: %s", file.ID(), err)
+		return
+	}
+	if s.HasFileDriveRoot() || slices.ContainsFunc(dirs, func(dir *vfs.DirDoc) bool { return dir.ID() == root }) {
+		middlewares.RecordWrite(c, capture.Renamed, capture.FileItem(file))
+	}
 }
 
 // ChangesFeed is the handler for CouchDB's changes feed requests with some
