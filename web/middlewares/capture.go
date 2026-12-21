@@ -27,8 +27,8 @@ func RecordWrite(c echo.Context, action capture.Action, item capture.Item) {
 func canAttributeRename(c echo.Context, origin *capture.Origin) bool {
 	attribution, domain := RequestAttribution(c)
 	switch attribution {
-	case ActorUnknown:
-		return false
+	case ActorOwner, ActorNonPerson:
+		return true
 	case ActorMember:
 		if domain == "" || origin.Actor.Domain == "" {
 			return false
@@ -39,7 +39,7 @@ func canAttributeRename(c echo.Context, origin *capture.Origin) bool {
 		actor, _ := GetActor(c)
 		return actor.Instance != nil && actor.Instance.Domain == domain && actor.Instance.HasDomain(origin.Actor.Domain)
 	default:
-		return true
+		return false
 	}
 }
 
