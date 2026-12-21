@@ -28,13 +28,24 @@ import (
 )
 
 // SendInvitations sends invitation mails to the recipients that were in the
-// mail-not-sent status (owner only)
+// mail-not-sent status (owner only). The members of a drive on this stack who
+// trust the owner are left to the batch (ADR 014).
 func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Permission) error {
+	return s.sendInvitations(inst, perms, true)
+}
+
+func (s *Sharing) sendInvitations(inst *instance.Instance, perms *permission.Permission, markLocal bool) error {
 	if !s.Owner {
 		return ErrInvalidSharing
 	}
 	if len(s.Members) != len(s.Credentials)+1 {
 		return ErrInvalidSharing
+	}
+	if markLocal {
+		if err := s.markLocalMembers(inst); err != nil {
+			inst.Logger().WithNamespace("sharing").
+				Warnf("No batch for the members of %s: %s", s.SID, err)
+		}
 	}
 	sharer, desc := s.getSharerAndDescription(inst)
 	canSendShortcut := s.Rules[0].DocType != consts.BitwardenOrganizations
@@ -43,7 +54,7 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 	if s.Drive {
 		var indexes []int
 		for i, m := range s.Members {
-			if i > 0 && m.Status == MemberStatusMailNotSent && m.Instance != "" {
+			if i > 0 && m.Status == MemberStatusMailNotSent && m.Instance != "" && !s.Credentials[i-1].BatchPending {
 				indexes = append(indexes, i)
 			}
 		}
@@ -62,7 +73,7 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 	g, _ := errgroup.WithContext(context.Background())
 	for i := range s.Members {
 		m := &s.Members[i]
-		if i == 0 || m.Status != MemberStatusMailNotSent { // i == 0 is for the owner
+		if i == 0 || m.Status != MemberStatusMailNotSent || s.Credentials[i-1].BatchPending { // i == 0 is for the owner
 			continue
 		}
 		state := s.Credentials[i-1].State

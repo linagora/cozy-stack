@@ -335,7 +335,7 @@ in the config file, via the `fs.auto_clean_trashed_after` parameter.
 
 ## share workers
 
-The stack have 7 workers to power the sharings (internal usage only):
+The stack have 8 workers to power the sharings (internal usage only):
 
 1. `share-group`, to add/remove members to a sharing
 2. `share-track`, to update the `io.cozy.shared` database
@@ -344,6 +344,8 @@ The stack have 7 workers to power the sharings (internal usage only):
 5. `share-autoaccept`, to automatically accept a sharing for trusted members
 6. `share-collected-contacts`, to publish the contacts created by a sharing
 7. `share-members`, to send the member list to the recipients
+8. `share-batch-accept`, to invite and accept the members of a drive who are on
+   the stack of its owner and trust it, without HTTP (ADR 014)
 
 ### Share-group
 

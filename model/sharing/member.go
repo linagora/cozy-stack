@@ -150,6 +150,10 @@ type Credentials struct {
 	// InboundClientID is the OAuth ClientID used for authentifying incoming
 	// requests from the member
 	InboundClientID string `json:"inbound_client_id,omitempty"`
+
+	// BatchPending marks, on the owner, a member that the batch has to invite
+	// and accept
+	BatchPending bool `json:"batch_pending,omitempty"`
 }
 
 // AddGroupsAndContacts adds a list of contacts on the sharer cozy
