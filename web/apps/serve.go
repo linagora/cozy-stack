@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/cozy/cozy-stack/model/app"
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/feature"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/intent"
@@ -343,6 +344,7 @@ func ServeAppFile(c echo.Context, i *instance.Instance, fs appfs.FileServer, web
 	defer func() {
 		if serveErr == nil && c.Request().Method == http.MethodGet && c.Response().Committed && c.Response().Status == http.StatusOK {
 			publiclinkevents.Record(c, i, publicLink, publiclink.Opened)
+			recordLinkOpened(c, i, publicLink)
 		}
 	}()
 
@@ -441,6 +443,26 @@ func ServeAppFile(c echo.Context, i *instance.Instance, fs appfs.FileServer, web
 	res.WriteHeader(http.StatusOK)
 	_, err = io.Copy(res, generated)
 	return err
+}
+
+// recordLinkOpened gives the event of the public page of a link, on what the
+// link shares.
+func recordLinkOpened(c echo.Context, inst *instance.Instance, link *permission.Permission) {
+	rootID := publiclinkevents.RootID(link)
+	if rootID == "" {
+		return
+	}
+	dir, file, err := inst.VFS().DirOrFileByID(rootID)
+	if err != nil {
+		inst.Logger().WithNamespace("capture").
+			Infof("Cannot find what the link %s shares: %s", link.ID(), err)
+		return
+	}
+	capture.Record(inst, capture.Event{
+		Action: capture.Opened,
+		Item:   capture.ItemOf(dir, file),
+		Origin: middlewares.OriginFromLink(c, link),
+	})
 }
 
 func sessionCodeRedirectQuery(query url.Values) url.Values {

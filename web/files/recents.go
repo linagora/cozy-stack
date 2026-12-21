@@ -84,13 +84,11 @@ func recordWrite(c echo.Context, action capture.Action, dir *vfs.DirDoc, file *v
 	if origin == nil || origin.Actor.Owner && isAutomaticWrite(c, file) {
 		return
 	}
-	e := capture.Event{Action: action, Origin: *origin}
-	if file != nil {
-		e.Item = capture.FileItem(file)
-	} else {
-		e.Item = capture.DirItem(dir)
-	}
-	capture.Record(middlewares.GetInstance(c), e)
+	capture.Record(middlewares.GetInstance(c), capture.Event{
+		Action: action,
+		Item:   capture.ItemOf(dir, file),
+		Origin: *origin,
+	})
 }
 
 // recordOverwrite gives the event of a new content, and nothing when the

@@ -8,10 +8,11 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 )
 
-// A Consumer is called in the request, for each event it wants. It does one
-// cheap write (Redis or memory), never fails the request, and logs its own
-// errors. A consumer that must not lose an event, as one that publishes it on
-// RabbitMQ, may push a job instead: one CouchDB write.
+// A Consumer is called in the request, for each event it wants, so several
+// requests can call it at the same time. It does one cheap write (Redis or
+// memory), never fails the request, and logs its own errors. A consumer that
+// must not lose an event, as one that publishes it on RabbitMQ, may push a job
+// instead: one CouchDB write.
 type Consumer func(inst *instance.Instance, e Event)
 
 type registration struct {
@@ -24,8 +25,8 @@ var (
 	consumers   []registration
 )
 
-// Register adds a consumer. It is called when the stack starts. wants reads
-// only the event and does no I/O.
+// Register adds a consumer. It is called when the stack starts. wants is called
+// like the consumer, reads only the event and does no I/O.
 func Register(wants func(Event) bool, consumer Consumer) {
 	consumersMu.Lock()
 	defer consumersMu.Unlock()
@@ -37,9 +38,7 @@ func Register(wants func(Event) bool, consumer Consumer) {
 func Record(inst *instance.Instance, e Event) {
 	e.Time = time.Now()
 	for _, r := range registered() {
-		if r.wants(e) {
-			consumeSafely(r.consume, inst, e)
-		}
+		giveSafely(r, inst, e)
 	}
 }
 
@@ -49,13 +48,15 @@ func registered() []registration {
 	return consumers
 }
 
-// consumeSafely keeps the request running when a consumer panics.
-func consumeSafely(consume Consumer, inst *instance.Instance, e Event) {
+// giveSafely keeps the request running when a consumer or its filter panics.
+func giveSafely(r registration, inst *instance.Instance, e Event) {
 	defer func() {
-		if r := recover(); r != nil {
+		if err := recover(); err != nil {
 			inst.Logger().WithNamespace("capture").
-				Errorf("[panic] %v: %s", r, debug.Stack())
+				Errorf("[panic] %v: %s", err, debug.Stack())
 		}
 	}()
-	consume(inst, e)
+	if r.wants(e) {
+		r.consume(inst, e)
+	}
 }

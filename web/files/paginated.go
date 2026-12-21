@@ -59,6 +59,8 @@ type file struct {
 	driveRootID string
 	ownerReader bool
 	paths       sharing.FilePathScope
+	// reader is who gets the links of the thumbnails.
+	reader *reader
 }
 
 type fileJSON struct {
@@ -188,26 +190,9 @@ func DirData(c echo.Context, statusCode int, doc *vfs.DirDoc, sharedDrive *shari
 		return err
 	}
 
-	// Create secrets for thumbnail links in batch for performance reasons
-	var thumbIDs []string
-	for _, child := range children {
-		_, f := child.Refine()
-		if f != nil {
-			if f.Class == "image" || f.Class == "pdf" {
-				thumbIDs = append(thumbIDs, f.ID())
-			}
-		}
-	}
-	var secrets map[string]string
-	if len(thumbIDs) > 0 {
-		secrets, _ = vfs.GetStore().AddThumbs(instance, thumbIDs)
-	}
-	if secrets == nil {
-		secrets = make(map[string]string)
-	}
-
 	relsData := make([]couchdb.DocReference, 0)
 	included := make([]jsonapi.Object, 0)
+	var thumbs []*file
 	for _, child := range children {
 		if child.ID() == consts.TrashDirID {
 			continue
@@ -221,12 +206,14 @@ func DirData(c echo.Context, statusCode int, doc *vfs.DirDoc, sharedDrive *shari
 		} else {
 			file := NewFile(f, instance, sharedDrive)
 			file.paths = scope
-			if secret, ok := secrets[f.ID()]; ok {
-				file.SetThumbSecret(secret)
+			file.reader = readerFromReq(c, f.ID())
+			if f.Class == "image" || f.Class == "pdf" {
+				thumbs = append(thumbs, file)
 			}
 			included = append(included, file)
 		}
 	}
+	setThumbSecrets(instance, thumbs)
 
 	d := NewDir(doc, sharedDrive)
 	prefix := linksPrefix(d.driveId)
@@ -303,6 +290,7 @@ func dirDataList(c echo.Context, statusCode int, doc *vfs.DirDoc, sharedDrive *s
 	}
 
 	included := make([]jsonapi.Object, 0)
+	var thumbs []*file
 	for _, child := range children {
 		if child.ID() == consts.TrashDirID {
 			continue
@@ -315,9 +303,14 @@ func dirDataList(c echo.Context, statusCode int, doc *vfs.DirDoc, sharedDrive *s
 		} else {
 			ff := NewFile(f, instance, sharedDrive)
 			ff.paths = scope
+			ff.reader = readerFromReq(c, f.ID())
+			if f.Class == "image" || f.Class == "pdf" {
+				thumbs = append(thumbs, ff)
+			}
 			included = append(included, ff)
 		}
 	}
+	setThumbSecrets(instance, thumbs)
 
 	var links jsonapi.LinksList
 	if cursor.HasMore() {
@@ -340,7 +333,7 @@ func NewFile(doc *vfs.FileDoc, i *instance.Instance, sharedDrive *sharing.Sharin
 		driveId = sharedDrive.ID()
 		driveRootID, _ = sharedDrive.DriveRootID()
 	}
-	return &file{doc, i, nil, nil, &fileJSON{}, "", false, driveId, driveRootID, false, sharing.FilePathScope{Drive: sharedDrive}}
+	return &file{doc, i, nil, nil, &fileJSON{}, "", false, driveId, driveRootID, false, sharing.FilePathScope{Drive: sharedDrive}, nil}
 }
 
 // FileData returns a jsonapi representation of the given file.
@@ -355,6 +348,7 @@ func FileData(c echo.Context, statusCode int, doc *vfs.FileDoc, withVersions boo
 		f.ownerReader = isDriveOwnerReader(c)
 	}
 	f.paths = scope
+	f.reader = readerFromReq(c, doc.ID())
 	if withVersions {
 		if versions, err := vfs.VersionsFor(instance, doc.ID()); err == nil {
 			f.versions = versions
@@ -490,6 +484,7 @@ func (f *file) Links() *jsonapi.LinksList {
 		if f.thumbSecret == "" {
 			if secret, err := vfs.GetStore().AddThumb(f.instance, f.doc.DocID); err == nil {
 				f.thumbSecret = secret
+				rememberReaders(f.instance, map[string]*reader{secret: f.reader})
 			}
 		}
 		if f.thumbSecret != "" {
@@ -558,7 +553,6 @@ type findFile struct {
 	ReferencedBy *interface{} `json:"referenced_by,omitempty"`
 }
 
-func (f *findFile) SetThumbSecret(secret string)           { f.file.SetThumbSecret(secret) }
 func (f *findFile) Relationships() jsonapi.RelationshipMap { return f.file.Relationships() }
 func (f *findFile) Included() []jsonapi.Object             { return f.file.Included() }
 func (f *findFile) Links() *jsonapi.LinksList              { return f.file.Links() }

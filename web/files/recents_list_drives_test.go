@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/recents"
@@ -198,6 +199,11 @@ func TestRecentsListCompletesTheDriveItems(t *testing.T) {
 		got, err := vfs.GetStore().GetThumb(ownerInst, secret)
 		require.NoError(t, err)
 		assert.Equal(t, inSub.ID(), got)
+		// The member opens the image with this secret.
+		assert.Equal(t, &reader{Origin: capture.Origin{
+			Actor: capture.Actor{Domain: env.inst.Domain},
+			Via:   capture.Via{Type: capture.ViaSharing, ID: outerDrive.SID},
+		}}, rememberedReader(ownerInst, secret))
 
 		folder := docOf(page, "included", sub.ID())
 		require.NotNil(t, folder)

@@ -150,7 +150,7 @@ func ListReferencesHandler(c echo.Context) error {
 		docs = make([]jsonapi.Object, len(res.Rows))
 	}
 
-	var thumbIDs []string
+	var thumbs []*file
 	for i, row := range res.Rows {
 		refs[i] = couchdb.DocReference{
 			ID:   row.ID,
@@ -169,8 +169,9 @@ func ListReferencesHandler(c echo.Context) error {
 			case *file:
 				doc.paths = scope
 				err = middlewares.AllowVFS(c, permission.GET, doc.doc)
+				doc.reader = readerFromReq(c, doc.ID())
 				if doc.doc.Class == "image" || doc.doc.Class == "pdf" {
-					thumbIDs = append(thumbIDs, doc.ID())
+					thumbs = append(thumbs, doc)
 				}
 			}
 			if err != nil {
@@ -179,18 +180,7 @@ func ListReferencesHandler(c echo.Context) error {
 		}
 	}
 
-	// Create secrets for thumbnail links in batch for performance reasons
-	if len(thumbIDs) > 0 {
-		if secrets, err := vfs.GetStore().AddThumbs(instance, thumbIDs); err == nil {
-			for _, doc := range docs {
-				if f, ok := doc.(*file); ok {
-					if secret, ok := secrets[f.ID()]; ok {
-						f.SetThumbSecret(secret)
-					}
-				}
-			}
-		}
-	}
+	setThumbSecrets(instance, thumbs)
 
 	return jsonapi.DataRelations(c, http.StatusOK, refs, meta, links, docs)
 }

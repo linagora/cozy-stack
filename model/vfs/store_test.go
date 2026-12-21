@@ -56,11 +56,21 @@ func TestStore(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, path, path3)
 
+		reader := []byte(`{"name": "Alice"}`)
+		assert.NoError(t, store.SetFileReaders(dbA, map[string][]byte{key1: reader}))
+		reader2, err := store.GetFileReader(dbA, key1)
+		assert.NoError(t, err)
+		assert.Equal(t, reader, reader2)
+		_, err = store.GetFileReader(dbB, key1)
+		assert.Equal(t, ErrWrongToken, err, "Inter-instances store leaking")
+
 		time.Sleep(2 * storeTTL)
 
 		path4, err := store.GetFile(dbA, key1)
 		assert.Equal(t, ErrWrongToken, err)
 		assert.Zero(t, path4, "no expiration")
+		_, err = store.GetFileReader(dbA, key1)
+		assert.Equal(t, ErrWrongToken, err, "no expiration")
 
 		a := &Archive{
 			Name: "test",
@@ -125,11 +135,21 @@ func TestStore(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, path, path3)
 
+		reader := []byte(`{"name": "Alice"}`)
+		assert.NoError(t, store.SetFileReaders(dbA, map[string][]byte{key1: reader}))
+		reader2, err := store.GetFileReader(dbA, key1)
+		assert.NoError(t, err)
+		assert.Equal(t, reader, reader2)
+		_, err = store.GetFileReader(dbB, key1)
+		assert.Equal(t, ErrWrongToken, err, "Inter-instances store leaking")
+
 		time.Sleep(2 * storeTTL)
 
 		path4, err := store.GetFile(dbA, key1)
 		assert.Equal(t, ErrWrongToken, err)
 		assert.Zero(t, path4, "no expiration")
+		_, err = store.GetFileReader(dbA, key1)
+		assert.Equal(t, ErrWrongToken, err, "no expiration")
 
 		a := &Archive{
 			Name: "test",

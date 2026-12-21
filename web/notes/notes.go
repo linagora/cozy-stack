@@ -126,6 +126,7 @@ func GetNote(c echo.Context) error {
 		return wrapError(err)
 	}
 	recordNoteOpen(c, file)
+	files.RecordRead(c, capture.Opened, capture.FileItem(file))
 
 	return files.FileData(c, http.StatusOK, file, false, nil, nil)
 }

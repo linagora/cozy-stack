@@ -12,8 +12,9 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-// rootID accepts only a single, explicit file target.
-func rootID(p *permission.Permission) string {
+// RootID returns the file or folder that a link shares. It accepts only a
+// single, explicit target, and returns an empty string for anything else.
+func RootID(p *permission.Permission) string {
 	if p == nil || p.Type != permission.TypeShareByLink {
 		return ""
 	}
@@ -34,7 +35,7 @@ func rootID(p *permission.Permission) string {
 // Consuming or reusing the secret must not record another event.
 func TrackPreparedFile(c echo.Context, inst *instance.Instance, id string) {
 	p, _ := middlewares.GetPermission(c)
-	if rootID(p) == id {
+	if RootID(p) == id {
 		Record(c, inst, p, publiclink.Downloaded)
 	}
 }
@@ -45,7 +46,7 @@ func TrackFile(c echo.Context, inst *instance.Instance, id string) {
 		return
 	}
 	p, _ := middlewares.GetPermission(c)
-	if rootID(p) == id {
+	if RootID(p) == id {
 		Record(c, inst, p, publiclink.Downloaded)
 	}
 }
@@ -53,7 +54,7 @@ func TrackFile(c echo.Context, inst *instance.Instance, id string) {
 // TrackArchive accepts exactly one whole shared directory, including an empty one.
 func TrackArchive(c echo.Context, inst *instance.Instance, entries []vfs.ArchiveEntry, pages []vfs.Page) {
 	p, _ := middlewares.GetPermission(c)
-	if c.Request().Method == http.MethodHead || c.Request().Header.Get("Range") != "" || len(pages) != 0 || len(entries) != 1 || entries[0].Dir == nil || rootID(p) != entries[0].Dir.ID() {
+	if c.Request().Method == http.MethodHead || c.Request().Header.Get("Range") != "" || len(pages) != 0 || len(entries) != 1 || entries[0].Dir == nil || RootID(p) != entries[0].Dir.ID() {
 		return
 	}
 	Record(c, inst, p, publiclink.Downloaded)
