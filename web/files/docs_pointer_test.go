@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/capture"
+	"github.com/cozy/cozy-stack/model/session"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -106,4 +108,53 @@ func TestPointerOrdinaryFileWrites(t *testing.T) {
 	doc = readFile()
 	require.Equal(t, local, doc.Pointer)
 	require.Equal(t, metadata("patch"), doc.Metadata)
+}
+
+func TestPointerTrashCapture(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	config.GetConfig().Fs.URL = &url.URL{Scheme: "file", Host: "localhost", Path: t.TempDir()}
+	setup := testutils.NewSetup(t, t.Name())
+	inst := setup.GetTestInstance()
+	sess, err := session.New(inst, session.LongRun, "")
+	require.NoError(t, err)
+	createRecentsApp(t, inst, "drive")
+	ts := setup.GetTestServer("/files", Routes, func(r *echo.Echo) *echo.Echo {
+		r.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+			return func(c echo.Context) error {
+				c.Set("session", sess)
+				return next(c)
+			}
+		})
+		return r
+	})
+	ts.Config.Handler.(*echo.Echo).HTTPErrorHandler = errors.ErrorHandler
+	t.Cleanup(ts.Close)
+	e := testutils.CreateTestClient(t, ts.URL)
+	auth := "Bearer " + inst.BuildAppToken("drive", sess.ID())
+	events := testutils.CaptureEvents(inst)
+
+	created := createRecentsFile(t, inst, "Plan.docs-note")
+	doc, err := inst.VFS().FileByID(created.ID())
+	require.NoError(t, err)
+	pointer := &vfs.Pointer{ExternalID: "doc", Role: "editor"}
+	doc.Pointer = pointer
+	require.NoError(t, couchdb.UpdateDoc(inst, doc))
+
+	e.DELETE("/files/"+doc.ID()).WithHeader("Authorization", auth).Expect().Status(200)
+	e.POST("/files/trash/"+doc.ID()).WithHeader("Authorization", auth).Expect().Status(200)
+
+	var actions []capture.Action
+	for _, ev := range events(t) {
+		if ev.Item.ID != doc.ID() || (ev.Action != capture.Trashed && ev.Action != capture.Restored) {
+			continue
+		}
+		actions = append(actions, ev.Action)
+		require.Equal(t, pointer, ev.Item.Pointer)
+		require.True(t, ev.Actor.Owner)
+	}
+	require.Equal(t, []capture.Action{capture.Trashed, capture.Restored}, actions)
 }

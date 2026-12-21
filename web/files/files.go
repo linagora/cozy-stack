@@ -1725,6 +1725,7 @@ func Trash(c echo.Context, sharedDrive *sharing.Sharing) (*vfs.FileDoc, error) {
 		if errt != nil {
 			return nil, WrapVfsError(errt)
 		}
+		middlewares.RecordWrite(c, capture.Trashed, capture.DirItem(doc))
 		return nil, DirData(c, http.StatusOK, doc, sharedDrive)
 	}
 
@@ -1733,6 +1734,7 @@ func Trash(c echo.Context, sharedDrive *sharing.Sharing) (*vfs.FileDoc, error) {
 	if errt != nil {
 		return nil, WrapVfsError(errt)
 	}
+	middlewares.RecordWrite(c, capture.Trashed, capture.FileItem(doc))
 	return file, FileData(c, http.StatusOK, doc, false, nil, sharedDrive)
 }
 
@@ -1799,6 +1801,7 @@ func Restore(c echo.Context, sharedDrive *sharing.Sharing) error {
 			return WrapVfsError(errt)
 		}
 		recordEdit(c, doc, nil)
+		middlewares.RecordWrite(c, capture.Restored, capture.DirItem(doc))
 		return DirData(c, http.StatusOK, doc, sharedDrive)
 	}
 
@@ -1808,6 +1811,7 @@ func Restore(c echo.Context, sharedDrive *sharing.Sharing) error {
 		return WrapVfsError(errt)
 	}
 	recordEdit(c, nil, doc)
+	middlewares.RecordWrite(c, capture.Restored, capture.FileItem(doc))
 	return FileData(c, http.StatusOK, doc, false, nil, sharedDrive)
 }
 
