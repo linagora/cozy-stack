@@ -476,19 +476,20 @@ func InitGlobalDB(ctx context.Context) error {
 	return g.Wait()
 }
 
-// PointerFilesIndex is reserved like the stack indexes but built only on
+// LegacyPointerFilesIndex is reserved like the stack indexes but built only on
 // instances that look up pointers, not during instance initialization.
-var PointerFilesIndex = mango.MakeIndex(consts.Files, "by-external-id-and-file-id",
+var LegacyPointerFilesIndex = mango.MakeIndex(consts.Files, "by-external-id-and-file-id",
 	mango.IndexDef{Fields: []string{"metadata.externalId", "_id"}})
 
-// TrustedPointerFilesIndex is reserved but also built only on lookup.
+// TrustedPointerFilesIndex covers pointer.externalId and is reserved but built
+// only on lookup.
 var TrustedPointerFilesIndex = mango.MakeIndex(consts.Files, "by-pointer-external-id-and-file-id",
 	mango.IndexDef{Fields: []string{"pointer.externalId", "_id"}})
 
 // CheckDesignDocCanBeDeleted will return false for an index or view used by
 // the stack.
 func CheckDesignDocCanBeDeleted(doctype, name string) bool {
-	for _, index := range []*mango.Index{PointerFilesIndex, TrustedPointerFilesIndex} {
+	for _, index := range []*mango.Index{LegacyPointerFilesIndex, TrustedPointerFilesIndex} {
 		if doctype == index.Doctype && name == index.Request.DDoc {
 			return false
 		}
