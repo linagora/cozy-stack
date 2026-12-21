@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/driveactivity"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
@@ -595,9 +596,33 @@ func GetDirOrFileData(c echo.Context, inst *instance.Instance, s *sharing.Sharin
 		return err
 	}
 	if dir != nil {
-		return files.DirData(c, http.StatusOK, dir, s)
+		if err := files.DirData(c, http.StatusOK, dir, s); err != nil {
+			return err
+		}
+		recordDriveOpened(c, inst, s, dir)
+		return nil
 	}
 	return files.FileData(c, http.StatusOK, file, true, nil, s)
+}
+
+// recordDriveOpened gives the event of a folder listed in a drive, on the root
+// of the drive: Drive lists each folder of the breadcrumb, not only the one the
+// person opens. The public page gives the one of a link.
+func recordDriveOpened(c echo.Context, inst *instance.Instance, s *sharing.Sharing, dir *vfs.DirDoc) {
+	pdoc, err := middlewares.GetPermission(c)
+	if err != nil || pdoc.Type == permission.TypeShareByLink {
+		return
+	}
+	rootID, err := s.DriveRootID()
+	if err == nil && rootID != dir.ID() {
+		dir, err = inst.VFS().DirByID(rootID)
+	}
+	if err != nil {
+		inst.Logger().WithNamespace("capture").
+			Warnf("Cannot find the root of the drive %s: %s", s.ID(), err)
+		return
+	}
+	files.RecordRead(c, capture.Opened, capture.DirItem(dir))
 }
 
 // ReadFileContentFromIDHandler handles all GET requests aiming at downloading
@@ -1811,6 +1836,10 @@ func proxyWithLinkMutationGuard(fn func(c echo.Context, inst *instance.Instance,
 			req.URL.RawQuery = c.Request().URL.RawQuery
 			req.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
 			req.Header.Del(echo.HeaderCookie)
+			req.Header.Del(middlewares.ClientKindHeader)
+			if actor, ok := middlewares.GetActor(c); ok && actor.Desktop {
+				req.Header.Set(middlewares.ClientKindHeader, middlewares.ClientKindDesktop)
+			}
 			req.Host = u.Host
 		}
 		proxy := &httputil.ReverseProxy{Director: director}

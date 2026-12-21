@@ -22,6 +22,11 @@ const (
 	Trashed Action = "trashed"
 	// Restored is for a file or a folder taken out of the trash.
 	Restored Action = "restored"
+	// Opened is for a file whose content is read to be shown, or a folder that
+	// is listed.
+	Opened Action = "opened"
+	// Downloaded is for a file or a folder that is downloaded.
+	Downloaded Action = "downloaded"
 )
 
 // Item is the file or the folder of an event, as it was at that time.
@@ -130,4 +135,13 @@ func DirItem(dir *vfs.DirDoc) Item {
 		item.UpdatedAt = dir.CozyMetadata.UpdatedAt
 	}
 	return item
+}
+
+// ItemOf returns the item of an event on a folder or a file, the other one
+// being nil.
+func ItemOf(dir *vfs.DirDoc, file *vfs.FileDoc) Item {
+	if file != nil {
+		return FileItem(file)
+	}
+	return DirItem(dir)
 }

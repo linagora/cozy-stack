@@ -264,13 +264,21 @@ func createDirHandler(c echo.Context, fs vfs.VFS, sharedDrive *sharing.Sharing) 
 		if sharedDrive != nil {
 			return nil, jsonapi.InvalidParameter("Path", errors.New("use a parent directory ID in shared drives"))
 		}
+		created := true
 		if c.QueryParam("Recursive") == "true" {
-			doc, err = vfs.MkdirAll(fs, path)
+			doc, err = fs.DirByPath(path)
+			created = os.IsNotExist(err)
+			if created {
+				doc, err = vfs.MkdirAll(fs, path)
+			}
 		} else {
 			doc, err = vfs.Mkdir(fs, path, tags)
 		}
 		if err != nil {
 			return nil, err
+		}
+		if created {
+			recordWrite(c, capture.Created, doc, nil)
 		}
 		maybeNotifyShareByLinkUpload(c, inst, doc.DocName, doc.ID(), doc.DirID, true)
 		return NewDir(doc, sharedDrive), nil
@@ -1135,6 +1143,7 @@ func ReadFileContentFromIDHandler(c echo.Context) error {
 	}
 
 	publiclinkevents.TrackFile(c, instance, doc.ID())
+	recordContentRead(c, instance, doc)
 	if page := c.QueryParam("Page"); page != "" {
 		p, errp := strconv.Atoi(page)
 		if errp != nil {
@@ -1321,14 +1330,19 @@ func serveThumbnailPlaceholder(res http.ResponseWriter, req *http.Request, doc *
 // to the chunks of a file read by ranges after the first one, which must not
 // come from another revision.
 func saveOpenOfficeSession(c echo.Context, inst *instance.Instance, doc *vfs.FileDoc) *vfs.FileDoc {
+	if c.QueryParam(office.DocumentServerParam) != "" || !startsContentRead(c) {
+		return doc
+	}
+	return office.SaveOpenSession(c.Request().Context(), inst, doc)
+}
+
+func startsContentRead(c echo.Context) bool {
 	req := c.Request()
-	if req.Method == http.MethodHead || c.QueryParam(office.DocumentServerParam) != "" {
-		return doc
+	if req.Method == http.MethodHead {
+		return false
 	}
-	if r := req.Header.Get("Range"); r != "" && !strings.HasPrefix(r, "bytes=0-") {
-		return doc
-	}
-	return office.SaveOpenSession(req.Context(), inst, doc)
+	r := req.Header.Get("Range")
+	return r == "" || strings.HasPrefix(r, "bytes=0-")
 }
 
 // SendFileFromDoc sends the file content to the client.
@@ -1360,6 +1374,7 @@ func SendFileFromDoc(instance *instance.Instance, c echo.Context, doc *vfs.FileD
 	}
 
 	publiclinkevents.TrackFile(c, instance, doc.ID())
+	recordContentRead(c, instance, doc)
 	if page := c.QueryParam("Page"); page != "" {
 		p, errp := strconv.Atoi(page)
 		if errp != nil {
@@ -1473,6 +1488,7 @@ func ArchiveDownload(c echo.Context, sharedDrive *sharing.Sharing, checkRead fun
 	// if accept header is application/zip, send the archive immediately
 	if c.Request().Header.Get(echo.HeaderAccept) == "application/zip" {
 		publiclinkevents.TrackArchive(c, instance, entries, archive.Pages)
+		recordArchive(c, entries)
 		return archive.Serve(c.Request().Context(), instance.VFS(), c.Response(), allowArchiveDownload(instance))
 	}
 
@@ -1481,6 +1497,7 @@ func ArchiveDownload(c echo.Context, sharedDrive *sharing.Sharing, checkRead fun
 		return WrapVfsError(err)
 	}
 	publiclinkevents.TrackArchive(c, instance, entries, archive.Pages)
+	recordArchive(c, entries)
 	response.Secret = secret
 
 	fakeName := url.PathEscape(archive.Name)
@@ -1567,6 +1584,7 @@ func FileDownload(c echo.Context, sharedDrive *sharing.Sharing, checkRead func(s
 
 	if versionID == "" {
 		publiclinkevents.TrackPreparedFile(c, instance, doc.ID())
+		rememberReader(c, instance, secret, doc.ID())
 	}
 
 	filename := c.QueryParam("Filename")

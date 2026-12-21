@@ -32,11 +32,12 @@ func TestConsumersReceiveOnlyWhatTheyWant(t *testing.T) {
 	}, received)
 }
 
-func TestPanickingConsumerStopsNobody(t *testing.T) {
+func TestPanicStopsNobody(t *testing.T) {
 	savedConsumers := consumers
 	t.Cleanup(func() { consumers = savedConsumers })
 	var received []Action
 	consumers = []registration{
+		{func(Event) bool { panic("broken filter") }, func(*instance.Instance, Event) {}},
 		{wantsAll, func(*instance.Instance, Event) { panic("broken consumer") }},
 		{wantsAll, func(_ *instance.Instance, e Event) { received = append(received, e.Action) }},
 	}

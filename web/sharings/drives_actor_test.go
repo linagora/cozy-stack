@@ -23,13 +23,33 @@ import (
 // the person with no session, unlike the app tokens of the setup.
 func desktopToken(t *testing.T, inst *instance.Instance) string {
 	t.Helper()
-	client := oauth.Client{
+	return oauthToken(t, inst, createOAuthClient(t, inst, "desktop"))
+}
+
+// flagshipToken stands for the person too, and its reads are captured.
+func flagshipToken(t *testing.T, inst *instance.Instance) string {
+	t.Helper()
+	client := createOAuthClient(t, inst, "mobile")
+	stored, err := oauth.FindClient(inst, client.ClientID)
+	require.NoError(t, err)
+	require.NoError(t, stored.SetFlagship(inst))
+	return oauthToken(t, inst, client)
+}
+
+func createOAuthClient(t *testing.T, inst *instance.Instance, kind string) *oauth.Client {
+	t.Helper()
+	client := &oauth.Client{
 		RedirectURIs: []string{"http://localhost/oauth/callback"},
 		ClientName:   "drive-person",
-		ClientKind:   "desktop",
+		ClientKind:   kind,
 		SoftwareID:   "github.com/cozy/cozy-stack/testing/drive-person",
 	}
 	require.Nil(t, client.Create(inst, oauth.NotPending))
+	return client
+}
+
+func oauthToken(t *testing.T, inst *instance.Instance, client *oauth.Client) string {
+	t.Helper()
 	token, err := inst.MakeJWT(consts.AccessTokenAudience, client.ClientID, consts.Files, "", time.Now())
 	require.NoError(t, err)
 	return token

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	apps "github.com/cozy/cozy-stack/model/app"
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/feature"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
@@ -246,6 +247,18 @@ func TestApps(t *testing.T) {
 				require.NoError(t, couchdb.FindDocsUnoptimized(testInstance, consts.PublicLinkEvents, &couchdb.FindRequest{Selector: mango.Equal("link_id", perm.ID())}, &events))
 				return events
 			}
+			captured := testutils.CaptureEvents(testInstance)
+			requireCaptured := func(actors ...capture.Actor) {
+				t.Helper()
+				events := captured(t)
+				require.Len(t, events, len(actors))
+				for i, actor := range actors {
+					require.Equal(t, capture.Opened, events[i].Action)
+					require.Equal(t, doc.ID(), events[i].Item.ID)
+					require.Equal(t, capture.Origin{Actor: actor, Via: capture.Via{Type: capture.ViaLink, ID: perm.ID()}}, events[i].Origin)
+				}
+			}
+			visitor := capture.Actor{Anonymous: true}
 			for n := 0; n < 2; n++ {
 				eAnon.GET("/public").WithQuery("sharecode", code).WithHost(slug+"."+testInstance.Domain).
 					WithHeader("X-Forwarded-For", "2001:db8::123, 192.0.2.1").WithHeader("User-Agent", "preview-bot").Expect().Status(200)
@@ -257,15 +270,19 @@ func TestApps(t *testing.T) {
 				require.Empty(t, event.Identity)
 				require.WithinDuration(t, time.Now(), event.OccurredAt, 5*time.Second)
 			}
+			requireCaptured(visitor, visitor)
 			eAnon.HEAD("/public").WithQuery("sharecode", code).WithHost(slug + "." + testInstance.Domain).Expect().Status(200)
+			requireCaptured()
 			eAnon.GET("/public/index.html").WithQuery("sharecode", code).WithHost(slug + "." + testInstance.Domain).Expect().Status(200)
 			require.Eventually(t, func() bool { return len(readEvents()) == 3 }, 5*time.Second, 10*time.Millisecond)
 			eAnon.GET("/public/hello.html").WithQuery("sharecode", code).WithHost(slug + "." + testInstance.Domain).Expect().Status(404)
 			require.Len(t, readEvents(), 3)
 			eAnon.GET("/foo/hello.html").WithQuery("sharecode", code).WithCookie("cozysessid", cozysessID).WithHost(slug + "." + testInstance.Domain).Expect().Status(200)
 			require.Len(t, readEvents(), 3, "serving an asset is not an opening")
+			requireCaptured(visitor)
 			eAnon.GET("/public").WithQuery("sharecode", code).WithCookie("cozysessid", cozysessID).WithHost(slug + "." + testInstance.Domain).Expect().Status(200)
 			require.Eventually(t, func() bool { return len(readEvents()) == 4 }, 5*time.Second, 10*time.Millisecond)
+			requireCaptured(capture.Actor{Domain: testInstance.Domain, Owner: true})
 			var identified int
 			for _, event := range readEvents() {
 				if event.Identity == testInstance.Domain {

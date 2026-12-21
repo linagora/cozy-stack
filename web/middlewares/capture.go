@@ -34,7 +34,7 @@ func OriginFromReq(c echo.Context) *capture.Origin {
 		return nil
 	}
 	origin := &capture.Origin{
-		Actor: captureActor(c, GetInstance(c), actor),
+		Actor: captureActor(c, GetInstance(c), pdoc, actor),
 		Via:   captureVia(pdoc),
 	}
 	// Kept through the shared drive proxy of the same stack, where the actor
@@ -43,6 +43,12 @@ func OriginFromReq(c echo.Context) *capture.Origin {
 		origin.Actor.Service = true
 	}
 	return origin
+}
+
+// OriginFromLink returns who opens the public page of a link, which is served
+// without checking a permission.
+func OriginFromLink(c echo.Context, link *permission.Permission) capture.Origin {
+	return capture.Origin{Actor: captureVisitor(c, GetInstance(c)), Via: captureVia(link)}
 }
 
 // CaptureActorFromMember returns the actor of an event for a member of a sharing,
@@ -57,15 +63,17 @@ func CaptureActorFromMember(member *sharing.Member) capture.Actor {
 	}
 }
 
-func captureActor(c echo.Context, inst *instance.Instance, actor *Actor) capture.Actor {
-	if actor.Kind == vfs.TrashedByKindAnonymousShare {
-		// The owner can open their own link: only their session tells.
-		if sess, ok := GetSession(c); ok && sess.BelongsTo(inst) {
-			return capture.Actor{Domain: inst.Domain, Owner: true}
-		}
-		return capture.Actor{Anonymous: true}
+func captureActor(c echo.Context, inst *instance.Instance, pdoc *permission.Permission, actor *Actor) capture.Actor {
+	member := GetShareMember(c)
+	// The shared drive proxy keeps the actor of the first token, who is anonymous
+	// for a link of the member: the drive code names its member all the same.
+	if member != nil && pdoc.Type == permission.TypeShareInteract {
+		return CaptureActorFromMember(member)
 	}
-	if member := GetShareMember(c); member != nil {
+	if actor.Kind == vfs.TrashedByKindAnonymousShare {
+		return captureVisitor(c, inst)
+	}
+	if member != nil {
 		return CaptureActorFromMember(member)
 	}
 	if actor.Domain == inst.Domain {
@@ -74,6 +82,14 @@ func captureActor(c echo.Context, inst *instance.Instance, actor *Actor) capture
 		return capture.Actor{Domain: inst.Domain, Owner: true}
 	}
 	return capture.Actor{Name: actor.DisplayName(), Domain: actor.Domain}
+}
+
+func captureVisitor(c echo.Context, inst *instance.Instance) capture.Actor {
+	// The owner can open their own link: only their session tells.
+	if sess, ok := GetSession(c); ok && sess.BelongsTo(inst) {
+		return capture.Actor{Domain: inst.Domain, Owner: true}
+	}
+	return capture.Actor{Anonymous: true}
 }
 
 func captureVia(pdoc *permission.Permission) capture.Via {

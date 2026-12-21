@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/office"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -56,6 +57,7 @@ func OpenWithReadOnly(c echo.Context, readOnly bool) error {
 	if err != nil {
 		return wrapError(err)
 	}
+	files.RecordRead(c, capture.Opened, capture.FileItem(open.File))
 
 	return jsonapi.Data(c, http.StatusOK, doc, nil)
 }
