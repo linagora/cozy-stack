@@ -136,6 +136,7 @@ func TestWriteActivity(t *testing.T) {
 		}
 		require.NoError(t, writeActivity(inst, msg, rows()))
 		require.NoError(t, writeActivity(inst, msg, rows()))
+		assert.Len(t, triggersOf(t, inst, WorkerPurge), 1)
 
 		docs := journal(t, inst)
 		require.Len(t, docs, 1)

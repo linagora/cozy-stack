@@ -116,10 +116,10 @@ func writeActivity(inst *instance.Instance, msg *FlushMessage, rows []*Row) erro
 		Rows:        wanted,
 	})
 	// On a conflict, the flush has already run for this window.
-	if couchdb.IsConflictError(err) {
-		return nil
+	if err != nil && !couchdb.IsConflictError(err) {
+		return err
 	}
-	return err
+	return schedulePurge(inst)
 }
 
 // preference returns the switch of the notification preferences for the row.
