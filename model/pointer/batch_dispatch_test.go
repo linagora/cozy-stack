@@ -7,6 +7,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/sirupsen/logrus"
 	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/require"
@@ -120,6 +121,32 @@ func TestDispatchBatchLetsOtherCommandsProgressAfterFailure(t *testing.T) {
 			require.Equal(t, tc.wantState, state)
 		})
 	}
+}
+
+func TestDispatchBatchDoesNotApplyAnUnresolvedBatch(t *testing.T) {
+	const resolved, alias = "alice.example", "alias.example"
+	b := &Batch{Items: []BatchItem{
+		{Instance: resolved},
+		{Instance: alias},
+	}}
+	var applied []string
+	apply := func(_ *Batch, it *BatchItem) error {
+		applied = append(applied, it.Instance)
+		return nil
+	}
+
+	err := dispatchBatch(b, func(host string) string {
+		if host == alias {
+			panic(rabbitmq.ErrMalformed)
+		}
+		return host
+	}, 1, apply)
+	require.ErrorContains(t, err, RoutingKeyBatch+": instance resolver panic")
+	require.NotErrorIs(t, err, rabbitmq.ErrMalformed)
+	require.Empty(t, applied, "the already resolved item might share an instance with the unresolved one")
+
+	require.NoError(t, dispatchBatch(b, func(string) string { return resolved }, 1, apply))
+	require.Equal(t, []string{resolved, alias}, applied)
 }
 
 func TestDispatchBatchLogsPanicAfterEarlierGroupError(t *testing.T) {

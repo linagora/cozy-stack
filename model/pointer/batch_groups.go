@@ -1,6 +1,8 @@
 package pointer
 
 import (
+	"fmt"
+	"runtime/debug"
 	"sync"
 
 	"golang.org/x/sync/errgroup"
@@ -8,8 +10,9 @@ import (
 
 // byInstance groups items in batch order. domainOf supplies the shared key for
 // aliases of one instance; it is called up to workers (at least one) at a time.
-// The key is for ordering only, not for authorization.
-func byInstance(items []BatchItem, domainOf func(string) string, workers int) [][]*BatchItem {
+// The key is for ordering only, not for authorization. If a resolver panics,
+// no grouping is returned: the failed lookup might share another item's key.
+func byInstance(items []BatchItem, domainOf func(string) string, workers int) ([][]*BatchItem, error) {
 	keys := map[string]string{}
 	seen := map[string]bool{}
 	var mu sync.Mutex
@@ -21,7 +24,13 @@ func byInstance(items []BatchItem, domainOf func(string) string, workers int) []
 			continue
 		}
 		seen[domain] = true
-		resolve.Go(func() error {
+		resolve.Go(func() (err error) {
+			defer func() {
+				if rec := recover(); rec != nil {
+					err = fmt.Errorf("instance resolver panic: %v", rec)
+					log.WithDomain(domain).Errorf("%s\n%s", err, debug.Stack())
+				}
+			}()
 			key := domainOf(domain)
 			mu.Lock()
 			keys[domain] = key
@@ -29,7 +38,9 @@ func byInstance(items []BatchItem, domainOf func(string) string, workers int) []
 			return nil
 		})
 	}
-	_ = resolve.Wait()
+	if err := resolve.Wait(); err != nil {
+		return nil, err
+	}
 
 	var groups [][]*BatchItem
 	index := map[string]int{}
@@ -43,5 +54,5 @@ func byInstance(items []BatchItem, domainOf func(string) string, workers int) []
 		}
 		groups[n] = append(groups[n], &items[i])
 	}
-	return groups
+	return groups, nil
 }

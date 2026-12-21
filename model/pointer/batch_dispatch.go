@@ -14,7 +14,10 @@ import (
 // item, but must not access the other items or modify the batch.
 func dispatchBatch(b *Batch, domainOf func(string) string, workers int, apply func(*Batch, *BatchItem) error) error {
 	workers = max(1, workers)
-	groups := byInstance(b.Items, domainOf, workers)
+	groups, err := byInstance(b.Items, domainOf, workers)
+	if err != nil {
+		return fmt.Errorf("%s: %w", RoutingKeyBatch, err)
+	}
 	var g errgroup.Group
 	g.SetLimit(workers)
 	for _, items := range groups {
