@@ -22,17 +22,18 @@ import (
 
 var errUnsafeFolder = errors.New("cannot establish a private pointer folder")
 
-// EnsureDocsFolder returns a candidate for a new personal document without an
-// explicit destination. This snapshot is not authorization to write: the writer
-// must recheck the binding and exposure under its own mutation guards.
-func EnsureDocsFolder(inst *instance.Instance) (*vfs.DirDoc, error) {
-	mu := config.Lock().LongOperation(inst, "pointer-folder-docs")
+// EnsureFolder returns a candidate for a new personal pointer of the webapp
+// slug without an explicit destination, in the folder its manifest declares.
+// Each app has its own folder. This snapshot is not authorization to write:
+// the writer must recheck the binding and exposure under its own mutation guards.
+func EnsureFolder(inst *instance.Instance, slug string) (*vfs.DirDoc, error) {
+	mu := config.Lock().LongOperation(inst, "pointer-folder-"+slug)
 	if err := mu.Lock(); err != nil {
 		return nil, err
 	}
 	defer mu.Unlock()
 
-	manifest, err := app.GetWebappBySlug(inst, "docs")
+	manifest, err := app.GetWebappBySlug(inst, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +41,7 @@ func EnsureDocsFolder(inst *instance.Instance) (*vfs.DirDoc, error) {
 		return nil, app.ErrBadState
 	}
 
-	binding := couchdb.JSONDoc{M: map[string]interface{}{"_id": "docs"}}
+	binding := couchdb.JSONDoc{M: map[string]interface{}{"_id": slug}}
 	err = couchdb.GetDoc(inst, consts.PointerFolders, binding.ID(), &binding)
 	binding.Type = consts.PointerFolders
 	if err != nil && (!couchdb.IsNotFoundError(err) || couchdb.IsDeletedError(err)) {
