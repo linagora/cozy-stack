@@ -19,25 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const captureNotePayload = `{
-  "data": {
-    "type": "io.cozy.notes.documents",
-    "attributes": {
-      "title": %q,
-      "dir_id": %q,
-      "schema": {
-        "nodes": [
-          ["doc", { "content": "block+" }],
-          ["paragraph", { "content": "inline*", "group": "block" }],
-          ["text", { "group": "inline" }]
-        ],
-        "marks": [],
-        "topNode": "doc"
-      }
-    }
-  }
-}`
-
 // captureWriter makes the write requests of one person.
 type captureWriter struct {
 	t      *testing.T
@@ -198,7 +179,7 @@ func TestCaptureOfWrites(t *testing.T) {
 	}
 
 	testNote := func(t *testing.T, w captureWriter, route string, actor capture.Actor, via capture.Via) {
-		noteID := w.write("POST", route, nil, "application/json", fmt.Sprintf(captureNotePayload, "New note", dirID))
+		noteID := createNote(t, w.client, route, dirID, "New note", w.token)
 		assert.Equal(t, noteID, requireEvent(t, capture.Created, actor, via).ID)
 	}
 
