@@ -34,6 +34,7 @@ var blockList = map[string]bool{
 	consts.PointerFolders:      none,
 	consts.PublicLinkReports:   none,
 	consts.FilesRecents:        none,
+	consts.SharingsActivity:    none,
 
 	// Synthetic doctypes (API only)
 	consts.CertifiedCarbonCopy:     none,

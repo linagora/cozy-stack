@@ -107,6 +107,9 @@ const (
 	// SharingsSizes is a synthetic doctype, used for giving the size of the
 	// organization drives.
 	SharingsSizes = "io.cozy.sharings.sizes"
+	// SharingsActivity stores what people do on the shared items, until the
+	// owner is notified.
+	SharingsActivity = "io.cozy.sharings.activity"
 	// SharingsInitialSync doc type for real-time events for initial sync of a
 	// sharing
 	SharingsInitialSync = "io.cozy.sharings.initial_sync"

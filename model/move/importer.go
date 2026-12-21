@@ -123,6 +123,10 @@ func (im *importer) importZip(zr *zip.Reader) error {
 			// Recents are personal activity, not user data: they are not
 			// exported, and a crafted archive must not create rows
 			continue
+		case consts.SharingsActivity:
+			// It is not exported, and a crafted archive must not plant rows
+			// that are then mailed
+			continue
 		case consts.BitwardenCiphers, consts.BitwardenFolders, consts.BitwardenProfiles,
 			consts.BitwardenOrganizations, consts.BitwardenContacts:
 			// Bitwarden documents are encypted E2E, so they cannot be imported

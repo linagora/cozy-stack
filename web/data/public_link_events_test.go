@@ -54,4 +54,13 @@ func TestPublicLinkEventsPrivate(t *testing.T) {
 	var gotBinding couchdb.JSONDoc
 	require.NoError(t, couchdb.GetDoc(inst, consts.PointerFolders, "docs", &gotBinding))
 	require.Equal(t, "original", gotBinding.M["directory_id"])
+
+	activity := &couchdb.JSONDoc{Type: consts.SharingsActivity, M: map[string]interface{}{"_id": "window", "email": "bob@example.net"}}
+	require.NoError(t, couchdb.CreateNamedDocWithDB(inst, activity))
+	path = "/data/" + consts.SharingsActivity + "/window"
+	e.GET(path).WithHeader("Authorization", "Bearer "+token).Expect().Status(403)
+	e.PUT(path).WithHeader("Authorization", "Bearer "+token).WithHeader("Content-Type", "application/json").WithJSON(map[string]string{"_rev": activity.Rev(), "email": "changed"}).Expect().Status(403)
+	var gotActivity couchdb.JSONDoc
+	require.NoError(t, couchdb.GetDoc(inst, consts.SharingsActivity, "window", &gotActivity))
+	require.Equal(t, "bob@example.net", gotActivity.M["email"])
 }

@@ -45,6 +45,7 @@ func TestImportReportAuthority(t *testing.T) {
 						add(alias(consts.Permissions), id, fmt.Sprintf(`{"_id":%q,"type":"share","activity_report_enabled":true,"expires_at":%q,"codes":{"link":"old"}}`, id, expiry))
 					}
 					add(alias(consts.PublicLinkReports), name, fmt.Sprintf(`{"_id":%q,"status":"pending"}`, name))
+					add(alias(consts.SharingsActivity), name, fmt.Sprintf(`{"_id":%q,"rows":[]}`, name))
 					add(consts.PublicLinkEvents, name, fmt.Sprintf(`{"_id":%q,"action":"opened"}`, name))
 					if partial {
 						add("io.cozy.foos", name, "{")
@@ -75,6 +76,8 @@ func TestImportReportAuthority(t *testing.T) {
 					}
 					var doc couchdb.JSONDoc
 					err = couchdb.GetDoc(inst, consts.PublicLinkReports, name, &doc)
+					require.True(t, couchdb.IsNotFoundError(err), "%v", err)
+					err = couchdb.GetDoc(inst, consts.SharingsActivity, name, &doc)
 					require.True(t, couchdb.IsNotFoundError(err), "%v", err)
 					require.NoError(t, couchdb.GetDoc(inst, consts.PublicLinkEvents, name, &doc))
 				})
