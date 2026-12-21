@@ -272,10 +272,22 @@ func TestData(t *testing.T) {
 				"encrypted_organization_\u212aey": foreign,
 				"extension_installed":             true,
 			}).
-			Expect().Status(200)
+			Expect().Status(200).
+			JSON().Object().Value("data").Object().NotContainsKey("encrypted_organization_key")
 		after := stored()
 		assert.True(t, after.ExtensionInstalled)
 		key, err := after.OrganizationKey()
+		require.NoError(t, err)
+		assert.Equal(t, orgKey, key)
+
+		// An update of another field keeps the key too.
+		e.PUT(url).
+			WithHeader("Authorization", "Bearer "+settingsToken).
+			WithJSON(M{"_id": consts.BitwardenSettingsID, "_rev": after.Rev(), "extension_installed": false}).
+			Expect().Status(200)
+		after = stored()
+		assert.False(t, after.ExtensionInstalled)
+		key, err = after.OrganizationKey()
 		require.NoError(t, err)
 		assert.Equal(t, orgKey, key)
 

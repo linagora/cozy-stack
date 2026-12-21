@@ -396,12 +396,17 @@ func UpdateDoc(c echo.Context) error {
 		return fixErrorNoDatabaseIsWrongDoctype(errUpdate)
 	}
 
+	data := doc.ToMapWithType()
+	if bitwardenSettings {
+		// The kept box is not the client's: a token may write this document without reading it.
+		delete(data, "encrypted_organization_key")
+	}
 	return c.JSON(http.StatusOK, echo.Map{
 		"ok":   true,
 		"id":   doc.ID(),
 		"rev":  doc.Rev(),
 		"type": doc.DocType(),
-		"data": doc.ToMapWithType(),
+		"data": data,
 	})
 }
 
