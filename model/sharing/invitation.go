@@ -38,6 +38,7 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 	}
 	sharer, desc := s.getSharerAndDescription(inst)
 	canSendShortcut := s.Rules[0].DocType != consts.BitwardenOrganizations
+	var codes map[string]string
 	if s.Drive {
 		var indexes []int
 		for i, m := range s.Members {
@@ -46,12 +47,15 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 			}
 		}
 		// On a failure, each shortcut still creates its own code.
-		if err := s.createInteractCodes(inst, indexes); err != nil {
+		var err error
+		if codes, err = s.createInteractCodes(inst, indexes); err != nil {
 			inst.Logger().WithNamespace("sharing").
 				Warnf("Can't create the interact codes of %d members: %s", len(indexes), err)
 		}
 	}
 
+	// The senders read every member: they return their status, applied after.
+	statuses := make([]string, len(s.Members))
 	g, _ := errgroup.WithContext(context.Background())
 	for i := range s.Members {
 		m := &s.Members[i]
@@ -68,15 +72,14 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 
 			link := m.InvitationLink(inst, s, state, perms)
 			if m.Instance != "" && canSendShortcut {
-				m.Status = MemberStatusPendingInvitation
-				err := m.SendShortcut(inst, s, link)
+				err := m.SendShortcut(inst, s, link, interactCodeOf(codes, m, i))
 				// A recipient that already accepted has joined: no mail to send.
 				if err == nil || errors.Is(err, ErrAlreadyAccepted) {
+					statuses[i] = MemberStatusPendingInvitation
 					return nil
 				}
 				inst.Logger().WithNamespace("sharing").
 					Warnf("Can't send the shortcut to %s: %s", m.Instance, shortcutErrorText(err))
-				m.Status = MemberStatusMailNotSent
 			}
 			if m.Email == "" {
 				if len(m.Groups) > 0 {
@@ -89,11 +92,16 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 					Errorf("Can't send email for %#v: %s", m.Email, err)
 				return ErrInvitationNotSent
 			}
-			m.Status = MemberStatusPendingInvitation
+			statuses[i] = MemberStatusPendingInvitation
 			return nil
 		})
 	}
 	errg := g.Wait()
+	for i, status := range statuses {
+		if status != "" {
+			s.Members[i].Status = status
+		}
+	}
 	if err := s.updateMemberStatusesWithRetry(inst); err != nil {
 		return err
 	}
@@ -107,9 +115,11 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 // members already in Ready state are never downgraded.
 func (s *Sharing) updateMemberStatusesWithRetry(inst *instance.Instance) error {
 	desiredStatuses := make(map[int]string, len(s.Members))
+	states := make(map[int]string, len(s.Members))
 	for i, m := range s.Members {
 		if i > 0 {
 			desiredStatuses[i] = m.Status
+			states[i] = s.Credentials[i-1].State
 		}
 	}
 
@@ -127,7 +137,11 @@ func (s *Sharing) updateMemberStatusesWithRetry(inst *instance.Instance) error {
 			if i >= len(latest.Members) {
 				continue
 			}
-			if latest.Members[i].Status == MemberStatusReady {
+			// A revoked or re-invited member keeps its new status.
+			switch {
+			case latest.Members[i].Status == MemberStatusReady,
+				latest.Members[i].Status == MemberStatusRevoked,
+				i > len(latest.Credentials) || latest.Credentials[i-1].State != states[i]:
 				continue
 			}
 			latest.Members[i].Status = status
@@ -591,7 +605,7 @@ func shortcutErrorText(err error) string {
 
 // SendShortcut sends the HTTP request to the cozy of the recipient for adding
 // a shortcut on the recipient's instance.
-func (m *Member) SendShortcut(inst *instance.Instance, s *Sharing, link string) error {
+func (m *Member) SendShortcut(inst *instance.Instance, s *Sharing, link, driveToken string) error {
 	u, err := url.Parse(m.Instance)
 	if err != nil || u.Host == "" {
 		return ErrInvalidURL
@@ -608,7 +622,7 @@ func (m *Member) SendShortcut(inst *instance.Instance, s *Sharing, link string) 
 		v.Add("url", link)
 	}
 	u.RawQuery = v.Encode()
-	return m.CreateSharingRequest(inst, s, creds, u)
+	return m.CreateSharingRequest(inst, s, creds, u, driveToken)
 }
 
 func (s *Sharing) SendShortcutNotification(inst *instance.Instance, fileDoc *vfs.FileDoc, previewURL string) error {
