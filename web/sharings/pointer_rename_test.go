@@ -9,8 +9,10 @@ import (
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/require"
@@ -96,7 +98,7 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 			require.Equal(t, saved.DirID, event.Data.DirID)
 			require.Equal(t, mime, event.Data.Mime)
 			require.Equal(t, map[string]string{"externalId": "shared-doc", "externalRole": "editor"}, event.Data.Metadata)
-			require.Equal(t, wantBy, event.Data.By)
+			require.Equal(t, wantBy, event.Data.By, "attribution for saved rename %q", saved.DocName)
 			require.NotNil(t, saved.CozyMetadata)
 			require.NotZero(t, saved.CozyMetadata.UpdatedAt)
 			require.True(t, saved.CozyMetadata.UpdatedAt.Equal(event.Data.UpdatedAt))
@@ -128,6 +130,17 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 	patchName(fileID, "Through HTTP.docs-note")
 	checkEvent(checkSaved("Through HTTP.docs-note"), "other", "")
 
+	code, err := env.betty.CreateShareCode("link", "")
+	require.NoError(t, err)
+	perms := permission.Set{{Type: consts.Files, Verbs: permission.ALL}}
+	_, err = permission.CreateShareSet(env.betty, nil, consts.Apps+"/drive",
+		map[string]string{"link": code}, nil, permission.Permission{Permissions: perms}, nil, true)
+	require.NoError(t, err)
+	visitor := w
+	visitor.token = code
+	visitor.patch(fileID, `{"name":"Through a link over HTTP.docs-note"}`)
+	checkEvent(checkSaved("Through a link over HTTP.docs-note"), "other", "")
+
 	// Select the local shortcut so the original person's token is attributable.
 	bettySharing, err := sharing.FindSharing(env.betty, env.firstSharingID)
 	require.NoError(t, err)
@@ -137,6 +150,9 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 	patchName(fileID, "Through local proxy.docs-note")
 	checkEvent(checkSaved("Through local proxy.docs-note"), "member",
 		fmt.Sprintf(`{"instance":%q,"email":"betty@example.net"}`, strings.TrimPrefix(env.tsB.URL, "http://")))
+
+	visitor.patch(fileID, `{"name":"Through a local link.docs-note"}`)
+	checkEvent(checkSaved("Through a local link.docs-note"), "other", "")
 
 	otherCode, _ := driveProxyOtherMemberCodes(t, env)
 	other := w
@@ -161,5 +177,5 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 	private, err := env.acme.VFS().FileByID(outside.ID())
 	require.NoError(t, err)
 	require.Equal(t, "Still private.docs-note", private.DocName)
-	require.Len(t, readJobs(), 3, "no job for an unchanged name, ordinary file, folder move, type change or private file")
+	require.Len(t, readJobs(), 5, "no job for an unchanged name, ordinary file, folder move, type change or private file")
 }
