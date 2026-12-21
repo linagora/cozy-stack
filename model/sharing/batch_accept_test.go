@@ -257,7 +257,7 @@ func ownerStep(t *testing.T, owner *instance.Instance, s *Sharing, i int, recipi
 	t.Helper()
 	codes, err := s.createInteractCodes(owner, []int{i})
 	require.NoError(t, err)
-	r, err := s.invitation(owner, &s.Credentials[i-1], interactCodeOf(codes, &s.Members[i], i))
+	r, err := s.invitation(owner, &s.Credentials[i-1], s.interactCodeOf(codes, &s.Members[i], i))
 	require.NoError(t, err)
 	require.NoError(t, r.CreateRequest(recipient))
 	answer, err := r.prepareAnswer(recipient, s.Credentials[i-1].State)
@@ -298,7 +298,7 @@ func TestBatchCreatesTheCodeOfAMemberAddedAgain(t *testing.T) {
 	got, err := FindSharing(recipients[1], s.SID)
 	require.NoError(t, err)
 	assert.Equal(t, state, got.Credentials[0].State)
-	assert.Equal(t, interactCodeOf(interact.Codes, &s.Members[2], 2), got.Credentials[0].DriveToken)
+	assert.Equal(t, s.interactCodeOf(interact.Codes, &s.Members[2], 2), got.Credentials[0].DriveToken)
 }
 
 func TestBatchDeletesTheClientOfARefusedAnswer(t *testing.T) {
@@ -318,7 +318,7 @@ func TestBatchDeletesTheClientOfARefusedAnswer(t *testing.T) {
 	}
 	before := countClients()
 
-	_, err = s.acceptLocalMember(owner, 1, interactCodeOf(codes, &s.Members[1], 1), 0)
+	_, err = s.acceptLocalMember(owner, 1, s.interactCodeOf(codes, &s.Members[1], 1), 0)
 	require.ErrorIs(t, err, ErrAlreadyAccepted)
 	assert.Equal(t, before, countClients())
 	latest, err := FindSharing(owner, s.SID)

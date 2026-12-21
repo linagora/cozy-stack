@@ -141,22 +141,17 @@ func (s *Sharing) GetInteractCode(inst *instance.Instance, member *Member, membe
 
 	// If we already have a code for this member, let's use it
 	indexKey := keyFromMemberIndex(memberIndex)
-	for key, code := range interact.Codes {
-		if key == "" {
-			continue
-		}
-		if key == member.Instance || key == member.Email || key == indexKey {
-			if needUpdate {
-				_, err := permission.CreateShareInteractSet(inst, s.SID, nil, permission.Permission{
-					Permissions: set,
-					Metadata:    interact.Metadata,
-				})
-				if err != nil {
-					return "", err
-				}
+	if key := s.memberCodeKey(interact.Codes, member, memberIndex); key != "" {
+		if needUpdate {
+			_, err := permission.CreateShareInteractSet(inst, s.SID, nil, permission.Permission{
+				Permissions: set,
+				Metadata:    interact.Metadata,
+			})
+			if err != nil {
+				return "", err
 			}
-			return code, nil
 		}
+		return interact.Codes[key], nil
 	}
 
 	// Else, create a code and add it to the permission doc
@@ -208,7 +203,7 @@ func (s *Sharing) createInteractCodes(inst *instance.Instance, indexes []int) (m
 	codes := make(map[string]string)
 	for _, i := range indexes {
 		m := &s.Members[i]
-		if interact != nil && interactCodeOf(interact.Codes, m, i) != "" {
+		if interact != nil && s.interactCodeOf(interact.Codes, m, i) != "" {
 			continue
 		}
 		key := previewCodeKey(m, i)
@@ -228,11 +223,32 @@ func (s *Sharing) createInteractCodes(inst *instance.Instance, indexes []int) (m
 	return stored.Codes, nil
 }
 
-// interactCodeOf returns the share-interact code of a member, or "". It reads
-// only the member's own key, as the creators write it: a member with an email
-// never gets the code of a URL-only member with the same URL.
-func interactCodeOf(codes map[string]string, m *Member, index int) string {
-	return codes[previewCodeKey(m, index)]
+// interactCodeOf returns the share-interact code of a member, or "".
+func (s *Sharing) interactCodeOf(codes map[string]string, m *Member, index int) string {
+	return codes[s.memberCodeKey(codes, m, index)]
+}
+
+// memberCodeKey returns the key of a member's code in codes, or "". The
+// member's own key comes first: its email, else its URL, else its index, as
+// the codes are created. An older key counts only if no other member has it,
+// so that a member with an email and a URL-only member with the same URL never
+// share a code.
+func (s *Sharing) memberCodeKey(codes map[string]string, m *Member, index int) string {
+	for n, key := range []string{previewCodeKey(m, index), m.Email, m.Instance, keyFromMemberIndex(index)} {
+		if key != "" && codes[key] != "" && (n == 0 || !s.otherMemberHasKey(key, index)) {
+			return key
+		}
+	}
+	return ""
+}
+
+func (s *Sharing) otherMemberHasKey(key string, index int) bool {
+	for i, other := range s.Members {
+		if i != index && (other.Email == key || other.Instance == key) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Sharing) createInteractPermissions(inst *instance.Instance, m *Member) (string, error) {
@@ -318,15 +334,9 @@ func (s *Sharing) RemoveInteractPermissionsForAMember(inst *instance.Instance, m
 		return err
 	}
 
-	indexKey := keyFromMemberIndex(memberIndex)
-	for key := range interact.Codes {
-		if key == "" {
-			continue
-		}
-		if key == m.Instance || key == m.Email || key == indexKey {
-			delete(interact.Codes, key)
-			return couchdb.UpdateDoc(inst, interact)
-		}
+	if key := s.memberCodeKey(interact.Codes, m, memberIndex); key != "" {
+		delete(interact.Codes, key)
+		return couchdb.UpdateDoc(inst, interact)
 	}
 	return nil
 }
@@ -407,6 +417,13 @@ func (s *Sharing) FindMemberByCode(perms *permission.Permission, sharecode strin
 		return nil, ErrMemberNotFound
 	}
 
+	// The member whose own key it is first: a URL-only member and a member
+	// with an email can have the same URL.
+	for i := range s.Members {
+		if previewCodeKey(&s.Members[i], i) == emailOrInstance {
+			return &s.Members[i], nil
+		}
+	}
 	for i, m := range s.Members {
 		if m.Email == emailOrInstance {
 			return &s.Members[i], nil
@@ -433,10 +450,13 @@ func (s *Sharing) memberInteractCode(inst *instance.Instance, m *Member) (string
 	if err != nil {
 		return "", err
 	}
-	if code, ok := interact.Codes[m.Instance]; ok {
-		return code, nil
+	index := -1
+	for i := range s.Members {
+		if &s.Members[i] == m {
+			index = i
+		}
 	}
-	return interact.Codes[m.Email], nil
+	return s.interactCodeOf(interact.Codes, m, index), nil
 }
 
 // CodeMember identifies the member and whether the code belongs to a drive.
