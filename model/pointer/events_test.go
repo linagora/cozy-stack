@@ -119,6 +119,7 @@ func TestEventRequest(t *testing.T) {
 }
 
 func TestEventRetry(t *testing.T) {
+	require.True(t, retryEvent(nil))
 	require.True(t, retryEvent(errors.New("broker down")))
 	require.True(t, retryEvent(fmt.Errorf("rabbitmq publish: %w", context.DeadlineExceeded)))
 	require.False(t, retryEvent(&rabbitmq.PublishReturnedError{}))

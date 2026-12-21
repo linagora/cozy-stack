@@ -164,9 +164,7 @@ func TestPointerTrashCapture(t *testing.T) {
 	var dirIDs []string
 	var last time.Time
 	for _, ev := range events(t) {
-		if ev.Item.ID != doc.ID() || (ev.Action != capture.Trashed && ev.Action != capture.Restored) {
-			continue
-		}
+		require.Equal(t, doc.ID(), ev.Item.ID)
 		actions = append(actions, ev.Action)
 		dirIDs = append(dirIDs, ev.Item.DirID)
 		require.Equal(t, pointer, ev.Item.Pointer)
