@@ -210,7 +210,7 @@ func TestImportTrashedFolders(t *testing.T) {
 	assert.True(t, file.Trashed)
 }
 
-func TestImportSkipsTheBitwardenSettingsUnderAnotherName(t *testing.T) {
+func TestImportSkipsTheLocalSettingsByTheirID(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
 	}
@@ -227,10 +227,18 @@ func TestImportSkipsTheBitwardenSettingsUnderAnotherName(t *testing.T) {
 
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	w, err := zw.Create(ExportDataDir + "/" + consts.Settings + "/planted.json")
-	require.NoError(t, err)
-	_, err = w.Write([]byte(`{"_id": "` + consts.BitwardenSettingsID + `", "encrypted_organization_key": "box"}`))
-	require.NoError(t, err)
+	entries := map[string]string{
+		"planted":              consts.BitwardenSettingsID,
+		"io.cozy.settings.foo": "io.cozy.settings.foo",
+		// The export joins the entry path, which collapses the repeated slash.
+		"app/foo": "app//foo",
+	}
+	for name, id := range entries {
+		w, err := zw.Create(ExportDataDir + "/" + consts.Settings + "/" + name + ".json")
+		require.NoError(t, err)
+		_, err = w.Write([]byte(`{"_id": "` + id + `", "encrypted_organization_key": "box"}`))
+		require.NoError(t, err)
+	}
 	require.NoError(t, zw.Close())
 	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
 	require.NoError(t, err)
@@ -245,4 +253,7 @@ func TestImportSkipsTheBitwardenSettingsUnderAnotherName(t *testing.T) {
 	var doc couchdb.JSONDoc
 	err = couchdb.GetDoc(inst, consts.Settings, consts.BitwardenSettingsID, &doc)
 	assert.True(t, couchdb.IsNotFoundError(err), "the bitwarden settings must not be imported, got %v", err)
+	for _, id := range []string{"io.cozy.settings.foo", "app//foo"} {
+		assert.NoError(t, couchdb.GetDoc(inst, consts.Settings, id, &doc), "%s must be imported", id)
+	}
 }

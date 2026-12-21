@@ -149,14 +149,6 @@ func (im *importer) importZip(zr *zip.Reader) error {
 				errm = multierror.Append(errm, err)
 			}
 			continue
-		case consts.Settings:
-			// Keep the email, public name and stuff related to the cloudery
-			// from the destination Cozy. Same for the bitwarden settings
-			// derived from the passphrase.
-			// The personal usage is the destination member's Twake Quota state.
-			if id == consts.InstanceSettingsID || id == consts.BitwardenSettingsID || id == consts.PersonalUsageID {
-				continue
-			}
 		case consts.Apps, consts.Konnectors:
 			im.installApp(id)
 			continue
@@ -200,9 +192,16 @@ func (im *importer) importZip(zr *zip.Reader) error {
 			errm = multierror.Append(errm, err)
 			continue
 		}
-		// The special cases above check the entry name, but the _id inside is written.
-		if doctype == consts.Settings && doc["_id"] != id {
-			continue
+		if doctype == consts.Settings {
+			// Keep the email, public name and stuff related to the cloudery
+			// from the destination Cozy. Same for the bitwarden settings
+			// derived from the passphrase.
+			// The personal usage is the destination member's Twake Quota state.
+			// The _id inside is written, whatever the entry name.
+			switch doc["_id"] {
+			case consts.InstanceSettingsID, consts.BitwardenSettingsID, consts.PersonalUsageID:
+				continue
+			}
 		}
 		delete(doc, "_rev")
 		if doctype == consts.OAuthClients {
