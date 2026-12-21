@@ -37,8 +37,53 @@ const InteractiveSharingQueryParam = "interactive"
 // cozy. For a drive, driveToken is the recipient's share-interact code, or
 // empty to look it up.
 func (m *Member) CreateSharingRequest(inst *instance.Instance, s *Sharing, c *Credentials, u *url.URL, driveToken string) error {
+	invitation, err := s.invitation(inst, c, driveToken)
+	if err != nil {
+		return err
+	}
+	var creds *interface{}
+	if invitation.Credentials != nil {
+		var list interface{} = invitation.Credentials
+		creds = &list
+	}
+	sh := APISharing{invitation, creds, nil}
+	data, err := jsonapi.MarshalObject(&sh)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(jsonapi.Document{Data: &data})
+	if err != nil {
+		return err
+	}
+	opts := request.Options{
+		Method: http.MethodPut,
+		Scheme: u.Scheme,
+		Domain: u.Host,
+		Path:   "/sharings/" + s.SID,
+		Headers: request.Headers{
+			echo.HeaderAccept:      jsonapi.ContentType,
+			echo.HeaderContentType: jsonapi.ContentType,
+		},
+		Queries: u.Query(),
+		Body:    bytes.NewReader(body),
+	}
+	res, err := request.Req(&opts)
+	if res != nil && res.StatusCode == http.StatusConflict {
+		return ErrAlreadyAccepted
+	}
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	return nil
+}
+
+// invitation returns the sharing as the recipient with these credentials
+// receives it: the instances of the other members are private. For a drive,
+// driveToken is the recipient's share-interact code, or empty to look it up.
+func (s *Sharing) invitation(inst *instance.Instance, c *Credentials, driveToken string) (*Sharing, error) {
 	if len(c.XorKey) == 0 {
-		return ErrInvalidSharing
+		return nil, ErrInvalidSharing
 	}
 
 	rules := s.Rules
@@ -96,74 +141,41 @@ func (m *Member) CreateSharingRequest(inst *instance.Instance, s *Sharing, c *Cr
 		members[memberIndex].Status = MemberStatusPendingInvitation
 	}
 
-	var creds *interface{}
+	var creds []Credentials
 	if s.Drive {
 		token := driveToken
 		if token == "" {
 			var err error
 			if token, err = s.GetInteractCode(inst, &s.Members[memberIndex], memberIndex); err != nil {
-				return err
+				return nil, err
 			}
 		}
-		var list interface{} = []Credentials{{
+		creds = []Credentials{{
 			DriveToken: token,
 			State:      c.State,
 		}}
-		creds = &list
 	}
 
-	sh := APISharing{
-		&Sharing{
-			SID:           s.SID,
-			Drive:         s.Drive,
-			DriveRootType: s.DriveRootType,
-			OrgDrive:      s.OrgDrive,
-			Active:        false,
-			Owner:         false,
-			Open:          s.Open,
-			AccessMode:    s.AccessMode,
-			Description:   s.Description,
-			AppSlug:       s.AppSlug,
-			PreviewPath:   s.PreviewPath,
-			CreatedAt:     s.CreatedAt,
-			UpdatedAt:     s.UpdatedAt,
-			Rules:         rules,
-			Members:       members,
-			Groups:        s.Groups,
-			NbFiles:       s.countFiles(inst),
-		},
-		creds,
-		nil,
-	}
-	data, err := jsonapi.MarshalObject(&sh)
-	if err != nil {
-		return err
-	}
-	body, err := json.Marshal(jsonapi.Document{Data: &data})
-	if err != nil {
-		return err
-	}
-	opts := request.Options{
-		Method: http.MethodPut,
-		Scheme: u.Scheme,
-		Domain: u.Host,
-		Path:   "/sharings/" + s.SID,
-		Headers: request.Headers{
-			echo.HeaderAccept:      jsonapi.ContentType,
-			echo.HeaderContentType: jsonapi.ContentType,
-		},
-		Queries: u.Query(),
-		Body:    bytes.NewReader(body),
-	}
-	res, err := request.Req(&opts)
-	if res != nil && res.StatusCode == http.StatusConflict {
-		return ErrAlreadyAccepted
-	}
-	if err != nil {
-		return err
-	}
-	res.Body.Close()
-	return nil
+	return &Sharing{
+		SID:           s.SID,
+		Drive:         s.Drive,
+		DriveRootType: s.DriveRootType,
+		OrgDrive:      s.OrgDrive,
+		Active:        false,
+		Owner:         false,
+		Open:          s.Open,
+		AccessMode:    s.AccessMode,
+		Description:   s.Description,
+		AppSlug:       s.AppSlug,
+		PreviewPath:   s.PreviewPath,
+		CreatedAt:     s.CreatedAt,
+		UpdatedAt:     s.UpdatedAt,
+		Rules:         rules,
+		Members:       members,
+		Groups:        s.Groups,
+		NbFiles:       s.countFiles(inst),
+		Credentials:   creds,
+	}, nil
 }
 
 // countFiles returns the number of files that should be uploaded on the
@@ -522,39 +534,11 @@ func (s *Sharing) sendAnswer(inst *instance.Instance, state string) error {
 	if s.Members[0].Instance == "" || err != nil {
 		return ErrInvalidSharing
 	}
-	cli, err := CreateOAuthClient(inst, &s.Members[0])
+	ac, err := s.prepareAnswer(inst, state)
 	if err != nil {
 		return err
 	}
-	token, err := CreateAccessToken(inst, cli, s.SID, permission.ALL)
-	if err != nil {
-		return err
-	}
-	name, err := csettings.PublicName(inst)
-	if err != nil {
-		inst.Logger().WithNamespace("sharing").
-			Infof("No name for instance %v", inst)
-	}
-	ac := APICredentials{
-		Credentials: &Credentials{
-			State:       state,
-			Client:      ConvertOAuthClient(cli),
-			AccessToken: token,
-		},
-		PublicName: name,
-		CID:        s.SID,
-	}
-	if s.FirstBitwardenOrganizationRule() != nil {
-		setting, err := settings.Get(inst)
-		if err != nil {
-			return err
-		}
-		ac.Bitwarden = &APIBitwarden{
-			UserID:    inst.ID(),
-			PublicKey: setting.PublicKey,
-		}
-	}
-	data, err := jsonapi.MarshalObject(&ac)
+	data, err := jsonapi.MarshalObject(ac)
 	if err != nil {
 		return err
 	}
@@ -577,7 +561,7 @@ func (s *Sharing) sendAnswer(inst *instance.Instance, state string) error {
 		// A refused answer is not saved by the owner, and the next try makes
 		// another client. Any other failure may follow a save.
 		if res != nil && res.StatusCode == http.StatusConflict {
-			refused := &Credentials{InboundClientID: cli.ClientID}
+			refused := &Credentials{InboundClientID: ac.Client.ClientID}
 			if err := DeleteOAuthClient(inst, &s.Members[0], refused); err != nil {
 				inst.Logger().WithNamespace("sharing").
 					Warnf("Cannot delete the client of a refused answer: %s", err)
@@ -586,7 +570,54 @@ func (s *Sharing) sendAnswer(inst *instance.Instance, state string) error {
 		return fmt.Errorf("%w: %w", ErrRequestFailed, err)
 	}
 	defer res.Body.Close()
+	var creds Credentials
+	if _, err = jsonapi.BindResponse(res.Body, &creds); err != nil {
+		return ErrRequestFailed
+	}
+	return s.saveResponse(inst, ac.Client.ClientID, &creds)
+}
 
+// prepareAnswer creates on the recipient the client and the token that the
+// owner will use, and returns the answer that carries them.
+func (s *Sharing) prepareAnswer(inst *instance.Instance, state string) (*APICredentials, error) {
+	cli, err := CreateOAuthClient(inst, &s.Members[0])
+	if err != nil {
+		return nil, err
+	}
+	token, err := CreateAccessToken(inst, cli, s.SID, permission.ALL)
+	if err != nil {
+		return nil, err
+	}
+	name, err := csettings.PublicName(inst)
+	if err != nil {
+		inst.Logger().WithNamespace("sharing").
+			Infof("No name for instance %v", inst)
+	}
+	ac := APICredentials{
+		Credentials: &Credentials{
+			State:       state,
+			Client:      ConvertOAuthClient(cli),
+			AccessToken: token,
+		},
+		PublicName: name,
+		CID:        s.SID,
+	}
+	if s.FirstBitwardenOrganizationRule() != nil {
+		setting, err := settings.Get(inst)
+		if err != nil {
+			return nil, err
+		}
+		ac.Bitwarden = &APIBitwarden{
+			UserID:    inst.ID(),
+			PublicKey: setting.PublicKey,
+		}
+	}
+	return &ac, nil
+}
+
+// saveResponse saves on the recipient the credentials returned by the owner
+// for an answer made with the client inboundClientID.
+func (s *Sharing) saveResponse(inst *instance.Instance, inboundClientID string, creds *Credentials) error {
 	for i, m := range s.Members {
 		if i > 0 && m.Instance != "" {
 			if m.Status == MemberStatusMailNotSent ||
@@ -597,16 +628,12 @@ func (s *Sharing) sendAnswer(inst *instance.Instance, state string) error {
 		}
 	}
 
-	if err = s.SetupReceiver(inst); err != nil {
+	if err := s.SetupReceiver(inst); err != nil {
 		return err
 	}
 
-	var creds Credentials
-	if _, err = jsonapi.BindResponse(res.Body, &creds); err != nil {
-		return ErrRequestFailed
-	}
 	s.Credentials[0].XorKey = creds.XorKey
-	s.Credentials[0].InboundClientID = cli.ClientID
+	s.Credentials[0].InboundClientID = inboundClientID
 	s.Credentials[0].AccessToken = creds.AccessToken
 	s.Credentials[0].Client = creds.Client
 	s.Active = true
@@ -765,16 +792,28 @@ func (s *Sharing) saveAnswer(inst *instance.Instance, i int, loaded Credentials,
 	return nil
 }
 
-// ProcessAnswer takes somes credentials and update the sharing with those.
+// ProcessAnswer takes somes credentials and update the sharing with those,
+// then sets up the sharing for the member who answered.
 func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) (*APICredentials, error) {
-	if !s.Owner || len(s.Members) != len(s.Credentials)+1 {
-		return nil, ErrInvalidSharing
-	}
-	if err := requireOAuthCredentials(creds); err != nil {
+	ac, m, err := s.processAnswer(inst, creds)
+	if err != nil {
 		return nil, err
 	}
+	go s.Setup(inst, m)
+	return ac, nil
+}
+
+// processAnswer saves an answer on the owner and returns the credentials for
+// the member who answered, and this member.
+func (s *Sharing) processAnswer(inst *instance.Instance, creds *APICredentials) (*APICredentials, *Member, error) {
+	if !s.Owner || len(s.Members) != len(s.Credentials)+1 {
+		return nil, nil, ErrInvalidSharing
+	}
+	if err := requireOAuthCredentials(creds); err != nil {
+		return nil, nil, err
+	}
 	if creds.State == "" {
-		return nil, ErrInvalidSharing
+		return nil, nil, ErrInvalidSharing
 	}
 	deadline := time.Now().Add(answerDeadline)
 	for i, c := range s.Credentials {
@@ -783,7 +822,7 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 			// the state is sent by mail: someone else must not take their place.
 			if c.Client != nil {
 				if err := s.checkIssuedByMember(&s.Members[i+1], creds); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 			// Stage member changes on a local copy and only write them back
@@ -801,7 +840,7 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 			// Create the credentials for the recipient
 			cli, err := CreateOAuthClient(inst, &member)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			ac.Credentials.Client = ConvertOAuthClient(cli)
 			var verb permission.VerbSet
@@ -814,7 +853,7 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 			}
 			token, err := CreateAccessToken(inst, cli, s.SID, verb)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			ac.Credentials.AccessToken = token
 
@@ -845,7 +884,7 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 					inst.Logger().WithNamespace("sharing").
 						Warnf("Cannot delete the client of a refused answer: %s", err)
 				}
-				return nil, err
+				return nil, nil, err
 			}
 			s.deletePreviousClients(inst, i)
 			if creds.Bitwarden != nil {
@@ -855,14 +894,13 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 					// sentinel stays bare, as wrapErrors matches it by equality.
 					inst.Logger().WithNamespace("sharing").
 						Warnf("Cannot save the bitwarden member: %s", err)
-					return nil, ErrInternalServerError
+					return nil, nil, ErrInternalServerError
 				}
 			}
-			go s.Setup(inst, &s.Members[i+1])
-			return &ac, nil
+			return &ac, &s.Members[i+1], nil
 		}
 	}
-	return nil, ErrMemberNotFound
+	return nil, nil, ErrMemberNotFound
 }
 
 // ChangeOwnerAddress is used when the owner of the sharing has moved their
