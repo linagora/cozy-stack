@@ -44,7 +44,7 @@ Every event comes from `capture.Record`, called once the action has succeeded.
 | The handlers of `web/files`, `web/notes` and `web/shortcuts` that write a file or folder | the personal drive, the shared drives (their requests run these handlers through the proxy), the public links | `middlewares.RecordWrite(c, action, item)`: the actor, and the sharing or link of the request |
 | The moves and copies to a shared drive of the same stack (`web/sharings/move.go`) | the folders and files they create on the destination, or the one they move between two drives of an instance | the member, as the owner of the drive knows them, and the drive |
 | The routes that read a file or list a folder, next to `RecordActivity` and the `Track*` calls of `web/publiclinkevents` (ADR 016, point 1), not yet | the reads: `opened`, `downloaded` | the actor, and the sharing or link of the request |
-| The change of a note (`PatchNote`), not yet | the notes: `updated` | the actor, and the sharing or link of the request |
+| The change of a note (`PatchNote`) | the notes: `updated` | the actor, and the sharing or link of the request |
 | The Office callback (ADR 016, point 2), not yet | the Office documents: `updated` | each person of the editing session |
 
 - `Record` calls, in the request, each consumer whose `wants` accepts the event. A consumer that panics is logged and stops neither the others nor the request.
@@ -81,7 +81,8 @@ The routes that a member or the visitor of a link can reach, and that write a fi
 | `DELETE /files/trash/:file-id`, and the same on a shared drive | none: a deletion |
 | `POST /files/:file-id/versions`, and the same on a shared drive | none: a new version with the same content |
 | the routes of the references (`relationships`), `POST /sharings/drives/:id/:file-id/drives` | none: metadata |
-| `PATCH /notes/:id`, `PUT /notes/:id/title`, `POST /notes/:id/sync`, `PUT /notes/:id/schema` | `updated`, not yet |
+| `PATCH /notes/:id` | `updated`: a request with no step is refused |
+| `PUT /notes/:id/title`, `POST /notes/:id/sync`, `PUT /notes/:id/schema` | none: a rename, the write of changes already captured, the schema of the editor |
 | `POST /office/callback` | `updated`, not yet |
 | `POST /office/keys/:key` | none: the conflict copy that the stack makes of a document |
 | `PUT /sharings/:sharing-id/io.cozy.files/:id` and its `/metadata`, `POST /sharings/:sharing-id/_bulk_docs` | none: the synchronized shares are not supported |
