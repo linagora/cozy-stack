@@ -459,6 +459,15 @@ func TestRealtime(t *testing.T) {
 			ws.Expect().CloseMessage().Code(websocket.ClosePolicyViolation)
 		})
 
+		t.Run("ChangedWithTheSameCode", func(t *testing.T) {
+			perm, ws := openLink(t, "closed-changed", nil)
+			perm.ExpiresAt = time.Now().Add(time.Hour).Format(time.RFC3339)
+			require.NoError(t, couchdb.UpdateDoc(inst, perm))
+			ws.Expect().CloseMessage().Code(websocket.ClosePolicyViolation)
+			// The code still works: a new socket takes the new rules.
+			openSocket(t, perm.Codes["link"])
+		})
+
 		t.Run("Expired", func(t *testing.T) {
 			_, ws := openLink(t, "closed-expired", time.Now().Add(3*time.Second).Format(time.RFC3339))
 			ws.Expect().CloseMessage().Code(websocket.ClosePolicyViolation)

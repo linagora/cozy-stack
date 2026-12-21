@@ -386,14 +386,15 @@ func Ws(c echo.Context) error {
 				return nil
 			}
 		case <-ticker.C:
-			if s := share.Load(); s != nil && !s.stillWorks(c, inst) {
-				closeShareSocket(ws)
-				return nil
-			}
 			if err := ws.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
 				return err
 			}
 			if err := ws.WriteMessage(websocket.PingMessage, []byte{}); err != nil {
+				return nil
+			}
+			// After the ping: a slow check must not delay it past pongWait.
+			if s := share.Load(); s != nil && !s.stillWorks(c, inst) {
+				closeShareSocket(ws)
 				return nil
 			}
 		}
