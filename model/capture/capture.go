@@ -37,9 +37,7 @@ func Register(wants func(Event) bool, consumer Consumer) {
 func Record(inst *instance.Instance, e Event) {
 	e.Time = time.Now()
 	for _, r := range registered() {
-		if r.wants(e) {
-			consumeSafely(r.consume, inst, e)
-		}
+		giveSafely(r, inst, e)
 	}
 }
 
@@ -49,13 +47,15 @@ func registered() []registration {
 	return consumers
 }
 
-// consumeSafely keeps the request running when a consumer panics.
-func consumeSafely(consume Consumer, inst *instance.Instance, e Event) {
+// giveSafely keeps the request running when a consumer or its filter panics.
+func giveSafely(r registration, inst *instance.Instance, e Event) {
 	defer func() {
-		if r := recover(); r != nil {
+		if rec := recover(); rec != nil {
 			inst.Logger().WithNamespace("capture").
-				Errorf("[panic] %v: %s", r, debug.Stack())
+				Errorf("[panic] %v: %s", rec, debug.Stack())
 		}
 	}()
-	consume(inst, e)
+	if r.wants(e) {
+		r.consume(inst, e)
+	}
 }
