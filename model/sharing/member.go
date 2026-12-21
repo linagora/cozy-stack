@@ -155,8 +155,9 @@ type Credentials struct {
 	// still to delete
 	PreviousInboundClientIDs []string `json:"previous_inbound_client_ids,omitempty"`
 
-	// Batch marks, on the owner, a member that the batch invites and accepts
-	Batch bool `json:"batch,omitempty"`
+	// BatchPending marks, on the owner, a member that the batch has to invite
+	// and accept
+	BatchPending bool `json:"batch_pending,omitempty"`
 }
 
 // AddGroupsAndContacts adds a list of contacts on the sharer cozy
