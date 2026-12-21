@@ -554,7 +554,16 @@ func Mkdir(fs VFS, name string, tags []string) (*DirDoc, error) {
 // MkdirAll creates a directory named path, along with any necessary
 // parents, and returns nil, or else returns an error.
 func MkdirAll(fs VFS, name string) (*DirDoc, error) {
+	dir, _, err := MkdirAllCreated(fs, name)
+	return dir, err
+}
+
+// MkdirAllCreated is MkdirAll, and also tells whether this call created the
+// directory named path: false when it already existed, even when another
+// request created it during the call.
+func MkdirAllCreated(fs VFS, name string) (*DirDoc, bool, error) {
 	var err error
+	created := false
 	var dirs []string
 	var base, file string
 	var parent *DirDoc
@@ -568,27 +577,29 @@ func MkdirAll(fs VFS, name string) (*DirDoc, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		break
 	}
 
 	for i := len(dirs) - 1; i >= 0; i-- {
+		fullpath := path.Join(parent.Fullpath, dirs[i])
 		parent, err = NewDirDocWithParent(dirs[i], parent, nil)
 		if err == nil {
 			parent.CozyMetadata = NewCozyMetadata("")
 			err = fs.CreateDir(parent)
+			created = err == nil
 			// XXX MkdirAll has no lock, so we have to consider the risk of a race condition
 			if os.IsExist(err) {
-				parent, err = fs.DirByPath(path.Join(parent.Fullpath, dirs[i]))
+				parent, err = fs.DirByPath(fullpath)
 			}
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 
-	return parent, nil
+	return parent, created, nil
 }
 
 // Remove removes the specified named file or directory.
