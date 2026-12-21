@@ -211,7 +211,7 @@ func (s *Sharing) createInteractCodes(inst *instance.Instance, indexes []int) (m
 		if interact != nil && interactCodeOf(interact.Codes, m, i) != "" {
 			continue
 		}
-		key := cmp.Or(m.Email, m.Instance, keyFromMemberIndex(i))
+		key := previewCodeKey(m, i)
 		code, err := inst.CreateShareCode("interact:"+s.SID+":"+key, permission.ShareInteractPermissionID(s.SID))
 		if err != nil {
 			return nil, err
@@ -228,14 +228,11 @@ func (s *Sharing) createInteractCodes(inst *instance.Instance, indexes []int) (m
 	return stored.Codes, nil
 }
 
-// interactCodeOf returns the share-interact code of a member, or "".
+// interactCodeOf returns the share-interact code of a member, or "". It reads
+// only the member's own key, as the creators write it: a member with an email
+// never gets the code of a URL-only member with the same URL.
 func interactCodeOf(codes map[string]string, m *Member, index int) string {
-	for _, key := range []string{m.Instance, m.Email, keyFromMemberIndex(index)} {
-		if code := codes[key]; key != "" && code != "" {
-			return code
-		}
-	}
-	return ""
+	return codes[previewCodeKey(m, index)]
 }
 
 func (s *Sharing) createInteractPermissions(inst *instance.Instance, m *Member) (string, error) {

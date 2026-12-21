@@ -1,6 +1,7 @@
 package sharing
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1421,30 +1422,41 @@ func TestSendInvitationsWritesTheDriveCodesOnce(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	// The first member has no email, and all share the same URL.
 	const n = 20
+	email := func(i int) string {
+		if i == 0 {
+			return ""
+		}
+		return fmt.Sprintf("member%d@cozy.tools", i)
+	}
 	s := createDriveSharingForGroupTest(t, inst, "Many members")
 	for i := range n {
-		s.Members = append(s.Members, Member{
-			Status: MemberStatusMailNotSent, Email: fmt.Sprintf("member%d@cozy.tools", i), Instance: srv.URL,
-		})
+		s.Members = append(s.Members, Member{Status: MemberStatusMailNotSent, Email: email(i), Instance: srv.URL})
 		s.Credentials = append(s.Credentials, Credentials{State: fmt.Sprintf("state%d", i), XorKey: MakeXorKey()})
 	}
 	require.NoError(t, couchdb.UpdateDoc(inst, s))
 
 	require.NoError(t, s.SendInvitations(inst, nil))
+	srv.Close() // waits for the handlers
 	interact, err := permission.GetForShareInteract(inst, s.SID)
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(interact.Rev(), "1-"), "one write for all the codes, got %s", interact.Rev())
 	stored, err := FindSharing(inst, s.SID)
 	require.NoError(t, err)
 	assert.Len(t, tokens, n)
+	sent := make(map[string]bool)
 	for i := range n {
-		email := fmt.Sprintf("member%d@cozy.tools", i)
-		assert.NotEmpty(t, interact.Codes[email])
-		assert.Equal(t, interact.Codes[email], tokens[fmt.Sprintf("state%d", i)], "one request with the stored token")
-		assert.Empty(t, invitationStates(t, inst, email))
+		code := interact.Codes[cmp.Or(email(i), srv.URL)]
+		assert.NotEmpty(t, code)
+		assert.Equal(t, code, tokens[fmt.Sprintf("state%d", i)], "one request with the member's own token")
+		sent[code] = true
+		if i > 0 {
+			assert.Empty(t, invitationStates(t, inst, email(i)))
+		}
 		assert.Equal(t, MemberStatusPendingInvitation, stored.Members[i+1].Status)
 	}
+	assert.Len(t, sent, n, "no two members share a token")
 }
 
 func TestSendShortcutWithItsTokenCreatesNoCode(t *testing.T) {
@@ -1487,12 +1499,17 @@ func TestUpdateMemberStatusesKeepsAChangeMadeMeanwhile(t *testing.T) {
 	testutils.NeedCouchdb(t)
 	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
 
-	for name, change := range map[string]func(s *Sharing){
-		"revoked": func(s *Sharing) {
+	for name, tc := range map[string]struct {
+		change func(s *Sharing)
+		want   string
+	}{
+		"revoked": {func(s *Sharing) {
 			s.Members[1].Status = MemberStatusRevoked
 			s.Credentials[0] = Credentials{}
-		},
-		"invited again": func(s *Sharing) { s.Credentials[0].State = "new-state" },
+		}, MemberStatusRevoked},
+		"invited again": {func(s *Sharing) { s.Credentials[0].State = "new-state" }, MemberStatusMailNotSent},
+		"seen":          {func(s *Sharing) { s.Members[1].Status = MemberStatusSeen }, MemberStatusSeen},
+		"other change":  {func(s *Sharing) { s.Description = "renamed" }, MemberStatusPendingInvitation},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := createDriveSharingForGroupTest(t, inst, name)
@@ -1501,14 +1518,14 @@ func TestUpdateMemberStatusesKeepsAChangeMadeMeanwhile(t *testing.T) {
 			require.NoError(t, couchdb.UpdateDoc(inst, s))
 			other, err := FindSharing(inst, s.SID)
 			require.NoError(t, err)
-			change(other)
+			tc.change(other)
 			require.NoError(t, couchdb.UpdateDoc(inst, other))
 
 			s.Members[1].Status = MemberStatusPendingInvitation
-			require.NoError(t, s.updateMemberStatusesWithRetry(inst))
+			require.NoError(t, s.updateMemberStatusesWithRetry(inst, []string{"", MemberStatusPendingInvitation}))
 			stored, err := FindSharing(inst, s.SID)
 			require.NoError(t, err)
-			assert.Equal(t, other.Members[1].Status, stored.Members[1].Status)
+			assert.Equal(t, tc.want, stored.Members[1].Status)
 		})
 	}
 }
