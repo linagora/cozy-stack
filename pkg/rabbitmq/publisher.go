@@ -179,11 +179,7 @@ func (m *RabbitMQManager) Publish(ctx context.Context, req PublishRequest) error
 	if err != nil {
 		return err
 	}
-	return m.publishBody(ctx, req, body)
-}
 
-// publishBody sends pre-encoded bytes without validating the request or using req.Payload.
-func (m *RabbitMQManager) publishBody(ctx context.Context, req PublishRequest, body []byte) error {
 	conn, err := m.connection.Connect(ctx, 3)
 	if err != nil {
 		return fmt.Errorf("rabbitmq publish: connect: %w", err)
