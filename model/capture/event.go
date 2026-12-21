@@ -18,6 +18,10 @@ const (
 	Created Action = "created"
 	// Updated is for a file whose content changes.
 	Updated Action = "updated"
+	// Trashed is for a file or a folder moved to the trash.
+	Trashed Action = "trashed"
+	// Restored is for a file or a folder taken out of the trash.
+	Restored Action = "restored"
 )
 
 // Item is the file or the folder of an event, as it was at that time.
@@ -31,6 +35,8 @@ type Item struct {
 	// Mime and Class are empty for a folder.
 	Mime  string
 	Class string
+	// Pointer is the server-owned identity of a pointer file, nil otherwise.
+	Pointer *vfs.Pointer
 }
 
 // Event is one action of one actor on one item.
@@ -86,7 +92,7 @@ const (
 
 // FileItem returns the item of an event on a file.
 func FileItem(file *vfs.FileDoc) Item {
-	return Item{
+	item := Item{
 		ID:    file.DocID,
 		Type:  consts.FileType,
 		Name:  file.DocName,
@@ -94,6 +100,11 @@ func FileItem(file *vfs.FileDoc) Item {
 		Mime:  file.Mime,
 		Class: file.Class,
 	}
+	if file.Pointer != nil {
+		pointer := *file.Pointer
+		item.Pointer = &pointer
+	}
+	return item
 }
 
 // DirItem returns the item of an event on a folder.

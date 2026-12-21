@@ -73,7 +73,9 @@ The routes that a member or the visitor of a link can reach, and that write a fi
 | `POST /sharings/drives/move`, a move inside a drive | none: only the metadata changes |
 | `POST /sharings/drives/move`, to the personal drive of the person | none: they write in their own drive |
 | `PATCH /files/:file-id`, `PATCH /files/`, `PATCH /files/metadata`, `PATCH /sharings/drives/:id/:file-id` | none: a rename, a move or another metadata |
-| `DELETE /files/:file-id`, `POST /files/trash/:file-id`, `DELETE /files/trash/:file-id`, and the same on a shared drive | none: trash, restore, deletion |
+| `DELETE /files/:file-id`, and the same on a shared drive | `trashed` |
+| `POST /files/trash/:file-id`, and the same on a shared drive | `restored` |
+| `DELETE /files/trash/:file-id`, and the same on a shared drive | none: a deletion |
 | `POST /files/:file-id/versions`, and the same on a shared drive | none: a new version with the same content |
 | the routes of the references (`relationships`), `POST /sharings/drives/:id/:file-id/drives` | none: metadata |
 | `PATCH /notes/:id`, `PUT /notes/:id/title`, `POST /notes/:id/sync`, `PUT /notes/:id/schema` | `updated`, not yet |
@@ -104,6 +106,7 @@ func Register(wants func(Event) bool, consumer Consumer)
 | Mails ([ADR 016](016-adr-drive-notifications.md)) | what the toggles of the owner select (below), through a shared drive or a public link | what the owner does, the synchronized shares, the instances that do not own the sharing, the toggles that are off | per sharing or link, by person, item and action | mails, from the journal `io.cozy.sharings.activity` | the flag `drive.sharing-activity.enabled` | proposed |
 | Shared drive digest ([ADR 010](010-adr-drive-activity-digest.md)) | `created`, `updated`, `trashed` (to add) on a file, by a member of a shared drive that reports its activity | the events without a member's email | per drive, by member and folder | one event per member and top folder on the `activity` exchange | `activity: true` on the drive | on master, with its own capture (`driveactivity.Count`) |
 | Drive events ([#5362](https://github.com/linagora/cozy-stack/pull/5362)) | `created`, `updated`, `trashed` (to add) on a file, in the personal drive | for its author to say | the updates of a file | one CloudEvent per file on the `activity` exchange | `drive_activity.file_events` in the context | open pull request, with its own capture |
+| Pointer events ([ADR 012](012-adr-external-document-pointers.md)) | `trashed`, `restored` on a pointer file | the other files | none: one job per event | one CloudEvent per event on the `activity` exchange, read by the side services of Docs and Grist | a pointer file, which only the stack writes | `model/pointer/events.go` |
 
 The names of what a consumer sends out, such as its CloudEvent types, are defined with that consumer, not here.
 
