@@ -264,13 +264,21 @@ func createDirHandler(c echo.Context, fs vfs.VFS, sharedDrive *sharing.Sharing) 
 		if sharedDrive != nil {
 			return nil, jsonapi.InvalidParameter("Path", errors.New("use a parent directory ID in shared drives"))
 		}
+		created := true
 		if c.QueryParam("Recursive") == "true" {
-			doc, err = vfs.MkdirAll(fs, path)
+			doc, err = fs.DirByPath(path)
+			created = os.IsNotExist(err)
+			if created {
+				doc, err = vfs.MkdirAll(fs, path)
+			}
 		} else {
 			doc, err = vfs.Mkdir(fs, path, tags)
 		}
 		if err != nil {
 			return nil, err
+		}
+		if created {
+			recordWrite(c, capture.Created, doc, nil)
 		}
 		maybeNotifyShareByLinkUpload(c, inst, doc.DocName, doc.ID(), doc.DirID, true)
 		return NewDir(doc, sharedDrive), nil
