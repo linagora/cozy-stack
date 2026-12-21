@@ -52,6 +52,16 @@ func init() {
 	})
 
 	job.AddWorker(&job.WorkerConfig{
+		WorkerType:  sharing.BatchAcceptWorker,
+		Concurrency: runtime.NumCPU(),
+		// A run schedules the next one, which retries
+		MaxExecCount: 1,
+		Reserved:     true,
+		Timeout:      sharing.BatchAcceptTimeout,
+		WorkerFunc:   WorkerBatchAccept,
+	})
+
+	job.AddWorker(&job.WorkerConfig{
 		WorkerType:   "share-autoaccept",
 		Concurrency:  runtime.NumCPU(),
 		MaxExecCount: 4,
@@ -129,6 +139,15 @@ func WorkerMembers(ctx *job.TaskContext) error {
 		return err
 	}
 	return sharing.SendMembers(ctx, ctx.Instance, msg, job.System())
+}
+
+// WorkerBatchAccept accepts the members of a drive on the stack of its owner.
+func WorkerBatchAccept(ctx *job.TaskContext) error {
+	var msg sharing.BatchAcceptMessage
+	if err := ctx.UnmarshalMessage(&msg); err != nil {
+		return err
+	}
+	return sharing.AcceptLocalMembers(ctx, ctx.Instance, msg)
 }
 
 // WorkerGroup is used to update the list of members of sharings for a group
