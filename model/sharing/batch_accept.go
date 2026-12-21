@@ -7,6 +7,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 )
@@ -30,43 +31,55 @@ type BatchAcceptMessage struct {
 }
 
 // markLocalMembers marks for the batch the members of a drive who wait for an
-// invitation, are on this stack and trust the owner. The batch is scheduled
-// before the write, so that a crash after the write still starts it.
+// invitation, are on this stack and trust the owner. A run is scheduled when
+// a member is marked, before the write of the new marks: a crash after this
+// write, or a lost chain of runs, still gets a run.
 func (s *Sharing) markLocalMembers(inst *instance.Instance) error {
-	if !s.Drive {
+	// A blocked owner refuses the answers: its members keep the HTTP path.
+	if !s.Drive || inst.CheckInstanceBlocked() {
 		return nil
 	}
 	states := make(map[int]string)
 	for i := 1; i < len(s.Members); i++ {
-		if !s.Credentials[i-1].Batch && s.Members[i].Status == MemberStatusMailNotSent &&
-			s.localRecipient(&s.Members[i]) != nil {
+		if !s.Credentials[i-1].BatchPending && s.Members[i].Status == MemberStatusMailNotSent &&
+			s.trustingLocalRecipient(&s.Members[i]) != nil {
 			states[i] = s.Credentials[i-1].State
 		}
 	}
-	if len(states) == 0 {
+	if len(states) == 0 && len(s.markedMembers(nil)) == 0 {
 		return nil
 	}
 	if err := scheduleBatchAccept(inst, s.SID, batchStartDelay); err != nil {
 		return err
 	}
+	if len(states) == 0 {
+		return nil
+	}
 	mark := func(sh *Sharing) {
 		for i, state := range states {
 			if i < len(sh.Members) && sh.Members[i].Status == MemberStatusMailNotSent &&
 				sh.Credentials[i-1].State == state {
-				sh.Credentials[i-1].Batch = true
+				sh.Credentials[i-1].BatchPending = true
 			}
 		}
 	}
-	mark(s)
-	return updateSharingWithConflictRetry(inst, s, 3, func(latest *Sharing) bool {
+	// The caller sends the invitations of the members that it sees unmarked
+	marked := *s
+	marked.Credentials = append([]Credentials(nil), s.Credentials...)
+	mark(&marked)
+	if err := updateSharingWithConflictRetry(inst, &marked, 3, func(latest *Sharing) bool {
 		mark(latest)
 		return false
-	})
+	}); err != nil {
+		return err
+	}
+	*s = marked
+	return nil
 }
 
-// localRecipient returns the instance of a member who is on this stack and
-// trusts the owner, or nil.
-func (s *Sharing) localRecipient(m *Member) *instance.Instance {
+// trustingLocalRecipient returns the instance of a member who is on this
+// stack and trusts the owner, or nil.
+func (s *Sharing) trustingLocalRecipient(m *Member) *instance.Instance {
 	if m.Instance == "" {
 		return nil
 	}
@@ -90,8 +103,9 @@ func scheduleBatchAccept(inst *instance.Instance, sharingID string, delay time.D
 }
 
 // AcceptLocalMembers runs the batch of a sharing: it invites and accepts its
-// marked members, one at a time, without HTTP. A member that fails gets the
-// ordinary invitation when the run ends.
+// marked members, one at a time, without HTTP. When the run ends, a member
+// that failed gets the ordinary invitation, or the auto-accept job of its
+// recipient if the owner has already saved its answer.
 func AcceptLocalMembers(ctx context.Context, inst *instance.Instance, msg BatchAcceptMessage) error {
 	mu := config.Lock().LongOperation(inst, "sharings/"+msg.SharingID+"/batch")
 	if err := mu.Lock(); err != nil {
@@ -109,13 +123,15 @@ func AcceptLocalMembers(ctx context.Context, inst *instance.Instance, msg BatchA
 	if !s.Owner || len(s.markedMembers(nil)) == 0 {
 		return nil
 	}
+	log := inst.Logger().WithNamespace("sharing")
 	if err := scheduleBatchAccept(inst, s.SID, BatchAcceptTimeout+time.Minute); err != nil {
-		return err
+		// The next call of SendInvitations with marked members schedules one
+		log.Warnf("Batch of %s: no run scheduled after this one: %s", s.SID, err)
 	}
 
-	log := inst.Logger().WithNamespace("sharing")
+	nbFiles := s.countFiles(inst)
 	tried := make(map[string]bool) // by state
-	accepted, failed := 0, 0
+	accepted, skipped, invited, handedOver := 0, 0, 0, 0
 	for ctx.Err() == nil {
 		indexes := s.markedMembers(tried)
 		if len(indexes) == 0 {
@@ -131,20 +147,41 @@ func AcceptLocalMembers(ctx context.Context, inst *instance.Instance, msg BatchA
 			}
 			m := s.Members[i]
 			state := s.Credentials[i-1].State
-			if err := s.acceptLocalMember(inst, i, interactCodeOf(codes, &m, i)); err != nil {
-				log.Warnf("Batch of %s: member %d gets the ordinary invitation: %s", s.SID, i, err)
-				failed++
-			} else {
-				accepted++
-			}
 			tried[state] = true
+			done, failure := s.acceptLocalMember(inst, i, interactCodeOf(codes, &m, i), nbFiles)
+			switch {
+			case failure == nil && done:
+				accepted++
+				continue
+			case failure == nil:
+				skipped++
+				continue
+			}
+			// Drop the changes in memory of the failed member
+			if s, err = FindSharing(inst, msg.SharingID); err != nil {
+				return err
+			}
+			if s.Members[i].Status != MemberStatusReady {
+				log.Warnf("Batch of %s: member %d gets the ordinary invitation: %s", s.SID, i, failure)
+				invited++
+				continue
+			}
+			// The owner has saved the answer: finish it as a lost answer
+			log.Warnf("Batch of %s: member %d gets its auto-accept job: %s", s.SID, i, failure)
+			handedOver++
+			if recipient := LocalInstanceFromURL(m.Instance); recipient != nil {
+				if err := EnqueueAutoAccept(recipient, s.SID, state); err != nil {
+					log.Warnf("Batch of %s: no auto-accept job for member %d: %s", s.SID, i, err)
+				}
+			}
 		}
 		// Members can be added while the batch works
 		if s, err = FindSharing(inst, msg.SharingID); err != nil {
 			return err
 		}
 	}
-	log.Infof("Batch of %s: %d accepted, %d failed", s.SID, accepted, failed)
+	log.Infof("Batch of %s: %d accepted, %d skipped, %d invited, %d handed over",
+		s.SID, accepted, skipped, invited, handedOver)
 
 	if accepted > 0 {
 		s.NotifyRecipients(inst)
@@ -152,7 +189,7 @@ func AcceptLocalMembers(ctx context.Context, inst *instance.Instance, msg BatchA
 	if err := s.clearBatchMarks(inst, tried); err != nil {
 		return err
 	}
-	if failed > 0 {
+	if invited > 0 {
 		return s.sendInvitations(inst, nil, false)
 	}
 	return nil
@@ -163,7 +200,7 @@ func AcceptLocalMembers(ctx context.Context, inst *instance.Instance, msg BatchA
 func (s *Sharing) markedMembers(skip map[string]bool) []int {
 	var indexes []int
 	for i := 1; i < len(s.Members) && i <= len(s.Credentials); i++ {
-		if c := s.Credentials[i-1]; c.Batch && !skip[c.State] {
+		if c := s.Credentials[i-1]; c.BatchPending && !skip[c.State] {
 			indexes = append(indexes, i)
 		}
 	}
@@ -176,8 +213,8 @@ func (s *Sharing) clearBatchMarks(inst *instance.Instance, states map[string]boo
 	unmark := func(sh *Sharing) bool {
 		changed := false
 		for i := range sh.Credentials {
-			if sh.Credentials[i].Batch && states[sh.Credentials[i].State] {
-				sh.Credentials[i].Batch = false
+			if sh.Credentials[i].BatchPending && states[sh.Credentials[i].State] {
+				sh.Credentials[i].BatchPending = false
 				changed = true
 			}
 		}
@@ -192,78 +229,86 @@ func (s *Sharing) clearBatchMarks(inst *instance.Instance, states map[string]boo
 }
 
 // acceptLocalMember invites and accepts the member at index i, who is on this
-// stack, with the checks of the recipient's routes that it skips. A nil error
-// means that the member needs nothing more from the batch.
-func (s *Sharing) acceptLocalMember(inst *instance.Instance, i int, code string) error {
+// stack, with the checks of the recipient's routes that it skips. It returns
+// true when the member is accepted on both sides, and false with no error when
+// the batch has nothing to do for this member.
+func (s *Sharing) acceptLocalMember(inst *instance.Instance, i int, code string, nbFiles int) (bool, error) {
 	m := &s.Members[i]
 	c := s.Credentials[i-1]
 	// Ready without the mark cleared: a run stopped between the two sides.
 	if m.Status != MemberStatusMailNotSent && m.Status != MemberStatusReady {
-		return nil // revoked, or invited in another way meanwhile
+		return false, nil // revoked, or invited in another way meanwhile
 	}
-	recipient := s.localRecipient(m)
-	if recipient == nil || recipient.CheckInstanceBlocked() || tosBlocked(recipient) {
-		return errNotAcceptedByBatch
+	recipient := s.trustingLocalRecipient(m)
+	if recipient == nil || recipient.CheckInstanceBlocked() || recipient.TOSDeadlineExpired() {
+		return false, errNotAcceptedByBatch
 	}
 	if code == "" {
-		return ErrInvalidSharing
+		return false, ErrInvalidSharing
 	}
 
 	r, err := s.invitation(inst, &s.Credentials[i-1], code)
 	if err != nil {
-		return err
+		return false, err
 	}
+	r.NbFiles = nbFiles
 	if err := r.CreateRequest(recipient); err != nil {
 		if errors.Is(err, ErrAlreadyAccepted) {
-			return nil // the pair is complete
+			return true, nil // the pair is complete
 		}
-		return err
+		return false, err
 	}
 	if err := r.CreateDriveShortcut(recipient, false); err != nil {
-		return err
+		return false, err
 	}
 
 	// After CreateRequest, which takes the same lock when the request exists
 	unlock, err := r.lockAcceptance(recipient)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer unlock()
 	if r.Active {
-		return nil
+		return true, nil
 	}
 	if r.Owner || !r.Drive || len(r.Members) == 0 || r.Members[0].Instance != s.Members[0].Instance ||
 		len(r.Credentials) != 1 || r.Credentials[0].State != c.State ||
 		!IsTrustedMember(recipient, &r.Members[0]) {
-		return errNotAcceptedByBatch // the request was replaced meanwhile
+		return false, errNotAcceptedByBatch // the request was replaced meanwhile
 	}
-	// The owner holds the client of a first answer: a revocation would leave it
 	if c.Client != nil {
-		first := &Credentials{InboundClientID: c.Client.ClientID}
-		if err := DeleteOAuthClient(recipient, &r.Members[0], first); err != nil {
-			return err
+		if err := deleteFirstAnswerClient(recipient, &r.Members[0], c.Client.ClientID); err != nil {
+			return false, err
 		}
 	}
 
 	answer, err := r.prepareAnswer(recipient, c.State)
 	if err != nil {
-		return err
+		return false, err
 	}
 	back, _, err := s.processAnswer(inst, answer)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return r.saveAnswer(recipient, answer.Client.ClientID, back.Credentials)
+	if err := r.saveAnswer(recipient, answer.Client.ClientID, back.Credentials); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
-// tosBlocked is the check of the CheckTOSDeadlineExpired middleware.
-func tosBlocked(inst *instance.Instance) bool {
-	if len(inst.RegisterToken) > 0 {
-		return false
+// deleteFirstAnswerClient deletes on the recipient the client of a first
+// answer, which the owner holds: a revocation would leave it. The answer gave
+// its ID, so it is deleted only if it is this sharing's client for the owner.
+func deleteFirstAnswerClient(recipient *instance.Instance, owner *Member, clientID string) error {
+	cli, err := oauth.FindClient(recipient, clientID)
+	if couchdb.IsNotFoundError(err) {
+		return nil
 	}
-	if u, _ := inst.ManagerURL(instance.ManagerTOSURL); u == "" {
-		return false
+	if err != nil {
+		return err
 	}
-	notSigned, deadline := inst.CheckTOSNotSignedAndDeadline()
-	return notSigned && deadline == instance.TOSBlocked
+	if cli.ClientKind != "sharing" || cli.ClientURI != owner.Instance+"/" {
+		return nil
+	}
+	return DeleteOAuthClient(recipient, owner, &Credentials{InboundClientID: clientID})
 }

@@ -535,9 +535,15 @@ func (s *Sharing) CreateRequest(inst *instance.Instance) error {
 		s.Credentials = make([]Credentials, 1)
 	}
 
-	for i, m := range s.Members {
+	var emails []string
+	for _, m := range s.Members {
 		if m.Email != "" {
-			if c, err := contact.FindByEmail(inst, m.Email); err == nil {
+			emails = append(emails, m.Email)
+		}
+	}
+	if contacts, err := contact.FindByEmails(inst, emails); err == nil {
+		for i, m := range s.Members {
+			if c, ok := contacts[strings.ToLower(strings.TrimSpace(m.Email))]; ok {
 				s.Members[i].Name = c.PrimaryName()
 			}
 		}

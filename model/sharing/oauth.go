@@ -39,6 +39,7 @@ func (m *Member) CreateSharingRequest(inst *instance.Instance, s *Sharing, c *Cr
 	if err != nil {
 		return err
 	}
+	invitation.NbFiles = s.countFiles(inst)
 	var creds *interface{}
 	if invitation.Credentials != nil {
 		var list interface{} = invitation.Credentials
@@ -77,8 +78,9 @@ func (m *Member) CreateSharingRequest(inst *instance.Instance, s *Sharing, c *Cr
 }
 
 // invitation returns the sharing as the recipient with these credentials
-// receives it: the instances of the other members are private. For a drive,
-// driveToken is the recipient's share-interact code, or empty to look it up.
+// receives it, without its number of files: the instances of the other members
+// are private. For a drive, driveToken is the recipient's share-interact code,
+// or empty to look it up.
 func (s *Sharing) invitation(inst *instance.Instance, c *Credentials, driveToken string) (*Sharing, error) {
 	if len(c.XorKey) == 0 {
 		return nil, ErrInvalidSharing
@@ -171,7 +173,6 @@ func (s *Sharing) invitation(inst *instance.Instance, c *Credentials, driveToken
 		Rules:         rules,
 		Members:       members,
 		Groups:        s.Groups,
-		NbFiles:       s.countFiles(inst),
 		Credentials:   creds,
 	}, nil
 }

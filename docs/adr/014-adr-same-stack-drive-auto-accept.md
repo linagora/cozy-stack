@@ -38,7 +38,7 @@ The batch finds local members with `LocalInstanceFromHost` ([lookup](../../model
 - The owner marks each member that the batch handles, in the member's credentials on the owner, which are never sent to the recipients.
 - `SendInvitations` marks, in one write, the local members with a known Cozy URL who trust the owner, before it sends the other invitations. A Cozy URL found later, when the member types it on the invitation page (`registerCozyURL`), never goes through it, so a drive shared interactively is never accepted by the batch.
 - `SendInvitations` skips the marked members. Its callers run it again to repair failed invitations, and these repairs must not send the marked members an HTTP invitation while the batch works on them.
-- A run handles the marked members only. A member loses its mark once both sides are saved, or when it falls back to the ordinary invitation (see Recovery). The owner step alone does not clear it.
+- A run handles the marked members only. A member loses its mark once both sides are saved, or when it falls back to the ordinary invitation or to its auto-accept job (see Recovery).
 
 ### Checks for each local member
 
@@ -63,13 +63,14 @@ Calling the code directly skips the routes of the recipient, so the batch does t
 ### Recovery
 
 - An `@in` trigger for the batch is scheduled before the write that sets the marks, so a crash right after this write still starts the batch. A crash between the write that adds the members and `SendInvitations` leaves them not invited until a repair call of `SendInvitations`, as without the batch.
-- A job starts the batch. A job alone does not survive a crash: the Redis broker removes it from the queue when a worker takes it ([broker](../../model/job/redis_broker.go)). So each run first checks that a member is marked, then schedules the next `@in` trigger, then works. The trigger deletes itself when it fires, so there is nothing to remove. `debounceGroupPropagation` shows how to avoid stacking these triggers ([propagation](../../model/orgdirectory/propagation.go)).
-- Known gap: a crash after a worker took the job and before the run scheduled the next trigger leaves the members marked until the next member change on this sharing. The same happens when the worker drops the job because the owner is blocked for unsigned terms ([worker](../../model/job/worker.go)). If it shows up, add a periodic sweep of the sharings with marked members.
+- A job starts the batch. A job alone does not survive a crash: the Redis broker removes it from the queue when a worker takes it ([broker](../../model/job/redis_broker.go)). So each run first checks that a member is marked, then schedules the next `@in` trigger, then works. The trigger deletes itself when it fires, so there is nothing to remove. A run that finds nothing marked does nothing, so stacked triggers cost one read each.
+- Every call of `SendInvitations` that finds a marked member schedules a run, even when it marks no new member: its repair calls restart a lost chain.
+- Known gap: a crash after a worker took the job and before the run scheduled the next trigger leaves the members marked until the next call of `SendInvitations` on this sharing. The same happens when the worker drops the job because the owner is blocked for unsigned terms ([worker](../../model/job/worker.go)). If it shows up, add a periodic sweep of the sharings with marked members.
 - The owner and the recipient are two separate writes. If the owner saved an answer and the process stopped before the recipient saved its credentials, the owner already shows the member as ready, but the member is still marked, so the next run finds it. It checks the recipient too:
   - Invitation still valid: finish the exchange with the existing rules for a lost answer. Before it prepares the new answer, it deletes on the recipient the client of the first answer, which the owner holds in `Credentials[i].Client`, so that a revocation leaves no client behind. A crash before the owner write still leaves one unused client on the recipient, as today.
   - Pair already complete: skip it and keep its shortcut.
   - Invitation revoked or replaced: this wins over the retry.
-- A member that fails loses its mark, and the batch goes on with the others. When the run ends, the members that failed get the ordinary invitation, whose auto-accept job has its own retries.
+- A member that fails loses its mark, and the batch goes on with the others. When the run ends, a member that failed gets the ordinary invitation, whose auto-accept job has its own retries. A member whose answer the owner has already saved gets the auto-accept job of its recipient instead, which finishes it as a lost answer over HTTP.
 - A run ends by asking for the member-list round, then one write that clears the marks of the members it handled. Before it ends, it reloads the sharing and also handles the members marked while it worked. After a crash between the round and this write, the next run finds these pairs complete, skips them and asks for the round again: it is the full list. The trigger chain stops when no member is marked. There is no saved state per round; [ADR 018](https://github.com/linagora/cozy-stack/pull/5145) retries each failed delivery.
 
 ## Consequences
@@ -105,9 +106,9 @@ Go tests in `model/sharing` and `web/sharings`. The split answer steps let a tes
 - A manual answer is saved between the batch's load and its save: the batch keeps it, and the member has one OAuth client.
 - A member is revoked between the batch's load and its save: the batch skips it, and the member has no credentials.
 - The user accepts while the batch holds the acceptance lock: one acceptance, the same credentials on both sides.
-- Two runs work on the same member: same result. With Redis, a run that finds the batch lock taken does no member work and leaves a trigger.
+- Two runs work on the same member: same result. With Redis, a run that finds the batch lock taken does no member work: the trigger of the run that holds it comes after it.
 - A repeated answer from another instance is refused.
 - A run stops after the member-list round and before it clears the marks: the next run skips the complete pairs and sends the round again.
-- A member fails: it has an ordinary invitation and no mark.
+- A member fails: it has an ordinary invitation and no mark. A member whose answer the owner saved fails: its recipient has an auto-accept job.
 
 By hand, on two stack processes: kill one during a batch, and once right after the owner write that adds the members. The trigger starts the batch again, and it finishes.

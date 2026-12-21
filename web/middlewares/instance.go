@@ -224,16 +224,8 @@ func CheckTOSDeadlineExpired(next echo.HandlerFunc) echo.HandlerFunc {
 			return next(c)
 		}
 
-		redirect, _ := i.ManagerURL(instance.ManagerTOSURL)
-
-		// Skip check if the instance does not have a ManagerURL or a
-		// registerToken
-		if len(i.RegisterToken) > 0 || redirect == "" {
-			return next(c)
-		}
-
-		notSigned, deadline := i.CheckTOSNotSignedAndDeadline()
-		if notSigned && deadline == instance.TOSBlocked {
+		if i.TOSDeadlineExpired() {
+			redirect, _ := i.ManagerURL(instance.ManagerTOSURL)
 			switch AcceptedContentType(c) {
 			case jsonapi.ContentType, echo.MIMEApplicationJSON:
 				return c.JSON(http.StatusPaymentRequired, ListWarnings(i))
