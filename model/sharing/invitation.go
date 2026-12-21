@@ -39,6 +39,7 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 	sharer, desc := s.getSharerAndDescription(inst)
 	canSendShortcut := s.Rules[0].DocType != consts.BitwardenOrganizations
 	var codes map[string]string
+	batched := false
 	if s.Drive {
 		var indexes []int
 		for i, m := range s.Members {
@@ -51,6 +52,8 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 		if codes, err = s.createInteractCodes(inst, indexes); err != nil {
 			inst.Logger().WithNamespace("sharing").
 				Warnf("Can't create the interact codes of %d members: %s", len(indexes), err)
+		} else {
+			batched = true
 		}
 	}
 
@@ -72,7 +75,14 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 
 			link := m.InvitationLink(inst, s, state, perms)
 			if m.Instance != "" && canSendShortcut {
-				err := m.SendShortcut(inst, s, link, interactCodeOf(codes, m, i))
+				token := interactCodeOf(codes, m, i)
+				if batched && token == "" {
+					// The batch stored a code for each member: this one was revoked since.
+					inst.Logger().WithNamespace("sharing").
+						Warnf("No interact code for %s after the batch: no invitation", m.Instance)
+					return nil
+				}
+				err := m.SendShortcut(inst, s, link, token)
 				// A recipient that already accepted has joined: no mail to send.
 				if err == nil || errors.Is(err, ErrAlreadyAccepted) {
 					statuses[i] = MemberStatusPendingInvitation
@@ -102,25 +112,21 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 			s.Members[i].Status = status
 		}
 	}
-	if err := s.updateMemberStatusesWithRetry(inst); err != nil {
+	if err := s.updateMemberStatusesWithRetry(inst, statuses); err != nil {
 		return err
 	}
 	return errg
 }
 
-// updateMemberStatusesWithRetry persists the current member statuses to
-// CouchDB, retrying on conflict. A conflict can happen when ProcessAnswer
-// updates the sharing concurrently (e.g. during auto-accept).
-// On retry, the document is reloaded and statuses are re-applied, but
-// members already in Ready state are never downgraded.
-func (s *Sharing) updateMemberStatusesWithRetry(inst *instance.Instance) error {
-	desiredStatuses := make(map[int]string, len(s.Members))
-	states := make(map[int]string, len(s.Members))
-	for i, m := range s.Members {
-		if i > 0 {
-			desiredStatuses[i] = m.Status
-			states[i] = s.Credentials[i-1].State
-		}
+// updateMemberStatusesWithRetry saves the sharing with the statuses delivered
+// by SendInvitations, retrying on conflict. A conflict can happen when
+// ProcessAnswer updates the sharing concurrently (e.g. during auto-accept).
+// On a retry, a delivered status applies only to a member that still waits
+// for this invitation: in mail-not-sent, with the same state.
+func (s *Sharing) updateMemberStatusesWithRetry(inst *instance.Instance, statuses []string) error {
+	states := make([]string, len(s.Members))
+	for i := 1; i < len(s.Members); i++ {
+		states[i] = s.Credentials[i-1].State
 	}
 
 	maxRetries := 3
@@ -133,18 +139,13 @@ func (s *Sharing) updateMemberStatusesWithRetry(inst *instance.Instance) error {
 		if err != nil {
 			return err
 		}
-		for i, status := range desiredStatuses {
-			if i >= len(latest.Members) {
+		for i, status := range statuses {
+			if status == "" || i >= len(latest.Members) || i > len(latest.Credentials) {
 				continue
 			}
-			// A revoked or re-invited member keeps its new status.
-			switch {
-			case latest.Members[i].Status == MemberStatusReady,
-				latest.Members[i].Status == MemberStatusRevoked,
-				i > len(latest.Credentials) || latest.Credentials[i-1].State != states[i]:
-				continue
+			if latest.Members[i].Status == MemberStatusMailNotSent && latest.Credentials[i-1].State == states[i] {
+				latest.Members[i].Status = status
 			}
-			latest.Members[i].Status = status
 		}
 		// Keep the caller-owned sharing synchronized with the document used by
 		// the next retry.
