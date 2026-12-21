@@ -38,7 +38,10 @@ func TestOriginFromReqOfAnUnnamedActor(t *testing.T) {
 
 	link := &permission.Permission{PID: "link-id", Type: permission.TypeShareByLink}
 	preview := &permission.Permission{Type: permission.TypeSharePreview, SourceID: consts.Sharings + "/sharing-id"}
+	interact := &permission.Permission{Type: permission.TypeShareInteract, SourceID: consts.Sharings + "/sharing-id"}
 	anonymous := &middlewares.Actor{Kind: vfs.TrashedByKindAnonymousShare}
+	bob := &sharing.Member{Name: "Bob", Email: "bob@example.net", Instance: "https://bob.example.net", Status: sharing.MemberStatusReady}
+	invited := &sharing.Member{Name: "Bob", Email: "bob@example.net", Status: sharing.MemberStatusPendingInvitation}
 	throughLink := capture.Via{Type: capture.ViaLink, ID: "link-id"}
 	throughSharing := capture.Via{Type: capture.ViaSharing, ID: "sharing-id"}
 
@@ -51,17 +54,20 @@ func TestOriginFromReqOfAnUnnamedActor(t *testing.T) {
 		pdoc     *permission.Permission
 		actor    *middlewares.Actor
 		sess     *session.Session
+		member   *sharing.Member
 		expected *capture.Origin
 	}{
-		"visitor of a link": {link, anonymous, nil,
+		"visitor of a link": {link, anonymous, nil, nil,
 			&capture.Origin{Actor: capture.Actor{Anonymous: true}, Via: throughLink}},
-		"owner on their own link": {link, anonymous, sess,
+		"owner on their own link": {link, anonymous, sess, nil,
 			&capture.Origin{Actor: capture.Actor{Domain: inst.Domain, Owner: true}, Via: throughLink}},
-		"owner with a CLI token, which stands for no person": {cli, owner, nil,
+		"owner with a CLI token, which stands for no person": {cli, owner, nil, nil,
 			&capture.Origin{Actor: capture.Actor{Domain: inst.Domain, Owner: true, Service: true}}},
-		"preview not accepted": {preview, anonymous, nil,
+		"preview not accepted": {preview, anonymous, nil, invited,
 			&capture.Origin{Actor: capture.Actor{Anonymous: true}, Via: throughSharing}},
-		"no actor": {link, nil, nil, nil},
+		"drive code used for the visitor of a link": {interact, anonymous, nil, bob,
+			&capture.Origin{Actor: middlewares.CaptureActorFromMember(bob), Via: throughSharing}},
+		"no actor": {link, nil, nil, nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := echo.New().NewContext(httptest.NewRequest(http.MethodPost, "/files/", nil), httptest.NewRecorder())
@@ -71,6 +77,7 @@ func TestOriginFromReqOfAnUnnamedActor(t *testing.T) {
 			if test.sess != nil {
 				c.Set("session", test.sess)
 			}
+			c.Set("share_code_member", sharing.CodeMember{Member: test.member})
 			assert.Equal(t, test.expected, middlewares.OriginFromReq(c))
 		})
 	}

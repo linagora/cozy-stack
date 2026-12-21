@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/capture"
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -183,12 +184,33 @@ func TestCaptureOfWrites(t *testing.T) {
 		assert.Equal(t, noteID, requireEvent(t, capture.Created, actor, via).ID)
 	}
 
+	// wholeLink gives the code of a link on all the files of an instance.
+	wholeLink := func(t *testing.T, inst *instance.Instance) (string, capture.Via) {
+		perms := permission.Set{{Type: consts.Files, Verbs: permission.ALL}}
+		code, err := inst.CreateShareCode("whole", "")
+		require.NoError(t, err)
+		link, err := permission.CreateShareSet(inst,
+			&permission.Permission{Type: permission.TypeWebapp, Permissions: perms}, consts.Apps+"/whole",
+			map[string]string{"whole": code}, nil, permission.Permission{Permissions: perms}, nil, false)
+		require.NoError(t, err)
+		return code, capture.Via{Type: capture.ViaLink, ID: link.ID()}
+	}
+	bettyLink, _ := wholeLink(t, env.betty)
+	testLinkOfAMember := func(t *testing.T) {
+		w := captureWriter{t, eB, bettyLink, driveRoute}
+		fileID := w.create(dirID, "through a link of Betty.txt", consts.FileType, "link")
+		assert.Equal(t, fileID, requireEvent(t, capture.Created, betty, throughDrive).ID)
+		w.write("DELETE", driveRoute+"/"+fileID, nil, "", "")
+		assert.Equal(t, fileID, requireEvent(t, capture.Trashed, betty, throughDrive).ID)
+	}
+
 	t.Run("MemberOfAnotherStack", func(t *testing.T) {
 		w := captureWriter{t, eB, env.bettyToken, driveRoute}
 		testWrites(t, w, betty, throughDrive)
 		testRestore(t, w, betty, throughDrive)
 		testNote(t, w, driveRoute+"/notes", betty, throughDrive)
 	})
+	t.Run("LinkOfAMemberOfAnotherStack", testLinkOfAMember)
 
 	// From now on, the owner's URL on the drive of Betty is the domain of an
 	// instance of this stack: there is no proxy request.
@@ -203,6 +225,7 @@ func TestCaptureOfWrites(t *testing.T) {
 		testRestore(t, w, betty, throughDrive)
 		testNote(t, w, driveRoute+"/notes", betty, throughDrive)
 	})
+	t.Run("LinkOfAMemberOfTheSameStack", testLinkOfAMember)
 
 	t.Run("ServiceTokens", func(t *testing.T) {
 		owner := captureWriter{t, eA, acmeService, "/files"}
