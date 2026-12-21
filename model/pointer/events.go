@@ -9,6 +9,7 @@ import (
 	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
@@ -19,8 +20,11 @@ import (
 // exchange, for the side services of Docs and Grist.
 const WorkerEvents = "pointer-events"
 
+const renameEventsFlag = "drive.pointer_rename_events.enabled"
+
 // eventTypes are the CloudEvent types of the actions on a pointer file.
 var eventTypes = map[capture.Action]string{
+	capture.Renamed:  rabbitmq.RoutingKeyDriveFileUpdated,
 	capture.Trashed:  rabbitmq.RoutingKeyDriveFileTrashed,
 	capture.Restored: rabbitmq.RoutingKeyDriveFileRestored,
 }
@@ -57,9 +61,27 @@ func retryEvent(err error) bool {
 		!errors.Is(err, context.Canceled)
 }
 
+// ShouldCaptureRename checks the explicit instance opt-in without I/O, before
+// the request validates the pointer's scope.
+func ShouldCaptureRename(inst *instance.Instance, file *vfs.FileDoc) bool {
+	enabled, _ := inst.FeatureFlags[renameEventsFlag].(bool)
+	return enabled && isDocsRenamePointer(file.Mime, file.Pointer)
+}
+
+func isDocsRenamePointer(mime string, identity *vfs.Pointer) bool {
+	return mime == "application/vnd.twake.docs" && identity != nil &&
+		identity.ExternalID != "" && identity.CopyOf == ""
+}
+
 func wantsEvent(e capture.Event) bool {
 	_, ok := eventTypes[e.Action]
-	return ok && e.Item.Type == consts.FileType && e.Item.Pointer != nil
+	if !ok || e.Item.Type != consts.FileType || e.Item.Pointer == nil {
+		return false
+	}
+	if e.Action == capture.Renamed {
+		return isDocsRenamePointer(e.Item.Mime, e.Item.Pointer)
+	}
+	return true
 }
 
 // consumeEvent pushes a job per event, so that an outage of the broker loses
