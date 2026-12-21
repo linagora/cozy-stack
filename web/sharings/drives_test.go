@@ -2522,9 +2522,11 @@ func TestDriveAutoAcceptSameOrganizationWithPort(t *testing.T) {
 		"Same organization auto-accept test drive",
 	)
 
-	waitForAutoAcceptJobForSharing(t, env.recipientInstance, sharingID)
+	// The recipient is on the owner's stack: the batch accepts it, with no
+	// auto-accept job (ADR 014).
 	waitForDriveSharingReadyOnOwner(t, env.eOwner, env.ownerAppToken, sharingID)
 	waitForDriveSharingActiveOnRecipient(t, env.recipientInstance, sharingID)
+	require.False(t, hasAutoAcceptJobForSharing(env.recipientInstance, sharingID))
 
 	recipientSharing, err := sharing.FindSharing(env.recipientInstance, sharingID)
 	require.NoError(t, err)
