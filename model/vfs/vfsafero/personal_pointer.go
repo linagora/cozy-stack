@@ -37,11 +37,11 @@ type pointerWriteAssurance struct {
 }
 
 // createEmptyPersonalPointer resolves an existing app binding under the Afero
-// lock. The caller must select appSlug and mediaType independently of the
-// command, authorize creation, and keep the binding and exposure checks valid
-// through the first Files PUT. This primitive does not establish those facts.
-func (afs *aferoVFS) createEmptyPersonalPointer(appSlug, mediaType string, expected pointerFolderSnapshot, name string, pointer vfs.Pointer, assurance pointerWriteAssurance) (*vfs.FileDoc, error) {
-	if !afs.osFS || appSlug == "" || expected.bindingRev == "" || expected.dirID == "" || expected.dirRev == "" {
+// lock. The caller must supply the destination instance's canonical page URL,
+// appSlug and mediaType independently of the command, authorize creation, and
+// keep the binding and exposure checks valid through the first Files PUT.
+func (afs *aferoVFS) createEmptyPersonalPointer(instanceURL, appSlug, mediaType string, expected pointerFolderSnapshot, name string, pointer vfs.Pointer, assurance pointerWriteAssurance) (*vfs.FileDoc, error) {
+	if !afs.osFS || instanceURL == "" || appSlug == "" || expected.bindingRev == "" || expected.dirID == "" || expected.dirRev == "" {
 		return nil, errPointerDestination
 	}
 	if mediaType == "" || !utf8.ValidString(name) || pointer.ExternalID == "" || !utf8.ValidString(pointer.ExternalID) ||
@@ -87,7 +87,7 @@ func (afs *aferoVFS) createEmptyPersonalPointer(appSlug, mediaType string, expec
 		return nil, err
 	}
 	doc.Pointer = &pointer
-	doc.CozyMetadata = vfs.NewCozyMetadata("")
+	doc.CozyMetadata = vfs.NewCozyMetadata(instanceURL)
 	doc.CozyMetadata.CreatedByApp = appSlug
 	id, err := uuid.NewV7()
 	if err != nil {
