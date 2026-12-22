@@ -1,6 +1,7 @@
 package vfsafero_test
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/couchdb/revision"
+	"github.com/cozy/cozy-stack/pkg/lock"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/require"
 )
@@ -28,6 +30,7 @@ func TestCreateEmptyDocsPointer(t *testing.T) {
 		t.Skip("requires CouchDB")
 	}
 	config.UseTestFile(t)
+	config.GetConfig().Lock = lock.NewInMemory()
 	fault := installDocsPutWitness(config.CouchClient())
 	testutils.NeedCouchdb(t)
 	root := t.TempDir()
@@ -82,9 +85,10 @@ func TestCreateEmptyDocsPointer(t *testing.T) {
 		t.Cleanup(func() { fault.Store(nil) })
 		lostIdentity := identity
 		lostIdentity.ExternalID = "docs-id-lost-reply"
-		doc, err := vfsafero.CreateEmptyDocsPointerForTest(fs, dir, binding.Rev(), name, lostIdentity)
+		doc, err := vfsafero.CreateEmptyDocsPointerWithAssuranceForTest(fs, dir, binding.Rev(), name, lostIdentity, true, true)
 		fault.Store(nil)
 		require.ErrorContains(t, err, "uncertain Docs pointer creation")
+		require.ErrorContains(t, err, "test: lost Files response")
 		require.Nil(t, doc)
 		select {
 		case observed := <-witness.observed:
@@ -115,7 +119,7 @@ func TestCreateEmptyDocsPointer(t *testing.T) {
 		physical := filepath.Join(physicalDir, "Already there")
 		require.NoError(t, os.WriteFile(physical, []byte("keep"), 0600))
 		doc, err := create("Already there")
-		require.ErrorIs(t, err, os.ErrExist)
+		require.Equal(t, os.ErrExist, err)
 		require.Nil(t, doc)
 		data, err := os.ReadFile(physical)
 		require.NoError(t, err)
@@ -175,6 +179,118 @@ func TestCreateEmptyDocsPointer(t *testing.T) {
 			require.False(t, exists)
 		}
 	})
+}
+
+func TestCreateEmptyDocsPointerAfterRejectedPut(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	config.UseTestFile(t)
+	config.GetConfig().Lock = lock.NewInMemory()
+	testutils.NeedCouchdb(t)
+	root := t.TempDir()
+	config.GetConfig().Fs.URL = &url.URL{Scheme: "file", Host: "localhost", Path: root}
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+	manifest := &couchdb.JSONDoc{Type: consts.Apps, M: map[string]interface{}{
+		"_id": consts.Apps + "/docs", "slug": "docs", "state": "ready", "magic_folder": "Docs",
+	}}
+	require.NoError(t, couchdb.CreateNamedDocWithDB(inst, manifest))
+	dir, err := pointer.EnsureFolder(inst, "docs")
+	require.NoError(t, err)
+	require.NotNil(t, dir)
+	var binding couchdb.JSONDoc
+	require.NoError(t, couchdb.GetDoc(inst, consts.PointerFolders, "docs", &binding))
+	fs := inst.VFS()
+	physicalDir := filepath.Join(root, inst.DirName(), dir.Fullpath)
+	identity := vfs.Pointer{ExternalID: "docs-id-rejected", Role: "owner", AsOf: time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)}
+	create := func(name string, exclusiveStorage, directCouchDB bool) (*vfs.FileDoc, error) {
+		return vfsafero.CreateEmptyDocsPointerWithAssuranceForTest(fs, dir, binding.Rev(), name, identity, exclusiveStorage, directCouchDB)
+	}
+
+	// A real CouchDB validator rejects the original PUT over an unwrapped transport.
+	cluster := config.CouchCluster(inst.DBCluster())
+	dbName := url.PathEscape(couchdb.EscapeCouchdbName(inst.DBPrefix() + "/" + consts.Files))
+	designURL := cluster.URL.String() + dbName + "/_design/pointer-test-rejection"
+	updateDesign := func(method, address, body string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, address, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		if cluster.Auth != nil {
+			password, _ := cluster.Auth.Password()
+			req.SetBasicAuth(cluster.Auth.Username(), password)
+		}
+		res, err := config.CouchClient().Do(req)
+		require.NoError(t, err)
+		return res
+	}
+	res := updateDesign(http.MethodPut, designURL, `{"validate_doc_update":"function(doc) { if (doc.type === 'file' && doc.name.indexOf('Rejected pointer') === 0) throw({forbidden: 'fixture pointer rejected'}); }"}`)
+	var design couchdb.UpdateResponse
+	require.Equal(t, http.StatusCreated, res.StatusCode)
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&design))
+	require.NoError(t, res.Body.Close())
+	require.NotEmpty(t, design.Rev)
+
+	const reusableName = "Rejected pointer reusable"
+	for _, tc := range []struct {
+		name                          string
+		exclusiveStorage, directCouch bool
+		kept, uncertain               bool
+	}{
+		{reusableName, true, true, false, false},
+		{"Rejected pointer no storage assurance", false, true, true, false},
+		{"Rejected pointer no route assurance", true, false, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := create(tc.name, tc.exclusiveStorage, tc.directCouch)
+			require.Nil(t, doc)
+			var rejected *couchdb.Error
+			require.ErrorAs(t, err, &rejected)
+			require.Equal(t, http.StatusForbidden, rejected.StatusCode)
+			require.ErrorContains(t, err, "fixture pointer rejected")
+			if tc.uncertain {
+				require.ErrorContains(t, err, "uncertain Docs pointer creation")
+			} else {
+				require.NotContains(t, err.Error(), "uncertain")
+			}
+			physical := filepath.Join(physicalDir, tc.name)
+			if tc.kept {
+				data, readErr := os.ReadFile(physical)
+				require.NoError(t, readErr)
+				require.Empty(t, data)
+				if !tc.uncertain {
+					require.ErrorContains(t, err, "was not published but storage cleanup failed")
+				}
+			} else {
+				_, statErr := os.Lstat(physical)
+				require.ErrorIs(t, statErr, os.ErrNotExist)
+			}
+			_, err = fs.FileByPath(dir.Fullpath + "/" + tc.name)
+			require.ErrorIs(t, err, os.ErrNotExist)
+			var all []vfs.FileDoc
+			require.NoError(t, couchdb.GetAllDocs(inst, consts.Files, nil, &all))
+			for _, d := range all {
+				require.NotEqual(t, consts.FileType, d.Type)
+			}
+		})
+	}
+
+	res = updateDesign(http.MethodDelete, designURL+"?rev="+url.QueryEscape(design.Rev), "")
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	require.NoError(t, res.Body.Close())
+	doc, err := create(reusableName, true, true)
+	require.NoError(t, err)
+	stored, err := fs.FileByPath(dir.Fullpath + "/" + reusableName)
+	require.NoError(t, err)
+	require.Equal(t, doc.ID(), stored.ID())
+	require.Equal(t, 1, revision.Generation(stored.Rev()))
+	require.Equal(t, &identity, stored.Pointer)
+	data, err := os.ReadFile(filepath.Join(physicalDir, reusableName))
+	require.NoError(t, err)
+	require.Empty(t, data)
+	entries, err := os.ReadDir(physicalDir)
+	require.NoError(t, err)
+	require.Len(t, entries, 3)
 }
 
 type docsPutWitness struct {
