@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -179,4 +180,29 @@ func TestGlobalFlagsAreCached(t *testing.T) {
 	flags, err = GetFlags(inst)
 	require.NoError(t, err)
 	assert.Equal(t, doc.Rev(), flags.Sources[len(flags.Sources)-1].Rev(), "the cached copy has the revision")
+}
+
+func TestRefreshGlobalFlagsCacheWaitsForTheOtherRefresh(t *testing.T) {
+	if testing.Short() {
+		t.Skip("CouchDB is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+
+	id := ContextFlagsID("flags-" + uuidv7())
+	mu := config.Lock().ReadWrite(prefixer.GlobalPrefixer, "flags/"+id)
+	require.NoError(t, mu.Lock())
+
+	done := make(chan struct{})
+	go func() {
+		RefreshGlobalFlagsCache(id)
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Error("the refresh did not wait for the lock")
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	mu.Unlock()
+	<-done
 }

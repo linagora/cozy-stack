@@ -134,3 +134,31 @@ func TestRedisCache(t *testing.T) {
 		})
 	}
 }
+
+// An entry stored while an expired one is read or replaced must not be lost.
+func TestInMemoryKeepsAValueSetOverAnExpiredOne(t *testing.T) {
+	c := NewInMemory()
+	for name, concurrent := range map[string]func(){
+		"Get":   func() { c.Get("key") },
+		"SetNX": func() { _, _ = c.SetNX("key", []byte("stale"), time.Minute) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			for i := 0; i < 20000; i++ {
+				c.Set("key", []byte("expired"), -time.Second)
+				start, done := make(chan struct{}), make(chan struct{})
+				go func() {
+					<-start
+					concurrent()
+					close(done)
+				}()
+				close(start)
+				c.Set("key", []byte("fresh"), time.Minute)
+				<-done
+
+				actual, ok := c.Get("key")
+				require.True(t, ok)
+				require.Equal(t, []byte("fresh"), actual)
+			}
+		})
+	}
+}

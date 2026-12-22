@@ -177,7 +177,7 @@ func resolveEnabled(inst *instance.Instance, name string, manager func(*instance
 	}
 	flags := &Flags{M: make(map[string]interface{})}
 	addContext := func(inst *instance.Instance) error { return flags.addContextFrom(inst, global) }
-	addDefaults := func(inst *instance.Instance) error { return flags.addDefaultsFrom(inst, global) }
+	addDefaults := func(*instance.Instance) error { return flags.addDefaultsFrom(global) }
 	for _, add := range []func(*instance.Instance) error{flags.addConfig, addContext, addDefaults} {
 		if err := add(inst); err != nil {
 			return false, err
@@ -208,11 +208,11 @@ func GetFlags(inst *instance.Instance) (*Flags, error) {
 		inst.Logger().WithNamespace("flags").
 			Warnf("Cannot get the flags from the config: %s", err)
 	}
-	if err := flags.addContext(inst); err != nil {
+	if err := flags.addContextFrom(inst, cachedGlobalFlags); err != nil {
 		inst.Logger().WithNamespace("flags").
 			Warnf("Cannot get the flags from the context: %s", err)
 	}
-	if err := flags.addDefaults(inst); err != nil {
+	if err := flags.addDefaultsFrom(cachedGlobalFlags); err != nil {
 		inst.Logger().WithNamespace("flags").
 			Warnf("Cannot get the flags from the defaults: %s", err)
 	}
@@ -367,10 +367,6 @@ func (f *Flags) addConfig(inst *instance.Instance) error {
 	return nil
 }
 
-func (f *Flags) addContext(inst *instance.Instance) error {
-	return f.addContextFrom(inst, cachedGlobalFlags)
-}
-
 func (f *Flags) addContextFrom(inst *instance.Instance, load globalFlagsLoader) error {
 	context, err := load(ContextFlagsID(inst.ContextName))
 	if err != nil || len(context.M) == 0 {
@@ -452,10 +448,17 @@ func fetchGlobalFlags(id string) (*Flags, error) {
 
 // RefreshGlobalFlagsCache reads a flags document of the global database
 // again and stores it in the cache, after it has been written. It overwrites
-// the entry, as a request may have cached the former copy meanwhile.
+// the entry, as a request may have cached the former copy meanwhile. The lock
+// keeps two writes from storing their copies in the wrong order.
 func RefreshGlobalFlagsCache(id string) {
 	cache := config.GetConfig().CacheStorage
 	key := globalFlagsCacheKey(id)
+	mu := config.Lock().ReadWrite(prefixer.GlobalPrefixer, "flags/"+id)
+	if err := mu.Lock(); err != nil {
+		cache.Clear(key)
+		return
+	}
+	defer mu.Unlock()
 	flags, err := fetchGlobalFlags(id)
 	if err != nil {
 		cache.Clear(key)
@@ -497,11 +500,7 @@ func applyRatio(inst *instance.Instance, key string, data interface{}) interface
 	return nil
 }
 
-func (f *Flags) addDefaults(inst *instance.Instance) error {
-	return f.addDefaultsFrom(inst, cachedGlobalFlags)
-}
-
-func (f *Flags) addDefaultsFrom(_ *instance.Instance, load globalFlagsLoader) error {
+func (f *Flags) addDefaultsFrom(load globalFlagsLoader) error {
 	defaults, err := load(consts.DefaultFlagsSettingsID)
 	if err != nil || len(defaults.M) == 0 {
 		return err

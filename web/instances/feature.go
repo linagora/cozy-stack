@@ -120,7 +120,7 @@ func getFeatureConfig(c echo.Context) error {
 }
 
 func getFeatureContext(c echo.Context) error {
-	id := fmt.Sprintf("%s.%s", consts.ContextFlagsSettingsID, c.Param("context"))
+	id := feature.ContextFlagsID(c.Param("context"))
 	var flags feature.Flags
 	err := couchdb.GetDoc(prefixer.GlobalPrefixer, consts.Settings, id, &flags)
 	if err != nil && !couchdb.IsNotFoundError(err) {
