@@ -188,7 +188,9 @@ func TestRefreshGlobalFlagsCacheWaitsForTheOtherRefresh(t *testing.T) {
 	}
 	config.UseTestFile(t)
 
-	id := ContextFlagsID("flags-" + uuidv7())
+	const name = "test.locked-flag"
+	inst := &instance.Instance{DocID: uuidv7(), ContextName: "flags-" + uuidv7()}
+	id := ContextFlagsID(inst.ContextName)
 	mu := config.Lock().ReadWrite(prefixer.GlobalPrefixer, "flags/"+id)
 	require.NoError(t, mu.Lock())
 
@@ -203,6 +205,23 @@ func TestRefreshGlobalFlagsCacheWaitsForTheOtherRefresh(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 
+	// Written while the refresh waits: it must read the document after this
+	doc := &couchdb.JSONDoc{Type: consts.Settings, M: map[string]interface{}{
+		"_id": id,
+		name:  []interface{}{map[string]interface{}{"ratio": 1.0, "value": true}},
+	}}
+	err := couchdb.CreateNamedDocWithDB(prefixer.GlobalPrefixer, doc)
 	mu.Unlock()
 	<-done
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = couchdb.DeleteDoc(prefixer.GlobalPrefixer, doc)
+		RefreshGlobalFlagsCache(id)
+	})
+
+	flags, err := GetFlags(inst)
+	require.NoError(t, err)
+	assert.Equal(t, true, flags.M[name])
+	require.NotEmpty(t, flags.Sources)
+	assert.Equal(t, doc.Rev(), flags.Sources[len(flags.Sources)-1].Rev())
 }

@@ -158,10 +158,12 @@ func patchFeatureContext(c echo.Context) error {
 			flags.M[k] = v
 		}
 	}
-	if err := couchdb.Upsert(prefixer.GlobalPrefixer, &flags); err != nil {
+	err = couchdb.Upsert(prefixer.GlobalPrefixer, &flags)
+	// Even on error: CouchDB may have applied the write
+	feature.RefreshGlobalFlagsCache(id)
+	if err != nil {
 		return wrapError(err)
 	}
-	feature.RefreshGlobalFlagsCache(id)
 
 	delete(flags.M, "_id")
 	delete(flags.M, "_rev")
@@ -200,10 +202,12 @@ func patchFeatureDefaults(c echo.Context) error {
 			defaults.M[k] = v
 		}
 	}
-	if err := couchdb.Upsert(prefixer.GlobalPrefixer, &defaults); err != nil {
+	err = couchdb.Upsert(prefixer.GlobalPrefixer, &defaults)
+	// Even on error: CouchDB may have applied the write
+	feature.RefreshGlobalFlagsCache(consts.DefaultFlagsSettingsID)
+	if err != nil {
 		return wrapError(err)
 	}
-	feature.RefreshGlobalFlagsCache(consts.DefaultFlagsSettingsID)
 
 	delete(defaults.M, "_id")
 	delete(defaults.M, "_rev")
