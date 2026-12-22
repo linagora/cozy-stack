@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/pointer"
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/model/vfs/vfsafero"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -49,11 +50,24 @@ func TestCreateEmptyPersonalPointer(t *testing.T) {
 	require.NoError(t, couchdb.GetDoc(inst, consts.PointerFolders, "docs", &binding))
 	binding.Type = consts.PointerFolders
 	fs := inst.VFS()
+	instanceURL := inst.PageURL("/", nil)
 	identity := vfs.Pointer{ExternalID: "docs-id", Role: "owner", AsOf: time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)}
 	create := func(name string) (*vfs.FileDoc, error) {
-		return vfsafero.CreateEmptyPersonalPointerForTest(fs, "docs", docsMime, dir, binding.Rev(), name, identity, false, false)
+		return vfsafero.CreateEmptyPersonalPointerForTest(fs, instanceURL, "docs", docsMime, dir, binding.Rev(), name, identity, false, false)
 	}
 	physicalDir := filepath.Join(root, inst.DirName(), dir.Fullpath)
+
+	t.Run("missing-origin", func(t *testing.T) {
+		const name = "Missing origin"
+		doc, err := vfsafero.CreateEmptyPersonalPointerForTest(fs, "", "docs", docsMime, dir, binding.Rev(), name, identity, false, false)
+		require.ErrorContains(t, err, "pointer destination no longer matches the binding")
+		require.Nil(t, doc)
+		exists, err := fs.DirChildExists(dir.ID(), name)
+		require.NoError(t, err)
+		require.False(t, exists)
+		_, err = os.Lstat(filepath.Join(physicalDir, name))
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
 
 	t.Run("first-revision-and-object", func(t *testing.T) {
 		doc, err := create("Budget")
@@ -67,6 +81,9 @@ func TestCreateEmptyPersonalPointer(t *testing.T) {
 		require.Equal(t, &identity, first.Pointer)
 		require.NotNil(t, first.CozyMetadata)
 		require.Equal(t, "docs", first.CozyMetadata.CreatedByApp)
+		opener := sharing.FileOpener{Inst: inst, File: &first, Sharing: &sharing.Sharing{Owner: true, Active: true}}
+		require.True(t, opener.ShouldOpenLocally(), "a pointer created here must stay local in a classic sharing")
+		require.Equal(t, instanceURL, first.CozyMetadata.CreatedOn)
 		current, err := fs.FileByID(doc.ID())
 		require.NoError(t, err)
 		require.Equal(t, first.Rev(), current.Rev())
@@ -89,7 +106,7 @@ func TestCreateEmptyPersonalPointer(t *testing.T) {
 		t.Cleanup(func() { fault.Store(nil) })
 		lostIdentity := identity
 		lostIdentity.ExternalID = "docs-id-lost-reply"
-		doc, err := vfsafero.CreateEmptyPersonalPointerForTest(fs, "docs", docsMime, dir, binding.Rev(), name, lostIdentity, true, true)
+		doc, err := vfsafero.CreateEmptyPersonalPointerForTest(fs, instanceURL, "docs", docsMime, dir, binding.Rev(), name, lostIdentity, true, true)
 		fault.Store(nil)
 		require.ErrorContains(t, err, "uncertain pointer creation")
 		require.ErrorContains(t, err, "test: lost Files response")
@@ -148,7 +165,7 @@ func TestCreateEmptyPersonalPointer(t *testing.T) {
 		gristIdentity := identity
 		gristIdentity.ExternalID = "grist-id"
 		gristIdentity.AsOf = gristIdentity.AsOf.In(time.FixedZone("fixture", 2*60*60))
-		doc, err := vfsafero.CreateEmptyPersonalPointerForTest(fs, "grist", gristMime, gristDir, gristBinding.Rev(), "Table", gristIdentity, false, false)
+		doc, err := vfsafero.CreateEmptyPersonalPointerForTest(fs, instanceURL, "grist", gristMime, gristDir, gristBinding.Rev(), "Table", gristIdentity, false, false)
 		require.NoError(t, err)
 		require.Equal(t, 1, revision.Generation(doc.Rev()))
 		var first vfs.FileDoc
@@ -173,10 +190,10 @@ func TestCreateEmptyPersonalPointer(t *testing.T) {
 		current.UpdatedAt = current.UpdatedAt.Add(time.Second)
 		require.NoError(t, couchdb.UpdateDoc(inst, current))
 		require.NotEqual(t, gristDir.Rev(), current.Rev())
-		result, err := vfsafero.CreateEmptyPersonalPointerForTest(fs, "grist", gristMime, gristDir, gristBinding.Rev(), "Stale table", gristIdentity, false, false)
+		result, err := vfsafero.CreateEmptyPersonalPointerForTest(fs, instanceURL, "grist", gristMime, gristDir, gristBinding.Rev(), "Stale table", gristIdentity, false, false)
 		require.ErrorContains(t, err, "pointer destination no longer matches the binding")
 		require.Nil(t, result)
-		result, err = vfsafero.CreateEmptyPersonalPointerForTest(fs, "unbound", gristMime, current, gristBinding.Rev(), "Unbound table", gristIdentity, false, false)
+		result, err = vfsafero.CreateEmptyPersonalPointerForTest(fs, instanceURL, "unbound", gristMime, current, gristBinding.Rev(), "Unbound table", gristIdentity, false, false)
 		require.True(t, couchdb.IsNotFoundError(err), "%v", err)
 		require.Nil(t, result)
 		for _, folder := range []*vfs.DirDoc{dir, gristDir} {
@@ -203,7 +220,7 @@ func TestCreateEmptyPersonalPointer(t *testing.T) {
 			{"Stale snapshot", other, observedRev},
 			{"Wrong folder", dir, binding.Rev()},
 		} {
-			doc, err := vfsafero.CreateEmptyPersonalPointerForTest(fs, "docs", docsMime, attempt.dir, attempt.rev, attempt.name, identity, false, false)
+			doc, err := vfsafero.CreateEmptyPersonalPointerForTest(fs, instanceURL, "docs", docsMime, attempt.dir, attempt.rev, attempt.name, identity, false, false)
 			require.Error(t, err)
 			require.Nil(t, doc)
 			for _, d := range []*vfs.DirDoc{dir, other} {
@@ -233,7 +250,7 @@ func TestCreateEmptyPersonalPointer(t *testing.T) {
 		} {
 			invalidDate := identity
 			invalidDate.AsOf = tc.date
-			doc, err := vfsafero.CreateEmptyPersonalPointerForTest(fs, "docs", docsMime, other, binding.Rev(), tc.name, invalidDate, false, false)
+			doc, err := vfsafero.CreateEmptyPersonalPointerForTest(fs, instanceURL, "docs", docsMime, other, binding.Rev(), tc.name, invalidDate, false, false)
 			require.ErrorContains(t, err, "invalid initial pointer timestamp")
 			require.Nil(t, doc)
 			_, err = fs.FileByPath(other.Fullpath + "/" + tc.name)
@@ -243,7 +260,7 @@ func TestCreateEmptyPersonalPointer(t *testing.T) {
 		}
 		other.Fullpath += "/."
 		require.NoError(t, couchdb.UpdateDoc(inst, other))
-		_, err = vfsafero.CreateEmptyPersonalPointerForTest(fs, "docs", docsMime, other, binding.Rev(), "Invalid directory", identity, false, false)
+		_, err = vfsafero.CreateEmptyPersonalPointerForTest(fs, instanceURL, "docs", docsMime, other, binding.Rev(), "Invalid directory", identity, false, false)
 		require.Error(t, err)
 		entries, err := os.ReadDir(physical)
 		require.NoError(t, err)
@@ -276,8 +293,9 @@ func TestCreateEmptyPersonalPointerAfterRejectedPut(t *testing.T) {
 	fs := inst.VFS()
 	physicalDir := filepath.Join(root, inst.DirName(), dir.Fullpath)
 	identity := vfs.Pointer{ExternalID: "docs-id-rejected", Role: "owner", AsOf: time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)}
+	instanceURL := inst.PageURL("/", nil)
 	create := func(name string, exclusiveStorage, directCouchDB bool) (*vfs.FileDoc, error) {
-		return vfsafero.CreateEmptyPersonalPointerForTest(fs, "docs", docsMime, dir, binding.Rev(), name, identity, exclusiveStorage, directCouchDB)
+		return vfsafero.CreateEmptyPersonalPointerForTest(fs, instanceURL, "docs", docsMime, dir, binding.Rev(), name, identity, exclusiveStorage, directCouchDB)
 	}
 
 	// A real CouchDB validator rejects the original PUT over an unwrapped transport.
