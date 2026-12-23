@@ -390,9 +390,9 @@ The service publishes plain JSON on `drive`. Stack defines the queue name
 result from Stack.
 
 Stack consumes the queue only with `pointers.commands: true` in its
-configuration, and applies one form of command for now: the personal
-`ensure` of a document, without `fileId`, `dirId`, `scope: "drive"`,
-`member`, `fallback`, `proof`, `onlyIfExists` or `trashed: true`.
+configuration, and applies for now the personal commands of a document:
+`ensure`, `trash`, `restore` and `remove`, without `fileId`, `dirId`,
+`scope: "drive"`, `member`, `fallback` or `proof`.
 
 - Stack finds the one ready webapp whose manifest lists the batch `mime` in
   its `pointers` field. The pointer goes to the folder that the
@@ -412,12 +412,22 @@ configuration, and applies one form of command for now: the personal
   `pointer` identity of the document in the personal space of the instance,
   wherever the person moved it, in the trash when it comes from there, or in
   no known place. A pointer of a shared drive, in the trash or not, is not
-  the personal one. It creates the pointer only when there is
-  none, with the `name` (suffixed when taken in the folder), `role` and
-  `asOf` of the command, under a file ID drawn from the document, so two
-  writers commit one file. An existing pointer is left as it is, so a
-  redelivery changes nothing, but a pointer an interrupted creation left
-  without storage gets its empty content back.
+  the personal one, and no personal command touches it. A file whose last
+  applied command is newer than the `asOf` of the command is left alone.
+- `ensure` creates the pointer when there is none, unless `onlyIfExists` or
+  `trashed: true`, with the `name` (suffixed when taken in the folder),
+  `role` and `asOf` of the command, under a file ID drawn from the
+  document, so two writers commit one file. Otherwise it gives back its
+  empty content to a pointer an interrupted creation left without storage,
+  renames the pointer (the
+  name follows the title in the app; a suffixed name of the same title
+  stays), writes its `role` and `asOf`, and puts it in or out of the trash
+  as `trashed` says, unless a person did it in Drive after `asOf`.
+- `trash` and `restore` move the pointer to the trash and back, and write
+  their `asOf` even when it is already there. `remove` destroys every empty
+  personal pointer of the document, the trash included; a pointer given a
+  content keeps it and only loses its identity.
+- The same command delivered again writes nothing.
 - A batch with another command or form goes to the dead letter queue
   before any write. So does a batch with an unknown instance, a mime type
   that no installed webapp (or more than one) declares, or a manifest

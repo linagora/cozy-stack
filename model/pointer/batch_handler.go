@@ -15,7 +15,7 @@ import (
 var errDefinitive = errors.New("definitive")
 
 // handleBatch processes a batch body from a sender the broker identified.
-// Only a batch of personal ensures is admitted, and as a whole: another app
+// Only a batch of personal commands is admitted, and as a whole: another app
 // name or mime type than the sender's, an invalid item, another command or
 // another form refuses the batch before any write. apply follows dispatchBatch's concurrency contract, marks
 // the item errors a redelivery cannot fix with errDefinitive and logs them.
@@ -37,8 +37,8 @@ func handleBatch(body []byte, sender config.PointerSender, domainOf func(string)
 		if err := b.Items[i].check(b); err != nil {
 			return malformed("item %d is invalid", i)
 		}
-		if !isPersonalEnsure(&b.Items[i]) {
-			return malformed("item %d is no personal ensure", i)
+		if !isPersonalCommand(&b.Items[i]) {
+			return malformed("item %d is no personal command", i)
 		}
 	}
 	var refused atomic.Bool
@@ -56,14 +56,18 @@ func handleBatch(body []byte, sender config.PointerSender, domainOf func(string)
 	return err
 }
 
-// isPersonalEnsure matches the ensure a side service sends when a person
-// gains a document: the personal pointer, out of the trash, whose place no
-// file, folder, drive, member or proof names. The folder of the batch is not
-// read: the app of the pointers declares its own.
-func isPersonalEnsure(it *BatchItem) bool {
-	return it.Op == OpEnsure && (it.Scope == "" || it.Scope == ScopePersonal) &&
-		it.FileID == "" && it.DirID == "" && it.MemberHost == "" && it.FallbackDestination == nil &&
-		it.Proof == "" && !it.OnlyIfExists && (it.Trashed == nil || !*it.Trashed) && len(it.Wanted) == 0 &&
+// isPersonalCommand matches the commands a side service sends on the
+// personal pointer of a document: an ensure, a trash, a restore or a remove
+// whose target no file, folder, drive, member or proof names. The folder of
+// the batch is not read: the app of the pointers declares its own.
+func isPersonalCommand(it *BatchItem) bool {
+	switch it.Op {
+	case OpEnsure, OpTrash, OpRestore, OpRemove:
+	default:
+		return false
+	}
+	return (it.Scope == "" || it.Scope == ScopePersonal) && it.FileID == "" && it.DirID == "" &&
+		it.MemberHost == "" && it.FallbackDestination == nil && it.Proof == "" && len(it.Wanted) == 0 &&
 		validRole(it.Role) && len(it.DocExternalID) <= maxExternalID
 }
 

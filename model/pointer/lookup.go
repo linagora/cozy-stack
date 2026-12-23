@@ -197,6 +197,34 @@ func (r *ScopeResolver) HasPersonalPointer(mime, docExternalID string) (bool, er
 	}
 }
 
+// PersonalPointers returns the files with the server-owned identity of the
+// document in the personal space of the instance, wherever the person moved
+// them, the trash included when they come from there. A file of a drive, or in
+// no known place, is not one: a personal command never touches it.
+func (r *ScopeResolver) PersonalPointers(mime, docExternalID string) ([]*vfs.FileDoc, error) {
+	var matches []*vfs.FileDoc
+	for after := ""; ; {
+		files, err := r.documentPage(mime, docExternalID, after, trustedDocumentLookup)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			if file.Type != consts.FileType || !matchesTrustedDocument(file, mime, docExternalID) {
+				continue
+			}
+			if place, err := r.placementOf(file); err != nil {
+				return nil, err
+			} else if place == placePersonal {
+				matches = append(matches, file)
+			}
+		}
+		if len(files) < lookupPageSize {
+			return matches, nil
+		}
+		after = files[len(files)-1].ID()
+	}
+}
+
 type placement uint8
 
 const (
