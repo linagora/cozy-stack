@@ -64,6 +64,9 @@ type FileDoc struct {
 	// since we use FileDoc as immutable data-structures.
 	fullpath string
 
+	// newPointer is the identity the indexer gives the file on its creation.
+	newPointer *Pointer
+
 	// NOTE: Do not forget to propagate changes made to this structure to the
 	// structure DirOrFileDoc in model/vfs/vfs.go and client/files.go.
 }
@@ -74,6 +77,13 @@ type Pointer struct {
 	Role       string    `json:"role,omitempty"`
 	AsOf       time.Time `json:"asOf,omitzero"`
 	CopyOf     string    `json:"copyOf,omitempty"`
+}
+
+// SetNewPointer gives a file that is not created yet its pointer identity,
+// for the code of the stack that writes pointers. The indexer keeps it on the
+// creation only, on every storage backend; neither JSON nor a clone carries it.
+func (f *FileDoc) SetNewPointer(p Pointer) {
+	f.newPointer = &p
 }
 
 // Antivirus scan status values
@@ -105,6 +115,7 @@ func (f *FileDoc) DocType() string { return consts.Files }
 // Clone implements couchdb.Doc
 func (f *FileDoc) Clone() couchdb.Doc {
 	cloned := *f
+	cloned.newPointer = nil
 	cloned.MD5Sum = make([]byte, len(f.MD5Sum))
 	copy(cloned.MD5Sum, f.MD5Sum)
 	cloned.Tags = make([]string, len(f.Tags))
