@@ -165,11 +165,11 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 	w.patch(fileID, fmt.Sprintf(`{"name":"Moved.docs-note","dir_id":%q}`, env.meetingsDirID))
 	saved := checkSaved("Moved.docs-note")
 	require.Equal(t, env.meetingsDirID, saved.DirID)
+	// A pointer keeps its type whatever its name: renamed to .txt, it still
+	// opens in Docs, so its rename is told like the others.
 	patchName(fileID, "Changed type.txt")
-	changedType, err := env.acme.VFS().FileByID(fileID)
-	require.NoError(t, err)
-	require.Equal(t, "Changed type.txt", changedType.DocName)
-	require.Equal(t, "text/plain", changedType.Mime)
+	checkEvent(checkSaved("Changed type.txt"), "member",
+		fmt.Sprintf(`{"instance":%q,"email":"betty@example.net"}`, strings.TrimPrefix(env.tsB.URL, "http://")))
 
 	outside := createPointer(env.outsideOfShareID, "Private.docs-note", &vfs.Pointer{ExternalID: "private-doc"})
 	ownerWriter := captureWriter{t: t, client: eA, token: desktopToken(t, env.acme), files: route}
@@ -177,5 +177,5 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 	private, err := env.acme.VFS().FileByID(outside.ID())
 	require.NoError(t, err)
 	require.Equal(t, "Still private.docs-note", private.DocName)
-	require.Len(t, readJobs(), 5, "no job for an unchanged name, ordinary file, folder move, type change or private file")
+	require.Len(t, readJobs(), 6, "no job for an unchanged name, ordinary file, folder move or private file")
 }
