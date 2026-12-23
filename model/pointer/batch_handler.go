@@ -1,28 +1,80 @@
 package pointer
 
-import "errors"
+import (
+	"errors"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"unicode/utf8"
+
+	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/config/config"
+)
 
 // errDefinitive marks an item that a redelivery cannot fix.
 var errDefinitive = errors.New("definitive")
 
-// handleBatch processes a batch body after the caller has established the
-// sender's authority. apply follows dispatchBatch's concurrency contract,
-// checks authority for its target before writing, marks permanent item errors
-// with errDefinitive (not rabbitmq.ErrMalformed), and logs those refusals itself.
-func handleBatch(body []byte, domainOf func(string) string, workers int, apply func(*Batch, *BatchItem) error) error {
+// handleBatch processes a batch body from a sender the broker identified.
+// Only a batch of personal ensures is admitted, and as a whole: another app
+// name or mime type than the sender's, an invalid item, another command or
+// another form refuses the batch before any write. apply follows dispatchBatch's concurrency contract, marks
+// the item errors a redelivery cannot fix with errDefinitive and logs them.
+// A failure that may pass sends the batch again. Otherwise a refused item puts
+// the batch in the dead letters, whose replay changes nothing to the items
+// already applied.
+func handleBatch(body []byte, sender config.PointerSender, domainOf func(string) string, workers int, apply func(*Batch, *BatchItem) error) error {
 	b, err := ParseBatch(body)
 	if err != nil {
 		return err
 	}
-	return dispatchBatch(b, domainOf, workers, func(b *Batch, it *BatchItem) error {
-		if err := it.check(b); err != nil {
-			log.Warn("Skipped invalid pointer batch item")
-			return nil
+	// The mime type as the VFS stores it, for the lookups to find the pointers.
+	b.Mime, _ = vfs.ExtractMimeAndClass(b.Mime)
+	if b.App != sender.App || !slices.Contains(sender.Mimes, b.Mime) {
+		return malformed("the sender may not write the pointers of %s as %s", b.Mime, b.App)
+	}
+	for i := range b.Items {
+		// The error may name the document: it stays out of the logs.
+		if err := b.Items[i].check(b); err != nil {
+			return malformed("item %d is invalid", i)
 		}
+		if !isPersonalEnsure(&b.Items[i]) {
+			return malformed("item %d is no personal ensure", i)
+		}
+	}
+	var refused atomic.Bool
+	err = dispatchBatch(b, domainOf, workers, func(b *Batch, it *BatchItem) error {
 		err := apply(b, it)
 		if errors.Is(err, errDefinitive) {
+			refused.Store(true)
 			return nil
 		}
 		return err
+	})
+	if err == nil && refused.Load() {
+		return malformed("refused items")
+	}
+	return err
+}
+
+// isPersonalEnsure matches the ensure a side service sends when a person
+// gains a document: the personal pointer, out of the trash, whose place no
+// file, folder, drive, member or proof names. The folder of the batch is not
+// read: the app of the pointers declares its own.
+func isPersonalEnsure(it *BatchItem) bool {
+	return it.Op == OpEnsure && (it.Scope == "" || it.Scope == ScopePersonal) &&
+		it.FileID == "" && it.DirID == "" && it.MemberHost == "" && it.FallbackDestination == nil &&
+		it.Proof == "" && !it.OnlyIfExists && (it.Trashed == nil || !*it.Trashed) && len(it.Wanted) == 0 &&
+		validRole(it.Role) && len(it.DocExternalID) <= maxExternalID
+}
+
+// maxExternalID bounds the ID of a document, which the stack stores.
+const maxExternalID = 256
+
+// validRole tells if a role is a short word, as the side services send them
+// (reader, commenter, editor, administrator, owner): a role is shown, not
+// interpreted.
+func validRole(role string) bool {
+	return utf8.RuneCountInString(role) <= 32 && !strings.ContainsFunc(role, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z') && r != '-' && r != '_'
 	})
 }

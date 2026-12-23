@@ -158,6 +158,12 @@ type Config struct {
 
 	RabbitMQ RabbitMQ
 
+	// PointerCommands turns on the consumer of stack.drive.pointers.
+	PointerCommands bool
+	// PointerSenders are the side services that may send pointer commands,
+	// each named by its RabbitMQ user, with the mime types it may write.
+	PointerSenders []PointerSender
+
 	// SafeHTTPTrustedNetworks is a list of private CIDRs that safehttp
 	// callers are allowed to reach. For closed-network deployments only.
 	SafeHTTPTrustedNetworks []string
@@ -170,6 +176,17 @@ type Config struct {
 
 	AssetsPollingDisabled bool
 	AssetsPollingInterval time.Duration
+}
+
+// PointerSender is a side service allowed to send pointer commands. User is
+// the RabbitMQ user it connects with, which the broker checks against the
+// user-id property of each message. App is the name its batches carry, which
+// the stack writes in the pointers it makes and the service reads back to
+// recognize its own writes.
+type PointerSender struct {
+	User  string   `mapstructure:"user" yaml:"user"`
+	App   string   `mapstructure:"app" yaml:"app"`
+	Mimes []string `mapstructure:"mimes" yaml:"mimes"`
 }
 
 // RabbitMQ contains configuration for the RabbitMQ consumers.
@@ -1391,6 +1408,10 @@ func UseViper(v *viper.Viper) error {
 	err = v.UnmarshalKey("rabbitmq", &config.RabbitMQ)
 	if err != nil {
 		return fmt.Errorf(`failed to parse the config for "rabbitmq": %w`, err)
+	}
+	config.PointerCommands = v.GetBool("pointers.commands")
+	if err = v.UnmarshalKey("pointers.senders", &config.PointerSenders); err != nil {
+		return fmt.Errorf(`failed to parse the config for "pointers.senders": %w`, err)
 	}
 
 	config.SafeHTTPTrustedNetworks = v.GetStringSlice("safe_http.trusted_private_networks")
