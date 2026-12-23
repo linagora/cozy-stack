@@ -43,6 +43,8 @@ func TestInspectPersonalDocument(t *testing.T) {
 		{"missing boundary", other, hit, "lost", personalDocumentAmbiguous},
 		{"short scan", other, hit, "short", personalDocumentAmbiguous},
 		{"missing drive list", other, hit, "null", personalDocumentAmbiguous},
+		{"replicated files", other, other, "replicas", personalDocumentAmbiguous},
+		{"unknown sharing topology", other, hit, "unknown", personalDocumentAmbiguous},
 		{"files changed", other, other, "io-cozy-files", personalDocumentAmbiguous},
 		{"drives changed", other, hit, "io-cozy-sharings", personalDocumentAmbiguous},
 	} {
@@ -78,7 +80,14 @@ func TestInspectPersonalDocument(t *testing.T) {
 					if tc.fault == op && reads[op] > 1 {
 						seq = "2-def"
 					}
-					body = fmt.Sprintf(`{"update_seq":%q,"doc_count":%d}`, seq, len(rows))
+					n := 1
+					if tc.fault == "replicas" && op == "io-cozy-files" {
+						n = 3
+					}
+					body = fmt.Sprintf(`{"update_seq":%q,"doc_count":%d,"cluster":{"n":%d}}`, seq, len(rows), n)
+					if tc.fault == "unknown" && op == "io-cozy-sharings" {
+						body = `{"update_seq":"1-abc"}`
+					}
 				case "_find":
 					body = `{"docs":[]}`
 					if tc.fault == "null" {
@@ -120,6 +129,15 @@ func TestInspectPersonalDocument(t *testing.T) {
 				}
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 			})
+			if tc.fault == "replicas" {
+				status, err := couchdb.DBStatus(inst, consts.Files)
+				require.NoError(t, err)
+				data, err := json.Marshal(status)
+				require.NoError(t, err)
+				require.Contains(t, string(data), `"update_seq":"1-abc"`)
+				require.NotContains(t, string(data), "cluster")
+				require.NotContains(t, string(data), "SingleReplica")
+			}
 			state, id, err := inspectPersonalDocument(inst, "text/plain", "doc")
 			switch tc.fault {
 			case "", "drive", "rename":

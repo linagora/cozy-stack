@@ -427,8 +427,15 @@ func DBStatus(db prefixer.Prefixer, doctype string) (*DBStatusResponse, error) {
 }
 
 func dbStatus(ctx context.Context, db prefixer.Prefixer, doctype string) (*DBStatusResponse, error) {
-	var out DBStatusResponse
-	return &out, makeRequestWithContext(ctx, db, doctype, http.MethodGet, "", nil, &out)
+	var out struct {
+		DBStatusResponse
+		Cluster struct {
+			N int `json:"n"`
+		} `json:"cluster"`
+	}
+	err := makeRequestWithContext(ctx, db, doctype, http.MethodGet, "", nil, &out)
+	out.SingleReplica = out.Cluster.N == 1
+	return &out.DBStatusResponse, err
 }
 
 func allDbs(db prefixer.Prefixer) ([]string, error) {
@@ -1088,9 +1095,10 @@ type ViewResponse struct {
 
 // DBStatusResponse is the response from DBStatus
 type DBStatusResponse struct {
-	DBName    string `json:"db_name"`
-	UpdateSeq string `json:"update_seq"`
-	Sizes     struct {
+	SingleReplica bool   `json:"-"` // Keep topology out of the replication API.
+	DBName        string `json:"db_name"`
+	UpdateSeq     string `json:"update_seq"`
+	Sizes         struct {
 		File     int `json:"file"`
 		External int `json:"external"`
 		Active   int `json:"active"`

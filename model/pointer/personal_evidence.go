@@ -30,7 +30,9 @@ func collectPersonalFiles(inst *instance.Instance, externalID string) ([]persona
 	if err != nil {
 		return nil, err
 	}
-	if before.UpdateSeq == "" || shared.UpdateSeq == "" {
+	// Matching status reads do not exclude an intermediate read from a
+	// lagging replica. Unknown replication factors are not evidence either.
+	if !before.SingleReplica || !shared.SingleReplica || before.UpdateSeq == "" || shared.UpdateSeq == "" {
 		return nil, errIncompleteEvidence
 	}
 	resolver, err := NewScopeResolver(inst)
@@ -97,7 +99,7 @@ func collectPersonalFiles(inst *instance.Instance, externalID string) ([]persona
 		if err != nil {
 			return nil, err
 		}
-		if after.UpdateSeq != seq {
+		if !after.SingleReplica || after.UpdateSeq != seq {
 			return nil, errIncompleteEvidence
 		}
 	}
