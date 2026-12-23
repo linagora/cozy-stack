@@ -273,11 +273,11 @@ func ExternalServiceURLFromFlags(ins *instance.Instance, slug, flagKey string, f
 }
 
 // ListWebappsForIntents lists every installed webapp with only the fields that
-// the intents read (slug, intents, client_url_flag and service_url_flag), in
-// one Mango query instead of the full manifests. The apps served from a
-// directory (development) are listed with their own manifest instead of their
-// document, as GetWebappBySlug serves them. On an error, it returns the apps
-// read before it.
+// the intents and the pointers read (slug, intents, pointers, client_url_flag
+// and service_url_flag), in one Mango query instead of the full manifests. The
+// apps served from a directory (development) are listed with their own
+// manifest instead of their document, as GetWebappBySlug serves them. On an
+// error, it returns the apps read before it.
 func ListWebappsForIntents(ins *instance.Instance) ([]*WebappManifest, error) {
 	var apps []*WebappManifest
 	bookmark := ""
@@ -286,7 +286,7 @@ func ListWebappsForIntents(ins *instance.Instance) ([]*WebappManifest, error) {
 		// Do not add an index here: design docs break ListWebappsWithPagination.
 		req := &couchdb.FindRequest{
 			Selector: mango.Exists("slug"),
-			Fields:   []string{"_id", "slug", "intents", "client_url_flag", "service_url_flag"},
+			Fields:   []string{"_id", "slug", "intents", "pointers", "client_url_flag", "service_url_flag"},
 			Limit:    defaultAppListLimit,
 			Bookmark: bookmark,
 		}
@@ -468,6 +468,16 @@ func (m *WebappManifest) MagicFolderName(locale string) string {
 		return translated
 	}
 	return name
+}
+
+// DeclaresPointers tells if the manifest lists the pointer files of this mime
+// type in its pointers field: their documents belong to the app.
+func (m *WebappManifest) DeclaresPointers(mime string) bool {
+	kinds, _ := m.doc.M["pointers"].([]interface{})
+	return mime != "" && slices.ContainsFunc(kinds, func(kind interface{}) bool {
+		declared, _ := kind.(map[string]interface{})
+		return declared["mime"] == mime
+	})
 }
 
 // NameLocalized returns the name of the app in the given locale
