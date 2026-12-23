@@ -23,11 +23,6 @@ func (target personalEnsureTarget) selectDocument(inst *instance.Instance, mark 
 		return personalDocumentAmbiguous, nil, errOutsidePersonalEnsureScope
 	}
 	state, id, err := inspectPersonalDocument(inst, target.mime, target.document)
-	// The Afero lock starts after this inventory and does not cover new
-	// shares. Even a fresh absence on redelivery cannot authorize a PUT.
-	if err == nil && state == personalDocumentAbsent {
-		return state, nil, errPersonalCreationUncoordinated
-	}
 	if err != nil || state != personalDocumentExisting {
 		return state, nil, err
 	}

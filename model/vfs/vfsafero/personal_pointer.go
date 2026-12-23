@@ -36,6 +36,17 @@ type pointerWriteAssurance struct {
 	directCouchDB bool
 }
 
+// CreatePersonalPointer is an Afero-only operation, not part of vfs.VFS.
+// The command must hold exclusive inventory and visibility through return.
+// Do not infer rollback safety from that reservation.
+func (afs *aferoVFS) CreatePersonalPointer(origin, slug, mime string, dir *vfs.DirDoc, bindingRev, name string, pointer vfs.Pointer) (*vfs.FileDoc, error) {
+	if dir == nil || !lock.IsInMemoryReadWrite(afs.mu) {
+		return nil, errPointerDestination
+	}
+	expected := pointerFolderSnapshot{bindingRev: bindingRev, dirID: dir.ID(), dirRev: dir.Rev()}
+	return afs.createEmptyPersonalPointer(origin, slug, mime, expected, name, pointer, pointerWriteAssurance{})
+}
+
 // createEmptyPersonalPointer resolves an existing app binding under the Afero
 // lock. The caller must supply the destination instance's canonical page URL,
 // appSlug and mediaType independently of the command, authorize creation, and

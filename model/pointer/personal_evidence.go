@@ -45,7 +45,7 @@ func collectPersonalFiles(inst *instance.Instance, externalID string) ([]persona
 	var cursor string
 	seen := 0
 	for {
-		page, err := readPersonalPage(inst, cursor)
+		page, err := readPersonalPage(inst, consts.Files, cursor)
 		if err != nil {
 			return nil, err
 		}
@@ -106,9 +106,9 @@ func collectPersonalFiles(inst *instance.Instance, externalID string) ([]persona
 	return observations, nil
 }
 
-func readPersonalPage(inst *instance.Instance, cursor string) (couchdb.AllDocsResponse, error) {
+func readPersonalPage(inst *instance.Instance, doctype, cursor string) (couchdb.AllDocsResponse, error) {
 	page := couchdb.AllDocsResponse{TotalRows: -1}
-	body, err := couchdb.MakeAllDocsRequest(inst, consts.Files, &couchdb.AllDocsRequest{StartKey: cursor, Limit: 100})
+	body, err := couchdb.MakeAllDocsRequest(inst, doctype, &couchdb.AllDocsRequest{StartKey: cursor, Limit: 100})
 	if err != nil {
 		return page, err
 	}

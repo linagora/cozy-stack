@@ -11,6 +11,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/lock"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -36,11 +37,20 @@ func init() {
 				return nil
 			}
 		}
-		return docsDelivery{p, s.ContextName}
+		// Service writers do not yet share an exclusion mechanism.
+		return docsDelivery{policy: p, contextName: s.ContextName}
 	})
 }
 
+// A first attempt requires exclusion of all writers to the instance, its
+// Files, storage, app, binding, mark and exposure until release. An uncertain
+// publication must not be reserved again. Ingress exclusivity is unrelated.
+type personalCreationGuard interface {
+	reserve(instanceID, document string) (release func(), err error)
+}
+
 type docsDelivery struct {
+	guard       personalCreationGuard
 	policy      config.PersonalEnsure
 	contextName string
 }
@@ -69,6 +79,18 @@ func (h docsDelivery) Handle(ctx context.Context, d amqp.Delivery) error {
 		!isInitialPersonalEnsure(*it) || it.check(b) != nil {
 		return malformed("unsupported personal ensure item")
 	}
+	var reservation *personalReservation
+	if h.guard != nil {
+		if d.Redelivered {
+			return errPersonalCreationUncoordinated
+		}
+		release, err := h.guard.reserve(h.policy.InstanceID, it.DocExternalID)
+		if err != nil || release == nil {
+			return errPersonalCreationUncoordinated
+		}
+		defer release()
+		reservation = &personalReservation{instanceID: h.policy.InstanceID, document: it.DocExternalID}
+	}
 	// Only the Docs service can designate the owned root document.
 	// The receiving node selects the instance independently of that command.
 	consumer := personalEnsureConsumer{authorizedApplication: func(context.Context) (personalEnsureTarget, func(*Batch, *BatchItem) error, error) {
@@ -84,18 +106,32 @@ func (h docsDelivery) Handle(ctx context.Context, d amqp.Delivery) error {
 		}
 		target := personalEnsureTarget{instance: inst.DomainName(), document: it.DocExternalID, app: docsSender, mime: docsMIME}
 		return target, func(batch *Batch, item *BatchItem) error {
-			return target.applyPersonalEnsure(&inst, batch, item)
+			// Serialize participating commands, not ordinary Files or share writes.
+			mu := config.Lock().ReadWrite(&inst, "pointers")
+			if reservation != nil && !lock.IsInMemoryReadWrite(mu) {
+				return errPersonalCreationUncoordinated
+			}
+			if err := mu.Lock(); err != nil {
+				return errPersonalEnsureUnavailable
+			}
+			defer mu.Unlock()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return target.applyPersonalEnsure(&inst, batch, item, reservation)
 		}, nil
 	}}
-	// The batch handler can absorb a definitive refusal. This consumer has
-	// no successful settlement until an application outcome is established.
+	// Dispatch can absorb a definitive refusal. Only a confirmed create counts.
 	if err := consumer.Handle(ctx, d); err != nil {
 		return err
+	}
+	if reservation != nil && reservation.created != nil {
+		return nil
 	}
 	return errPersonalEnsureNotApplied
 }
 
-func (target personalEnsureTarget) applyPersonalEnsure(inst *instance.Instance, b *Batch, it *BatchItem) error {
+func (target personalEnsureTarget) applyPersonalEnsure(inst *instance.Instance, b *Batch, it *BatchItem, reservation *personalReservation) error {
 	manifest, err := app.GetWebappBySlug(inst, docsSlug)
 	if err != nil || manifest.ID() != consts.Apps+"/"+docsSlug || manifest.Rev() == "" ||
 		manifest.Slug() != docsSlug || manifest.State() != app.Ready || !validFolder(manifest.MagicFolderName("")) {
@@ -129,7 +165,13 @@ func (target personalEnsureTarget) applyPersonalEnsure(inst *instance.Instance, 
 		return errPersonalEnsureUnavailable
 	}
 	state, file, err := target.selectDocument(inst, asOf, b, it)
-	if errors.Is(err, errPersonalCreationUncoordinated) || errors.Is(err, errOutsidePersonalEnsureScope) {
+	if err == nil && state == personalDocumentAbsent {
+		if reservation == nil {
+			return errPersonalCreationUncoordinated
+		}
+		return reservation.create(inst, dir, binding.Rev(), it)
+	}
+	if errors.Is(err, errOutsidePersonalEnsureScope) {
 		return err
 	}
 	if err != nil || state != personalDocumentExisting || file == nil || file.DirID != id ||

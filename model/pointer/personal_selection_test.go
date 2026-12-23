@@ -84,12 +84,12 @@ func TestPersonalEnsureSelection(t *testing.T) {
 			err := h.Handle(context.Background(), delivery)
 			require.Zero(t, writes)
 			if tc.want == personalDocumentAbsent {
-				require.ErrorIs(t, err, errPersonalCreationUncoordinated)
+				require.ErrorIs(t, err, errPersonalEnsureUnavailable)
 				require.Equal(t, personalDocumentAbsent, state)
 				require.Nil(t, selected)
 				delivery.Redelivered = true
 				err = h.Handle(context.Background(), delivery)
-				require.ErrorIs(t, err, errPersonalCreationUncoordinated)
+				require.ErrorIs(t, err, errPersonalEnsureUnavailable)
 				require.Zero(t, writes)
 				require.Nil(t, selected)
 				return
