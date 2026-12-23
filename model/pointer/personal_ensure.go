@@ -5,6 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +20,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/messaging"
+	"github.com/cozy/cozy-stack/pkg/metadata"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/gofrs/uuid/v5"
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -56,7 +61,7 @@ func (h commandHandler) Handle(ctx context.Context, d amqp.Delivery) error {
 		return malformed("%q is no pointer sender", d.UserId)
 	}
 	run := &batchRun{apps: map[string]string{}}
-	err := handleBatch(d.Body, sender, instanceKey, 1, run.applyPersonalEnsure)
+	err := handleBatch(d.Body, sender, instanceKey, 1, run.applyPersonalCommand)
 	if err != nil && !errors.Is(err, rabbitmq.ErrMalformed) {
 		backOff(ctx, d)
 	}
@@ -104,33 +109,32 @@ type batchRun struct {
 	apps map[string]string
 }
 
-func (r *batchRun) applyPersonalEnsure(b *Batch, it *BatchItem) error {
+func (r *batchRun) applyPersonalCommand(b *Batch, it *BatchItem) error {
 	inst, err := lifecycle.GetInstance(it.Instance)
 	if errors.Is(err, instance.ErrNotFound) || errors.Is(err, instance.ErrIllegalDomain) {
-		log.WithDomain(it.Instance).Warn("ensure refused: unknown instance")
+		log.WithDomain(it.Instance).Warnf("%s refused: unknown instance", it.Op)
 		return fmt.Errorf("%w: unknown instance", errDefinitive)
 	}
 	if err != nil {
 		return err
 	}
 	if inst.Blocked || inst.Deleting {
-		log.WithDomain(inst.Domain).Warn("ensure refused: blocked or deleted instance")
+		log.WithDomain(inst.Domain).Warnf("%s refused: blocked or deleted instance", it.Op)
 		return fmt.Errorf("%w: blocked or deleted instance", errDefinitive)
 	}
-	err = r.ensurePersonalPointer(inst, b, it)
+	err = r.applyPersonal(inst, b, it)
 	if errors.Is(err, errDefinitive) {
-		log.WithDomain(inst.Domain).Warnf("ensure refused: %s", err)
+		log.WithDomain(inst.Domain).Warnf("%s refused: %s", it.Op, err)
 	} else if err != nil {
-		log.WithDomain(inst.Domain).Errorf("ensure failed: %s", err)
+		log.WithDomain(inst.Domain).Errorf("%s failed: %s", it.Op, err)
 	}
 	return err
 }
 
-// ensurePersonalPointer creates the personal pointer of a document, in the
-// folder of the app whose manifest declares the pointers of the batch, unless
-// the instance already holds one. An existing pointer is left as it is, but
-// for the storage an interrupted creation left out.
-func (r *batchRun) ensurePersonalPointer(inst *instance.Instance, b *Batch, it *BatchItem) error {
+// applyPersonal applies a command on the personal pointers of a document,
+// for the app whose manifest declares the pointers of the batch. A command
+// older than the last one applied to a pointer changes nothing to it.
+func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchItem) error {
 	slug, err := r.pointerApp(inst, b.Mime)
 	if err != nil {
 		return err
@@ -147,24 +151,66 @@ func (r *batchRun) ensurePersonalPointer(inst *instance.Instance, b *Batch, it *
 	if err != nil {
 		return err
 	}
-	if exists, err := resolver.HasPersonalPointer(b.Mime, it.DocExternalID); err != nil || exists {
-		if err == nil {
-			err = completeStorage(inst, resolver, b.Mime, it.DocExternalID)
-		}
-		return err
-	}
-	// The manifest may have changed since the app was found for the batch.
-	if err := checkPointerApp(inst, slug, b.Mime); err != nil {
-		return err
-	}
-	dir, err := EnsureFolder(inst, slug)
-	if errors.Is(err, errUnsafeFolder) || errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("%w: no folder for the pointers of %s: %w", errDefinitive, slug, err)
-	}
+	files, err := resolver.PersonalPointers(b.Mime, it.DocExternalID)
 	if err != nil {
 		return err
 	}
-	return createPointer(inst, resolver, b, it, dir)
+	if it.Op == OpRemove {
+		// The person lost the document: none of their pointers stays.
+		for _, file := range files {
+			if !file.Pointer.AsOf.After(it.AsOf) {
+				if err := removePointer(inst, file); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	file := pick(files)
+	if file != nil && file.Pointer.AsOf.After(it.AsOf) {
+		return nil
+	}
+	switch it.Op {
+	case OpEnsure:
+		if file != nil {
+			if err := completeFile(inst, file); err != nil {
+				return err
+			}
+			// Read again: a completion writes a new revision.
+			file, err := inst.VFS().FileByID(file.ID())
+			if err != nil {
+				return err
+			}
+			return updatePointer(inst, b, it, file)
+		}
+		if it.OnlyIfExists || (it.Trashed != nil && *it.Trashed) {
+			return nil
+		}
+		// A pointer in the trash of a drive, or in no known place, may be it.
+		if exists, err := resolver.HasPersonalPointer(b.Mime, it.DocExternalID); err != nil || exists {
+			return err
+		}
+		// The manifest may have changed since the app was found for the batch.
+		if err := checkPointerApp(inst, slug, b.Mime); err != nil {
+			return err
+		}
+		dir, err := EnsureFolder(inst, slug)
+		if errors.Is(err, errUnsafeFolder) || errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%w: no folder for the pointers of %s: %w", errDefinitive, slug, err)
+		}
+		if err != nil {
+			return err
+		}
+		return createPointer(inst, resolver, b, it, dir)
+	case OpTrash, OpRestore:
+		if file == nil {
+			return nil
+		}
+		trashed := it.Op == OpTrash
+		return updatePointer(inst, b, &BatchItem{Op: OpEnsure, DocExternalID: it.DocExternalID, Name: file.DocName,
+			Role: file.Pointer.Role, Trashed: &trashed, AsOf: it.AsOf}, file)
+	}
+	return fmt.Errorf("%w: unknown op %q", errDefinitive, it.Op)
 }
 
 // completeStorage gives back its empty content to a personal pointer whose
@@ -234,6 +280,104 @@ func completeByID(inst *instance.Instance, id string) error {
 		return err
 	}
 	return completeFile(inst, file)
+}
+
+// removePointer destroys an empty pointer. A file given a content keeps it,
+// and only loses its identity: nothing a person wrote is lost.
+func removePointer(inst *instance.Instance, file *vfs.FileDoc) error {
+	if file.ByteSize == 0 {
+		return inst.VFS().DestroyFile(file)
+	}
+	file.SetNewPointer(vfs.Pointer{})
+	_, err := vfs.ModifyFileMetadata(inst.VFS(), file, &vfs.DocPatch{})
+	return err
+}
+
+// updatePointer brings an existing pointer to an ensure: in or out of the
+// trash, its name (the name follows the title in the app) and role, and the
+// asOf of the command, so that an older command finds it. A redelivery of the
+// same command writes nothing.
+func updatePointer(inst *instance.Instance, b *Batch, it *BatchItem, file *vfs.FileDoc) error {
+	identity := vfs.Pointer{ExternalID: it.DocExternalID, Role: it.Role, AsOf: it.AsOf.UTC()}
+	// A trash or a restore made in Drive since the service read wins: its own
+	// event brings the service in step.
+	trash := it.Trashed != nil && *it.Trashed != file.Trashed && !changedSince(file, it.AsOf)
+	rename := !file.Trashed && !trash && !sameTitle(file.DocName, it.Name)
+	if !trash && !rename && *file.Pointer == identity {
+		return nil
+	}
+	fs := inst.VFS()
+	var err error
+	if trash {
+		markWrite(inst, b, file, identity)
+		if file.Trashed {
+			file, err = vfs.RestoreFile(fs, file)
+		} else {
+			file, err = vfs.TrashFile(fs, file)
+		}
+		if err != nil || file.Trashed || sameTitle(file.DocName, it.Name) {
+			return err
+		}
+	}
+	patch := &vfs.DocPatch{}
+	if !sameTitle(file.DocName, it.Name) && !file.Trashed {
+		name := it.Name
+		if taken, err := fs.GetIndexer().DirChildExists(file.DirID, name); err != nil {
+			return err
+		} else if taken {
+			name = vfs.ConflictName(fs, file.DirID, name, true)
+		}
+		patch.Name = &name
+	}
+	markWrite(inst, b, file, identity)
+	_, err = vfs.ModifyFileMetadata(fs, file, patch)
+	return err
+}
+
+// changedSince tells if a person or a client of the files API changed the
+// file after the time: the routes date cozyMetadata.updatedAt, and the stack
+// dates its own writes with the asOf of their command.
+func changedSince(file *vfs.FileDoc, at time.Time) bool {
+	return file.CozyMetadata != nil && file.CozyMetadata.UpdatedAt.After(at)
+}
+
+// markWrite gives the next update of the file its pointer identity, and names
+// the sender in it, so the consumers of the file events tell its writes from
+// the ones of a person.
+func markWrite(inst *instance.Instance, b *Batch, file *vfs.FileDoc, identity vfs.Pointer) {
+	file.SetNewPointer(identity)
+	if file.CozyMetadata == nil {
+		file.CozyMetadata = vfs.NewCozyMetadata(inst.PageURL("/", nil))
+	}
+	file.CozyMetadata.UpdatedByApp(&metadata.UpdatedByAppEntry{Slug: b.App, Date: time.Now(), Instance: inst.PageURL("/", nil)})
+}
+
+// pick is the pointer a command on the document changes: out of the trash
+// first.
+func pick(files []*vfs.FileDoc) *vfs.FileDoc {
+	if i := slices.IndexFunc(files, func(f *vfs.FileDoc) bool { return !f.Trashed }); i >= 0 {
+		return files[i]
+	}
+	if len(files) > 0 {
+		return files[0]
+	}
+	return nil
+}
+
+// sameTitle tells if a file name is the wanted one, or the wanted one with the
+// suffix the stack adds when a name is taken: "A (2).docs-note" for "A.docs-note".
+func sameTitle(name, wanted string) bool {
+	if name == wanted {
+		return true
+	}
+	ext := path.Ext(wanted)
+	rest, found := strings.CutPrefix(name, strings.TrimSuffix(wanted, ext)+" (")
+	if !found {
+		return false
+	}
+	number, found := strings.CutSuffix(rest, ")"+ext)
+	n, err := strconv.Atoi(number)
+	return found && err == nil && n > 1
 }
 
 // pointerApp is the slug of the one installed webapp whose manifest declares

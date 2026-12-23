@@ -36,17 +36,14 @@ func TestHandleBatchRejectsMalformedEnvelope(t *testing.T) {
 	require.ErrorIs(t, err, rabbitmq.ErrMalformed)
 }
 
-func TestHandleBatchAdmitsPersonalEnsuresOnly(t *testing.T) {
+func TestHandleBatchAdmitsPersonalCommandsOnly(t *testing.T) {
 	ensure := fmt.Sprintf(ensureItem, "one.test", "doc")
 	for name, other := range map[string]string{
-		"remove":         `{"op":"remove","instance":"one.test","externalId":"doc","asOf":"2026-01-01T00:00:00Z"}`,
 		"sync":           `{"op":"sync","instance":"one.test","scope":"personal","wanted":[],"asOf":"2026-01-01T00:00:00Z"}`,
 		"drive scope":    `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","scope":"drive","asOf":"2026-01-01T00:00:00Z"}`,
 		"dirId":          `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","dirId":"dir","proof":"p","asOf":"2026-01-01T00:00:00Z"}`,
 		"fileId":         `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","fileId":"file","asOf":"2026-01-01T00:00:00Z"}`,
 		"member":         `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","member":"bob.test","fallback":{"instance":"one.test","folder":"Docs"},"asOf":"2026-01-01T00:00:00Z"}`,
-		"onlyIfExists":   `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","onlyIfExists":true,"trashed":true,"asOf":"2026-01-01T00:00:00Z"}`,
-		"in the trash":   `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","trashed":true,"asOf":"2026-01-01T00:00:00Z"}`,
 		"invalid name":   `{"op":"ensure","instance":"one.test","externalId":"doc","name":"Private/title","asOf":"2026-01-01T00:00:00Z"}`,
 		"missing asOf":   `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note"}`,
 		"missing doc id": `{"op":"ensure","instance":"one.test","name":"A.docs-note","asOf":"2026-01-01T00:00:00Z"}`,

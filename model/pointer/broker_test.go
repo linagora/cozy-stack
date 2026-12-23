@@ -71,7 +71,7 @@ func TestPointerCommandsThroughTheBroker(t *testing.T) {
 	require.Equal(t, "editor", pointersOf(t, bob, "doc-1")[0].Pointer.Role)
 
 	// A command this consumer does not apply yet waits in the dead letters.
-	refused := strings.Replace(body, `"op": "ensure"`, `"op": "remove"`, 1)
+	refused := strings.Replace(body, `"role": "owner",`, `"role": "owner", "scope": "drive",`, 1)
 	publish(RoutingKeyBatch, "guest", []byte(refused))
 	dead, ok := testutils.GetOneFromQueue(t, MQ, dlqName, 30*time.Second)
 	require.True(t, ok)

@@ -115,7 +115,9 @@ func TestPersonalEnsureLeavesAPointerTheyMoved(t *testing.T) {
 	moved := pointersOf(t, inst, "moved")[0]
 	_, err = vfs.ModifyFileMetadata(fs, moved, &vfs.DocPatch{DirID: &elsewhere.DocID})
 	require.NoError(t, err)
-	_, err = vfs.TrashFile(fs, pointersOf(t, inst, "trashed")[0])
+	trashed := pointersOf(t, inst, "trashed")[0]
+	trashed.CozyMetadata.UpdatedAt = time.Now() // as the files API records a gesture
+	_, err = vfs.TrashFile(fs, trashed)
 	require.NoError(t, err)
 
 	require.NoError(t, deliver(batchOf(
