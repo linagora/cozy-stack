@@ -1,6 +1,7 @@
 package pointer
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/cozy/cozy-stack/model/instance"
@@ -50,7 +51,10 @@ func (r *personalReservation) create(inst *instance.Instance, dir *vfs.DirDoc, b
 	}
 	identity := vfs.Pointer{ExternalID: r.document, Role: it.Role, AsOf: it.AsOf}
 	file, err := storage.CreatePersonalPointer(inst.PageURL("/", nil), docsSlug, docsMIME, dir, bindingRev, it.Name, identity)
-	if err != nil || file == nil || file.ID() == "" || file.Rev() == "" {
+	if err != nil {
+		return fmt.Errorf("%w: %w", errPersonalEnsureApplication, err)
+	}
+	if file == nil || file.ID() == "" || file.Rev() == "" {
 		return errPersonalEnsureApplication
 	}
 	r.created = file

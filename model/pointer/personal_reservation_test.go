@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -38,7 +39,7 @@ type isolatedInventory struct {
 func (g *isolatedInventory) reserve(id, document string) (func(), error) {
 	g.mu.Lock()
 	_, used := g.attempts[document]
-	if id != "private-instance" || used || (document != "D" && document != "E") {
+	if id != "private-instance" || used || (document != "D" && document != "E" && document != "F") {
 		g.mu.Unlock()
 		return nil, errPersonalCreationUncoordinated
 	}
@@ -66,27 +67,38 @@ func TestReservedPersonalDelivery(t *testing.T) {
 		Unlock()
 	}
 	var putID string
+	var inspecting bool
+	guardedPages := map[string]bool{}
 	client.Transport = indexTransport(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Scheme != "http" || req.URL.Host != "127.0.0.1:5984" {
 			return nil, fmt.Errorf("not fixture")
 		}
-		prefix := "/" + couchdb.EscapeCouchdbName(inst.DBPrefix()+"/"+consts.Files) + "/"
-		if req.Method == http.MethodPut && strings.HasPrefix(req.URL.Path, prefix) && len(g.attempts) != 0 {
-			// These are the actual process locks; the fixture runs no other writers.
-			for _, mu := range []probe{
-				&g.mu,
-				cfg.Lock.ReadWrite(inst, "pointers").(probe),
-				cfg.Lock.ReadWrite(inst, "vfs").(probe),
-			} {
-				if mu.TryLock() {
-					mu.Unlock()
-					return nil, fmt.Errorf("missing exclusion at publication")
+		if inspecting {
+			// The fixture has no competing writers. Probe the actual locks before
+			// forwarding requests, including the first inventory and visibility reads.
+			prefix := func(dt string) string { return "/" + couchdb.EscapeCouchdbName(inst.DBPrefix()+"/"+dt) + "/" }
+			locks := []probe{&g.mu}
+			if !strings.HasSuffix(req.URL.Path, "/private-instance") {
+				locks = append(locks, cfg.Lock.ReadWrite(inst, "pointers").(probe))
+			}
+			for _, dt := range []string{consts.Files, consts.Sharings, consts.Permissions} {
+				if req.URL.Path == prefix(dt)+"_all_docs" {
+					guardedPages[dt] = true
 				}
 			}
-			if putID != "" {
-				return nil, fmt.Errorf("second Files PUT")
+			if req.Method == http.MethodPut && strings.HasPrefix(req.URL.Path, prefix(consts.Files)) {
+				if putID != "" || len(guardedPages) != 3 {
+					return nil, fmt.Errorf("unexpected Files PUT")
+				}
+				putID = strings.TrimPrefix(req.URL.Path, prefix(consts.Files))
+				locks = append(locks, cfg.Lock.ReadWrite(inst, "vfs").(probe))
 			}
-			putID = strings.TrimPrefix(req.URL.Path, prefix)
+			for _, mu := range locks {
+				if mu.TryLock() {
+					mu.Unlock()
+					return nil, fmt.Errorf("missing exclusion during %s", req.URL.Path)
+				}
+			}
 		}
 		return direct.RoundTrip(req)
 	})
@@ -150,7 +162,9 @@ func TestReservedPersonalDelivery(t *testing.T) {
 	require.Equal(t, before, snapshot())
 	checkDir(0)
 	d.Redelivered = false
+	inspecting = true
 	require.NoError(t, h.Handle(ctx, d))
+	inspecting = false
 	state, id, err := inspectPersonalDocument(inst, docsMIME, "D")
 	require.NoError(t, err)
 	require.Equal(t, personalDocumentExisting, state)
@@ -177,8 +191,31 @@ func TestReservedPersonalDelivery(t *testing.T) {
 	require.Equal(t, before, after)
 	require.ErrorIs(t, h.Handle(ctx, d), errPersonalCreationUncoordinated)
 	require.Equal(t, after, snapshot())
+	// Another document cannot take the occupied title. Preserve the refusal
+	// category without including a physical path in the handler error.
+	err = h.Handle(ctx, command("F", "Budget"))
+	require.ErrorIs(t, err, errPersonalEnsureApplication)
+	require.ErrorContains(t, err, "personal pointer not created")
+	require.NotContains(t, err.Error(), storage)
+	require.Equal(t, after, snapshot())
+	checkDir(1)
 	// A file-specific rule need not appear on the ancestor chain.
-	seed(inst, consts.Permissions, "projected", obj{"permissions": obj{"files": obj{"type": consts.Files, "selector": "name", "values": []string{"Plan"}}}})
+	link := &permission.Permission{
+		Type: permission.TypeShareByLink, SourceID: consts.Apps + "/docs",
+		Codes:       map[string]string{"email": "fixture-plan"},
+		Permissions: permission.Set{{Type: consts.Files, Selector: "name", Values: []string{"Plan"}, Verbs: permission.ALL}},
+	}
+	require.NoError(t, couchdb.CreateDoc(inst, link))
+	active, err := permission.GetForShareCode(inst, "fixture-plan")
+	require.NoError(t, err)
+	require.NoError(t, inst.MakeVFS())
+	parent, err := privateFolder(inst, folder)
+	require.NoError(t, err)
+	require.NotNil(t, parent)
+	require.Error(t, vfs.Allows(inst.VFS(), active.Permissions, permission.GET, parent))
+	projected, err := vfs.NewFileDoc("Plan", folder, 0, nil, docsMIME, "text", now, false, false, false, nil)
+	require.NoError(t, err)
+	require.NoError(t, vfs.Allows(inst.VFS(), active.Permissions, permission.GET, projected))
 	before = snapshot()
 	require.ErrorIs(t, h.Handle(ctx, command("E", "Plan")), errPersonalCreationUncoordinated)
 	require.Equal(t, before, snapshot())

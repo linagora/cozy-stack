@@ -44,7 +44,18 @@ func (afs *aferoVFS) CreatePersonalPointer(origin, slug, mime string, dir *vfs.D
 		return nil, errPointerDestination
 	}
 	expected := pointerFolderSnapshot{bindingRev: bindingRev, dirID: dir.ID(), dirRev: dir.Rev()}
-	return afs.createEmptyPersonalPointer(origin, slug, mime, expected, name, pointer, pointerWriteAssurance{})
+	file, err := afs.createEmptyPersonalPointer(origin, slug, mime, expected, name, pointer, pointerWriteAssurance{})
+	// Keep the outcome, not raw storage paths or CouchDB responses.
+	switch {
+	case err == nil:
+		return file, nil
+	case errors.Is(err, errPointerCreateUncertain):
+		return nil, errPointerCreateUncertain
+	case errors.Is(err, errPointerCleanup):
+		return nil, errPointerCleanup
+	default:
+		return nil, errors.New("personal pointer not created")
+	}
 }
 
 // createEmptyPersonalPointer resolves an existing app binding under the Afero
