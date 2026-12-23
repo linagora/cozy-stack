@@ -25,7 +25,8 @@ var errUnsafeFolder = errors.New("cannot establish a private pointer folder")
 // EnsureFolder returns a candidate for a new personal pointer of the webapp
 // slug without an explicit destination, in the folder its manifest declares.
 // Each app has its own folder. This snapshot is not authorization to write:
-// the writer must recheck the binding and exposure under its own mutation guards.
+// a writer that does not check the binding and exposure again accepts that the
+// folder may change before its write.
 func EnsureFolder(inst *instance.Instance, slug string) (*vfs.DirDoc, error) {
 	mu := config.Lock().LongOperation(inst, "pointer-folder-"+slug)
 	if err := mu.Lock(); err != nil {

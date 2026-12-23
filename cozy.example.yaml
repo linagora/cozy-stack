@@ -773,6 +773,21 @@ contexts:
 #     - 172.16.0.0/12
 #     - 192.168.0.0/16
 
+# Consume the pointer commands of the side services on stack.drive.pointers
+# (docs/rabbitmq.md). Off by default. Each sender is the RabbitMQ user of a
+# side service, which it sets as the user-id of its messages, with the app
+# name its batches carry (its APP_SLUG) and the mime types of the pointers it
+# may write; without senders nothing is accepted.
+# pointers:
+#   commands: true
+#   senders:
+#     - user: twake-docs
+#       app: docs-side-service
+#       mimes: [application/vnd.twake.docs]
+#     - user: twake-grist
+#       app: grist-side-service
+#       mimes: [application/vnd.twake.grist]
+
 rabbitmq:
   enabled: true
   nodes:
@@ -938,6 +953,20 @@ rabbitmq:
           delivery_limit: 5
           bindings:
             - drive.org_drive.ensure
+        # The pointer commands of the side services (Docs, Grist), consumed
+        # only with pointers.commands set to true, from the senders listed in
+        # pointers.senders.
+        - name: stack.drive.pointers
+          declare: true
+          declare_dlx: true
+          declare_dlq: true
+          dlx_name: stack.drive.dlx
+          dlq_name: stack.dead.letter.drive.pointers
+          dl_routing_key: drive.pointers.dead
+          prefetch: 8
+          delivery_limit: 5
+          bindings:
+            - drive.pointer.batch
     # The pool and member states of Twake Quota. The Stack declares the
     # exchange too, as it publishes the drive usage reports on it (ADR 076).
     # Only the contexts that set quota_states.enabled store the states; without

@@ -348,7 +348,7 @@ The side service reads events and sends commands back to Stack.
 This describes [Stack's pointer code](../model/pointer/) and the
 [Docs side service at 508d2ce](https://github.com/linagora/twake-docs-side-service/tree/508d2ce840ab63db8a043ca65b0553c9e912a2cd/src).
 **Only trash and restore have both a Stack publisher and a service reader
-here.** A queue name, a parser or a service binding does not mean that Stack
+here, and only the personal `ensure` has a Stack consumer.** A queue name, a parser or a service binding does not mean that Stack
 handles the command or emits the corresponding event.
 
 #### File events published by Stack
@@ -386,8 +386,48 @@ check current state rather than treating timestamps as proof of order.
 
 The service publishes plain JSON on `drive`. Stack defines the queue name
 `stack.drive.pointers` and both routing keys in
-[command.go](../model/pointer/command.go), but has no registered consumer
-for them here. A broker confirmation is not a result from Stack.
+[command.go](../model/pointer/command.go). A broker confirmation is not a
+result from Stack.
+
+Stack consumes the queue only with `pointers.commands: true` in its
+configuration, and applies one form of command for now: the personal
+`ensure` of a document, without `fileId`, `dirId`, `scope: "drive"`,
+`member`, `fallback`, `proof`, `onlyIfExists` or `trashed: true`.
+
+- Stack finds the one ready webapp whose manifest lists the batch `mime` in
+  its `pointers` field. The pointer goes to the folder that the
+  `magic_folder` of this manifest names, checked again right before the
+  write. The batch `folder` is optional and never read.
+- `pointers.senders` names who may send: each side service by its RabbitMQ
+  user, with the `app` its batches carry and the mime types it may write.
+  The service sets that user as the AMQP `user-id` of each message, which
+  the broker checks against the user of the connection. A message without
+  it, from another user, or with another `app` or mime type goes to the
+  dead letter queue. Stack writes that `app` in the `cozyMetadata` of the
+  pointers, where the service recognizes its own writes (`written_by`).
+  Give each user write permission on the `drive` exchange for the routing
+  keys of the pointers only (topic permissions), and replay a dead letter
+  as the same user, since it keeps its `user-id`.
+- Under a lock per instance, Stack looks for a file with the protected
+  `pointer` identity of the document in the personal space of the instance,
+  wherever the person moved it, in the trash when it comes from there, or in
+  no known place. A pointer of a shared drive, in the trash or not, is not
+  the personal one. It creates the pointer only when there is
+  none, with the `name` (suffixed when taken in the folder), `role` and
+  `asOf` of the command, under a file ID drawn from the document, so two
+  writers commit one file. An existing pointer is left as it is, so a
+  redelivery changes nothing, but a pointer an interrupted creation left
+  without storage gets its empty content back.
+- A batch with another command or form goes to the dead letter queue
+  before any write. So does a batch with an unknown instance, a mime type
+  that no installed webapp (or more than one) declares, or a manifest
+  without a valid `magic_folder`, once its other items are applied:
+  replaying it does not create them twice. Any other failure sends the
+  batch back to the queue after 1, 2, 4, 8 then 16 s: with a delivery limit
+  of 5, an outage of about half a minute dead-letters it. A dead letter holds
+  the titles of the documents, and Stack logs no title: bound the dead letter
+  queue with a broker policy (`message-ttl`, `max-length`), as the queue
+  settings of Stack carry no arguments.
 
 - `drive.pointer.batch`: `app`, `mime`, `folder` and `items`. Stack's parser
   accepts 1 to 200 items. Each item names an `instance`, an operation
