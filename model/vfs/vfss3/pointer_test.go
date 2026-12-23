@@ -69,6 +69,16 @@ func TestCreateKeepsTheNewPointerOnly(t *testing.T) {
 	require.Equal(t, &vfs.Pointer{ExternalID: "doc-1", Role: "owner", AsOf: asOf}, stored.Pointer)
 	require.Zero(t, stored.ByteSize)
 
+	// The next update writes the identity it is given, or takes it away.
+	stored.SetNewPointer(vfs.Pointer{ExternalID: "doc-1", Role: "reader", AsOf: asOf.Add(time.Minute)})
+	renamed, err := vfs.ModifyFileMetadata(fs, stored, &vfs.DocPatch{Name: ptr("Budget.docs-note")})
+	require.NoError(t, err)
+	require.Equal(t, "reader", renamed.Pointer.Role)
+	renamed.SetNewPointer(vfs.Pointer{})
+	detached, err := vfs.ModifyFileMetadata(fs, renamed, &vfs.DocPatch{})
+	require.NoError(t, err)
+	require.Nil(t, detached.Pointer)
+
 	// The identity of a request body or of a clone is not the stack's.
 	var forged vfs.FileDoc
 	require.NoError(t, json.Unmarshal([]byte(`{"pointer":{"externalId":"doc-2"}}`), &forged))
@@ -81,3 +91,5 @@ func TestCreateKeepsTheNewPointerOnly(t *testing.T) {
 	cloned.MD5Sum = nil // the clone of a nil checksum is an empty one
 	require.Nil(t, create(cloned).Pointer)
 }
+
+func ptr[T any](v T) *T { return &v }
