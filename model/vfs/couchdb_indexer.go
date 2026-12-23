@@ -265,7 +265,7 @@ func (c *couchdbIndexer) CreateFileDoc(doc *FileDoc) error {
 		return err
 	}
 	SetAntivirusScan(c.db.GetContextName(), nil, doc)
-	doc.Pointer = nil
+	doc.Pointer = doc.newPointer
 	return couchdb.CreateDoc(c.db, doc)
 }
 
@@ -274,7 +274,7 @@ func (c *couchdbIndexer) CreateNamedFileDoc(doc *FileDoc) error {
 		return err
 	}
 	SetAntivirusScan(c.db.GetContextName(), nil, doc)
-	doc.Pointer = nil
+	doc.Pointer = doc.newPointer
 	return couchdb.CreateNamedDoc(c.db, doc)
 }
 
