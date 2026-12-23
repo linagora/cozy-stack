@@ -421,6 +421,43 @@ Content-Type: application/json
 }
 ```
 
+### POST /instances/:domain/fixers/legacy-pointers
+
+Give the server-owned `pointer` identity to the pointers that a side service
+wrote with a `metadata.externalId` only, before the identity existed. Only the
+files of the `mime` type created by the `app` given (the name the side service
+writes in `cozyMetadata.createdByApp`) are adopted, never a copy waiting for
+its own document. The role and `asOf` come from `metadata.externalRole` and
+`metadata.externalAsOf`. Run it once per instance before turning
+`pointers.commands` on, or the next command creates a second pointer. With
+`dry_run=true`, it lists the files it would adopt and writes nothing.
+
+With `bind=<slug>` (the webapp, `docsng`), when the app has no folder for
+its pointers yet, it binds the folder that holds the adopted pointers, if it
+is at the root, private and named after the `magic_folder` of the app (the
+`Docs` folder #5464 made). The new pointers then go there, not to a
+`Docs (1)` next to it. The response names it in `bound_folder`. It looks only
+at the files this run adopts: run it with `bind` the first time, as a second
+run adopts nothing and binds nothing.
+
+`createdByApp` is the only check that the side service wrote a file: a
+`PATCH /files` can rewrite `metadata.externalId`, and a client whose app has
+the slug of the side service could have that slug written on a file of its
+own, which the fixer would then adopt. Run it on instances where no such
+client exists.
+
+#### Request
+
+```http
+POST /instances/alice.cozy.localhost/fixers/legacy-pointers?mime=application/vnd.twake.docs&app=docs-side-service&bind=docsng HTTP/1.1
+```
+
+#### Response
+
+```json
+{"domain": "alice.cozy.localhost", "dry_run": false, "adopted": 1, "file_ids": ["01a2a492-2043-7cfd-b209-6c7029d78760"], "bound_folder": "0eeefe6d52c0e3d4b5a04e185f0067dc"}
+```
+
 ### POST /instances/:domain/fixers/password-defined
 
 Fill the `password_defined` field of the io.cozy.settings.instance if it was
