@@ -10,5 +10,5 @@ func CreateEmptyPersonalPointerForTest(fs vfs.VFS, instanceURL, appSlug, mediaTy
 	}, name, pointer, pointerWriteAssurance{
 		exclusiveStorage: exclusiveStorage,
 		directCouchDB:    directCouchDB,
-	})
+	}, func() error { return nil })
 }

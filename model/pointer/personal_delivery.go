@@ -43,8 +43,9 @@ func init() {
 }
 
 // A first attempt requires exclusion of all writers to the instance, its
-// Files, storage, app, binding, mark and exposure until release. An uncertain
-// publication must not be reserved again. Ingress exclusivity is unrelated.
+// Files, storage, app, binding, mark and drive scope until release. Only
+// visibility-only changes may race the final check. Ingress exclusivity
+// is unrelated. An uncertain publication must not be reserved again.
 type personalCreationGuard interface {
 	reserve(instanceID, document string) (release func(), err error)
 }

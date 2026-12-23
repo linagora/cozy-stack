@@ -37,14 +37,15 @@ type pointerWriteAssurance struct {
 }
 
 // CreatePersonalPointer is an Afero-only operation, not part of vfs.VFS.
-// The command must hold exclusive inventory and visibility through return.
+// The command holds exclusive inventory through return. Its final privacy
+// check runs under the VFS lock and must not re-enter the VFS.
 // Do not infer rollback safety from that reservation.
-func (afs *aferoVFS) CreatePersonalPointer(origin, slug, mime string, dir *vfs.DirDoc, bindingRev, name string, pointer vfs.Pointer) (*vfs.FileDoc, error) {
-	if dir == nil || !lock.IsInMemoryReadWrite(afs.mu) {
+func (afs *aferoVFS) CreatePersonalPointer(origin, slug, mime string, dir *vfs.DirDoc, bindingRev, name string, pointer vfs.Pointer, checkPrivacy func() error) (*vfs.FileDoc, error) {
+	if dir == nil || checkPrivacy == nil || !lock.IsInMemoryReadWrite(afs.mu) {
 		return nil, errPointerDestination
 	}
 	expected := pointerFolderSnapshot{bindingRev: bindingRev, dirID: dir.ID(), dirRev: dir.Rev()}
-	file, err := afs.createEmptyPersonalPointer(origin, slug, mime, expected, name, pointer, pointerWriteAssurance{})
+	file, err := afs.createEmptyPersonalPointer(origin, slug, mime, expected, name, pointer, pointerWriteAssurance{}, checkPrivacy)
 	// Keep the outcome, not raw storage paths or CouchDB responses.
 	switch {
 	case err == nil:
@@ -61,8 +62,8 @@ func (afs *aferoVFS) CreatePersonalPointer(origin, slug, mime string, dir *vfs.D
 // createEmptyPersonalPointer resolves an existing app binding under the Afero
 // lock. The caller must supply the destination instance's canonical page URL,
 // appSlug and mediaType independently of the command, authorize creation, and
-// keep the binding and exposure checks valid through the first Files PUT.
-func (afs *aferoVFS) createEmptyPersonalPointer(instanceURL, appSlug, mediaType string, expected pointerFolderSnapshot, name string, pointer vfs.Pointer, assurance pointerWriteAssurance) (*vfs.FileDoc, error) {
+// keep the binding and ancestry stable through the first Files PUT.
+func (afs *aferoVFS) createEmptyPersonalPointer(instanceURL, appSlug, mediaType string, expected pointerFolderSnapshot, name string, pointer vfs.Pointer, assurance pointerWriteAssurance, checkPrivacy func() error) (*vfs.FileDoc, error) {
 	if !afs.osFS || instanceURL == "" || appSlug == "" || expected.bindingRev == "" || expected.dirID == "" || expected.dirRev == "" {
 		return nil, errPointerDestination
 	}
@@ -137,6 +138,10 @@ func (afs *aferoVFS) createEmptyPersonalPointer(instanceURL, appSlug, mediaType 
 
 	// The ordinary upload path publishes Files before moving the physical
 	// file and strips Pointer. Use an exclusive target before the first PUT.
+	// A later refusal would already leave an object on unconfirmed storage.
+	if err := checkPrivacy(); err != nil {
+		return nil, err
+	}
 	f, err := afs.fs.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if errors.Is(err, os.ErrExist) {
 		return nil, os.ErrExist

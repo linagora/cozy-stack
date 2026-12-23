@@ -39,7 +39,7 @@ type isolatedInventory struct {
 func (g *isolatedInventory) reserve(id, document string) (func(), error) {
 	g.mu.Lock()
 	_, used := g.attempts[document]
-	if id != "private-instance" || used || (document != "D" && document != "E" && document != "F") {
+	if id != "private-instance" || used || len(document) != 1 || !strings.Contains("DEFGHI", document) {
 		g.mu.Unlock()
 		return nil, errPersonalCreationUncoordinated
 	}
@@ -68,10 +68,35 @@ func TestReservedPersonalDelivery(t *testing.T) {
 	}
 	var putID string
 	var inspecting bool
+	var onFinalPage func() error
+	var filesPUTs int
+	permissionsPage := "/" + couchdb.EscapeCouchdbName(inst.DBPrefix()+"/"+consts.Permissions) + "/_all_docs"
 	guardedPages := map[string]bool{}
 	client.Transport = indexTransport(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Scheme != "http" || req.URL.Host != "127.0.0.1:5984" {
 			return nil, fmt.Errorf("not fixture")
+		}
+		if req.Method == http.MethodPut && strings.HasPrefix(req.URL.Path, "/"+couchdb.EscapeCouchdbName(inst.DBPrefix()+"/"+consts.Files)+"/") {
+			filesPUTs++
+		}
+		if req.URL.Path == permissionsPage && onFinalPage != nil {
+			mu := cfg.Lock.ReadWrite(inst, "vfs").(probe)
+			if mu.TryLock() {
+				mu.Unlock()
+			} else {
+				// Let CouchDB take the visibility snapshot before the new link.
+				res, err := direct.RoundTrip(req)
+				if err != nil {
+					return nil, err
+				}
+				hook := onFinalPage
+				onFinalPage = nil
+				if err := hook(); err != nil {
+					res.Body.Close()
+					return nil, err
+				}
+				return res, nil
+			}
 		}
 		if inspecting {
 			// The fixture has no competing writers. Probe the actual locks before
@@ -199,17 +224,52 @@ func TestReservedPersonalDelivery(t *testing.T) {
 	require.NotContains(t, err.Error(), storage)
 	require.Equal(t, after, snapshot())
 	checkDir(1)
+	// A failed final read cannot leave even an unpublished physical object.
+	published := filesPUTs
+	onFinalPage = func() error { return fmt.Errorf("interrupted final page") }
+	require.ErrorIs(t, h.Handle(ctx, command("G", "Draft")), errPersonalEnsureApplication)
+	require.Nil(t, onFinalPage)
+	require.Equal(t, published, filesPUTs)
+	require.Equal(t, after, snapshot())
+	checkDir(1)
+	// A link on the root can appear after the initial ancestry check.
+	rootLink := &permission.Permission{
+		Type: permission.TypeShareByLink, SourceID: consts.Apps + "/docs",
+		Codes:       map[string]string{"email": "fixture-root"},
+		Permissions: permission.Set{{Type: consts.Files, Values: []string{consts.RootDirID}, Verbs: permission.ALL}},
+	}
+	onFinalPage = func() error { return couchdb.CreateDoc(inst, rootLink) }
+	require.ErrorIs(t, h.Handle(ctx, command("I", "Memo")), errPersonalEnsureApplication)
+	require.Nil(t, onFinalPage)
+	require.Equal(t, published, filesPUTs)
+	parent, err := privateFolder(inst, folder)
+	require.NoError(t, err)
+	require.Nil(t, parent)
+	checkDir(1)
+	require.NoError(t, couchdb.DeleteDoc(inst, rootLink))
+	after[consts.Permissions] = snapshot()[consts.Permissions]
+	require.Equal(t, after, snapshot())
 	// A file-specific rule need not appear on the ancestor chain.
 	link := &permission.Permission{
 		Type: permission.TypeShareByLink, SourceID: consts.Apps + "/docs",
 		Codes:       map[string]string{"email": "fixture-plan"},
 		Permissions: permission.Set{{Type: consts.Files, Selector: "name", Values: []string{"Plan"}, Verbs: permission.ALL}},
 	}
-	require.NoError(t, couchdb.CreateDoc(inst, link))
+	// The link does not match the ancestry and was not in the page already
+	// read. Only revalidating its sequence detects the changed inventory.
+	onFinalPage = func() error { return couchdb.CreateDoc(inst, link) }
+	require.ErrorIs(t, h.Handle(ctx, command("H", "Plan")), errPersonalEnsureApplication)
+	require.Nil(t, onFinalPage)
+	require.Equal(t, published, filesPUTs)
+	withLink := snapshot()
+	require.NotEqual(t, after[consts.Permissions], withLink[consts.Permissions])
+	after[consts.Permissions] = withLink[consts.Permissions]
+	require.Equal(t, after, withLink)
+	checkDir(1)
 	active, err := permission.GetForShareCode(inst, "fixture-plan")
 	require.NoError(t, err)
 	require.NoError(t, inst.MakeVFS())
-	parent, err := privateFolder(inst, folder)
+	parent, err = privateFolder(inst, folder)
 	require.NoError(t, err)
 	require.NotNil(t, parent)
 	require.Error(t, vfs.Allows(inst.VFS(), active.Permissions, permission.GET, parent))
@@ -218,6 +278,7 @@ func TestReservedPersonalDelivery(t *testing.T) {
 	require.NoError(t, vfs.Allows(inst.VFS(), active.Permissions, permission.GET, projected))
 	before = snapshot()
 	require.ErrorIs(t, h.Handle(ctx, command("E", "Plan")), errPersonalCreationUncoordinated)
+	require.Equal(t, published, filesPUTs)
 	require.Equal(t, before, snapshot())
 	checkDir(1)
 }
