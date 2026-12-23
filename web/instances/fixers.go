@@ -15,6 +15,7 @@ import (
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/move"
 	"github.com/cozy/cozy-stack/model/orgdirectory"
+	"github.com/cozy/cozy-stack/model/pointer"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/stack"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -360,6 +361,35 @@ func fixTriggerName(inst *instance.Instance, trigger job.Trigger, msg serviceMes
 	infos := trigger.Infos().Clone().(*job.TriggerInfos)
 	infos.Message = job.Message(raw)
 	return couchdb.UpdateDoc(inst, infos)
+}
+
+// legacyPointersFixer gives the server-owned pointer identity to the pointers
+// of a side service written with a metadata.externalId only.
+func legacyPointersFixer(c echo.Context) error {
+	mime, app := c.QueryParam("mime"), c.QueryParam("app")
+	if mime == "" || app == "" {
+		return echo.NewHTTPError(http.StatusBadRequest, "mime and app are required")
+	}
+	inst, err := lifecycle.GetInstance(c.Param("domain"))
+	if err != nil {
+		return wrapError(err)
+	}
+	dryRun := c.QueryParam("dry_run") == "true"
+	ids, err := pointer.AdoptLegacyPointers(inst, mime, app, dryRun)
+	if err != nil {
+		return err
+	}
+	res := echo.Map{"domain": inst.Domain, "dry_run": dryRun, "adopted": len(ids), "file_ids": ids}
+	if slug := c.QueryParam("bind"); slug != "" {
+		dir, err := pointer.BindLegacyFolder(inst, slug, ids, dryRun)
+		if err != nil {
+			return err
+		}
+		if dir != nil {
+			res["bound_folder"] = dir.ID()
+		}
+	}
+	return c.JSON(http.StatusOK, res)
 }
 
 func indexesFixer(c echo.Context) error {
