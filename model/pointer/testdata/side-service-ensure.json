@@ -1,0 +1,25 @@
+{
+  "app": "docs-side-service",
+  "mime": "application/vnd.twake.docs",
+  "folder": "Docs",
+  "items": [
+    {
+      "op": "ensure",
+      "instance": "alice.localhost",
+      "externalId": "doc-1",
+      "name": "Plan.docs-note",
+      "role": "owner",
+      "trashed": false,
+      "asOf": "2026-12-23T20:15:33.411Z"
+    },
+    {
+      "op": "ensure",
+      "instance": "bob.localhost",
+      "externalId": "doc-1",
+      "name": "Plan.docs-note",
+      "role": "editor",
+      "trashed": false,
+      "asOf": "2026-12-23T20:15:33.411Z"
+    }
+  ]
+}
