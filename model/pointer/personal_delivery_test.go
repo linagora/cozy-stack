@@ -56,6 +56,7 @@ func TestDocsDelivery(t *testing.T) {
 		{"wrong MIME", strings.Replace(body, docsMIME, "text/plain", 1), "", "", rabbitmq.ErrMalformed, ""},
 		{"not owner", strings.Replace(body, "owner", "editor", 1), "", "", rabbitmq.ErrMalformed, ""},
 		{"other instance", strings.Replace(body, "one.test", "two.test", 1), "", "", rabbitmq.ErrMalformed, ""},
+		{"noncanonical document", strings.Replace(body, `"D"`, `" D "`, 1), "", "", rabbitmq.ErrMalformed, ""},
 		{"invalid item cannot ack", strings.Replace(body, "Budget", "", 1), "", "", rabbitmq.ErrMalformed, ""},
 		{"multiple items", strings.Replace(body, item, item+","+item, 1), "", "", rabbitmq.ErrMalformed, ""},
 		{"context changed", body, "inst", strings.Replace(host, "first", "second", 1), errPersonalEnsureUnavailable, "inst"},

@@ -65,7 +65,8 @@ func (h docsDelivery) Handle(ctx context.Context, d amqp.Delivery) error {
 		return malformed("unsupported personal ensure envelope")
 	}
 	it := &b.Items[0]
-	if it.Instance != h.policy.Domain || !isInitialPersonalEnsure(*it) || it.check(b) != nil {
+	if it.Instance != h.policy.Domain || it.DocExternalID != strings.TrimSpace(it.DocExternalID) ||
+		!isInitialPersonalEnsure(*it) || it.check(b) != nil {
 		return malformed("unsupported personal ensure item")
 	}
 	// Only the Docs service can designate the owned root document.
