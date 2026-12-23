@@ -279,6 +279,11 @@ func (c *couchdbIndexer) CreateNamedFileDoc(doc *FileDoc) error {
 }
 
 func (c *couchdbIndexer) UpdateFileDoc(olddoc, newdoc *FileDoc) error {
+	// The type of a pointer says which app opens it and where the stack finds
+	// it: a rename or a new content does not change it.
+	if olddoc.Pointer != nil {
+		newdoc.Mime, newdoc.Class = olddoc.Mime, olddoc.Class
+	}
 	if err := c.prepareFileDoc(newdoc); err != nil {
 		return err
 	}
