@@ -43,6 +43,8 @@ func TestInspectPersonalDocument(t *testing.T) {
 		{"missing boundary", other, hit, "lost", personalDocumentAmbiguous},
 		{"short scan", other, hit, "short", personalDocumentAmbiguous},
 		{"missing drive list", other, hit, "null", personalDocumentAmbiguous},
+		{"malformed topology", other, hit, "malformed", personalDocumentAmbiguous},
+		{"replication changed", other, hit, "changed", personalDocumentAmbiguous},
 		{"replicated files", other, other, "replicas", personalDocumentAmbiguous},
 		{"unknown sharing topology", other, hit, "unknown", personalDocumentAmbiguous},
 		{"files changed", other, other, "io-cozy-files", personalDocumentAmbiguous},
@@ -81,10 +83,13 @@ func TestInspectPersonalDocument(t *testing.T) {
 						seq = "2-def"
 					}
 					n := 1
-					if tc.fault == "replicas" && op == "io-cozy-files" {
+					if (tc.fault == "replicas" || (tc.fault == "changed" && reads[op] > 1)) && op == "io-cozy-files" {
 						n = 3
 					}
 					body = fmt.Sprintf(`{"update_seq":%q,"doc_count":%d,"cluster":{"n":%d}}`, seq, len(rows), n)
+					if tc.fault == "malformed" {
+						body = `{"update_seq":"1-abc","cluster":{"n":"1"}}`
+					}
 					if tc.fault == "unknown" && op == "io-cozy-sharings" {
 						body = `{"update_seq":"1-abc"}`
 					}
@@ -129,7 +134,7 @@ func TestInspectPersonalDocument(t *testing.T) {
 				}
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 			})
-			if tc.fault == "replicas" {
+			if tc.fault == "replicas" || tc.fault == "malformed" {
 				status, err := couchdb.DBStatus(inst, consts.Files)
 				require.NoError(t, err)
 				data, err := json.Marshal(status)

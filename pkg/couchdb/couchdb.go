@@ -429,12 +429,14 @@ func DBStatus(db prefixer.Prefixer, doctype string) (*DBStatusResponse, error) {
 func dbStatus(ctx context.Context, db prefixer.Prefixer, doctype string) (*DBStatusResponse, error) {
 	var out struct {
 		DBStatusResponse
-		Cluster struct {
-			N int `json:"n"`
-		} `json:"cluster"`
+		Cluster json.RawMessage `json:"cluster"`
 	}
 	err := makeRequestWithContext(ctx, db, doctype, http.MethodGet, "", nil, &out)
-	out.SingleReplica = out.Cluster.N == 1
+	// Optional topology must not affect existing status readers.
+	var cluster struct {
+		N int `json:"n"`
+	}
+	out.SingleReplica = json.Unmarshal(out.Cluster, &cluster) == nil && cluster.N == 1
 	return &out.DBStatusResponse, err
 }
 
