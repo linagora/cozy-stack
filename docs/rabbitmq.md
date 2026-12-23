@@ -390,9 +390,9 @@ The service publishes plain JSON on `drive`. Stack defines the queue name
 result from Stack.
 
 Stack consumes the queue only with `pointers.commands: true` in its
-configuration, and applies for now the personal commands of a document:
-`ensure`, `trash`, `restore` and `remove`, without `fileId`, `dirId`,
-`scope: "drive"`, `member`, `fallback` or `proof`.
+configuration, and applies for now the personal commands of a document
+(`ensure`, `trash`, `restore` and `remove`, without `fileId`, `dirId`,
+`scope: "drive"`, `member`, `fallback` or `proof`) and the personal `sync`.
 
 - Stack finds the one ready webapp whose manifest lists the batch `mime` in
   its `pointers` field. The pointer goes to the folder that the
@@ -430,6 +430,18 @@ configuration, and applies for now the personal commands of a document:
   personal pointer of the document, the trash included; a pointer given a
   content keeps it and only loses its identity.
 - The same command delivered again writes nothing.
+- A `remove` leaves a tombstone with its `asOf`: an `ensure` read before it
+  and delivered after it creates nothing.
+- `sync` ensures each `wanted` pointer, removes a second file of the same
+  document (the one out of the trash, then the first made, stays) and every
+  personal pointer not wanted. It leaves a pointer a person changed since
+  `asOf`, or that a newer command wrote, and a pointer in no known place.
+  An empty `wanted` is a person without any document: all their personal
+  pointers go. When no step failed for a reason that
+  may pass, it records its `asOf` as the mark of the instance and mime type
+  and drops the older tombstones, in `io.cozy.pointers.syncs`, which only
+  Stack reads and writes. Any personal command read before the mark changes
+  nothing.
 - A batch with another command or form goes to the dead letter queue
   before any write. So does a batch with an unknown instance, a mime type
   that no installed webapp (or more than one) declares, or a manifest

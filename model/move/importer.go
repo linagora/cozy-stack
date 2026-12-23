@@ -106,7 +106,7 @@ func (im *importer) importZip(zr *zip.Reader) error {
 
 		// Special cases
 		switch doctype {
-		case consts.PointerFolders, consts.PublicLinkReports:
+		case consts.PointerFolders, consts.PointerSyncs, consts.PublicLinkReports:
 			// Checkpoints and bindings are local authority; CSVs remain ordinary files.
 			continue
 		case consts.Exports:

@@ -39,7 +39,6 @@ func TestHandleBatchRejectsMalformedEnvelope(t *testing.T) {
 func TestHandleBatchAdmitsPersonalCommandsOnly(t *testing.T) {
 	ensure := fmt.Sprintf(ensureItem, "one.test", "doc")
 	for name, other := range map[string]string{
-		"sync":           `{"op":"sync","instance":"one.test","scope":"personal","wanted":[],"asOf":"2026-01-01T00:00:00Z"}`,
 		"drive scope":    `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","scope":"drive","asOf":"2026-01-01T00:00:00Z"}`,
 		"dirId":          `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","dirId":"dir","proof":"p","asOf":"2026-01-01T00:00:00Z"}`,
 		"fileId":         `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","fileId":"file","asOf":"2026-01-01T00:00:00Z"}`,

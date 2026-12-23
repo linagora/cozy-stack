@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -131,9 +130,10 @@ func (r *batchRun) applyPersonalCommand(b *Batch, it *BatchItem) error {
 	return err
 }
 
-// applyPersonal applies a command on the personal pointers of a document,
-// for the app whose manifest declares the pointers of the batch. A command
-// older than the last one applied to a pointer changes nothing to it.
+// applyPersonal applies a command on the personal pointers of a document, or
+// a sync of all of them, for the app whose manifest declares the pointers of
+// the batch. A command older than the last sync, or than the last command
+// applied to a pointer, changes nothing to it.
 func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchItem) error {
 	slug, err := r.pointerApp(inst, b.Mime)
 	if err != nil {
@@ -151,12 +151,23 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 	if err != nil {
 		return err
 	}
+	mark, err := readSyncMark(inst, b.Mime)
+	if err != nil {
+		return err
+	}
+	if it.AsOf.Before(mark) {
+		return nil
+	}
+	if it.Op == OpSync {
+		return r.applySync(inst, resolver, b, it, slug)
+	}
 	files, err := resolver.PersonalPointers(b.Mime, it.DocExternalID)
 	if err != nil {
 		return err
 	}
 	if it.Op == OpRemove {
-		// The person lost the document: none of their pointers stays.
+		// The person lost the document: none of their pointers stays, and an
+		// older ensure delivered later does not bring one back.
 		for _, file := range files {
 			if !file.Pointer.AsOf.After(it.AsOf) {
 				if err := removePointer(inst, file); err != nil {
@@ -164,7 +175,7 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 				}
 			}
 		}
-		return nil
+		return writeTombstone(inst, b.Mime, it.DocExternalID, it.AsOf)
 	}
 	file := pick(files)
 	if file != nil && file.Pointer.AsOf.After(it.AsOf) {
@@ -191,25 +202,11 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 		if file != nil {
 			return updatePointer(inst, b, it, file)
 		}
-		if it.OnlyIfExists || (it.Trashed != nil && *it.Trashed) {
+		if checkPersonalPointerCreation(it.AsOf, mark, it.OnlyIfExists) != personalCreationUndetermined ||
+			(it.Trashed != nil && *it.Trashed) {
 			return nil
 		}
-		// A pointer in the trash of a drive, or in no known place, may be it.
-		if exists, err := resolver.HasPersonalPointer(b.Mime, it.DocExternalID); err != nil || exists {
-			return err
-		}
-		// The manifest may have changed since the app was found for the batch.
-		if err := checkPointerApp(inst, slug, b.Mime); err != nil {
-			return err
-		}
-		dir, err := EnsureFolder(inst, slug)
-		if errors.Is(err, errUnsafeFolder) || errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("%w: no folder for the pointers of %s: %w", errDefinitive, slug, err)
-		}
-		if err != nil {
-			return err
-		}
-		return createPointer(inst, resolver, b, it, dir)
+		return r.createIfNone(inst, resolver, b, it, slug)
 	case OpTrash, OpRestore:
 		if file == nil {
 			return nil
@@ -368,6 +365,30 @@ func inADrive(fs vfs.VFS, resolver *ScopeResolver, name string) (bool, error) {
 	}
 }
 
+// createIfNone creates the personal pointer of an ensure, unless the instance
+// holds one in the trash of a drive or in no known place, or the document was
+// removed after the ensure was read.
+func (r *batchRun) createIfNone(inst *instance.Instance, resolver *ScopeResolver, b *Batch, it *BatchItem, slug string) error {
+	if removed, err := removedAfter(inst, b.Mime, it.DocExternalID, it.AsOf); err != nil || removed {
+		return err
+	}
+	if exists, err := resolver.HasPersonalPointer(b.Mime, it.DocExternalID); err != nil || exists {
+		return err
+	}
+	// The manifest may have changed since the app was found for the batch.
+	if err := checkPointerApp(inst, slug, b.Mime); err != nil {
+		return err
+	}
+	dir, err := EnsureFolder(inst, slug)
+	if errors.Is(err, errUnsafeFolder) || errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%w: no folder for the pointers of %s: %w", errDefinitive, slug, err)
+	}
+	if err != nil {
+		return err
+	}
+	return createPointer(inst, resolver, b, it, dir)
+}
+
 // removePointer destroys an empty pointer without versions. A file given a
 // content, now or before, keeps it, and only loses its identity: nothing a
 // person wrote is lost. The VFS refuses to destroy a file changed since it
@@ -445,15 +466,16 @@ func markWrite(inst *instance.Instance, b *Batch, file *vfs.FileDoc, identity vf
 }
 
 // pick is the pointer a command on the document changes: out of the trash
-// first.
+// first, then the first one made.
 func pick(files []*vfs.FileDoc) *vfs.FileDoc {
-	if i := slices.IndexFunc(files, func(f *vfs.FileDoc) bool { return !f.Trashed }); i >= 0 {
-		return files[i]
+	var best *vfs.FileDoc
+	for _, f := range files {
+		if best == nil || (best.Trashed && !f.Trashed) ||
+			(best.Trashed == f.Trashed && f.CreatedAt.Before(best.CreatedAt)) {
+			best = f
+		}
 	}
-	if len(files) > 0 {
-		return files[0]
-	}
-	return nil
+	return best
 }
 
 // sameTitle tells if a file name is the wanted one, or the wanted one with the
