@@ -967,6 +967,7 @@ rabbitmq:
           delivery_limit: 5
           bindings:
             - drive.pointer.batch
+            - drive.sharing.describe
     # The pool and member states of Twake Quota. The Stack declares the
     # exchange too, as it publishes the drive usage reports on it (ADR 076).
     # Only the contexts that set quota_states.enabled store the states; without

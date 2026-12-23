@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -252,9 +253,72 @@ func (r *ScopeResolver) placementOf(file *vfs.FileDoc) (placement, error) {
 		if err != nil {
 			return placeUnknown, err
 		}
-		return r.dirPlacement(dir.ID())
+		place, err := r.dirPlacement(dir.ID())
+		if err != nil || place != placeDrive {
+			return place, err
+		}
+		// A file trashed from a folder that became a drive later is a personal one.
+		at, err := r.trashedAt(file)
+		if err != nil {
+			return placeUnknown, err
+		}
+		return r.drivePlacementAt(dir.ID(), at)
 	}
 	return r.dirPlacement(file.DirID)
+}
+
+// trashedAt is when a file went to the trash, with the folder that went there
+// with it if any: the routes and the stack write it, else the last gesture
+// stands for it.
+func (r *ScopeResolver) trashedAt(file *vfs.FileDoc) (time.Time, error) {
+	if file.RestorePath != "" {
+		return dateOfTrash(file.CozyMetadata, file.UpdatedAt), nil
+	}
+	for id, depth := file.DirID, 0; depth < 256; depth++ {
+		dir, err := r.inst.VFS().DirByID(id)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if dir.RestorePath != "" {
+			return dateOfTrash(dir.CozyMetadata, dir.UpdatedAt), nil
+		}
+		if dir.DirID == "" || dir.ID() == consts.TrashDirID {
+			break
+		}
+		id = dir.DirID
+	}
+	return dateOfTrash(file.CozyMetadata, file.UpdatedAt), nil
+}
+
+func dateOfTrash(cozyMetadata *vfs.FilesCozyMetadata, updatedAt time.Time) time.Time {
+	if cozyMetadata != nil {
+		if cozyMetadata.TrashedAt != nil {
+			return *cozyMetadata.TrashedAt
+		}
+		if !cozyMetadata.UpdatedAt.IsZero() {
+			return cozyMetadata.UpdatedAt
+		}
+	}
+	return updatedAt
+}
+
+// drivePlacementAt is the place of a folder of a drive at a time: in the drive
+// if one holding it existed then, else personal.
+func (r *ScopeResolver) drivePlacementAt(dirID string, at time.Time) (placement, error) {
+	drives, err := r.roots.DriveIDsContaining(dirID)
+	if err != nil {
+		return placeUnknown, err
+	}
+	for _, id := range drives {
+		s, err := sharing.FindSharing(r.inst, id)
+		if err != nil {
+			return placeUnknown, err
+		}
+		if !s.CreatedAt.After(at) {
+			return placeDrive, nil
+		}
+	}
+	return placePersonal, nil
 }
 
 // restorePath is the folder a file in the trash comes from: its own restore
@@ -409,4 +473,72 @@ func (r *ScopeResolver) eachTrustedPointer(mime string, fn func(*vfs.FileDoc) (s
 		}
 		after = last
 	}
+}
+
+// DrivePointers returns the files with the server-owned identity of the
+// document in the shared drives the instance owns: in their folders, as the
+// root of a single-file drive, or in the trash when they come from there.
+func (r *ScopeResolver) DrivePointers(mime, docExternalID string) ([]*vfs.FileDoc, error) {
+	var matches []*vfs.FileDoc
+	for after := ""; ; {
+		files, err := r.documentPage(mime, docExternalID, after, trustedDocumentLookup)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			if file.Type != consts.FileType || !matchesTrustedDocument(file, mime, docExternalID) {
+				continue
+			}
+			if place, err := r.placementOf(file); err != nil {
+				return nil, err
+			} else if place == placeDrive {
+				matches = append(matches, file)
+			}
+		}
+		if len(files) < lookupPageSize {
+			return matches, nil
+		}
+		after = files[len(files)-1].ID()
+	}
+}
+
+// DriveHolds tells if a shared drive the instance owns holds a pointer of the
+// mime type, in the trash or not.
+func (r *ScopeResolver) DriveHolds(s *sharing.Sharing, mime string) (bool, error) {
+	var rootFiles []string
+	if rule := s.FirstFilesRule(); rule != nil && s.HasFileDriveRoot() {
+		rootFiles = rule.Values
+	}
+	found := false
+	err := r.eachTrustedPointer(mime, func(file *vfs.FileDoc) (bool, error) {
+		if slices.Contains(rootFiles, file.ID()) {
+			found = true
+			return true, nil
+		}
+		dirID := file.DirID
+		if file.Trashed || file.RestorePath != "" {
+			origin, err := r.restorePath(file)
+			if err != nil || origin == "" {
+				return false, err
+			}
+			dir, err := r.inst.VFS().DirByPath(origin)
+			if errors.Is(err, os.ErrNotExist) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			dirID = dir.ID()
+		}
+		drives, err := r.roots.DriveIDsContaining(dirID)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, sharing.ErrTrashedFile) || errors.Is(err, sharing.ErrReservedSharingFolder) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		found = slices.Contains(drives, s.SID)
+		return found, nil
+	})
+	return found, err
 }
