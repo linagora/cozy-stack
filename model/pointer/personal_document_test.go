@@ -49,21 +49,32 @@ func TestClassifyPersonalDocument(t *testing.T) {
 	copy.Pointer = &vfs.Pointer{CopyOf: "source", ExternalID: "source-doc"}
 	legacy := &vfs.FileDoc{Type: consts.FileType, Mime: mime, Metadata: vfs.Metadata{"externalId": "doc"}}
 	pending := &vfs.FileDoc{Type: consts.FileType, Mime: mime, Metadata: vfs.Metadata{"externalCopyOf": nil}}
+	t.Run("resolved drive evidence does not block a personal match", func(t *testing.T) {
+		rows := []personalObservation{personal, {copy, ScopeDrive}, {legacy, ScopeDrive}, {pending, ScopeDrive}}
+		state, id, err := classifyPersonalDocument(mime, "doc", personalEvidence{files: rows, complete: true})
+		require.NoError(t, err)
+		require.Equal(t, personalDocumentExisting, state)
+		require.Equal(t, "owner", id)
+	})
+	renamed := live("renamed")
+	renamed.Mime = "text/plain"
 	invalidType := live("invalid")
 	invalidType.Type = consts.DirType
 	missingIdentity := live("empty")
 	missingIdentity.Pointer.ExternalID = ""
 	for name, row := range map[string]personalObservation{
-		"unreadable":        {},
-		"unknown placement": {live("unknown"), ""},
-		"missing ID":        {live(""), ScopePersonal},
-		"wrong type":        {invalidType, ScopePersonal},
-		"empty identity":    {missingIdentity, ScopePersonal},
-		"trash":             {trash, ScopePersonal},
-		"restore":           {restoring, ScopePersonal},
-		"copy":              {copy, ScopePersonal},
-		"legacy":            {legacy, ScopePersonal},
-		"legacy copy":       {pending, ScopePersonal},
+		"changed MIME":                   {renamed, ScopePersonal},
+		"copy with unresolved placement": {copy, ""},
+		"unreadable":                     {},
+		"unknown placement":              {live("unknown"), ""},
+		"missing ID":                     {live(""), ScopePersonal},
+		"wrong type":                     {invalidType, ScopePersonal},
+		"empty identity":                 {missingIdentity, ScopePersonal},
+		"trash":                          {trash, ScopePersonal},
+		"restore":                        {restoring, ScopePersonal},
+		"copy":                           {copy, ScopePersonal},
+		"legacy":                         {legacy, ScopePersonal},
+		"legacy copy":                    {pending, ScopePersonal},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, rows := range [][]personalObservation{{row}, {row, personal}, {personal, row}} {

@@ -36,7 +36,7 @@ func classifyPersonalDocument(mime, externalID string, evidence personalEvidence
 		if file == nil {
 			return personalDocumentAmbiguous, "", nil
 		}
-		if file.Mime != mime {
+		if row.scope == ScopeDrive && !file.Trashed && file.RestorePath == "" {
 			continue
 		}
 		// A pending copy can still carry the source ID. A final server ID
@@ -52,14 +52,12 @@ func classifyPersonalDocument(mime, externalID string, evidence personalEvidence
 		if p.CopyOf != "" {
 			return personalDocumentAmbiguous, "", nil
 		}
-		if !matchesTrustedDocument(file, mime, externalID) {
+		if p.ExternalID != externalID {
 			continue
 		}
-		if file.Type != consts.FileType || file.ID() == "" || file.Trashed || file.RestorePath != "" {
+		// Renaming can change the MIME without removing the protected ID.
+		if file.Mime != mime || file.Type != consts.FileType || file.ID() == "" || file.Trashed || file.RestorePath != "" {
 			return personalDocumentAmbiguous, "", nil
-		}
-		if row.scope == ScopeDrive {
-			continue
 		}
 		if row.scope != ScopePersonal || id != "" {
 			return personalDocumentAmbiguous, "", nil
