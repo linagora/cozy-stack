@@ -799,7 +799,8 @@ func ShouldRefreshToken(status int) bool {
 
 // It checks if the targeted instance has moved, and tries on the new instance
 // if it is the case. And, if needed, it renews the access token and retries
-// the request.
+// the request. A nil sharing refreshes only the outgoing credentials, without
+// persisting them; revocation jobs can outlive the owner sharing.
 func RefreshToken(
 	inst *instance.Instance,
 	res *http.Response,
@@ -827,7 +828,8 @@ func RefreshToken(
 	// The owner of a drive never learns the address of a member from the
 	// answers of their Cozy: this address gives the rights of the member that
 	// has it in the other sharings, and the answers are not verified.
-	learn := !(s.Drive && s.Owner)
+	// Nor does a revocation job (nil sharing), which cannot tell a drive.
+	learn := s != nil && !(s.Drive && s.Owner)
 	if learn && res != nil && res.StatusCode == http.StatusUnauthorized {
 		if res.Request != nil && res.Request.URL != nil {
 			finalHost := res.Request.URL.Host
@@ -846,14 +848,20 @@ func RefreshToken(
 	if err, ok := reqErr.(*request.Error); learn && ok && err.Status == http.StatusText(http.StatusGone) {
 		tryUpdateMemberInstance(err, m, opts)
 	}
-	if !s.Owner && len(s.Members) > 0 && m == &s.Members[0] && m.Instance != oldInstance {
+	if s != nil && !s.Owner && len(s.Members) > 0 && m == &s.Members[0] && m.Instance != oldInstance {
 		// The moved sharing of the owner starts again from the first revision.
 		// Saved by the refresh below.
 		s.MembersRevision = 0
 	}
 
-	if err := creds.Refresh(inst, s, m); err != nil {
-		return nil, err
+	var refreshErr error
+	if s == nil {
+		refreshErr = creds.refresh(m)
+	} else {
+		refreshErr = creds.Refresh(inst, s, m)
+	}
+	if refreshErr != nil {
+		return nil, refreshErr
 	}
 	// Safety check: credentials may have been cleared by a concurrent revocation
 	if creds.AccessToken == nil {

@@ -1012,6 +1012,16 @@ func (m *Member) refreshToken(client *auth.Client, token *auth.AccessToken) (*au
 // Refresh will refresh the access token, and persist the new access token in
 // the sharing
 func (c *Credentials) Refresh(inst *instance.Instance, s *Sharing, m *Member) error {
+	if err := c.refresh(m); err != nil {
+		return err
+	}
+	if err := couchdb.UpdateDoc(inst, s); err != nil && !couchdb.IsConflictError(err) {
+		return err
+	}
+	return nil
+}
+
+func (c *Credentials) refresh(m *Member) error {
 	if c.Client == nil || c.AccessToken == nil {
 		return ErrNoOAuthClient
 	}
@@ -1024,9 +1034,6 @@ func (c *Credentials) Refresh(inst *instance.Instance, s *Sharing, m *Member) er
 	// instance domain has changed and a new refresh token is issued)
 	if token.RefreshToken != "" {
 		c.AccessToken.RefreshToken = token.RefreshToken
-	}
-	if err = couchdb.UpdateDoc(inst, s); err != nil && !couchdb.IsConflictError(err) {
-		return err
 	}
 	return nil
 }
@@ -1519,20 +1526,25 @@ func (s *Sharing) RevokeOwner(inst *instance.Instance) error {
 // NotifyMemberRevocation send a notification to this member that he/she was
 // revoked from this sharing
 func (s *Sharing) NotifyMemberRevocation(inst *instance.Instance, m *Member, c *Credentials) error {
-	u, err := url.Parse(m.Instance)
-	if m.Instance == "" || err != nil {
-		return ErrInvalidSharing
-	}
 	token, err := s.mode().revocationToken(inst, s, m, c)
 	if err != nil {
 		return err
 	}
+	return notifyMemberRevocation(inst, s.SID, m, c, token)
+}
+
+// Revocation notifications must not write credentials back to a revoked sharing.
+func notifyMemberRevocation(inst *instance.Instance, sharingID string, m *Member, c *Credentials, token string) error {
+	u, err := url.Parse(m.Instance)
+	if m.Instance == "" || err != nil {
+		return ErrInvalidSharing
+	}
 
 	var path string
 	if m.Status == MemberStatusOwner {
-		path = "/sharings/" + s.SID + "/answer"
+		path = "/sharings/" + sharingID + "/answer"
 	} else {
-		path = "/sharings/" + s.SID
+		path = "/sharings/" + sharingID
 	}
 
 	opts := &request.Options{
@@ -1546,8 +1558,8 @@ func (s *Sharing) NotifyMemberRevocation(inst *instance.Instance, m *Member, c *
 		ParseError: ParseRequestError,
 	}
 	res, err := request.Req(opts)
-	if res != nil && ShouldRefreshToken(res.StatusCode) {
-		res, err = RefreshToken(inst, res, err, s, m, c, opts, nil)
+	if res != nil && ShouldRefreshToken(res.StatusCode) && c.Client != nil && c.AccessToken != nil {
+		res, err = RefreshToken(inst, res, err, nil, m, c, opts, nil)
 	}
 	if err != nil {
 		if res != nil && res.StatusCode/100 == 5 {
