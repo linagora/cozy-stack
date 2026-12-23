@@ -68,6 +68,9 @@ func LoadOwnedDriveRoots(inst *instance.Instance) (*OwnedDriveRoots, error) {
 		if err != nil {
 			return nil, err
 		}
+		if page == nil {
+			return nil, errors.New("owned drive page has no document array")
+		}
 		for _, s := range page {
 			id, err := s.DriveRootID()
 			if s.HasFileDriveRoot() {

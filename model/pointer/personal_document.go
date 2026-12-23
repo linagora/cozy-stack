@@ -41,19 +41,11 @@ func classifyPersonalDocument(mime, externalID string, evidence personalEvidence
 		}
 		// A pending copy can still carry the source ID. A final server ID
 		// supersedes ordinary metadata, including a stale copy marker.
-		p := file.Pointer
-		_, legacyCopy := file.Metadata["externalCopyOf"]
-		if p == nil || p.ExternalID == "" {
-			if legacyCopy || file.Metadata["externalId"] == externalID || p != nil {
-				return personalDocumentAmbiguous, "", nil
-			}
+		if !needsPersonalScope(file, externalID) {
 			continue
 		}
-		if p.CopyOf != "" {
+		if p := file.Pointer; p == nil || p.ExternalID == "" || p.CopyOf != "" {
 			return personalDocumentAmbiguous, "", nil
-		}
-		if p.ExternalID != externalID {
-			continue
 		}
 		// Renaming can change the MIME without removing the protected ID.
 		if file.Mime != mime || file.Type != consts.FileType || file.ID() == "" || file.Trashed || file.RestorePath != "" {
