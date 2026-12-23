@@ -392,7 +392,8 @@ result from Stack.
 Stack consumes the queue only with `pointers.commands: true` in its
 configuration, and applies for now the personal commands of a document
 (`ensure`, `trash`, `restore` and `remove`, without `fileId`, `dirId`,
-`scope: "drive"`, `member`, `fallback` or `proof`) and the personal `sync`.
+`scope: "drive"`, `member`, `fallback` or `proof`), the personal `sync`,
+the drive commands and `drive.sharing.describe`.
 
 - Stack finds the one ready webapp whose manifest lists the batch `mime` in
   its `pointers` field. The pointer goes to the folder that the
@@ -442,6 +443,22 @@ configuration, and applies for now the personal commands of a document
   and drops the older tombstones, in `io.cozy.pointers.syncs`, which only
   Stack reads and writes. Any personal command read before the mark changes
   nothing.
+- With `scope: "drive"`, an `ensure` with `onlyIfExists` (a rename or a
+  role), a `trash`, a `restore` or a `remove` applies to every pointer of
+  the document in the shared drives the instance owns; a `restore` to those
+  in the trash that went there from such a drive (not those trashed before
+  their folder became a drive), and a `remove` to those too. The
+  root of a single-file drive is a drive pointer. A drive pointer is placed by a
+  person: the stack never creates one from a drive command. The sync mark
+  does not apply to them.
+- `drive.sharing.describe` from a sender publishes
+  `com.twake.drive.sharing.drive.state.v1` on `activity` for a shared drive
+  the instance owns that holds a pointer of a mime type of that sender:
+  `sharing_id`, `instance`, `name`, `file_ids`, `members` (`member`,
+  `read_only`, `status`, and `email` for the owner and the ready members
+  only) and `at`, taken before the read. Another instance, a blocked one, an
+  unknown sharing, a drive the instance does not own or without a pointer of
+  the sender goes to the dead letters, and publishes nothing.
 - A batch with another command or form goes to the dead letter queue
   before any write. So does a batch with an unknown instance, a mime type
   that no installed webapp (or more than one) declares, or a manifest

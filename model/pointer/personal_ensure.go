@@ -26,12 +26,12 @@ import (
 )
 
 func init() {
-	rabbitmq.RegisterHandler(Queue, func(messaging.Publisher) rabbitmq.Handler {
+	rabbitmq.RegisterHandler(Queue, func(p messaging.Publisher) rabbitmq.Handler {
 		conf := config.GetConfig()
 		if !conf.PointerCommands {
 			return nil
 		}
-		h := commandHandler{senders: map[string]config.PointerSender{}}
+		h := commandHandler{publisher: p, senders: map[string]config.PointerSender{}}
 		for _, sender := range conf.PointerSenders {
 			mimes := make([]string, len(sender.Mimes))
 			for i, mime := range sender.Mimes {
@@ -46,21 +46,27 @@ func init() {
 
 // commandHandler consumes the pointer commands of the side services.
 type commandHandler struct {
+	publisher messaging.Publisher
 	// senders are the side services, by RabbitMQ user.
 	senders map[string]config.PointerSender
 }
 
 func (h commandHandler) Handle(ctx context.Context, d amqp.Delivery) error {
-	if d.RoutingKey != RoutingKeyBatch {
-		return malformed("routing key %s is not handled", d.RoutingKey)
-	}
 	// The broker refuses a user-id that is not the user of the connection.
 	sender, ok := h.senders[d.UserId]
 	if !ok || d.UserId == "" {
-		return malformed("%q is no pointer sender", d.UserId)
+		return fmt.Errorf("%s: %w: %q is no pointer sender", d.RoutingKey, rabbitmq.ErrMalformed, d.UserId)
 	}
-	run := &batchRun{apps: map[string]string{}}
-	err := handleBatch(d.Body, sender, instanceKey, 1, run.applyPersonalCommand)
+	var err error
+	switch d.RoutingKey {
+	case RoutingKeyBatch:
+		run := &batchRun{apps: map[string]string{}, resolvers: map[string]*ScopeResolver{}}
+		err = handleBatch(d.Body, sender, instanceKey, 1, run.applyCommand)
+	case RoutingKeyDescribe:
+		err = describeDrive(ctx, h.publisher, sender, d.Body)
+	default:
+		return malformed("routing key %s is not handled", d.RoutingKey)
+	}
 	if err != nil && !errors.Is(err, rabbitmq.ErrMalformed) {
 		backOff(ctx, d)
 	}
@@ -106,9 +112,29 @@ type batchRun struct {
 	mu sync.Mutex
 	// apps is the app of the pointers, by instance.
 	apps map[string]string
+	// resolvers hold the shared drive roots of each instance: the pointer
+	// writes do not change them, and a drive shared during the batch is seen
+	// by the next one.
+	resolvers map[string]*ScopeResolver
 }
 
-func (r *batchRun) applyPersonalCommand(b *Batch, it *BatchItem) error {
+func (r *batchRun) resolver(inst *instance.Instance) (*ScopeResolver, error) {
+	r.mu.Lock()
+	resolver, ok := r.resolvers[inst.Domain]
+	r.mu.Unlock()
+	if ok {
+		return resolver, nil
+	}
+	resolver, err := NewScopeResolver(inst)
+	if err == nil {
+		r.mu.Lock()
+		r.resolvers[inst.Domain] = resolver
+		r.mu.Unlock()
+	}
+	return resolver, err
+}
+
+func (r *batchRun) applyCommand(b *Batch, it *BatchItem) error {
 	inst, err := lifecycle.GetInstance(it.Instance)
 	if errors.Is(err, instance.ErrNotFound) || errors.Is(err, instance.ErrIllegalDomain) {
 		log.WithDomain(it.Instance).Warnf("%s refused: unknown instance", it.Op)
@@ -121,7 +147,11 @@ func (r *batchRun) applyPersonalCommand(b *Batch, it *BatchItem) error {
 		log.WithDomain(inst.Domain).Warnf("%s refused: blocked or deleted instance", it.Op)
 		return fmt.Errorf("%w: blocked or deleted instance", errDefinitive)
 	}
-	err = r.applyPersonal(inst, b, it)
+	if it.Scope == ScopeDrive {
+		err = r.applyDrive(inst, b, it)
+	} else {
+		err = r.applyPersonal(inst, b, it)
+	}
 	if errors.Is(err, errDefinitive) {
 		log.WithDomain(inst.Domain).Warnf("%s refused: %s", it.Op, err)
 	} else if err != nil {
@@ -147,7 +177,7 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 	}
 	defer mu.Unlock()
 
-	resolver, err := NewScopeResolver(inst)
+	resolver, err := r.resolver(inst)
 	if err != nil {
 		return err
 	}
@@ -422,6 +452,11 @@ func updatePointer(inst *instance.Instance, b *Batch, it *BatchItem, file *vfs.F
 	var err error
 	if trash {
 		markWrite(inst, b, file, identity)
+		if !file.Trashed {
+			// Dated like the other writes of the stack: when the service read it.
+			at := it.AsOf.UTC()
+			file.CozyMetadata.TrashedAt = &at
+		}
 		if file.Trashed {
 			file, err = vfs.RestoreFile(fs, file)
 		} else {

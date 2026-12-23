@@ -15,7 +15,7 @@ import (
 var errDefinitive = errors.New("definitive")
 
 // handleBatch processes a batch body from a sender the broker identified.
-// Only a batch of personal commands is admitted, and as a whole: another app
+// Only a batch of personal and drive commands is admitted, and as a whole: another app
 // name or mime type than the sender's, an invalid item, another command or
 // another form refuses the batch before any write. apply follows dispatchBatch's concurrency contract, marks
 // the item errors a redelivery cannot fix with errDefinitive and logs them.
@@ -37,8 +37,8 @@ func handleBatch(body []byte, sender config.PointerSender, domainOf func(string)
 		if err := b.Items[i].check(b); err != nil {
 			return malformed("item %d is invalid", i)
 		}
-		if !isPersonalCommand(&b.Items[i]) {
-			return malformed("item %d is no personal command", i)
+		if !isPersonalCommand(&b.Items[i]) && !isDriveCommand(&b.Items[i]) {
+			return malformed("item %d is no personal or drive command", i)
 		}
 	}
 	var refused atomic.Bool
