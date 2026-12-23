@@ -1,9 +1,11 @@
 package pointer
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/sirupsen/logrus"
@@ -11,29 +13,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHandleBatchRejectsMalformedEnvelope(t *testing.T) {
+func TestHandlePersonalEnsureBatchRejectsMalformedEnvelope(t *testing.T) {
 	body := []byte(`{"app":"docs","items":[{"instance":"one.test"}]}`)
-	err := handleBatch(body, func(host string) string {
-		t.Error("resolved an instance from a malformed batch")
-		return host
-	}, 1, func(*Batch, *BatchItem) error {
+	target := personalEnsureTarget{instance: "one.test", document: "doc", app: "docs", mime: "application/x-docs"}
+	err := handlePersonalEnsureBatch(body, target, func(*Batch, *BatchItem) error {
 		t.Error("applied an item from a malformed batch")
 		return nil
 	})
 	require.ErrorIs(t, err, rabbitmq.ErrMalformed)
 }
 
-func TestHandleBatchItemFailures(t *testing.T) {
+func TestHandlePersonalEnsureBatchItemFailures(t *testing.T) {
 	body := []byte(`{
-		"app":" docs ", "mime":"application/x-docs",
+		"app":" docs ", "mime":"application/x-docs", "folder":"Docs",
 		"items":[
-			{"op":"remove","instance":" one.test ","externalId":"before","asOf":"2026-01-01T00:00:00Z"},
-			{"op":"remove","instance":" one.test ","externalId":"try","asOf":"2026-01-01T00:00:00Z"},
-			{"op":"ensure","instance":" one.test ","externalId":"invalid","name":"Private/filename","asOf":"2026-01-01T00:00:00Z"},
-			{"op":"remove","instance":" one.test ","externalId":"refused","asOf":"2026-01-01T00:00:00Z"},
-			{"op":"remove","instance":" one.test ","externalId":" after ","asOf":"2026-01-01T00:00:00Z"}
+			{"op":"ensure","instance":"one.test","externalId":"doc","role":"owner","trashed":false,"name":"before","asOf":"2026-01-01T00:00:00Z"},
+			{"op":"ensure","instance":"one.test","externalId":"doc","role":"owner","trashed":false,"name":"try","asOf":"2026-01-01T00:00:00Z"},
+			{"op":"ensure","instance":"one.test","externalId":"doc","role":"owner","trashed":false,"name":"Private/filename","asOf":"2026-01-01T00:00:00Z"},
+			{"op":"ensure","instance":"one.test","externalId":"doc","role":"owner","trashed":false,"name":"refused","asOf":"2026-01-01T00:00:00Z"},
+			{"op":"ensure","instance":"one.test","externalId":"doc","role":"owner","trashed":false,"name":" after ","asOf":"2026-01-01T00:00:00Z"}
 		]
 	}`)
+	target := personalEnsureTarget{instance: "one.test", document: "doc", app: "docs", mime: "application/x-docs"}
 	temporary := errors.New("temporary application failure")
 	for _, tc := range []struct {
 		name   string
@@ -49,13 +50,13 @@ func TestHandleBatchItemFailures(t *testing.T) {
 
 			var attempted []string
 			var warningsBeforeApply []int
-			err := handleBatch(body, func(host string) string { return host }, 2, func(b *Batch, it *BatchItem) error {
-				if b.App != "docs" || it.Instance != "one.test" {
-					t.Errorf("applier received an unnormalized app or instance: %q, %q", b.App, it.Instance)
+			err := handlePersonalEnsureBatch(body, target, func(b *Batch, it *BatchItem) error {
+				if b.App != "docs" || it.Instance != "one.test" || it.DocExternalID != "doc" {
+					t.Errorf("applier received an unexpected target: %q, %q, %q", b.App, it.Instance, it.DocExternalID)
 				}
-				attempted = append(attempted, it.DocExternalID)
+				attempted = append(attempted, it.Name)
 				warningsBeforeApply = append(warningsBeforeApply, len(logs.AllEntries()))
-				switch it.DocExternalID {
+				switch it.Name {
 				case "refused":
 					return fmt.Errorf("destination refused: %w", errDefinitive)
 				case "try":
@@ -75,6 +76,71 @@ func TestHandleBatchItemFailures(t *testing.T) {
 			} else {
 				require.ErrorIs(t, err, tc.tryErr)
 				require.NotErrorIs(t, err, rabbitmq.ErrMalformed)
+			}
+		})
+	}
+}
+
+func TestHandlePersonalEnsureBatchChecksWholeScopeBeforeApplying(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*personalEnsureTarget, *Batch)
+	}{
+		{name: "in scope"},
+		{"no trusted target", func(target *personalEnsureTarget, _ *Batch) { *target = personalEnsureTarget{} }},
+		{"wrong app", func(_ *personalEnsureTarget, b *Batch) { b.App = "other-app" }},
+		{"wrong MIME", func(_ *personalEnsureTarget, b *Batch) { b.Mime = "application/x-other" }},
+		{"last item on another instance", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].Instance = "other.test" }},
+		{"last item has a padded instance", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].Instance = " one.test " }},
+		{"last item names another document", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].DocExternalID = "other-doc" }},
+		{"last item has a padded document ID", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].DocExternalID = " doc " }},
+		{"last item removes", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].Op = OpRemove }},
+		{"last item trashes", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].Op = OpTrash }},
+		{"last item restores", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].Op = OpRestore }},
+		{"last item syncs", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].Op = OpSync }},
+		{"last item has unknown operation", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].Op = "unknown" }},
+		{"last item names a directory", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].DirID = "dir-id" }},
+		{"last item names a file", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].FileID = "file-id" }},
+		{"last item names a member", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].MemberHost = "member.test" }},
+		{"last item names a fallback", func(_ *personalEnsureTarget, b *Batch) {
+			b.Items[1].FallbackDestination = &FallbackDestination{Instance: "other.test", Folder: "Other"}
+		}},
+		{"last item names explicit scope", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].Scope = ScopePersonal }},
+		{"last item updates only", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].OnlyIfExists = true }},
+		{"last item carries placement proof", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].Proof = "proof" }},
+		{"last item carries wanted state", func(_ *personalEnsureTarget, b *Batch) {
+			b.Items[1].Wanted = []Wanted{{DocExternalID: "other-doc", Name: "Other"}}
+		}},
+		{"last item requests a different role", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].Role = "editor" }},
+		{"last item requests trash", func(_ *personalEnsureTarget, b *Batch) { b.Items[1].Trashed = new(true) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := personalEnsureTarget{instance: "one.test", document: "doc", app: "docs", mime: "application/x-docs"}
+			first := BatchItem{
+				Op: OpEnsure, Instance: "one.test", DocExternalID: "doc", Role: "owner", Name: "First",
+				Trashed: new(false), AsOf: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			}
+			last := first
+			last.Name = "Last"
+			batch := Batch{App: "docs", Mime: "application/x-docs", Folder: "Docs", Items: []BatchItem{first, last}}
+			if tc.change != nil {
+				tc.change(&target, &batch)
+			}
+			body, err := json.Marshal(batch)
+			require.NoError(t, err)
+
+			// The test applier changes observable state on every application.
+			var names []string
+			err = handlePersonalEnsureBatch(body, target, func(_ *Batch, it *BatchItem) error {
+				names = append(names, it.Name)
+				return nil
+			})
+			if tc.change == nil {
+				require.NoError(t, err)
+				require.Equal(t, []string{"First", "Last"}, names)
+			} else {
+				require.ErrorIs(t, err, errOutsidePersonalEnsureScope)
+				require.Empty(t, names)
 			}
 		})
 	}
