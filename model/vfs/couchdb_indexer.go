@@ -302,6 +302,12 @@ func (c *couchdbIndexer) UpdateFileDoc(olddoc, newdoc *FileDoc) error {
 
 	SetAntivirusScan(c.db.GetContextName(), olddoc, newdoc)
 	newdoc.Pointer = olddoc.Pointer
+	if olddoc.newPointer != nil {
+		newdoc.Pointer = olddoc.newPointer
+		if newdoc.Pointer.ExternalID == "" {
+			newdoc.Pointer = nil
+		}
+	}
 
 	newdoc.SetID(olddoc.ID())
 	newdoc.SetRev(olddoc.Rev())

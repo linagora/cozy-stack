@@ -79,9 +79,11 @@ type Pointer struct {
 	CopyOf     string    `json:"copyOf,omitempty"`
 }
 
-// SetNewPointer gives a file that is not created yet its pointer identity,
-// for the code of the stack that writes pointers. The indexer keeps it on the
-// creation only, on every storage backend; neither JSON nor a clone carries it.
+// SetNewPointer gives its pointer identity to a file that is not created yet,
+// or to the stored file of its next update (a rename, a move, a trash or a
+// restore), for the code of the stack that writes pointers. An identity
+// without ExternalID takes it away. The indexer writes it on every storage
+// backend; neither JSON nor a clone carries it.
 func (f *FileDoc) SetNewPointer(p Pointer) {
 	f.newPointer = &p
 }
