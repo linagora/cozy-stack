@@ -68,10 +68,11 @@ func TestReservedPersonalDelivery(t *testing.T) {
 	}
 	var putID string
 	var inspecting bool
-	var onFinalPage func() error
+	var afterLockedRead func() error
 	var filesPUTs int
 	permissionsPage := "/" + couchdb.EscapeCouchdbName(inst.DBPrefix()+"/"+consts.Permissions) + "/_all_docs"
 	guardedPages := map[string]bool{}
+	trigger := permissionsPage
 	client.Transport = indexTransport(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Scheme != "http" || req.URL.Host != "127.0.0.1:5984" {
 			return nil, fmt.Errorf("not fixture")
@@ -79,18 +80,18 @@ func TestReservedPersonalDelivery(t *testing.T) {
 		if req.Method == http.MethodPut && strings.HasPrefix(req.URL.Path, "/"+couchdb.EscapeCouchdbName(inst.DBPrefix()+"/"+consts.Files)+"/") {
 			filesPUTs++
 		}
-		if req.URL.Path == permissionsPage && onFinalPage != nil {
+		if req.URL.Path == trigger && afterLockedRead != nil {
 			mu := cfg.Lock.ReadWrite(inst, "vfs").(probe)
 			if mu.TryLock() {
 				mu.Unlock()
 			} else {
-				// Let CouchDB take the visibility snapshot before the new link.
+				// Interleave a visibility change after CouchDB answered the chosen read.
 				res, err := direct.RoundTrip(req)
 				if err != nil {
 					return nil, err
 				}
-				hook := onFinalPage
-				onFinalPage = nil
+				hook := afterLockedRead
+				afterLockedRead = nil
 				if err := hook(); err != nil {
 					res.Body.Close()
 					return nil, err
@@ -226,9 +227,9 @@ func TestReservedPersonalDelivery(t *testing.T) {
 	checkDir(1)
 	// A failed final read cannot leave even an unpublished physical object.
 	published := filesPUTs
-	onFinalPage = func() error { return fmt.Errorf("interrupted final page") }
+	afterLockedRead = func() error { return fmt.Errorf("interrupted final page") }
 	require.ErrorIs(t, h.Handle(ctx, command("G", "Draft")), errPersonalEnsureApplication)
-	require.Nil(t, onFinalPage)
+	require.Nil(t, afterLockedRead)
 	require.Equal(t, published, filesPUTs)
 	require.Equal(t, after, snapshot())
 	checkDir(1)
@@ -238,9 +239,12 @@ func TestReservedPersonalDelivery(t *testing.T) {
 		Codes:       map[string]string{"email": "fixture-root"},
 		Permissions: permission.Set{{Type: consts.Files, Values: []string{consts.RootDirID}, Verbs: permission.ALL}},
 	}
-	onFinalPage = func() error { return couchdb.CreateDoc(inst, rootLink) }
+	// DirChildExists is the last collision check before the privacy check.
+	view := couchdb.FilesByParentView.Name
+	trigger = "/" + couchdb.EscapeCouchdbName(inst.DBPrefix()+"/"+consts.Files) + "/_design/" + view + "/_view/" + view
+	afterLockedRead = func() error { return couchdb.CreateDoc(inst, rootLink) }
 	require.ErrorIs(t, h.Handle(ctx, command("I", "Memo")), errPersonalEnsureApplication)
-	require.Nil(t, onFinalPage)
+	require.Nil(t, afterLockedRead)
 	require.Equal(t, published, filesPUTs)
 	parent, err := privateFolder(inst, folder)
 	require.NoError(t, err)
@@ -257,9 +261,10 @@ func TestReservedPersonalDelivery(t *testing.T) {
 	}
 	// The link does not match the ancestry and was not in the page already
 	// read. Only revalidating its sequence detects the changed inventory.
-	onFinalPage = func() error { return couchdb.CreateDoc(inst, link) }
+	trigger = permissionsPage
+	afterLockedRead = func() error { return couchdb.CreateDoc(inst, link) }
 	require.ErrorIs(t, h.Handle(ctx, command("H", "Plan")), errPersonalEnsureApplication)
-	require.Nil(t, onFinalPage)
+	require.Nil(t, afterLockedRead)
 	require.Equal(t, published, filesPUTs)
 	withLink := snapshot()
 	require.NotEqual(t, after[consts.Permissions], withLink[consts.Permissions])

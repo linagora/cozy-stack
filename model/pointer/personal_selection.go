@@ -8,7 +8,7 @@ import (
 	"github.com/cozy/cozy-stack/model/vfs"
 )
 
-var errPersonalCreationUncoordinated = errors.New("personal pointer creation requires exclusive inventory and visibility through publication")
+var errPersonalCreationUncoordinated = errors.New("personal pointer creation requires reserved integrity and a private destination before storage")
 
 // selectDocument is the read phase of a preauthorized singleton ensure. The
 // caller supplies the applicable sync mark, never the envelope's folder as a
