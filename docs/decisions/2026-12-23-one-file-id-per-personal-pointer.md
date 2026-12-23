@@ -1,0 +1,6 @@
+## 2026-12-23, [Tech] One file ID per personal pointer
+
+- Decision: A personal pointer the stack creates takes a file ID drawn from its mime type and document ID (UUID v5). Two writers of the same pointer, one of them after losing its lock, commit one file: the second write meets a conflict and finds the pointer. When that ID is held by another file (the pointer moved into a drive, for example), the next ID is drawn from the one it replaces, so every writer still picks the same. A live personal pointer found with no storage (a creation stopped between the Files document and the content) gets its empty content back at the next `ensure`; to find it, each `ensure` on an existing empty pointer opens its content. A pointer in the trash is not completed: it is not opened from there, and a restore by the side service completes it at the next `ensure`.
+- Decided by: not decided yet. Proposed by the agent that wrote the PR, after the reviews of [#5747](https://github.com/linagora/cozy-stack/pull/5747); Crash-- (CTO) and Christophe Thiriot confirm or reject it.
+- Why: the `pointers` lock orders the commands of an instance, but a lease can be lost; and Afero writes the Files document before it moves the content in place.
+- Scope: personal pointer creation in `model/pointer`.
