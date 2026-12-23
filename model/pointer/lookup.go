@@ -340,3 +340,55 @@ func findWithIndex(db prefixer.Prefixer, index *mango.Index, req *couchdb.FindRe
 		time.Sleep(100 * time.Millisecond << try)
 	}
 }
+
+// AllPersonalPointers returns, by document, every file with a server-owned
+// pointer identity of the mime type that PersonalPointers would return.
+func (r *ScopeResolver) AllPersonalPointers(mime string) (map[string][]*vfs.FileDoc, error) {
+	byDocument := map[string][]*vfs.FileDoc{}
+	for after := ""; ; {
+		var page []*vfs.FileDoc
+		req := &couchdb.FindRequest{
+			UseIndex: couchdb.TrustedPointerFilesIndex.Request.DDoc,
+			Selector: mango.And(
+				mango.Gt("pointer.externalId", after),
+				mango.Equal("type", consts.FileType),
+				mango.Equal("mime", mime),
+			),
+			Sort: mango.SortBy{
+				{Field: "pointer.externalId", Direction: mango.Asc},
+				{Field: "_id", Direction: mango.Asc},
+			},
+			Limit: lookupPageSize,
+		}
+		if err := findWithIndex(r.inst, couchdb.TrustedPointerFilesIndex, req, &page); err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			return byDocument, nil
+		}
+		// The last document of the page may go on in the next one: it is read whole.
+		last := page[len(page)-1].Pointer.ExternalID
+		for _, file := range page {
+			id := file.Pointer.ExternalID
+			if id == last || !matchesTrustedDocument(file, mime, id) {
+				continue
+			}
+			if place, err := r.placementOf(file); err != nil {
+				return nil, err
+			} else if place == placePersonal {
+				byDocument[id] = append(byDocument[id], file)
+			}
+		}
+		files, err := r.PersonalPointers(mime, last)
+		if err != nil {
+			return nil, err
+		}
+		if len(files) > 0 {
+			byDocument[last] = files
+		}
+		if len(page) < lookupPageSize {
+			return byDocument, nil
+		}
+		after = last
+	}
+}

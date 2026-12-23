@@ -32,6 +32,7 @@ var blockList = map[string]bool{
 	consts.SoftDeletedAccounts: none,
 	consts.PublicLinkEvents:    none,
 	consts.PointerFolders:      none,
+	consts.PointerSyncs:        none,
 	consts.PublicLinkReports:   none,
 	consts.FilesRecents:        none,
 

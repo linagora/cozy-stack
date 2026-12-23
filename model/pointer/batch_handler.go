@@ -57,11 +57,16 @@ func handleBatch(body []byte, sender config.PointerSender, domainOf func(string)
 }
 
 // isPersonalCommand matches the commands a side service sends on the
-// personal pointer of a document: an ensure, a trash, a restore or a remove
-// whose target no file, folder, drive, member or proof names. The folder of
+// personal pointers of a person: an ensure, a trash, a restore or a remove
+// whose target no file, folder, drive, member or proof names, and the sync of
+// all of them. The folder of
 // the batch is not read: the app of the pointers declares its own.
 func isPersonalCommand(it *BatchItem) bool {
 	switch it.Op {
+	case OpSync:
+		return it.Scope == ScopePersonal && !slices.ContainsFunc(it.Wanted, func(w Wanted) bool {
+			return !validRole(w.Role) || len(w.DocExternalID) > maxExternalID
+		})
 	case OpEnsure, OpTrash, OpRestore, OpRemove:
 	default:
 		return false

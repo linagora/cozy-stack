@@ -1,0 +1,175 @@
+package pointer
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
+)
+
+// applySync brings the personal pointers of the mime type to the wanted
+// state: each wanted pointer is ensured, a second file of the same document
+// goes, and so does every pointer not wanted. A pointer a person changed
+// since the read, or that a newer command wrote, stays as it is. An empty
+// list is a person without any document: all their pointers go. The mark of the sync is written when no step failed
+// for a reason that may pass: a command read before it is stale.
+func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b *Batch, it *BatchItem, slug string) error {
+	current, err := resolver.AllPersonalPointers(b.Mime)
+	if err != nil {
+		return err
+	}
+	untouched := func(f *vfs.FileDoc) bool { return changedSince(f, it.AsOf) || f.Pointer.AsOf.After(it.AsOf) }
+	var failed, refused error
+	step := func(err error) {
+		switch {
+		case errors.Is(err, errDefinitive):
+			refused = err
+		case err != nil:
+			failed = err
+		}
+	}
+	remove := func(f *vfs.FileDoc) {
+		if !untouched(f) {
+			step(removePointer(inst, f))
+		}
+	}
+	for _, w := range it.Wanted {
+		files := current[w.DocExternalID]
+		delete(current, w.DocExternalID)
+		kept := pick(files)
+		for _, extra := range files {
+			if extra != kept {
+				remove(extra)
+			}
+		}
+		item := &BatchItem{Op: OpEnsure, Instance: it.Instance, DocExternalID: w.DocExternalID, Name: w.Name,
+			Role: w.Role, OnlyIfExists: w.OnlyIfExists, Trashed: w.Trashed, AsOf: it.AsOf}
+		if kept != nil {
+			// An unchanged pointer is not written: the mark tells the older commands.
+			if !untouched(kept) && !unchanged(kept, w) {
+				step(updatePointer(inst, b, item, kept))
+			}
+			continue
+		}
+		if w.OnlyIfExists || (w.Trashed != nil && *w.Trashed) {
+			continue
+		}
+		step(r.createIfNone(inst, resolver, b, item, slug))
+	}
+	for _, files := range current {
+		for _, f := range files {
+			remove(f)
+		}
+	}
+	if failed != nil {
+		return failed
+	}
+	if err := writeSyncMark(inst, b.Mime, it.AsOf); err != nil {
+		return err
+	}
+	return refused
+}
+
+// unchanged tells if an ensure of w would change nothing in the pointer.
+func unchanged(f *vfs.FileDoc, w Wanted) bool {
+	return f.Pointer.Role == w.Role && (w.Trashed == nil || *w.Trashed == f.Trashed) &&
+		(f.Trashed || sameTitle(f.DocName, w.Name))
+}
+
+// The mark of a sync is the asOf of the last sync of the personal pointers of
+// a mime type on an instance: the sync writes neither the pointers it leaves
+// unchanged nor a trace of those it removes. A removed document leaves a
+// tombstone with the asOf of its remove, until a sync marks it.
+func syncMarkID(mime string) string {
+	return "personal-" + strings.ReplaceAll(mime, "/", "_")
+}
+
+func tombstoneID(mime, docExternalID string) string {
+	return "removed-" + strings.ReplaceAll(mime, "/", "_") + "-" + docExternalID
+}
+
+// readSyncMark returns the asOf of the last sync, or the zero time.
+func readSyncMark(inst *instance.Instance, mime string) (time.Time, error) {
+	return readAsOf(inst, syncMarkID(mime))
+}
+
+// removedAfter tells if the document was removed from the personal space of
+// the instance after the time, since the last sync.
+func removedAfter(inst *instance.Instance, mime, docExternalID string, at time.Time) (bool, error) {
+	removed, err := readAsOf(inst, tombstoneID(mime, docExternalID))
+	return removed.After(at), err
+}
+
+// readAsOf reads the asOf of a document of the stack, or the zero time when
+// it is missing. An unreadable date counts as none.
+func readAsOf(inst *instance.Instance, id string) (time.Time, error) {
+	var doc couchdb.JSONDoc
+	err := couchdb.GetDoc(inst, consts.PointerSyncs, id, &doc)
+	if couchdb.IsNotFoundError(err) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	raw, _ := doc.M["asOf"].(string)
+	asOf, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, nil
+	}
+	return asOf, nil
+}
+
+// writeSyncMark records the asOf of a sync, if it is later than the mark, and
+// drops the tombstones it makes useless. The caller holds the pointers lock of
+// the instance.
+func writeSyncMark(inst *instance.Instance, mime string, asOf time.Time) error {
+	if err := writeAsOf(inst, syncMarkID(mime), asOf); err != nil {
+		return err
+	}
+	var docs []couchdb.JSONDoc
+	if err := couchdb.GetAllDocs(inst, consts.PointerSyncs, &couchdb.AllDocsRequest{Limit: 10000}, &docs); err != nil {
+		return err
+	}
+	prefix := tombstoneID(mime, "")
+	for i := range docs {
+		doc := &docs[i]
+		raw, _ := doc.M["asOf"].(string)
+		removed, err := time.Parse(time.RFC3339Nano, raw)
+		if strings.HasPrefix(doc.ID(), prefix) && (err != nil || !removed.After(asOf)) {
+			doc.Type = consts.PointerSyncs
+			if err := couchdb.DeleteDoc(inst, doc); err != nil && !couchdb.IsNotFoundError(err) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// writeTombstone records the asOf of the remove of a document.
+func writeTombstone(inst *instance.Instance, mime, docExternalID string, asOf time.Time) error {
+	return writeAsOf(inst, tombstoneID(mime, docExternalID), asOf)
+}
+
+func writeAsOf(inst *instance.Instance, id string, asOf time.Time) error {
+	doc := couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{}}
+	err := couchdb.GetDoc(inst, consts.PointerSyncs, id, &doc)
+	if err != nil && !couchdb.IsNotFoundError(err) {
+		return err
+	}
+	if raw, _ := doc.M["asOf"].(string); raw != "" {
+		if previous, err := time.Parse(time.RFC3339Nano, raw); err == nil && !previous.Before(asOf) {
+			return nil
+		}
+	}
+	doc.Type = consts.PointerSyncs
+	doc.M["asOf"] = asOf.UTC().Format(time.RFC3339Nano)
+	if doc.Rev() != "" {
+		return couchdb.UpdateDoc(inst, &doc)
+	}
+	doc.M["_id"] = id
+	return couchdb.CreateNamedDocWithDB(inst, &doc)
+}
