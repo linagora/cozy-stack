@@ -42,12 +42,13 @@ func TestPersonalEnsureSelection(t *testing.T) {
 		{"outside mandate", strings.Replace(item, `"D"`, `"other"`, 1), "", "", personalDocumentAmbiguous},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reads := 0
+			reads, writes := 0, 0
 			client.Transport = indexTransport(func(req *http.Request) (*http.Response, error) {
 				reads++
 				var body string
 				op := path.Base(req.URL.Path)
 				if req.Method != "GET" && !(req.Method == "POST" && op == "_find") {
+					writes++
 					return nil, fmt.Errorf("unexpected %s", req.Method)
 				}
 				switch op {
@@ -79,7 +80,20 @@ func TestPersonalEnsureSelection(t *testing.T) {
 					return errPersonalEnsureUnavailable
 				}, nil
 			}}
-			err := h.Handle(context.Background(), amqp.Delivery{Exchange: rabbitmq.ExchangeDrive, RoutingKey: RoutingKeyBatch, Body: []byte(fmt.Sprintf(envelope, tc.items))})
+			delivery := amqp.Delivery{Exchange: rabbitmq.ExchangeDrive, RoutingKey: RoutingKeyBatch, Body: []byte(fmt.Sprintf(envelope, tc.items))}
+			err := h.Handle(context.Background(), delivery)
+			require.Zero(t, writes)
+			if tc.want == personalDocumentAbsent {
+				require.ErrorIs(t, err, errPersonalCreationUncoordinated)
+				require.Equal(t, personalDocumentAbsent, state)
+				require.Nil(t, selected)
+				delivery.Redelivered = true
+				err = h.Handle(context.Background(), delivery)
+				require.ErrorIs(t, err, errPersonalCreationUncoordinated)
+				require.Zero(t, writes)
+				require.Nil(t, selected)
+				return
+			}
 			if tc.row == "" {
 				require.ErrorIs(t, err, errOutsidePersonalEnsureScope)
 				require.Zero(t, reads)

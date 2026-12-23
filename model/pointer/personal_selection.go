@@ -1,11 +1,14 @@
 package pointer
 
 import (
+	"errors"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/vfs"
 )
+
+var errPersonalCreationUncoordinated = errors.New("personal pointer creation requires exclusive inventory and visibility through publication")
 
 // selectDocument is the read phase of a preauthorized singleton ensure. The
 // caller supplies the applicable sync mark, never the envelope's folder as a
@@ -20,6 +23,11 @@ func (target personalEnsureTarget) selectDocument(inst *instance.Instance, mark 
 		return personalDocumentAmbiguous, nil, errOutsidePersonalEnsureScope
 	}
 	state, id, err := inspectPersonalDocument(inst, target.mime, target.document)
+	// The Afero lock starts after this inventory and does not cover new
+	// shares. Even a fresh absence on redelivery cannot authorize a PUT.
+	if err == nil && state == personalDocumentAbsent {
+		return state, nil, errPersonalCreationUncoordinated
+	}
 	if err != nil || state != personalDocumentExisting {
 		return state, nil, err
 	}
