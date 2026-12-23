@@ -751,6 +751,13 @@ func (m *WebappManifest) FindRoute(vpath string) (Route, string) {
 	return best, rest
 }
 
+// HasExactIntent checks for an explicit type, ignoring wildcard matches.
+func (m *WebappManifest) HasExactIntent(action, typ string) bool {
+	return slices.ContainsFunc(m.val.Intents, func(intent Intent) bool {
+		return strings.EqualFold(action, intent.Action) && slices.Contains(intent.Types, typ)
+	})
+}
+
 // FindIntent returns an intent for the given action and type if the manifest has one
 func (m *WebappManifest) FindIntent(action, typ string) *Intent {
 	for _, intent := range m.val.Intents {

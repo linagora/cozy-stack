@@ -239,15 +239,33 @@ func BuildConnection(node config.RabbitMQNode) (*RabbitMQConnection, error) {
 // HandlerFactory builds the handler of a queue with the publisher of the stack.
 type HandlerFactory func(messaging.Publisher) Handler
 
-var registeredHandlers = map[string]HandlerFactory{}
+// ConsumerScope carries local policy, not broker credentials or message fields.
+type ConsumerScope struct {
+	ContextName    string
+	Exchange       string
+	Bindings       []string
+	PersonalEnsure config.PersonalEnsure
+}
+
+var registeredHandlers = map[string]func(messaging.Publisher, ConsumerScope) Handler{}
 
 // RegisterHandler sets the handler of a queue. It is called from init by the
 // packages that this one cannot import without an import cycle.
 func RegisterHandler(queue string, factory HandlerFactory) {
-	registeredHandlers[queue] = factory
+	registeredHandlers[queue] = func(p messaging.Publisher, _ ConsumerScope) Handler { return factory(p) }
+}
+
+// RegisterScopedHandler allows a factory to decline a queue on a particular node.
+func RegisterScopedHandler(queue string, factory func(ConsumerScope) Handler) {
+	registeredHandlers[queue] = func(_ messaging.Publisher, scope ConsumerScope) Handler { return factory(scope) }
 }
 
 func (s *RabbitMQService) BuildExchangeSpecs(exchangesCfg []config.RabbitExchange) []ExchangeSpec {
+	return s.BuildExchangeSpecsForNode(exchangesCfg, "", config.PersonalEnsure{})
+}
+
+// BuildExchangeSpecsForNode applies only the policy of the consuming node.
+func (s *RabbitMQService) BuildExchangeSpecsForNode(exchangesCfg []config.RabbitExchange, contextName string, policy config.PersonalEnsure) []ExchangeSpec {
 	var exchanges []ExchangeSpec
 
 	for i := range exchangesCfg {
@@ -295,7 +313,7 @@ func (s *RabbitMQService) BuildExchangeSpecs(exchangesCfg []config.RabbitExchang
 				handler = NewQuotaStatesHandler()
 			default:
 				if factory, ok := registeredHandlers[configQueue.Name]; ok {
-					handler = factory(s)
+					handler = factory(s, ConsumerScope{ContextName: contextName, Exchange: configExchange.Name, Bindings: configQueue.Bindings, PersonalEnsure: policy})
 				}
 			}
 

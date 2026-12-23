@@ -1,0 +1,6 @@
+## 2026-12-23, [Architecture] Bind the first personal ensure to the consuming node
+
+- Decision: Trust the Docs side service for its owner check only after establishing its origin independently of JSON. Stack does not ask Docs again. Stack checks the local target, app, MIME, private binding and freshness on each delivery.
+- Decided by: doubleface (project owner), via Pi leader on 2026-12-23.
+- Why: The service reads Docs before publishing. The wire app, domain and routing key are command data, not evidence of who published.
+- Scope: [#5660](https://github.com/linagora/cozy-stack/issues/5660), one personal root ensure without placement. The candidate requires explicit per-node opt-in and a pinned organization and personal instance. Only the Docs service account may feed this ingress, including indirect deposition paths and control of the topology. Infrastructure must verify this before activation. Declaring exclusivity in Stack does not establish it; no AMQP `user-id` or header is required or trusted. The queue stays off by default. No successful settlement, mutation or rollout: observing a pointer is not an application receipt and creation still lacks exclusion through the first Files write.

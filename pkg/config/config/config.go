@@ -181,9 +181,20 @@ type RabbitMQ struct {
 
 // RabbitMQNode defines the configuration for the connection with a RabbitMQ node.
 type RabbitMQNode struct {
-	Enabled bool        `mapstructure:"enabled" yaml:"enabled"`
-	URL     string      `mapstructure:"url" yaml:"url"`
-	TLS     RabbitMQTLS `mapstructure:"tls" yaml:"tls"`
+	PersonalEnsure PersonalEnsure `mapstructure:"personal_ensure" yaml:"personal_ensure"`
+	Enabled        bool           `mapstructure:"enabled" yaml:"enabled"`
+	URL            string         `mapstructure:"url" yaml:"url"`
+	TLS            RabbitMQTLS    `mapstructure:"tls" yaml:"tls"`
+}
+
+// PersonalEnsure is only for an ingress exclusively fed by the Docs service.
+// The operator must verify broker permissions and topology before opting in.
+type PersonalEnsure struct {
+	Enabled              bool   `mapstructure:"enabled" yaml:"enabled"`
+	ExclusiveDocsIngress bool   `mapstructure:"exclusive_docs_ingress" yaml:"exclusive_docs_ingress"`
+	Organization         string `mapstructure:"organization" yaml:"organization"`
+	InstanceID           string `mapstructure:"instance_id" yaml:"instance_id"`
+	Domain               string `mapstructure:"domain" yaml:"domain"`
 }
 
 // RabbitMQTLS defines TLS settings for the RabbitMQ connection.

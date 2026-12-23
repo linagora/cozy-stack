@@ -14,7 +14,7 @@ var (
 	errPersonalEnsureApplication = errors.New("personal ensure application failed")
 )
 
-// personalEnsureConsumer has no registered queue. The caller must bind each
+// personalEnsureConsumer is local to one delivery. The caller must bind each
 // delivery to an independently authorized target and the applier for that
 // target. The exchange and routing key select the command, not its authority.
 type personalEnsureConsumer struct {

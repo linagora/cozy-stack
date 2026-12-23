@@ -116,7 +116,7 @@ func TestPersonalEnsureConsumerHandle(t *testing.T) {
 	}
 }
 
-func TestPersonalEnsureQueueIsNotRegistered(t *testing.T) {
+func TestPersonalEnsureQueueIsDisabledByDefault(t *testing.T) {
 	svc := new(rabbitmq.RabbitMQService)
 	specs := svc.BuildExchangeSpecs([]config.RabbitExchange{{
 		Name: rabbitmq.ExchangeDrive,
