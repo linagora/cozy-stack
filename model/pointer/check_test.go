@@ -227,14 +227,12 @@ func TestItemCheckRejectsInvalidCommands(t *testing.T) {
 		{"unknown scope", "unknown scope", func(_ *Batch, it *BatchItem) { it.Scope = "unexpected" }},
 		{"sync without scope", "unknown scope", func(_ *Batch, it *BatchItem) { it.Op = OpSync }},
 		{"sync with drive scope", "unknown scope", func(_ *Batch, it *BatchItem) { it.Op = OpSync; it.Scope = ScopeDrive }},
-		{"sync without folder", "missing folder", func(b *Batch, it *BatchItem) { b.Folder = ""; it.Op = OpSync; it.Scope = ScopePersonal }},
 		{"too many wanted entries", "10001 wanted, at most 10000", func(_ *Batch, it *BatchItem) {
 			it.Op, it.Scope, it.Wanted = OpSync, ScopePersonal, make([]Wanted, MaxWanted+1)
 		}},
 		{"wanted without ID", "invalid wanted", func(_ *Batch, it *BatchItem) {
 			it.Op, it.Scope, it.Wanted = OpSync, ScopePersonal, []Wanted{{DocExternalID: " ", Name: "Note.docs-note"}}
 		}},
-		{"ensure without destination", "missing dirId or folder", func(b *Batch, _ *BatchItem) { b.Folder = "" }},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			b := Batch{Folder: "Docs"}
@@ -243,6 +241,13 @@ func TestItemCheckRejectsInvalidCommands(t *testing.T) {
 			require.ErrorContains(t, it.check(&b), tc.message)
 		})
 	}
+}
+
+func TestNoCommandRequiresTheBatchFolder(t *testing.T) {
+	ensure := BatchItem{Op: OpEnsure, Instance: "fixture.example.net", DocExternalID: "doc", Name: "Note.docs-note", AsOf: time.Now().UTC()}
+	require.NoError(t, ensure.check(&Batch{}))
+	sync := BatchItem{Op: OpSync, Scope: ScopePersonal, Instance: "fixture.example.net", AsOf: time.Now().UTC()}
+	require.NoError(t, sync.check(&Batch{}))
 }
 
 func TestEnsureWithDirIDDoesNotRequireBatchFolder(t *testing.T) {

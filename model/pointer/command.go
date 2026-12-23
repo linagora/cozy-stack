@@ -66,8 +66,8 @@ type Batch struct {
 	App string `json:"app"`
 	// Mime is the type of the pointers.
 	Mime string `json:"mime"`
-	// Folder is the folder at the root of an instance where a pointer goes
-	// when its item names no dirId; created if missing.
+	// Folder is optional and not read for placement: without a dirId, a new
+	// pointer goes to the magic folder of the app that declares its mime type.
 	Folder string      `json:"folder"`
 	Items  []BatchItem `json:"items"`
 }
@@ -215,18 +215,14 @@ func (it *BatchItem) check(b *Batch) error {
 			kept = append(kept, w)
 		}
 		it.Wanted = kept
-		if folder == "" {
-			return fmt.Errorf("missing folder")
-		}
 		if duplicates > 0 {
 			log.WithDomain(it.Instance).Warnf("sync: ignored %d duplicate wanted entries (kept first occurrences)", duplicates)
 		}
 	case OpEnsure:
+		// Without dirId, the app of the pointers declares their folder: the
+		// folder of the batch is not needed.
 		if vfs.CheckFileName(it.Name) != nil {
 			return fmt.Errorf("invalid name %q", it.Name)
-		}
-		if it.DirID == "" && folder == "" {
-			return fmt.Errorf("missing dirId or folder")
 		}
 	case OpRemove, OpTrash, OpRestore:
 	default:
