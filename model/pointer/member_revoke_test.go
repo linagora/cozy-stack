@@ -41,4 +41,6 @@ func TestTheTrashOfASingleFileDriveRootTellsItsMembersRemoved(t *testing.T) {
 	require.Len(t, removed, 1)
 	require.Equal(t, "https://bob.example.net", removed[0].Member)
 	require.Equal(t, "bob@example.com", removed[0].Email)
+	_, sent := published(t, inst)
+	require.Equal(t, 1, sent, "the revocation deletes the drive: the job publishes still")
 }
