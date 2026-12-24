@@ -106,21 +106,36 @@ func workEvent(ctx *job.TaskContext) error {
 	if err := ctx.UnmarshalMessage(&msg); err != nil {
 		return err
 	}
-	return publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+	sent, err := publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+	if err != nil {
+		return err
+	}
+	// Without RabbitMQ, nothing was sent: the creation stays pending.
+	if sent && msg.Type == rabbitmq.RoutingKeyDriveFileCreated {
+		return sentPending(ctx.Instance, msg.Data.ID)
+	}
+	return nil
 }
 
-func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) error {
-	var email string
-	if ownerSub(inst, msg.Data.By) != "" {
-		// The e-mail only helps the side service find the owner.
-		email, _ = inst.SettingsEMail()
+// publishEvent publishes the event, and tells if it was sent: without
+// RabbitMQ for the context, no side service reads the events, and it is not.
+func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) (bool, error) {
+	var req rabbitmq.PublishRequest
+	if msg.Member != nil {
+		req = memberRequest(inst, msg)
+	} else {
+		var email string
+		if ownerSub(inst, msg.Data.By) != "" {
+			// The e-mail only helps the side service find the owner.
+			email, _ = inst.SettingsEMail()
+		}
+		req = eventRequest(inst, email, msg)
 	}
-	err := pub.Publish(ctx, eventRequest(inst, email, msg))
-	// Without RabbitMQ, no side service reads the events.
+	err := pub.Publish(ctx, req)
 	if errors.Is(err, rabbitmq.ErrNotConfigured) {
-		return nil
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 // eventMessage is the message of a pointer-events job: the CloudEvent, made
@@ -129,6 +144,10 @@ type eventMessage struct {
 	ID   string   `json:"id"`
 	Type string   `json:"type"`
 	Data fileData `json:"data"`
+	// Time and Member are set for the event of a member of a shared drive,
+	// instead of Data.
+	Time   time.Time   `json:"time,omitzero"`
+	Member *memberData `json:"member,omitempty"`
 }
 
 // fileData is the data of a com.twake.drive.file event, as the side services
@@ -140,8 +159,15 @@ type fileData struct {
 	Name     string            `json:"name"`
 	Mime     string            `json:"mime"`
 	Metadata map[string]string `json:"metadata"`
-	// By is who acts: owner, member, link or other.
-	By string `json:"by"`
+	// By is who acts: owner, member, link or other. It is absent when the
+	// stack writes for the side service.
+	By string `json:"by,omitempty"`
+	// WrittenBy is the app of the side service the stack wrote for.
+	WrittenBy string `json:"written_by,omitempty"`
+	// CreationProof is the proof of the command that asked for the creation.
+	CreationProof string `json:"creation_proof,omitempty"`
+	DriveID       string `json:"drive_id,omitempty"`
+	DriveName     string `json:"drive_name,omitempty"`
 	// Owner is the owner of the instance, for the actions of the owner and of
 	// the members of their drives. It is absent for link and other, and on an
 	// organization instance.
