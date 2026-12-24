@@ -75,7 +75,7 @@ func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Per
 
 			link := m.InvitationLink(inst, s, state, perms)
 			if m.Instance != "" && canSendShortcut {
-				token := interactCodeOf(codes, m, i)
+				token := s.interactCodeOf(codes, m, i)
 				if batched && token == "" {
 					// The batch stored a code for each member: this one was revoked since.
 					inst.Logger().WithNamespace("sharing").

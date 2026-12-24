@@ -8,6 +8,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/tests/testutils"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -76,17 +77,63 @@ func TestMemberInteractCode(t *testing.T) {
 		Type:     permission.TypeShareInteract,
 		SourceID: consts.Sharings + "/" + s.SID,
 		Codes: map[string]string{
-			"https://bob.example.test": "by-instance",
-			"bob@example.test":         "by-email",
+			"https://bob.example.test":  "by-instance",
+			"bob@example.test":          "by-email",
+			"https://dave.example.test": "dave-by-instance",
 		},
 	}))
-	for code, m := range map[string]*Member{
-		"by-instance": {Instance: "https://bob.example.test", Email: "bob@example.test"},
-		"by-email":    {Instance: "https://bob.moved.test", Email: "bob@example.test"},
-		"":            {Instance: "https://charlie.example.test", Email: "charlie@example.test"},
+	for _, tc := range []struct {
+		member Member
+		code   string
+	}{
+		{Member{Instance: "https://bob.example.test", Email: "bob@example.test"}, "by-email"},
+		{Member{Instance: "https://bob.moved.test", Email: "bob@example.test"}, "by-email"},
+		{Member{Instance: "https://bob.example.test"}, "by-instance"},
+		{Member{Instance: "https://dave.example.test", Email: "dave@example.test"}, "dave-by-instance"},
+		{Member{Instance: "https://charlie.example.test", Email: "charlie@example.test"}, ""},
 	} {
-		got, err := s.memberInteractCode(inst, m)
+		got, err := s.memberInteractCode(inst, &tc.member)
 		require.NoError(t, err)
-		require.Equal(t, code, got)
+		require.Equal(t, tc.code, got)
 	}
+}
+
+func TestMembersWithTheSameURLKeepTheirOwnCodes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+
+	const url = "https://shared.example.test"
+	s := createDriveSharingForGroupTest(t, inst, "Same URL")
+	s.Members = append(s.Members,
+		Member{Status: MemberStatusReady, Email: "yves@example.test", Instance: url},
+		Member{Status: MemberStatusReady, Instance: url},
+	)
+	s.Credentials = append(s.Credentials, Credentials{State: "y"}, Credentials{State: "x"})
+	require.NoError(t, couchdb.UpdateDoc(inst, s))
+	y, x := &s.Members[1], &s.Members[2]
+
+	// The URL-only member gets its code first.
+	codeX, err := s.GetInteractCode(inst, x, 2)
+	require.NoError(t, err)
+	codeY, err := s.GetInteractCode(inst, y, 1)
+	require.NoError(t, err)
+	require.NotEqual(t, codeX, codeY)
+
+	interact, err := permission.GetForShareInteract(inst, s.SID)
+	require.NoError(t, err)
+	found, err := s.FindMemberByCode(interact, codeX)
+	require.NoError(t, err)
+	assert.Same(t, x, found)
+	token, err := s.memberInteractCode(inst, y)
+	require.NoError(t, err)
+	assert.Equal(t, codeY, token)
+
+	require.NoError(t, s.RemoveInteractPermissionsForAMember(inst, y, 1))
+	interact, err = permission.GetForShareInteract(inst, s.SID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{url: codeX}, interact.Codes)
 }
