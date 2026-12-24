@@ -381,11 +381,12 @@ func legacyPointersFixer(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "dry_run must be true or false")
 	}
 	// An apply adopts the files approved from the list of a dry run only.
+	// An empty file_ids binds the folder only.
 	var approved []string
 	if ids := c.QueryParam("file_ids"); ids != "" {
 		approved = strings.Split(ids, ",")
 	}
-	if !dryRun && len(approved) == 0 {
+	if _, given := c.QueryParams()["file_ids"]; !dryRun && !given {
 		return echo.NewHTTPError(http.StatusBadRequest, "file_ids, from a dry run, are required to apply")
 	}
 	// A preview reads the instance as it is: GetInstance may update its
@@ -408,9 +409,6 @@ func legacyPointersFixer(c echo.Context) error {
 	res := echo.Map{"domain": inst.Domain, "dry_run": dryRun, "adopted": len(adoption.Adopted), "file_ids": adoption.Adopted}
 	if adoption.Folder != nil {
 		res["folder"] = adoption.Folder.ID()
-		if adoption.Bound {
-			res["bound_folder"] = adoption.Folder.ID()
-		}
 	}
 	return c.JSON(http.StatusOK, res)
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -70,7 +71,7 @@ func TestAdoptLegacyPointers(t *testing.T) {
 	adopted, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", planned.Adopted, false)
 	require.NoError(t, err)
 	require.ElementsMatch(t, planned.Adopted, adopted.Adopted)
-	require.True(t, adopted.Bound)
+	require.Equal(t, docs.ID(), boundFolder(t, inst))
 	require.Equal(t, &vfs.Pointer{ExternalID: "i\u200bd", Role: "editor", AsOf: legacyAsOf}, pointerOfFile(t, inst, "file-hidden"))
 	for _, id := range []string{"uploaded", "other-type", "copy", "elsewhere"} {
 		require.Nil(t, pointerOfFile(t, inst, id), id)
@@ -82,7 +83,7 @@ func TestAdoptLegacyPointers(t *testing.T) {
 	again, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", planned.Adopted, false)
 	require.NoError(t, err)
 	require.Empty(t, again.Adopted, "a second run changes nothing")
-	require.True(t, again.Bound)
+	require.Equal(t, docs.ID(), boundFolder(t, inst))
 }
 
 // The files adopted, a failed binding, then a second run binds the folder.
@@ -100,7 +101,7 @@ func TestAdoptLegacyPointersBindsOnASecondRun(t *testing.T) {
 	adoption, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", []string{"legacy"}, false)
 	require.NoError(t, err)
 	require.Empty(t, adoption.Adopted)
-	require.True(t, adoption.Bound)
+	require.Equal(t, docs.ID(), boundFolder(t, inst))
 	dir, err := EnsureFolder(inst, "docs")
 	require.NoError(t, err)
 	require.Equal(t, docs.ID(), dir.ID())
@@ -140,4 +141,75 @@ func TestAdoptLegacyPointersApprovedOnly(t *testing.T) {
 	_, err = AdoptLegacyPointers(other, legacyMime, "docs-side-service", "docs", []string{"legacy"}, false)
 	require.ErrorIs(t, err, ErrLegacyFolderBoundElsewhere)
 	require.Nil(t, pointerOfFile(t, other, "legacy"), "nothing written")
+}
+
+func boundFolder(t *testing.T, inst *instance.Instance) string {
+	t.Helper()
+	var binding couchdb.JSONDoc
+	err := couchdb.GetDoc(inst, consts.PointerFolders, "docs", &binding)
+	if couchdb.IsNotFoundError(err) {
+		return ""
+	}
+	require.NoError(t, err)
+	id, _ := binding.M["directory_id"].(string)
+	return id
+}
+
+// A file the filters reject is left even when its ID is approved; a file of
+// the folder shared by its ID, whose metadata another member may write, is
+// left too.
+func TestAdoptLegacyPointersLeavesWhatTheFiltersReject(t *testing.T) {
+	inst := docsInstance(t, "Docs")
+	docs, err := vfs.Mkdir(inst.VFS(), "/Docs", nil)
+	require.NoError(t, err)
+	saveLegacy(t, inst, "legacy", docs.ID(), "docs-side-service", legacyMime, legacyMeta("doc"))
+	saveLegacy(t, inst, "uploaded", docs.ID(), "drive", legacyMime, legacyMeta("doc-uploaded"))
+	saveLegacy(t, inst, "other-type", docs.ID(), "docs-side-service", "text/plain", legacyMeta("doc-text"))
+	copied := legacyMeta("doc-copy")
+	copied["externalCopyOf"] = "legacy"
+	saveLegacy(t, inst, "copy", docs.ID(), "docs-side-service", legacyMime, copied)
+	saveLegacy(t, inst, "shared", docs.ID(), "docs-side-service", legacyMime, legacyMeta("doc-shared"))
+	require.NoError(t, couchdb.CreateNamedDocWithDB(inst, &couchdb.JSONDoc{Type: consts.Shared,
+		M: map[string]interface{}{"_id": consts.Files + "/shared", "infos": map[string]interface{}{}}}))
+
+	adoption, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs",
+		[]string{"legacy", "uploaded", "other-type", "copy", "shared"}, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"legacy"}, adoption.Adopted)
+	for _, id := range []string{"uploaded", "other-type", "copy", "shared"} {
+		require.Nil(t, pointerOfFile(t, inst, id), id)
+	}
+}
+
+// A folder of the app shared, or published by a link, is not private:
+// nothing is adopted or bound.
+func TestAdoptLegacyPointersInASharedFolder(t *testing.T) {
+	inst := docsInstance(t, "Docs")
+	docs, err := vfs.Mkdir(inst.VFS(), "/Docs", nil)
+	require.NoError(t, err)
+	saveLegacy(t, inst, "legacy", docs.ID(), "docs-side-service", legacyMime, legacyMeta("doc"))
+	require.NoError(t, couchdb.CreateDoc(inst, &sharing.Sharing{Owner: true, Active: true, Description: "Docs",
+		Rules: []sharing.Rule{{Title: "Docs", DocType: consts.Files, Values: []string{docs.ID()}}}}))
+
+	adoption, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", []string{"legacy"}, false)
+	require.NoError(t, err)
+	require.Nil(t, adoption.Folder)
+	require.Nil(t, pointerOfFile(t, inst, "legacy"))
+	require.Empty(t, boundFolder(t, inst))
+}
+
+// A binding left without a folder (EnsureFolder detaches a folder it can no
+// longer use) is no folder: the run binds this one, and an apply without
+// any file binds it too.
+func TestAdoptLegacyPointersBindsOverAnEmptyBinding(t *testing.T) {
+	inst := docsInstance(t, "Docs")
+	docs, err := vfs.Mkdir(inst.VFS(), "/Docs", nil)
+	require.NoError(t, err)
+	require.NoError(t, couchdb.CreateNamedDocWithDB(inst, &couchdb.JSONDoc{Type: consts.PointerFolders,
+		M: map[string]interface{}{"_id": "docs", "directory_id": ""}}))
+
+	adoption, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", nil, false)
+	require.NoError(t, err)
+	require.Empty(t, adoption.Adopted)
+	require.Equal(t, docs.ID(), boundFolder(t, inst))
 }
