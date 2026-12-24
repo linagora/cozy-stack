@@ -706,15 +706,16 @@ func (afs *aferoVFS) UpdateFileDoc(olddoc, newdoc *vfs.FileDoc) error {
 		}
 	}
 	err := afs.Indexer.UpdateFileDoc(olddoc, newdoc)
-	// The content went first: it comes back when CouchDB rejected the update
-	// and the files database still has the old place. A conflict can come from
-	// another write than the one of the file (the sharing indexer writes
-	// io.cozy.shared after it), and another error from a timeout while CouchDB
-	// may still write: the content stays then.
-	if couchdb.IsConflictError(err) && newpath != "" {
-		if current, errc := afs.Indexer.FileByID(olddoc.ID()); errc == nil &&
-			current.DirID == olddoc.DirID && current.DocName == olddoc.DocName {
-			_ = safeRenameFile(afs.fs, newpath, oldpath)
+	// The content went first: it comes back when the files database rejected
+	// the update. The write of the file gives the new document its revision:
+	// still the old one, it did not commit. A conflict can come from another
+	// write than the one of the file (the sharing indexer writes
+	// io.cozy.shared after it), and another error from a timeout while
+	// CouchDB may still write: the content stays then. The VFS lock keeps
+	// other writes of the file out meanwhile.
+	if couchdb.IsConflictError(err) && newpath != "" && newdoc.DocRev == olddoc.DocRev {
+		if errr := safeRenameFile(afs.fs, newpath, oldpath); errr != nil {
+			return errors.Join(err, fmt.Errorf("cannot move the content of %s back: %w", olddoc.ID(), errr))
 		}
 	}
 	return err
