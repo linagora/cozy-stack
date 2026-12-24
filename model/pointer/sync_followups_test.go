@@ -23,14 +23,14 @@ func TestASyncOvertakenDuringTheRemovalOfASecondFileStopsAtOnce(t *testing.T) {
 	pointerFile(t, inst, consts.RootDirID, "Plan (2).docs-note", "doc")
 	asOf := time.Now().UTC()
 	reads := 0
-	readMarkOfSync = func(inst *instance.Instance, mime string) (time.Time, error) {
+	rereadSyncMark = func(inst *instance.Instance, mime string) (time.Time, error) {
 		reads++
 		if reads > 1 {
 			return asOf.Add(time.Minute), nil
 		}
 		return time.Time{}, nil
 	}
-	t.Cleanup(func() { readMarkOfSync = readSyncMark })
+	t.Cleanup(func() { rereadSyncMark = readSyncMark })
 
 	b, err := ParseBatch(batchOf(syncOf(inst, asOf, Wanted{DocExternalID: "doc", Name: "Plan.docs-note", Role: "owner"})))
 	require.NoError(t, err)
@@ -47,113 +47,119 @@ func TestASyncOvertakenDuringTheRemovalOfASecondFileStopsAtOnce(t *testing.T) {
 	require.Error(t, err, "no storage is written after the stop")
 }
 
+// syncAfterARead runs a sync that wants the pointer out of the trash, and
+// calls between, once, after the inventory and before the pointer is read
+// again (nil: nothing between).
+func syncAfterARead(t *testing.T, inst *instance.Instance, asOf time.Time, between func(f *vfs.FileDoc)) {
+	t.Helper()
+	if between != nil {
+		openFile = func(fs vfs.VFS, f *vfs.FileDoc) (vfs.File, error) {
+			openFile = openStorage
+			opened, err := openStorage(fs, f)
+			require.NoError(t, err)
+			between(f)
+			return opened, nil
+		}
+		t.Cleanup(func() { openFile = openStorage })
+	}
+	trashed := false
+	b, err := ParseBatch(batchOf(syncOf(inst, asOf, Wanted{DocExternalID: "doc", Name: "Plan.docs-note", Role: "owner", Trashed: &trashed})))
+	require.NoError(t, err)
+	require.NoError(t, b.Items[0].check(b))
+	r, err := NewScopeResolver(inst)
+	require.NoError(t, err)
+	run := &batchRun{apps: map[string]string{}}
+	require.NoError(t, run.applySync(inst, r, b, &b.Items[0], "docsng"))
+}
+
+func makeDrive(t *testing.T, inst *instance.Instance, dir *vfs.DirDoc) {
+	t.Helper()
+	require.NoError(t, couchdb.CreateDoc(inst, &sharing.Sharing{Owner: true, Active: true, Drive: true, Description: dir.DocName,
+		Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{dir.ID()}}}}))
+}
+
+func requireRestoredInTheAppFolder(t *testing.T, inst *instance.Instance, id string) {
+	t.Helper()
+	stored, err := inst.VFS().FileByID(id)
+	require.NoError(t, err)
+	require.False(t, stored.Trashed, "restored")
+	path, err := stored.Path(inst.VFS())
+	require.NoError(t, err)
+	require.Equal(t, "/Docs/Plan.docs-note", path, "in the folder of the app, not in the drive")
+}
+
 // #5749 R7/R9: a pointer trashed, and its folder made a drive, between the
-// inventory of the sync and the read again of the pointer is not restored
-// into that drive.
+// inventory of the sync and the read again of the pointer is restored in the
+// folder of the app, not in that drive.
 func TestASyncRestoresFromTheStateReadAgain(t *testing.T) {
 	inst := pointerInstance(t)
 	fs := inst.VFS()
 	plans, err := vfs.Mkdir(fs, "/Plans", nil)
 	require.NoError(t, err)
 	file := pointerFile(t, inst, plans.ID(), "Plan.docs-note", "doc")
-	asOf := time.Now().UTC()
-	openFile = func(fs vfs.VFS, f *vfs.FileDoc) (vfs.File, error) {
-		openFile = openStorage
-		opened, err := openStorage(fs, f)
-		require.NoError(t, err)
+	syncAfterARead(t, inst, time.Now().UTC(), func(f *vfs.FileDoc) {
 		stored, err := fs.FileByID(f.ID())
 		require.NoError(t, err)
 		_, err = vfs.TrashFile(fs, stored)
 		require.NoError(t, err)
-		require.NoError(t, couchdb.CreateDoc(inst, &sharing.Sharing{Owner: true, Active: true, Drive: true, Description: "Plans",
-			Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{plans.ID()}}}}))
-		return opened, nil
-	}
-	t.Cleanup(func() { openFile = openStorage })
-
-	trashed := false
-	b, err := ParseBatch(batchOf(syncOf(inst, asOf, Wanted{DocExternalID: "doc", Name: "Plan.docs-note", Role: "owner", Trashed: &trashed})))
-	require.NoError(t, err)
-	require.NoError(t, b.Items[0].check(b))
-	r, err := NewScopeResolver(inst)
-	require.NoError(t, err)
-	run := &batchRun{apps: map[string]string{}}
-	require.NoError(t, run.applySync(inst, r, b, &b.Items[0], "docsng"))
-
-	stored, err := fs.FileByID(file.ID())
-	require.NoError(t, err)
-	require.False(t, !stored.Trashed && stored.DirID == plans.ID(), "not restored into the drive")
-}
-
-// syncAfterARead runs a sync that wants the pointer out of the trash, and
-// calls between, once, after the inventory and before the pointer is read
-// again.
-func syncAfterARead(t *testing.T, inst *instance.Instance, between func(f *vfs.FileDoc)) {
-	t.Helper()
-	asOf := time.Now().UTC()
-	openFile = func(fs vfs.VFS, f *vfs.FileDoc) (vfs.File, error) {
-		openFile = openStorage
-		opened, err := openStorage(fs, f)
-		require.NoError(t, err)
-		between(f)
-		return opened, nil
-	}
-	t.Cleanup(func() { openFile = openStorage })
-	trashed := false
-	b, err := ParseBatch(batchOf(syncOf(inst, asOf, Wanted{DocExternalID: "doc", Name: "Plan.docs-note", Role: "owner", Trashed: &trashed})))
-	require.NoError(t, err)
-	require.NoError(t, b.Items[0].check(b))
-	r, err := NewScopeResolver(inst)
-	require.NoError(t, err)
-	run := &batchRun{apps: map[string]string{}}
-	require.NoError(t, run.applySync(inst, r, b, &b.Items[0], "docsng"))
-}
-
-// A pointer a person trashed after the read of the sync stays in the trash,
-// and no folder of the app is made for it.
-func TestASyncLeavesAPointerTrashedByAPersonSinceTheRead(t *testing.T) {
-	inst := pointerInstance(t)
-	fs := inst.VFS()
-	plans, err := vfs.Mkdir(fs, "/Plans", nil)
-	require.NoError(t, err)
-	file := pointerFile(t, inst, plans.ID(), "Plan.docs-note", "doc")
-	syncAfterARead(t, inst, func(f *vfs.FileDoc) {
-		stored, err := fs.FileByID(f.ID())
-		require.NoError(t, err)
-		stored.CozyMetadata.UpdatedAt = time.Now().Add(time.Second)
-		_, err = vfs.TrashFile(fs, stored)
-		require.NoError(t, err)
-		require.NoError(t, couchdb.CreateDoc(inst, &sharing.Sharing{Owner: true, Active: true, Drive: true, Description: "Plans",
-			Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{plans.ID()}}}}))
+		makeDrive(t, inst, plans)
 	})
-	stored, err := fs.FileByID(file.ID())
-	require.NoError(t, err)
-	require.True(t, stored.Trashed)
-	_, err = fs.DirByPath("/Docs")
-	require.Error(t, err, "no folder of the app")
+	requireRestoredInTheAppFolder(t, inst, file.ID())
 }
 
-// The folder of the pointer trashed, and made a drive, between the inventory
-// and the read again: the pointer does not come back into that drive.
-func TestASyncDoesNotRestoreAPointerWhoseFolderWasTrashedSinceTheRead(t *testing.T) {
+// #5749 R7/R9: the folder of the pointer trashed between the inventory and
+// the read again, and a drive made on its path: the pointer is restored in
+// the folder of the app, not in that drive.
+func TestASyncRestoresAPointerWhoseFolderWasTrashedSinceTheRead(t *testing.T) {
 	inst := pointerInstance(t)
 	fs := inst.VFS()
-	plans, err := vfs.Mkdir(fs, "/Plans", nil)
+	_, err := vfs.Mkdir(fs, "/Projects", nil)
+	require.NoError(t, err)
+	plans, err := vfs.Mkdir(fs, "/Projects/Plans", nil)
 	require.NoError(t, err)
 	file := pointerFile(t, inst, plans.ID(), "Plan.docs-note", "doc")
-	syncAfterARead(t, inst, func(*vfs.FileDoc) {
+	syncAfterARead(t, inst, time.Now().UTC(), func(*vfs.FileDoc) {
 		dir, err := fs.DirByID(plans.ID())
 		require.NoError(t, err)
 		_, err = vfs.TrashDir(fs, dir)
 		require.NoError(t, err)
-		require.NoError(t, couchdb.CreateDoc(inst, &sharing.Sharing{Owner: true, Active: true, Drive: true, Description: "Plans",
-			Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{plans.ID()}}}}))
+		again, err := vfs.Mkdir(fs, "/Projects/Plans", nil)
+		require.NoError(t, err)
+		makeDrive(t, inst, again)
 	})
+	requireRestoredInTheAppFolder(t, inst, file.ID())
+}
+
+// A pointer a person changed after the read of the service, already in the
+// trash at the inventory, stays there, and no folder of the app is made for
+// it.
+func TestASyncLeavesAPointerAPersonChangedSinceTheRead(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	_, err := vfs.Mkdir(fs, "/Projects", nil)
+	require.NoError(t, err)
+	plans, err := vfs.Mkdir(fs, "/Projects/Plans", nil)
+	require.NoError(t, err)
+	file := pointerFile(t, inst, plans.ID(), "Plan.docs-note", "doc")
+	asOf := time.Now().UTC()
 	stored, err := fs.FileByID(file.ID())
 	require.NoError(t, err)
+	stored.CozyMetadata.UpdatedAt = asOf.Add(time.Second)
+	require.NoError(t, couchdb.UpdateDoc(inst, stored))
 	dir, err := fs.DirByID(plans.ID())
 	require.NoError(t, err)
-	require.False(t, stored.DirID == plans.ID() && dir.RestorePath == "", "not back in the drive")
+	_, err = vfs.TrashDir(fs, dir)
+	require.NoError(t, err)
+	again, err := vfs.Mkdir(fs, "/Projects/Plans", nil)
+	require.NoError(t, err)
+	makeDrive(t, inst, again)
+
+	syncAfterARead(t, inst, asOf, nil)
+	stored, err = fs.FileByID(file.ID())
+	require.NoError(t, err)
+	require.True(t, stored.Trashed, "left in the trash")
+	_, err = fs.DirByPath("/Docs")
+	require.Error(t, err, "no folder of the app")
 }
 
 // #5749 R3: a sync that finds a newer mark when it finishes leaves the
@@ -169,4 +175,28 @@ func TestASyncThatFindsANewerMarkKeepsTheTombstones(t *testing.T) {
 	removed, err := removedAfter(inst, docsMime, "doc", t0)
 	require.NoError(t, err)
 	require.True(t, removed, "the tombstone stays")
+}
+
+// A pointer trashed under a suffixed name, as the trash already held its
+// name, comes back with its own name on a restore.
+func TestARestoreKeepsTheNameOfThePointer(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	t0 := time.Now().Add(-time.Hour).UTC()
+	require.NoError(t, deliver(batchOf(ensureAt(inst, "doc", "Plan.docs-note", t0))))
+	id := livePointer(t, inst, "doc").ID()
+	other := pointerFile(t, inst, consts.RootDirID, "Plan.docs-note", "other")
+	_, err := vfs.TrashFile(fs, other)
+	require.NoError(t, err)
+
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpTrash, "doc", t0.Add(time.Minute), ""))))
+	trashed, err := fs.FileByID(id)
+	require.NoError(t, err)
+	require.True(t, trashed.Trashed)
+	require.NotEqual(t, "Plan.docs-note", trashed.DocName, "suffixed in the trash")
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpRestore, "doc", t0.Add(2*time.Minute), ""))))
+	restored, err := fs.FileByID(id)
+	require.NoError(t, err)
+	require.False(t, restored.Trashed)
+	require.Equal(t, "Plan.docs-note", restored.DocName)
 }

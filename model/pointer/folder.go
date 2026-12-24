@@ -109,8 +109,10 @@ func EnsureFolder(inst *instance.Instance, slug string) (*vfs.DirDoc, error) {
 	} else if exposed[root] {
 		return nil, errUnsafeFolder
 	}
+	skipped := false
 	for _, dir := range candidates[1:] {
 		if exposed[dir] {
+			skipped = true
 			continue
 		}
 		// Unlike vfs.MagicDirs, never adopt a directory.
@@ -140,6 +142,11 @@ func EnsureFolder(inst *instance.Instance, slug string) (*vfs.DirDoc, error) {
 			return nil, err
 		}
 		return dir, nil
+	}
+	if skipped {
+		// Some names were free but exposed, by a rule on them or on the
+		// reference of the app: the cause is the exposure.
+		return nil, errUnsafeFolder
 	}
 	return nil, os.ErrExist
 }

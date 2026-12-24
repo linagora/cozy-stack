@@ -41,7 +41,7 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 		if stopped {
 			return true
 		}
-		mark, err := readMarkOfSync(inst, b.Mime)
+		mark, err := rereadSyncMark(inst, b.Mime)
 		if err != nil {
 			step(err)
 		}
@@ -73,23 +73,23 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 		item := &BatchItem{Op: OpEnsure, Instance: it.Instance, DocExternalID: w.DocExternalID, Name: w.Name,
 			Role: w.Role, OnlyIfExists: w.OnlyIfExists, Trashed: w.Trashed, AsOf: it.AsOf}
 		if kept != nil {
-			if !kept.Trashed {
-				if err := completeFile(inst, kept); err != nil {
-					step(err)
-					continue
-				}
-				// Read again: a completion writes a new revision.
-				var err error
-				if kept, err = inst.VFS().FileByID(kept.ID()); err != nil {
-					step(err)
-					continue
-				}
+			if err := completeFile(inst, kept); err != nil {
+				step(err)
+				continue
 			}
-			// On the state read again: it may have gone to the trash since the
-			// inventory.
-			// A pointer a person trashed since the read stays there: no folder
-			// is made for a restore that will not happen.
-			if kept.Trashed && w.Trashed != nil && !*w.Trashed && !untouched(kept) {
+			// Read again, as a completion writes a new revision, and the
+			// pointer may have gone to the trash, or out of it, since the
+			// inventory. A pointer a person changed since the read stays as it
+			// is: no folder is made for a restore that will not happen.
+			var err error
+			if kept, err = inst.VFS().FileByID(kept.ID()); err != nil {
+				step(err)
+				continue
+			}
+			if untouched(kept) {
+				continue
+			}
+			if kept.Trashed && w.Trashed != nil && !*w.Trashed {
 				// Restored by the sync: never into a drive, as by a restore. The
 				// drives are read again too: one may have been made since.
 				fresh, err := NewScopeResolver(inst)
@@ -102,7 +102,7 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 				}
 			}
 			// An unchanged pointer is not written: the mark tells the older commands.
-			if !untouched(kept) && !unchanged(kept, w) && !overtaken() {
+			if !unchanged(kept, w) && !overtaken() {
 				step(updatePointer(inst, b, item, kept))
 			}
 			continue
@@ -180,9 +180,9 @@ func tombstoneID(mime, docExternalID string) string {
 // tombstonePage is replaced by the tests.
 var tombstonePage = 1000
 
-// readMarkOfSync is how a sync reads the mark again before a write; the
+// rereadSyncMark is how a sync reads the mark again before a write; the
 // tests replace it.
-var readMarkOfSync = readSyncMark
+var rereadSyncMark = readSyncMark
 
 // readSyncMark returns the asOf of the last sync, or the zero time.
 func readSyncMark(inst *instance.Instance, mime string) (time.Time, error) {
