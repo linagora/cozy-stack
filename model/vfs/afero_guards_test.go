@@ -1,17 +1,28 @@
 package vfs_test
 
 import (
+	"errors"
 	"io"
+	"net/url"
 	"testing"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/model/vfs/vfsafero"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/require"
 )
+
+// withVersions gives the test a database of versions, dropped at its end: the
+// tests that come after it check their versions with a fsck.
+func withVersions(t *testing.T, fs vfs.VFS) {
+	t.Helper()
+	require.NoError(t, couchdb.EnsureDBExist(fs, consts.FilesVersions))
+	t.Cleanup(func() { _ = couchdb.DeleteDB(fs, consts.FilesVersions) })
+}
 
 func writeAferoFile(t *testing.T, fs vfs.VFS, name, content string, olddoc *vfs.FileDoc) *vfs.FileDoc {
 	t.Helper()
@@ -51,7 +62,7 @@ func TestAferoDestroyFileRefusesAStaleDocument(t *testing.T) {
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
 	fs := makeAferoFS(t)
-	require.NoError(t, couchdb.EnsureDBExist(fs, consts.FilesVersions))
+	withVersions(t, fs)
 	stale := writeAferoFile(t, fs, "stale.txt", "", nil)
 	writeAferoFile(t, fs, "stale.txt", "Hello", stale)
 
@@ -67,7 +78,7 @@ func TestAferoRejectedRenameMovesTheContentBack(t *testing.T) {
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
 	fs := makeAferoFS(t)
-	require.NoError(t, couchdb.EnsureDBExist(fs, consts.FilesVersions))
+	withVersions(t, fs)
 	stale := writeAferoFile(t, fs, "plan.txt", "Hello", nil)
 	tags := []string{"changed"}
 	_, err := vfs.ModifyFileMetadata(fs, stale.Clone().(*vfs.FileDoc), &vfs.DocPatch{Tags: &tags})
@@ -77,4 +88,66 @@ func TestAferoRejectedRenameMovesTheContentBack(t *testing.T) {
 	_, err = vfs.ModifyFileMetadata(fs, stale, &vfs.DocPatch{Name: &name})
 	require.True(t, couchdb.IsConflictError(err))
 	require.Equal(t, "Hello", readAferoFile(t, fs, stale.ID()))
+}
+
+// unreadableIndex cannot read a file: CouchDB is away.
+type unreadableIndex struct{ vfs.Indexer }
+
+func (unreadableIndex) FileByID(string) (*vfs.FileDoc, error) {
+	return nil, errors.New("couchdb away")
+}
+
+// DestroyFile removes nothing when it cannot read the document again.
+func TestAferoDestroyFileWithoutTheDocumentRemovesNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	db := &contexter{0, "swift.testvfs.example.org", "swift.testvfs.example.org", "cozy_beta"}
+	mu := config.Lock().ReadWrite(db, "vfs-afero-test")
+	storage := t.TempDir()
+	fs := makeAferoFSAt(t, db, mu, storage, "io.cozy.vfs.test")
+	withVersions(t, fs)
+	doc := writeAferoFile(t, fs, "kept.txt", "Hello", nil)
+
+	away, err := vfsafero.New(db, unreadableIndex{vfs.NewCouchdbIndexer(db)}, &diskImpl{}, mu,
+		&url.URL{Scheme: "file", Host: "localhost", Path: storage}, "io.cozy.vfs.test")
+	require.NoError(t, err)
+	require.Error(t, away.DestroyFile(doc))
+	require.Equal(t, "Hello", readAferoFile(t, fs, doc.ID()))
+}
+
+// laterConflictIndex writes the file, then meets a conflict on another
+// document, as the sharing indexer can on io.cozy.shared.
+type laterConflictIndex struct{ vfs.Indexer }
+
+func (i laterConflictIndex) UpdateFileDoc(olddoc, newdoc *vfs.FileDoc) error {
+	if err := i.Indexer.UpdateFileDoc(olddoc, newdoc); err != nil {
+		return err
+	}
+	return &couchdb.Error{StatusCode: 409, Name: "conflict", Reason: "Document update conflict."}
+}
+
+// A conflict after the file was written leaves the content at its new place.
+func TestAferoConflictAfterTheRenameKeepsTheContent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	db := &contexter{0, "swift.testvfs.example.org", "swift.testvfs.example.org", "cozy_beta"}
+	mu := config.Lock().ReadWrite(db, "vfs-afero-test")
+	storage := t.TempDir()
+	fs := makeAferoFSAt(t, db, mu, storage, "io.cozy.vfs.test")
+	withVersions(t, fs)
+	doc := writeAferoFile(t, fs, "plan.txt", "Hello", nil)
+
+	shared, err := vfsafero.New(db, laterConflictIndex{vfs.NewCouchdbIndexer(db)}, &diskImpl{}, mu,
+		&url.URL{Scheme: "file", Host: "localhost", Path: storage}, "io.cozy.vfs.test")
+	require.NoError(t, err)
+	name := "budget.txt"
+	_, err = vfs.ModifyFileMetadata(shared, doc, &vfs.DocPatch{Name: &name})
+	require.True(t, couchdb.IsConflictError(err))
+	require.Equal(t, "Hello", readAferoFile(t, fs, doc.ID()), "the file is renamed, and its content with it")
 }

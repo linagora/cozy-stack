@@ -492,8 +492,12 @@ func (afs *aferoVFS) DestroyFile(doc *vfs.FileDoc) error {
 	// The content is removed before the document: a document changed since it
 	// was read would lose the bytes of the change, and keep its row. A
 	// document without a revision is not checked, as before (no caller passes
-	// one).
-	if current, err := afs.Indexer.FileByID(doc.DocID); err == nil && doc.DocRev != "" && current.DocRev != doc.DocRev {
+	// one). When the document cannot be read, nothing is removed.
+	current, err := afs.Indexer.FileByID(doc.DocID)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil && doc.DocRev != "" && current.DocRev != doc.DocRev {
 		return vfs.ErrConflict
 	}
 	diskUsage, _ := afs.DiskUsage()
@@ -695,10 +699,16 @@ func (afs *aferoVFS) UpdateFileDoc(olddoc, newdoc *vfs.FileDoc) error {
 		}
 	}
 	err := afs.Indexer.UpdateFileDoc(olddoc, newdoc)
-	// The content went first: it comes back when CouchDB rejected the update.
-	// On another error (a timeout while CouchDB may still write), it stays.
+	// The content went first: it comes back when CouchDB rejected the update
+	// and the files database still has the old place. A conflict can come from
+	// another write than the one of the file (the sharing indexer writes
+	// io.cozy.shared after it), and another error from a timeout while CouchDB
+	// may still write: the content stays then.
 	if couchdb.IsConflictError(err) && newpath != "" {
-		_ = safeRenameFile(afs.fs, newpath, oldpath)
+		if current, errc := afs.Indexer.FileByID(olddoc.ID()); errc == nil &&
+			current.DirID == olddoc.DirID && current.DocName == olddoc.DocName {
+			_ = safeRenameFile(afs.fs, newpath, oldpath)
+		}
 	}
 	return err
 }
