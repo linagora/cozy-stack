@@ -2,6 +2,7 @@ package sharing
 
 import (
 	"testing"
+	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/stretchr/testify/require"
@@ -9,7 +10,7 @@ import (
 
 func TestDriveMemberChangedOnTheOwnerOfADrive(t *testing.T) {
 	var changes []MemberChange
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member) {
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) {
 		changes = append(changes, change)
 	}
 	t.Cleanup(func() { OnDriveMemberChange = nil })
@@ -23,7 +24,7 @@ func TestDriveMemberChangedOnTheOwnerOfADrive(t *testing.T) {
 
 func TestDriveMemberChangedOnlyForAMemberWhoAccepted(t *testing.T) {
 	var changes []MemberChange
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member) {
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) {
 		changes = append(changes, change)
 	}
 	t.Cleanup(func() { OnDriveMemberChange = nil })

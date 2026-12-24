@@ -20,9 +20,10 @@ import (
 func withPointerSenders(t *testing.T) {
 	t.Helper()
 	conf := config.GetConfig()
-	senders := conf.PointerSenders
+	senders, events := conf.PointerSenders, conf.PointerMemberEvents
 	conf.PointerSenders = []config.PointerSender{testSenderConfig}
-	t.Cleanup(func() { conf.PointerSenders = senders })
+	conf.PointerMemberEvents = true
+	t.Cleanup(func() { conf.PointerSenders, conf.PointerMemberEvents = senders, events })
 }
 
 // A drive with a pointer, whose members have credentials.
@@ -139,4 +140,39 @@ func TestTheRemovalsOfADriveThatGoesArePublished(t *testing.T) {
 			require.Equal(t, want, sent, "each member who had accepted is told removed")
 		})
 	}
+}
+
+// R2: the event is dated when the change is saved, not when the read of the
+// pointers of the drive ends, so a slow read does not date an older change
+// after a newer one.
+func TestAMemberEventIsDatedAtTheChange(t *testing.T) {
+	inst, s, events := drivePointerSharing(t)
+	read := sharing.DriveHoldsPointers
+	var readEnd time.Time
+	sharing.DriveHoldsPointers = func(inst *instance.Instance, s *sharing.Sharing) (bool, error) {
+		time.Sleep(100 * time.Millisecond)
+		readEnd = time.Now()
+		return read(inst, s)
+	}
+	t.Cleanup(func() { sharing.DriveHoldsPointers = read })
+
+	saved := time.Now()
+	require.NoError(t, s.ChangeMemberAddress(inst, &s.Members[1], sharing.APIMoved{NewInstance: "https://bob.moved.example.net"}))
+	got := events()
+	require.Len(t, got, 1)
+	require.True(t, got[0].Time.Before(readEnd.Add(-50*time.Millisecond)), "dated %s, read ended %s", got[0].Time, readEnd)
+	require.False(t, got[0].Time.Before(saved))
+}
+
+// R6: an instance made of its prefix and domain only, which cannot be loaded
+// again, is not scanned: its VFS is not set up.
+func TestThePointersOfADriveAreNotReadOnAPartialInstance(t *testing.T) {
+	inst := pointerInstance(t)
+	withPointerSenders(t)
+	s, _ := ownedDrive(t, inst)
+	partial := &instance.Instance{Domain: "gone.example.net", Prefix: inst.Prefix}
+	require.NotPanics(t, func() {
+		_, err := driveHoldsPointers(partial, s)
+		require.Error(t, err)
+	})
 }

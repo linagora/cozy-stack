@@ -1,6 +1,10 @@
 package sharing
 
-import "github.com/cozy/cozy-stack/model/instance"
+import (
+	"time"
+
+	"github.com/cozy/cozy-stack/model/instance"
+)
 
 // MemberChange is what happens to a member of a sharing, for the events of
 // the members of a shared drive.
@@ -15,8 +19,9 @@ const (
 // OnDriveMemberChange is called by the owner of a shared drive that holds
 // pointers, once a change of a ready member is saved. The package of the
 // pointers sets it: it publishes the change for the side services. A failure
-// there never fails the sharing.
-var OnDriveMemberChange func(inst *instance.Instance, s *Sharing, change MemberChange, m Member)
+// there never fails the sharing. at is when the change was saved: the side
+// service orders the changes of a member by it.
+var OnDriveMemberChange func(inst *instance.Instance, s *Sharing, change MemberChange, m Member, at time.Time)
 
 // DriveHoldsPointers tells if a drive holds a pointer of a side service. The
 // package of the pointers sets it.
@@ -25,16 +30,18 @@ var DriveHoldsPointers func(inst *instance.Instance, s *Sharing) (bool, error)
 // driveMemberChanged tells the change of a member who has accepted. An
 // invitee has been given nothing yet: her e-mail stays off the bus.
 func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChange, m *Member) {
+	at := time.Now().UTC()
 	if m.Status == MemberStatusReady && s.tellsMembers(inst) {
-		OnDriveMemberChange(inst, s, change, *m)
+		OnDriveMemberChange(inst, s, change, *m, at)
 	}
 }
 
 // driveMemberRemoved tells the revocation of a member who had accepted: her
 // status is revoked by then, so the caller reads it before.
 func (s *Sharing) driveMemberRemoved(inst *instance.Instance, m *Member, wasReady bool) {
+	at := time.Now().UTC()
 	if wasReady && s.tellsMembers(inst) {
-		OnDriveMemberChange(inst, s, MemberRemoved, *m)
+		OnDriveMemberChange(inst, s, MemberRemoved, *m, at)
 	}
 }
 

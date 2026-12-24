@@ -392,8 +392,8 @@ credentials of the side service at Docs.
 
 #### Member events published by Stack
 
-The owner of a shared drive that holds a pointer of a mime type of a
-configured sender publishes `com.twake.drive.sharing.member.added.v1` when
+With `pointers.member_events: true` (off by default), the owner of a shared
+drive that holds a pointer of a mime type of a configured sender publishes `com.twake.drive.sharing.member.added.v1` when
 a member accepts, `.updated.v1` when she gets or loses the read-only flag
 or her instance moves, and `.removed.v1` when she is revoked or leaves.
 Only a member who has accepted is published: an invitation, and its

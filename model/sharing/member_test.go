@@ -556,6 +556,24 @@ func TestProcessAnswerTwice(t *testing.T) {
 		require.True(t, couchdb.IsNotFoundError(err))
 	})
 
+	t.Run("by the member, in a drive, is told once", func(t *testing.T) {
+		var changes []MemberChange
+		OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) {
+			changes = append(changes, change)
+		}
+		t.Cleanup(func() { OnDriveMemberChange = nil })
+		s := newSharing()
+		s.Drive = true
+		require.NoError(t, couchdb.UpdateDoc(inst, s))
+		_, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+
+		scopes["again"] = consts.Sharings + ":ALL:" + s.SID
+		_, err = find(s).ProcessAnswer(inst, answer("again"))
+		require.NoError(t, err)
+		require.Equal(t, []MemberChange{MemberAdded}, changes, "the answer given again adds nobody")
+	})
+
 	countClients := func() int {
 		clients, _, err := oauth.GetAll(inst, 100, "")
 		require.NoError(t, err)

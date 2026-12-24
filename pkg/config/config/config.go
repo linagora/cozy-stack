@@ -160,6 +160,9 @@ type Config struct {
 
 	// PointerCommands turns on the consumer of stack.drive.pointers.
 	PointerCommands bool
+	// PointerMemberEvents turns on the events of the members of the shared
+	// drives that hold pointers.
+	PointerMemberEvents bool
 	// PointerSenders are the side services that may send pointer commands,
 	// each named by its RabbitMQ user, with the mime types it may write.
 	PointerSenders []PointerSender
@@ -1410,6 +1413,7 @@ func UseViper(v *viper.Viper) error {
 		return fmt.Errorf(`failed to parse the config for "rabbitmq": %w`, err)
 	}
 	config.PointerCommands = v.GetBool("pointers.commands")
+	config.PointerMemberEvents = v.GetBool("pointers.member_events")
 	if err = v.UnmarshalKey("pointers.senders", &config.PointerSenders); err != nil {
 		return fmt.Errorf(`failed to parse the config for "pointers.senders": %w`, err)
 	}

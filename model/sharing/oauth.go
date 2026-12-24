@@ -658,6 +658,8 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 			// once OAuth client + access token are minted, so a failure mid-way
 			// leaves the sharing untouched instead of partially mutated.
 			member := s.Members[i+1]
+			// An answer given again, its response lost, adds nobody.
+			wasReady := member.Status == MemberStatusReady
 			member.Status = MemberStatusReady
 			member.PublicName = creds.PublicName
 			ac := APICredentials{
@@ -728,7 +730,9 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 				}
 				return nil, ErrAlreadyAccepted
 			}
-			s.driveMemberChanged(inst, MemberAdded, &s.Members[i+1])
+			if !wasReady {
+				s.driveMemberChanged(inst, MemberAdded, &s.Members[i+1])
+			}
 			if creds.Bitwarden != nil {
 				if err := s.SaveBitwarden(inst, &s.Members[i+1], creds.Bitwarden); err != nil {
 					return nil, err
