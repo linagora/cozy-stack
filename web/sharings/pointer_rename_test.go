@@ -11,6 +11,7 @@ import (
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/stretchr/testify/require"
@@ -22,6 +23,8 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 	}
 
 	env := setupSharedDrivesEnv(t)
+	config.GetConfig().PointerRenameEvents = true
+	t.Cleanup(func() { config.GetConfig().PointerRenameEvents = false })
 	eA, eB, _ := env.createClients(t)
 	const mime = "application/vnd.twake.docs"
 	identity := vfs.Pointer{ExternalID: "shared-doc", Role: "editor"}
@@ -74,15 +77,19 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 				ID   string `json:"id"`
 				Type string `json:"type"`
 				Data struct {
-					ID        string            `json:"id"`
-					DirID     string            `json:"dir_id"`
-					Name      string            `json:"name"`
-					Mime      string            `json:"mime"`
-					Metadata  map[string]string `json:"metadata"`
-					By        string            `json:"by"`
-					Author    json.RawMessage   `json:"author"`
-					Actor     json.RawMessage   `json:"actor"`
-					UpdatedAt time.Time         `json:"updated_at"`
+					ID       string            `json:"id"`
+					DirID    string            `json:"dir_id"`
+					Name     string            `json:"name"`
+					Mime     string            `json:"mime"`
+					Metadata map[string]string `json:"metadata"`
+					By       string            `json:"by"`
+					Author   json.RawMessage   `json:"author"`
+					Actor    json.RawMessage   `json:"actor"`
+					From     *struct {
+						ID   string `json:"id"`
+						Name string `json:"name"`
+					} `json:"from"`
+					UpdatedAt time.Time `json:"updated_at"`
 				} `json:"data"`
 			}
 			require.NoError(t, json.Unmarshal(j.Message, &event))
@@ -90,6 +97,9 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 				continue
 			}
 			found++
+			require.NotNil(t, event.Data.From, "the name before is told")
+			require.Equal(t, saved.ID(), event.Data.From.ID)
+			require.NotEqual(t, saved.DocName, event.Data.From.Name)
 			require.Equal(t, "com.twake.drive.file.updated.v1", event.Type)
 			require.NotEmpty(t, event.ID)
 			require.Equal(t, saved.ID(), event.Data.ID)
