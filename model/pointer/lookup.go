@@ -345,6 +345,22 @@ func findWithIndex(db prefixer.Prefixer, index *mango.Index, req *couchdb.FindRe
 // pointer identity of the mime type that PersonalPointers would return.
 func (r *ScopeResolver) AllPersonalPointers(mime string) (map[string][]*vfs.FileDoc, error) {
 	byDocument := map[string][]*vfs.FileDoc{}
+	err := r.eachTrustedPointer(mime, func(file *vfs.FileDoc) (bool, error) {
+		place, err := r.placementOf(file)
+		if err == nil && place == placePersonal {
+			byDocument[file.Pointer.ExternalID] = append(byDocument[file.Pointer.ExternalID], file)
+		}
+		return false, err
+	})
+	return byDocument, err
+}
+
+// eachTrustedPointer calls fn once on every file with a server-owned pointer
+// identity of the mime type, until it says to stop. CouchDB collates two IDs
+// that differ by their bytes ("id" and "i\u200bd") as equal: the group of the
+// last ID of a page is read whole, as the next page starts after it, and a
+// file is called once by its file ID.
+func (r *ScopeResolver) eachTrustedPointer(mime string, fn func(*vfs.FileDoc) (stop bool, err error)) error {
 	for after := ""; ; {
 		var page []*vfs.FileDoc
 		req := &couchdb.FindRequest{
@@ -360,34 +376,36 @@ func (r *ScopeResolver) AllPersonalPointers(mime string) (map[string][]*vfs.File
 			},
 			Limit: lookupPageSize,
 		}
-		if err := findWithIndex(r.inst, couchdb.TrustedPointerFilesIndex, req, &page); err != nil {
-			return nil, err
+		if err := findWithIndex(r.inst, couchdb.TrustedPointerFilesIndex, req, &page); err != nil || len(page) == 0 {
+			return err
 		}
-		if len(page) == 0 {
-			return byDocument, nil
-		}
-		// The last document of the page may go on in the next one: it is read whole.
+		files := page
 		last := page[len(page)-1].Pointer.ExternalID
-		for _, file := range page {
-			id := file.Pointer.ExternalID
-			if id == last || !matchesTrustedDocument(file, mime, id) {
+		if len(page) == lookupPageSize {
+			for next := ""; ; {
+				group, err := r.documentPage(mime, last, next, trustedDocumentLookup)
+				if err != nil {
+					return err
+				}
+				files = append(files, group...)
+				if len(group) < lookupPageSize {
+					break
+				}
+				next = group[len(group)-1].ID()
+			}
+		}
+		seen := map[string]bool{}
+		for _, file := range files {
+			if seen[file.ID()] || file.Type != consts.FileType || !matchesTrustedDocument(file, mime, file.Pointer.ExternalID) {
 				continue
 			}
-			if place, err := r.placementOf(file); err != nil {
-				return nil, err
-			} else if place == placePersonal {
-				byDocument[id] = append(byDocument[id], file)
+			seen[file.ID()] = true
+			if stop, err := fn(file); err != nil || stop {
+				return err
 			}
 		}
-		files, err := r.PersonalPointers(mime, last)
-		if err != nil {
-			return nil, err
-		}
-		if len(files) > 0 {
-			byDocument[last] = files
-		}
 		if len(page) < lookupPageSize {
-			return byDocument, nil
+			return nil
 		}
 		after = last
 	}
