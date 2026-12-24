@@ -497,6 +497,13 @@ func (afs *aferoVFS) DestroyFile(doc *vfs.FileDoc) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if err != nil {
+		// The indexer tells a missing database as a missing document: that
+		// is no proof the document is gone.
+		if errdb := couchdb.GetDoc(afs, consts.Files, doc.DocID, &couchdb.JSONDoc{}); couchdb.IsNoDatabaseError(errdb) {
+			return errdb
+		}
+	}
 	if err == nil && doc.DocRev != "" && current.DocRev != doc.DocRev {
 		return vfs.ErrConflict
 	}

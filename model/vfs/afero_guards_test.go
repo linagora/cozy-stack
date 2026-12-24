@@ -118,6 +118,30 @@ func TestAferoDestroyFileWithoutTheDocumentRemovesNothing(t *testing.T) {
 	require.Equal(t, "Hello", readAferoFile(t, fs, doc.ID()))
 }
 
+// A missing database of files is no proof the document is gone: DestroyFile
+// removes nothing (R1 of linagora/cozy-stack#5748).
+func TestAferoDestroyFileWithoutTheDatabaseRemovesNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	db := &contexter{0, "swift.testvfs.example.org", "swift.testvfs.example.org", "cozy_beta"}
+	mu := config.Lock().ReadWrite(db, "vfs-afero-test")
+	storage := t.TempDir()
+	fs := makeAferoFSAt(t, db, mu, storage, "io.cozy.vfs.test")
+	withVersions(t, fs)
+	doc := writeAferoFile(t, fs, "kept-without-db.txt", "Hello", nil)
+
+	// The same storage, under a prefix whose database of files does not exist.
+	noDB := &contexter{0, "swift.testvfs.example.org", "no-files-database-prefix", "cozy_beta"}
+	away, err := vfsafero.New(noDB, vfs.NewCouchdbIndexer(noDB), &diskImpl{}, mu,
+		&url.URL{Scheme: "file", Host: "localhost", Path: storage}, "io.cozy.vfs.test")
+	require.NoError(t, err)
+	require.Error(t, away.DestroyFile(doc))
+	require.Equal(t, "Hello", readAferoFile(t, fs, doc.ID()))
+}
+
 // laterConflictIndex writes the file, then meets a conflict on another
 // document, as the sharing indexer can on io.cozy.shared.
 type laterConflictIndex struct{ vfs.Indexer }
