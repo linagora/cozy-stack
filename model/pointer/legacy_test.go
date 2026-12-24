@@ -5,91 +5,108 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/vfs"
-	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
-	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/require"
 )
 
-func TestAdoptLegacyPointers(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires CouchDB")
-	}
-	config.UseTestFile(t)
-	testutils.NeedCouchdb(t)
-	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
-	const mime = "application/vnd.twake.docs"
-	asOf := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
-	save := func(id, app, fileMime string, meta vfs.Metadata) {
-		t.Helper()
-		cozyMetadata := vfs.NewCozyMetadata(inst.PageURL("/", nil))
-		cozyMetadata.CreatedByApp = app
-		file := &vfs.FileDoc{DocID: id, Type: consts.FileType, DocName: id, DirID: consts.RootDirID, Mime: fileMime,
-			Metadata: meta, CozyMetadata: cozyMetadata}
-		require.NoError(t, couchdb.CreateNamedDoc(inst, file))
-	}
-	legacy := func(doc string) vfs.Metadata {
-		return vfs.Metadata{"externalId": doc, "externalRole": "editor", "externalAsOf": asOf.Format(time.RFC3339Nano)}
-	}
-	// More than a page, and one document across the end of the first page.
-	for i := range 120 {
-		save(fmt.Sprintf("file-%03d", i), "docs-side-service", mime, legacy(fmt.Sprintf("doc-%03d", i)))
-	}
-	save("file-099-again", "docs-side-service", mime, legacy("doc-099"))
-	save("uploaded", "drive", mime, legacy("doc-uploaded"))
-	save("other-type", "docs-side-service", "text/plain", legacy("doc-text"))
-	copied := legacy("doc-copy")
-	copied["externalCopyOf"] = "file-000"
-	save("copy", "docs-side-service", mime, copied)
+const legacyMime = "application/vnd.twake.docs"
 
-	planned, err := AdoptLegacyPointers(inst, mime, "docs-side-service", true)
-	require.NoError(t, err)
-	require.Len(t, planned, 121)
-	var untouched vfs.FileDoc
-	require.NoError(t, couchdb.GetDoc(inst, consts.Files, "file-000", &untouched))
-	require.Nil(t, untouched.Pointer, "a dry run writes nothing")
+var legacyAsOf = time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 
-	adopted, err := AdoptLegacyPointers(inst, mime, "docs-side-service", false)
-	require.NoError(t, err)
-	require.ElementsMatch(t, planned, adopted)
-	var file vfs.FileDoc
-	require.NoError(t, couchdb.GetDoc(inst, consts.Files, "file-099-again", &file))
-	require.Equal(t, &vfs.Pointer{ExternalID: "doc-099", Role: "editor", AsOf: asOf}, file.Pointer)
-	for _, id := range []string{"uploaded", "other-type", "copy"} {
-		var left vfs.FileDoc
-		require.NoError(t, couchdb.GetDoc(inst, consts.Files, id, &left))
-		require.Nil(t, left.Pointer, id)
-	}
-
-	again, err := AdoptLegacyPointers(inst, mime, "docs-side-service", false)
-	require.NoError(t, err)
-	require.Empty(t, again, "a second run changes nothing")
+func legacyMeta(doc string) vfs.Metadata {
+	return vfs.Metadata{"externalId": doc, "externalRole": "editor", "externalAsOf": legacyAsOf.Format(time.RFC3339Nano)}
 }
 
-func TestBindLegacyFolder(t *testing.T) {
+func saveLegacy(t *testing.T, inst *instance.Instance, id, dirID, writer, mime string, meta vfs.Metadata) {
+	t.Helper()
+	cozyMetadata := vfs.NewCozyMetadata(inst.PageURL("/", nil))
+	cozyMetadata.CreatedByApp = writer
+	file := &vfs.FileDoc{DocID: id, Type: consts.FileType, DocName: id, DirID: dirID, Mime: mime,
+		Metadata: meta, CozyMetadata: cozyMetadata}
+	require.NoError(t, couchdb.CreateNamedDoc(inst, file))
+}
+
+func pointerOfFile(t *testing.T, inst *instance.Instance, id string) *vfs.Pointer {
+	t.Helper()
+	var file vfs.FileDoc
+	require.NoError(t, couchdb.GetDoc(inst, consts.Files, id, &file))
+	return file.Pointer
+}
+
+func TestAdoptLegacyPointers(t *testing.T) {
 	inst := docsInstance(t, "Docs")
 	docs, err := vfs.Mkdir(inst.VFS(), "/Docs", nil)
 	require.NoError(t, err)
-	cozyMetadata := vfs.NewCozyMetadata(inst.PageURL("/", nil))
-	cozyMetadata.CreatedByApp = "docs-side-service"
-	file := &vfs.FileDoc{DocID: "legacy", Type: consts.FileType, DocName: "Plan.docs-note", DirID: docs.ID(),
-		Mime: "application/vnd.twake.docs", Metadata: vfs.Metadata{"externalId": "doc"}, CozyMetadata: cozyMetadata}
-	require.NoError(t, couchdb.CreateNamedDoc(inst, file))
+	// More than a page, with two document IDs CouchDB collates equally.
+	for i := range 120 {
+		saveLegacy(t, inst, fmt.Sprintf("file-%03d", i), docs.ID(), "docs-side-service", legacyMime, legacyMeta(fmt.Sprintf("doc-%03d", i)))
+	}
+	saveLegacy(t, inst, "file-plain", docs.ID(), "docs-side-service", legacyMime, legacyMeta("id"))
+	saveLegacy(t, inst, "file-hidden", docs.ID(), "docs-side-service", legacyMime, legacyMeta("i​d"))
+	saveLegacy(t, inst, "uploaded", docs.ID(), "drive", legacyMime, legacyMeta("doc-uploaded"))
+	saveLegacy(t, inst, "other-type", docs.ID(), "docs-side-service", "text/plain", legacyMeta("doc-text"))
+	copied := legacyMeta("doc-copy")
+	copied["externalCopyOf"] = "file-000"
+	saveLegacy(t, inst, "copy", docs.ID(), "docs-side-service", legacyMime, copied)
+	// Out of the folder of the app: moved by a person, or received.
+	saveLegacy(t, inst, "elsewhere", consts.RootDirID, "docs-side-service", legacyMime, legacyMeta("doc-elsewhere"))
 
-	ids, err := AdoptLegacyPointers(inst, "application/vnd.twake.docs", "docs-side-service", false)
+	planned, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", true)
 	require.NoError(t, err)
-	planned, err := BindLegacyFolder(inst, "docs", ids, true)
+	require.Len(t, planned.Adopted, 122)
+	require.Equal(t, docs.ID(), planned.Folder.ID())
+	require.Nil(t, pointerOfFile(t, inst, "file-000"), "a dry run writes nothing")
+	var binding couchdb.JSONDoc
+	require.True(t, couchdb.IsNotFoundError(couchdb.GetDoc(inst, consts.PointerFolders, "docs", &binding)), "nor binds")
+
+	adopted, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", false)
 	require.NoError(t, err)
-	require.Equal(t, docs.ID(), planned.ID())
-	bound, err := BindLegacyFolder(inst, "docs", ids, false)
-	require.NoError(t, err)
-	require.Equal(t, docs.ID(), bound.ID())
+	require.ElementsMatch(t, planned.Adopted, adopted.Adopted)
+	require.True(t, adopted.Bound)
+	require.Equal(t, &vfs.Pointer{ExternalID: "i​d", Role: "editor", AsOf: legacyAsOf}, pointerOfFile(t, inst, "file-hidden"))
+	for _, id := range []string{"uploaded", "other-type", "copy", "elsewhere"} {
+		require.Nil(t, pointerOfFile(t, inst, id), id)
+	}
 	dir, err := EnsureFolder(inst, "docs")
 	require.NoError(t, err)
 	require.Equal(t, docs.ID(), dir.ID(), "the new pointers go to the folder of the old ones")
-	again, err := BindLegacyFolder(inst, "docs", ids, false)
+
+	again, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", false)
 	require.NoError(t, err)
-	require.Nil(t, again, "a bound app keeps its folder")
+	require.Empty(t, again.Adopted, "a second run changes nothing")
+	require.True(t, again.Bound)
+}
+
+// The files adopted, a failed binding, then a second run binds the folder.
+func TestAdoptLegacyPointersBindsOnASecondRun(t *testing.T) {
+	inst := docsInstance(t, "Docs")
+	docs, err := vfs.Mkdir(inst.VFS(), "/Docs", nil)
+	require.NoError(t, err)
+	saveLegacy(t, inst, "legacy", docs.ID(), "docs-side-service", legacyMime, legacyMeta("doc"))
+	// As if the run stopped after the last update of a file.
+	file := &vfs.FileDoc{}
+	require.NoError(t, couchdb.GetDoc(inst, consts.Files, "legacy", file))
+	file.Pointer = &vfs.Pointer{ExternalID: "doc"}
+	require.NoError(t, couchdb.UpdateDoc(inst, file))
+
+	adoption, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", false)
+	require.NoError(t, err)
+	require.Empty(t, adoption.Adopted)
+	require.True(t, adoption.Bound)
+	dir, err := EnsureFolder(inst, "docs")
+	require.NoError(t, err)
+	require.Equal(t, docs.ID(), dir.ID())
+}
+
+func TestAdoptLegacyPointersWithoutTheFolder(t *testing.T) {
+	inst := docsInstance(t, "Docs")
+	saveLegacy(t, inst, "legacy", consts.RootDirID, "docs-side-service", legacyMime, legacyMeta("doc"))
+	adoption, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", false)
+	require.NoError(t, err)
+	require.Nil(t, adoption.Folder)
+	require.Empty(t, adoption.Adopted)
+	require.Nil(t, pointerOfFile(t, inst, "legacy"))
 }

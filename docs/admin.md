@@ -424,21 +424,25 @@ Content-Type: application/json
 ### POST /instances/:domain/fixers/legacy-pointers
 
 Give the server-owned `pointer` identity to the pointers that a side service
-wrote with a `metadata.externalId` only, before the identity existed. Only the
-files of the `mime` type created by the `app` given (the name the side service
-writes in `cozyMetadata.createdByApp`) are adopted, never a copy waiting for
-its own document. The role and `asOf` come from `metadata.externalRole` and
-`metadata.externalAsOf`. Run it once per instance before turning
-`pointers.commands` on, or the next command creates a second pointer. With
-`dry_run=true`, it lists the files it would adopt and writes nothing.
+wrote with a `metadata.externalId` only, before the identity existed, in the
+folder where it wrote them: the folder at the root named after the
+`magic_folder` of the webapp `bind=<slug>` (`docsng`), private (the `Docs`
+folder #5464 made). Only the files of that folder, of the `mime` type,
+created by the `app` given (the name the side service writes in
+`cozyMetadata.createdByApp`) are adopted, never a copy waiting for its own
+document, nor a file moved elsewhere or received in a sharing. The role and
+`asOf` come from `metadata.externalRole` and `metadata.externalAsOf`. Run it
+once per instance before turning `pointers.commands` on, or the next command
+creates a second pointer.
 
-With `bind=<slug>` (the webapp, `docsng`), when the app has no folder for
-its pointers yet, it binds the folder that holds the adopted pointers, if it
-is at the root, private and named after the `magic_folder` of the app (the
-`Docs` folder #5464 made). The new pointers then go there, not to a
-`Docs (1)` next to it. The response names it in `bound_folder`. It looks only
-at the files this run adopts: run it with `bind` the first time, as a second
-run adopts nothing and binds nothing.
+`dry_run` is required: `true` lists the files it would adopt and writes
+nothing, not even an index; `false` applies. Any other value is refused.
+
+When the app has no folder for its pointers yet, the run binds that folder:
+the new pointers then go there, not to a `Docs (1)` next to it. The response
+names the folder in `folder`, and in `bound_folder` when it is (or would be)
+the folder of the pointers. A second run finds the same folder: it binds it
+if the first run stopped before.
 
 `createdByApp` is the only check that the side service wrote a file: a
 `PATCH /files` can rewrite `metadata.externalId`, and a client whose app has
@@ -449,13 +453,13 @@ client exists.
 #### Request
 
 ```http
-POST /instances/alice.cozy.localhost/fixers/legacy-pointers?mime=application/vnd.twake.docs&app=docs-side-service&bind=docsng HTTP/1.1
+POST /instances/alice.cozy.localhost/fixers/legacy-pointers?mime=application/vnd.twake.docs&app=docs-side-service&bind=docsng&dry_run=false HTTP/1.1
 ```
 
 #### Response
 
 ```json
-{"domain": "alice.cozy.localhost", "dry_run": false, "adopted": 1, "file_ids": ["01a2a492-2043-7cfd-b209-6c7029d78760"], "bound_folder": "0eeefe6d52c0e3d4b5a04e185f0067dc"}
+{"domain": "alice.cozy.localhost", "dry_run": false, "adopted": 1, "file_ids": ["01a2a492-2043-7cfd-b209-6c7029d78760"], "folder": "0eeefe6d52c0e3d4b5a04e185f0067dc", "bound_folder": "0eeefe6d52c0e3d4b5a04e185f0067dc"}
 ```
 
 ### POST /instances/:domain/fixers/password-defined
