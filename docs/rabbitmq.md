@@ -544,7 +544,10 @@ need `member_events`), the owner publishes
 whether or not it holds a pointer of a side service. `time` is when the drive
 is saved; `data` has the same fields as
 `com.twake.drive.sharing.drive.state.v1` (`sharing_id`, `instance`, `name`,
-`file_ids`, `members`, `at`).
+`file_ids`, `members`, `at`). The member events (`added`, `updated`, `removed`) are then
+published for every shared drive, whether or not it holds a pointer, and
+`drive.sharing.describe` is answered for any drive the instance owns, for any
+configured sender.
 
 These events go to every reader of `activity`, Docs included, with the name of
 every shared drive and the e-mails of its ready members. That is accepted: the
@@ -707,7 +710,8 @@ requires it.
   sync of its instance.
 - `drive.sharing.describe` from a sender publishes
   `com.twake.drive.sharing.drive.state.v1` on `activity` for a shared drive
-  the instance owns that holds a pointer of a mime type of that sender:
+  the instance owns that holds a pointer of a mime type of that sender (any
+  drive with `pointers.drive_events`):
   `sharing_id`, `instance`, `name`, `file_ids`, `members` (`member`,
   `read_only`, `status`, and `email` for the owner and the ready members
   only), `org_drive` and `at`, taken before the read. `org_drive` is true
@@ -727,7 +731,8 @@ requires it.
   is newer. Another instance, a blocked, moved or deleted one, an unknown
   sharing (a drive deleted before the owner kept that time included), a
   drive the instance does not own or an active drive without a pointer of
-  the sender goes to the dead letters, and publishes nothing.
+  the sender (unless `pointers.drive_events` is on) goes to the dead
+  letters, and publishes nothing.
   The member list is always complete. Only entries included in the event
   count toward the owner's `max_members_per_sharing` (default 90). Set
   overrides as a decimal in the owner's context, e.g. `max_members_per_sharing: 100.0`.

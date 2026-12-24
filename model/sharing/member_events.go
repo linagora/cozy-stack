@@ -295,17 +295,20 @@ func DriveMemberKey(m *Member) string {
 }
 
 // publishesMemberLosses tells if the losses of the members of the drive are
-// published: pointers.member_events is on with a side service among the
-// senders, for a drive the instance owns.
+// published, for a drive the instance owns: pointers.member_events is on with
+// a side service among the senders, or pointers.drive_events is on.
 func (s *Sharing) publishesMemberLosses() bool {
 	conf := config.GetConfig()
-	return s.Owner && s.Drive && OnDriveMemberChange != nil && conf.PointerMemberEvents && len(conf.PointerSenders) > 0
+	if !s.Owner || !s.Drive || OnDriveMemberChange == nil {
+		return false
+	}
+	return conf.PointerMemberEvents && len(conf.PointerSenders) > 0 || conf.PointerDriveEvents
 }
 
 // publishesMemberChanges tells if the additions to the drive are published:
-// as its losses, and only when the drive holds a pointer of a side service.
-// That is read once for the sharing in memory. When it cannot be read, the
-// change is published.
+// as its losses, and only when the drive holds a pointer of a side service,
+// or pointers.drive_events is on. That is read once for the sharing in
+// memory. When it cannot be read, the change is published.
 func (s *Sharing) publishesMemberChanges(inst *instance.Instance) bool {
 	if !s.publishesMemberLosses() {
 		return false

@@ -112,9 +112,14 @@ func anAppDeclares(inst *instance.Instance, mime string) (bool, error) {
 	return slices.ContainsFunc(apps, func(a *app.WebappManifest) bool { return a.DeclaresPointers(mime) }), nil
 }
 
-// driveHoldsPointers is read by the sharing in the request, once per
-// operation, for an addition to an active drive.
+// driveHoldsPointers tells if the additions to the drive are published: it
+// holds a pointer of a sender, or the events of every drive are on. The
+// sharing reads it in the request, once per operation, for an addition to an
+// active drive.
 func driveHoldsPointers(inst *instance.Instance, s *sharing.Sharing) (bool, error) {
+	if followsEveryDrive() {
+		return true, nil
+	}
 	if len(config.GetConfig().PointerSenders) == 0 {
 		return false, nil
 	}
