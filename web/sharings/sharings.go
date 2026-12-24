@@ -30,6 +30,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/crypto"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
 	"github.com/cozy/cozy-stack/pkg/logger"
+	"github.com/cozy/cozy-stack/pkg/metrics"
 	"github.com/cozy/cozy-stack/pkg/safehttp"
 	"github.com/cozy/cozy-stack/pkg/shortcut"
 	"github.com/cozy/cozy-stack/pkg/utils"
@@ -115,6 +116,7 @@ func addRecipients(inst *instance.Instance, s *sharing.Sharing, obj *jsonapi.Obj
 
 // PutSharing creates a sharing request (on the recipient's cozy)
 func PutSharing(c echo.Context) error {
+	metrics.SharingRequests.WithLabelValues("PUT /sharings/:id").Inc()
 	inst := middlewares.GetInstance(c)
 	log := inst.Logger().WithNamespace("sharing")
 
@@ -305,6 +307,7 @@ func GetSharingsInfoByDocType(c echo.Context) error {
 // AnswerSharing is used to exchange credentials between 2 cozys, after the
 // recipient has accepted a sharing.
 func AnswerSharing(c echo.Context) error {
+	metrics.SharingRequests.WithLabelValues("POST /sharings/:id/answer").Inc()
 	inst := middlewares.GetInstance(c)
 	sharingID := c.Param("sharing-id")
 	s, err := sharing.FindSharing(inst, sharingID)
@@ -697,6 +700,7 @@ func RemoveMemberFromGroup(c echo.Context) error {
 
 // PutRecipients is used to update the members list on the recipients cozy
 func PutRecipients(c echo.Context) error {
+	metrics.SharingRequests.WithLabelValues("PUT /sharings/:id/recipients").Inc()
 	inst := middlewares.GetInstance(c)
 	sharingID := c.Param("sharing-id")
 	s, err := sharing.FindSharing(inst, sharingID)

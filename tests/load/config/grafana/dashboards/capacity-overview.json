@@ -10774,6 +10774,92 @@
             }
           }
         }
+      },
+      "panel-1017": {
+        "kind": "Panel",
+        "spec": {
+          "id": 1017,
+          "title": "Sharing requests and write conflicts",
+          "description": "Requests between the instances of a sharing, by route, and write conflicts on sharing documents. With the same-stack batch of ADR 014, members on this stack get no invitation or answer request.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "prometheus"
+                      },
+                      "spec": {
+                        "expr": "sum by (route) (increase(sharing_requests_total{job=\"$stackjob\"}[$__rate_interval]))",
+                        "legendFormat": "{{route}}"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "prometheus"
+                      },
+                      "spec": {
+                        "expr": "sum(increase(sharing_conflicts_total{job=\"$stackjob\"}[$__rate_interval]))",
+                        "legendFormat": "write conflicts"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  },
+                  "refId": "B"
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "13.2.0",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [
+                    "sum",
+                    "max"
+                  ],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "mode": "single",
+                  "sort": "none"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "noValue": "No samples in this window"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
       }
     },
     "layout": {
@@ -13009,11 +13095,24 @@
                                           "spec": {
                                             "x": 0,
                                             "y": 0,
-                                            "width": 24,
+                                            "width": 12,
                                             "height": 8,
                                             "element": {
                                               "kind": "ElementReference",
                                               "name": "panel-1016"
+                                            }
+                                          }
+                                        },
+                                        {
+                                          "kind": "GridLayoutItem",
+                                          "spec": {
+                                            "x": 12,
+                                            "y": 0,
+                                            "width": 12,
+                                            "height": 8,
+                                            "element": {
+                                              "kind": "ElementReference",
+                                              "name": "panel-1017"
                                             }
                                           }
                                         }

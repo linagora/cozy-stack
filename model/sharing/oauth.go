@@ -24,6 +24,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
+	"github.com/cozy/cozy-stack/pkg/metrics"
 	"github.com/cozy/cozy-stack/pkg/safehttp"
 	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
@@ -403,6 +404,7 @@ func updateSharingWithConflictRetry(
 		if !couchdb.IsConflictError(err) {
 			return err
 		}
+		metrics.SharingConflicts.Inc()
 
 		latest, findErr := FindSharing(inst, s.SID)
 		if findErr != nil {
