@@ -170,17 +170,24 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 	if file != nil && file.Pointer.AsOf.After(it.AsOf) {
 		return nil
 	}
+	restores := it.Op == OpRestore || (it.Op == OpEnsure && it.Trashed != nil && !*it.Trashed)
+	if file != nil && file.Trashed && restores {
+		if err := restoreOutOfDrives(inst, resolver, slug, file); err != nil {
+			return err
+		}
+	}
 	switch it.Op {
 	case OpEnsure:
-		if file != nil {
+		if file != nil && !file.Trashed {
 			if err := completeFile(inst, file); err != nil {
 				return err
 			}
 			// Read again: a completion writes a new revision.
-			file, err := inst.VFS().FileByID(file.ID())
-			if err != nil {
+			if file, err = inst.VFS().FileByID(file.ID()); err != nil {
 				return err
 			}
+		}
+		if file != nil {
 			return updatePointer(inst, b, it, file)
 		}
 		if it.OnlyIfExists || (it.Trashed != nil && *it.Trashed) {
@@ -280,6 +287,84 @@ func completeByID(inst *instance.Instance, id string) error {
 		return err
 	}
 	return completeFile(inst, file)
+}
+
+// restoreOutOfDrives sends the restore of a personal pointer to the folder of
+// the app when the folder it would be restored in, the one it was trashed
+// from or the one of the trashed folder it went with, is in a shared drive
+// now, or cannot be told: the members of the drive would see the title.
+func restoreOutOfDrives(inst *instance.Instance, resolver *ScopeResolver, slug string, file *vfs.FileDoc) error {
+	destination, err := restoreDestination(inst.VFS(), file)
+	if err != nil {
+		return err
+	}
+	inDrive := destination == ""
+	if !inDrive {
+		inDrive, err = inADrive(inst.VFS(), resolver, destination)
+		if err != nil {
+			return err
+		}
+	}
+	if !inDrive {
+		return nil
+	}
+	folder, err := EnsureFolder(inst, slug)
+	if errors.Is(err, errUnsafeFolder) || errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%w: no folder for the pointers of %s: %w", errDefinitive, slug, err)
+	}
+	if err != nil {
+		return err
+	}
+	file.RestorePath = folder.Fullpath
+	return nil
+}
+
+// restoreDestination is the path of the folder vfs.RestoreFile would restore
+// the file in, or empty when it cannot be told.
+func restoreDestination(fs vfs.VFS, file *vfs.FileDoc) (string, error) {
+	if file.RestorePath != "" && !vfs.IsInTrash(file.RestorePath) {
+		return file.RestorePath, nil
+	}
+	name, err := file.Path(fs)
+	if err != nil {
+		return "", err
+	}
+	rest, found := strings.CutPrefix(name, vfs.TrashDirName+"/")
+	root, below, nested := strings.Cut(rest, "/")
+	if !found || !nested {
+		return "", nil
+	}
+	dir, err := fs.DirByPath(vfs.TrashDirName + "/" + root)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if dir.RestorePath == "" || vfs.IsInTrash(dir.RestorePath) {
+		return "", nil
+	}
+	return path.Join(dir.RestorePath, dir.DocName, path.Dir(below)), nil
+}
+
+// inADrive tells if a folder, or the closest one of its ancestors that
+// exists, is in a shared drive the instance owns.
+func inADrive(fs vfs.VFS, resolver *ScopeResolver, name string) (bool, error) {
+	for {
+		dir, err := fs.DirByPath(name)
+		if errors.Is(err, os.ErrNotExist) && name != "/" {
+			name = path.Dir(name)
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		drives, err := resolver.roots.DriveIDsContaining(dir.ID())
+		if err != nil {
+			return true, nil
+		}
+		return len(drives) > 0, nil
+	}
 }
 
 // removePointer destroys an empty pointer without versions. A file given a
