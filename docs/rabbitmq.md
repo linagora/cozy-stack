@@ -484,7 +484,10 @@ the drive commands, the creations asked from Drive (an `ensure` with
   gone, or a drive that refuses the member, sends the pointer to the
   `magic_folder` of the app on the `fallback` instance; without a
   `fallback`, a folder that is gone sends it to the `magic_folder` of the
-  app on the instance, and a refused member goes to the dead letters. A
+  app on the instance when no `member` is named, and the item goes to the
+  dead letters otherwise (the folder of the app of the owner is not the
+  member's), as for a refused member. A personal folder shared by a
+  sharing or a link counts as gone. A
   pointer this command wrote before, in the drive, the personal space or
   on the fallback instance, is not written again, whatever the rights are
   now. A personal pointer is not created by a command read before the last

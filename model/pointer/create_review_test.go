@@ -24,16 +24,11 @@ func TestCreationEventAfterALostJob(t *testing.T) {
 	require.NoError(t, err)
 	body := batchOf(creationOf(inst, "doc", projects.ID()))
 	lost := errors.New("stopped before the job")
+	orig := pushJob
+	t.Cleanup(func() { pushJob = orig })
 	pushJob = func(*instance.Instance, *job.JobRequest) (*job.Job, error) { return nil, lost }
 	require.ErrorIs(t, deliver(body), lost)
-	pushJob = func(inst *instance.Instance, req *job.JobRequest) (*job.Job, error) {
-		return job.System().PushJob(inst, req)
-	}
-	t.Cleanup(func() {
-		pushJob = func(inst *instance.Instance, req *job.JobRequest) (*job.Job, error) {
-			return job.System().PushJob(inst, req)
-		}
-	})
+	pushJob = orig
 	file := livePointer(t, inst, "doc")
 	require.Empty(t, createdEvents(t, inst))
 

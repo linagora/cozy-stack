@@ -3,7 +3,6 @@ package pointer
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -33,7 +32,8 @@ func isCreationFromDrive(it *BatchItem) bool {
 // of the command. A folder that is gone, or a shared drive the member may not
 // write to, sends the pointer to the folder of the app on the fallback
 // instance. Without a fallback, a folder that is gone sends it to the folder
-// of the app, and a refused member refuses the item. A pointer already
+// of the app when no member is named; otherwise the item is refused, as for a
+// member the drive refuses. A pointer already
 // written by this command, in any of its destinations, is not written again:
 // its event is published again while it is pending.
 func (r *batchRun) applyCreationFromDrive(inst *instance.Instance, b *Batch, it *BatchItem) error {
@@ -127,10 +127,24 @@ func createdBefore(inst *instance.Instance, b *Batch, it *BatchItem) (bool, erro
 		inst *instance.Instance
 		id   string
 	}
+	// A transient error is returned, not taken as a miss: the creation would
+	// run again in another destination. Only a gone folder, a folder of no
+	// drive, or an unknown fallback instance is a miss.
 	var candidates []candidate
-	if dir, err := inst.VFS().DirByID(it.DirID); err == nil {
-		if roots, err := sharing.LoadOwnedDriveRoots(inst); err == nil {
-			drives, _ := roots.DriveIDsContaining(dir.ID())
+	dir, err := inst.VFS().DirByID(it.DirID)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if err == nil {
+		roots, err := sharing.LoadOwnedDriveRoots(inst)
+		if err != nil && !couchdb.IsNoDatabaseError(err) {
+			return false, err
+		}
+		if err == nil {
+			drives, err := roots.DriveIDsContaining(dir.ID())
+			if err != nil && !inNoKnownPlace(err) {
+				return false, err
+			}
 			for _, d := range drives {
 				candidates = append(candidates, candidate{inst, uuid.NewV5(pointerNamespace, mime+"\x00"+it.DocExternalID+"\x00"+d).String()})
 			}
@@ -141,7 +155,11 @@ func createdBefore(inst *instance.Instance, b *Batch, it *BatchItem) (bool, erro
 		candidates = append(candidates, candidate{inst, personalID})
 	}
 	if it.FallbackDestination != nil {
-		if fallback, err := lifecycle.GetInstance(it.FallbackDestination.Instance); err == nil {
+		fallback, err := lifecycle.GetInstance(it.FallbackDestination.Instance)
+		if err != nil && !errors.Is(err, instance.ErrNotFound) && !errors.Is(err, instance.ErrIllegalDomain) {
+			return false, err
+		}
+		if err == nil {
 			candidates = append(candidates, candidate{fallback, personalID})
 		}
 	}
@@ -257,8 +275,7 @@ func creationFolder(inst *instance.Instance, r *ScopeResolver, it *BatchItem) (*
 		return nil, nil, nil
 	}
 	drives, err := r.roots.DriveIDsContaining(dir.ID())
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, vfs.ErrParentDoesNotExist) || errors.Is(err, vfs.ErrIllegalPath) ||
-		errors.Is(err, sharing.ErrTrashedFile) || errors.Is(err, sharing.ErrReservedSharingFolder) {
+	if inNoKnownPlace(err) {
 		return nil, nil, nil
 	}
 	if err != nil {
@@ -268,7 +285,13 @@ func creationFolder(inst *instance.Instance, r *ScopeResolver, it *BatchItem) (*
 		if it.MemberHost != "" {
 			return nil, nil, nil
 		}
-		return dir, nil, nil
+		// As for any personal pointer: a folder shared by a sharing or a
+		// link is not used, the pointer goes to the folder of the app.
+		private, err := privateFolder(inst, dir.ID())
+		if err != nil || private == nil {
+			return nil, nil, err
+		}
+		return private, nil, nil
 	}
 	// Nested drives: the one whose root is the closest to the folder first.
 	byRoot := map[string]*sharing.Sharing{}
@@ -282,7 +305,7 @@ func creationFolder(inst *instance.Instance, r *ScopeResolver, it *BatchItem) (*
 		}
 	}
 	for current, depth := dir, 0; current != nil && depth < 256; depth++ {
-		if s := byRoot[current.ID()]; s != nil && s.Active && (it.MemberHost == "" || writes(s, it.MemberHost)) {
+		if s := byRoot[current.ID()]; s != nil && s.Active && (it.MemberHost == "" || memberMayWrite(s, it.MemberHost)) {
 			return dir, s, nil
 		}
 		if current.DirID == "" || current.ID() == consts.RootDirID {
@@ -295,13 +318,18 @@ func creationFolder(inst *instance.Instance, r *ScopeResolver, it *BatchItem) (*
 	return nil, nil, nil
 }
 
-// writes tells if the member, by the host of her instance, may write to the
-// drive.
-func writes(s *sharing.Sharing, host string) bool {
-	host = strings.ToLower(host)
+// inNoKnownPlace tells the errors of the drive of a folder that mean it is
+// in no place a creation may go: gone, in the trash, or reserved.
+func inNoKnownPlace(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, vfs.ErrParentDoesNotExist) || errors.Is(err, vfs.ErrIllegalPath) ||
+		errors.Is(err, sharing.ErrTrashedFile) || errors.Is(err, sharing.ErrReservedSharingFolder)
+}
+
+// memberMayWrite tells if the member, by the host of her instance, may write
+// to the drive.
+func memberMayWrite(s *sharing.Sharing, host string) bool {
 	return slices.ContainsFunc(s.Members, func(m sharing.Member) bool {
-		u, err := url.Parse(m.Instance)
-		return err == nil && strings.ToLower(u.Host) == host &&
+		return m.InstanceHost() != "" && strings.EqualFold(m.InstanceHost(), host) &&
 			m.Status == sharing.MemberStatusReady && !m.ReadOnly
 	})
 }
