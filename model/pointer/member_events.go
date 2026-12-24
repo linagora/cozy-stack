@@ -1,8 +1,10 @@
 package pointer
 
 import (
+	"slices"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/app"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
@@ -68,17 +70,26 @@ func memberChanged(inst *instance.Instance, s *sharing.Sharing, change sharing.M
 }
 
 // holdsPointersOfSenders tells if the drive holds a pointer of a mime type a
-// side service may write.
+// side service may write, and a ready app of the instance declares. A drive
+// being removed, no longer active, is counted too.
 func holdsPointersOfSenders(inst *instance.Instance, s *sharing.Sharing) (bool, error) {
 	var resolver *ScopeResolver
 	for _, sender := range config.GetConfig().PointerSenders {
 		for _, mime := range sender.Mimes {
 			mime, _ = vfs.ExtractMimeAndClass(mime)
+			// The cheap gate first: no app of the type, no pointer to look for.
+			if declared, err := anAppDeclares(inst, mime); err != nil || !declared {
+				if err != nil {
+					return false, err
+				}
+				continue
+			}
 			if resolver == nil {
 				var err error
 				if resolver, err = NewScopeResolver(inst); err != nil {
 					return false, err
 				}
+				resolver.roots.IncludeDrive(s)
 			}
 			if holds, err := resolver.DriveHolds(s, mime); err != nil || holds {
 				return holds, err
@@ -88,12 +99,20 @@ func holdsPointersOfSenders(inst *instance.Instance, s *sharing.Sharing) (bool, 
 	return false, nil
 }
 
+// anAppDeclares tells if a webapp of the instance declares the pointers of
+// the mime type, whatever its state.
+func anAppDeclares(inst *instance.Instance, mime string) (bool, error) {
+	apps, err := app.ListWebappsForIntents(inst)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(apps, func(a *app.WebappManifest) bool { return a.DeclaresPointers(mime) }), nil
+}
+
 // driveHoldsPointers is read by the sharing in the request, once per
 // operation, while the drive is still there.
-// Off unless pointers.member_events is set.
 func driveHoldsPointers(inst *instance.Instance, s *sharing.Sharing) (bool, error) {
-	conf := config.GetConfig()
-	if !conf.PointerMemberEvents || len(conf.PointerSenders) == 0 {
+	if len(config.GetConfig().PointerSenders) == 0 {
 		return false, nil
 	}
 	// The revocation on trash gives an instance made of the prefix and the

@@ -804,12 +804,12 @@ func (s *Sharing) RevokeRecipientByNotification(inst *instance.Instance, m *Memb
 	*c = Credentials{}
 
 	// Read while the drive is there: the last recipient gone, it is deleted.
-	s.tellsMembers(inst)
-	if err := s.NoMoreRecipient(inst); err != nil {
-		return err
-	}
+	s.publishesMemberChanges(inst)
+	err := s.NoMoreRecipient(inst)
+	// Told even when the cleanup failed after the revocation was saved: a
+	// lost removal would leave the member her access.
 	s.driveMemberRemoved(inst, m, wasReady)
-	return nil
+	return err
 }
 
 // NoMoreRecipient keeps empty org drives active and cleans up other sharings.

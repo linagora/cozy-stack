@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 )
 
 // MemberChange is what happens to a member of a sharing, for the events of
@@ -31,7 +32,7 @@ var DriveHoldsPointers func(inst *instance.Instance, s *Sharing) (bool, error)
 // invitee has been given nothing yet: her e-mail stays off the bus.
 func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChange, m *Member) {
 	at := time.Now().UTC()
-	if m.Status == MemberStatusReady && s.tellsMembers(inst) {
+	if m.Status == MemberStatusReady && s.publishesMemberChanges(inst) {
 		OnDriveMemberChange(inst, s, change, *m, at)
 	}
 }
@@ -40,16 +41,18 @@ func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChang
 // status is revoked by then, so the caller reads it before.
 func (s *Sharing) driveMemberRemoved(inst *instance.Instance, m *Member, wasReady bool) {
 	at := time.Now().UTC()
-	if wasReady && s.tellsMembers(inst) {
+	if wasReady && s.publishesMemberChanges(inst) {
 		OnDriveMemberChange(inst, s, MemberRemoved, *m, at)
 	}
 }
 
-// tellsMembers reads whether the drive holds pointers once for the sharing
-// in memory, before the operation deletes the drive. When it cannot be read,
-// the change is told: a lost removal would leave the member her access.
-func (s *Sharing) tellsMembers(inst *instance.Instance) bool {
-	if !s.Owner || !s.Drive || OnDriveMemberChange == nil {
+// publishesMemberChanges tells if the changes of the members of the drive are
+// published: pointers.member_events is on, and the drive holds a pointer of
+// a side service. That is read once for the sharing in memory, before the
+// operation deletes the drive. When it cannot be read, the change is
+// published: a lost removal would leave the member her access.
+func (s *Sharing) publishesMemberChanges(inst *instance.Instance) bool {
+	if !s.Owner || !s.Drive || OnDriveMemberChange == nil || !config.GetConfig().PointerMemberEvents {
 		return false
 	}
 	if s.holdsPointers == nil {

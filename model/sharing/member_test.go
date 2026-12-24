@@ -435,6 +435,50 @@ func TestAddReadOnlyFlagSendsReadOnlyRefreshToken(t *testing.T) {
 	require.Equal(t, consts.Sharings+":GET:"+s.SID, claims.Scope)
 }
 
+// The owner of a drive sets a ready member read-only, through her instance:
+// the change is told once, read-only; a failed call tells nothing.
+func TestTheReadOnlyFlagOfAReadyDriveMemberIsTold(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+	oldBuildMode := build.BuildMode
+	build.BuildMode = build.ModeDev
+	t.Cleanup(func() { build.BuildMode = oldBuildMode })
+	withMemberEvents(t)
+	var told []Member
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _ time.Time) {
+		require.Equal(t, MemberUpdated, change)
+		told = append(told, m)
+	}
+	t.Cleanup(func() { OnDriveMemberChange = nil })
+
+	status := http.StatusNoContent
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	defer srv.Close()
+	newDrive := func(sid string) *Sharing {
+		s := &Sharing{SID: sid, Owner: true, Active: true, Drive: true, Members: []Member{
+			{Status: MemberStatusOwner, Instance: "https://" + inst.Domain},
+			{Status: MemberStatusReady, Email: "bob@example.test", Instance: srv.URL},
+		}}
+		cli, err := CreateOAuthClient(inst, &s.Members[1])
+		require.NoError(t, err)
+		s.Credentials = []Credentials{{AccessToken: &auth.AccessToken{AccessToken: "token"}, InboundClientID: cli.ClientID}}
+		require.NoError(t, couchdb.CreateNamedDoc(inst, s))
+		return s
+	}
+
+	require.NoError(t, newDrive("drive-readonly-told").AddReadOnlyFlag(inst, 1))
+	require.Len(t, told, 1)
+	require.True(t, told[0].ReadOnly)
+
+	status = http.StatusInternalServerError
+	require.Error(t, newDrive("drive-readonly-failed").AddReadOnlyFlag(inst, 1))
+	require.Len(t, told, 1, "a failed call tells nothing")
+}
+
 func TestProcessAnswerRejectsBrokenPayloads(t *testing.T) {
 	validToken := &auth.AccessToken{AccessToken: "token"}
 	validClient := &auth.Client{ClientID: "client-id"}
@@ -557,6 +601,7 @@ func TestProcessAnswerTwice(t *testing.T) {
 	})
 
 	t.Run("by the member, in a drive, is told once", func(t *testing.T) {
+		withMemberEvents(t)
 		var changes []MemberChange
 		OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) {
 			changes = append(changes, change)

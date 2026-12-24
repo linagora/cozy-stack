@@ -13,7 +13,6 @@ import (
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
-	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,17 +54,6 @@ func TestAnInviteeRevokedBeforeAcceptingTellsNothing(t *testing.T) {
 	require.Equal(t, sharing.MemberStatusMailNotSent, s.Members[2].Status)
 	require.NoError(t, s.RevokeMember(inst, 2))
 	require.Empty(t, events(), "Carol was never given the documents")
-}
-
-func TestAnAddressChangeTellsTheNewInstance(t *testing.T) {
-	inst, s, events := drivePointerSharing(t)
-
-	require.NoError(t, s.ChangeMemberAddress(inst, &s.Members[1], sharing.APIMoved{NewInstance: "https://bob.moved.example.net"}))
-	got := events()
-	require.Len(t, got, 1)
-	require.Equal(t, rabbitmq.RoutingKeyDriveMemberUpdated, got[0].Type)
-	require.Equal(t, "https://bob.moved.example.net", got[0].Member.Member)
-	require.Equal(t, "bob@example.com", got[0].Member.Email)
 }
 
 // published runs what the job does for each member event pushed so far.
@@ -127,8 +115,11 @@ func TestTheRemovalsOfADriveThatGoesArePublished(t *testing.T) {
 				require.NoError(t, s.RevokeMember(inst, 1))
 				want = 1
 			case "last member revoked":
-				require.NoError(t, s.RevokeMember(inst, 2))
-				require.NoError(t, s.RevokeMember(inst, 1))
+				// Through the call of the route, which deletes the drive.
+				require.NoError(t, s.RevokeRecipient(inst, 2))
+				require.NoError(t, s.RevokeRecipient(inst, 1))
+				_, err := sharing.FindSharing(inst, s.SID)
+				require.True(t, couchdb.IsNotFoundError(err), "the drive is gone")
 				want = 1
 			case "last member leaves":
 				require.NoError(t, s.RevokeMember(inst, 2))
@@ -142,28 +133,6 @@ func TestTheRemovalsOfADriveThatGoesArePublished(t *testing.T) {
 	}
 }
 
-// R2: the event is dated when the change is saved, not when the read of the
-// pointers of the drive ends, so a slow read does not date an older change
-// after a newer one.
-func TestAMemberEventIsDatedAtTheChange(t *testing.T) {
-	inst, s, events := drivePointerSharing(t)
-	read := sharing.DriveHoldsPointers
-	var readEnd time.Time
-	sharing.DriveHoldsPointers = func(inst *instance.Instance, s *sharing.Sharing) (bool, error) {
-		time.Sleep(100 * time.Millisecond)
-		readEnd = time.Now()
-		return read(inst, s)
-	}
-	t.Cleanup(func() { sharing.DriveHoldsPointers = read })
-
-	saved := time.Now()
-	require.NoError(t, s.ChangeMemberAddress(inst, &s.Members[1], sharing.APIMoved{NewInstance: "https://bob.moved.example.net"}))
-	got := events()
-	require.Len(t, got, 1)
-	require.True(t, got[0].Time.Before(readEnd.Add(-50*time.Millisecond)), "dated %s, read ended %s", got[0].Time, readEnd)
-	require.False(t, got[0].Time.Before(saved))
-}
-
 // R6: an instance made of its prefix and domain only, which cannot be loaded
 // again, is not scanned: its VFS is not set up.
 func TestThePointersOfADriveAreNotReadOnAPartialInstance(t *testing.T) {
@@ -175,4 +144,60 @@ func TestThePointersOfADriveAreNotReadOnAPartialInstance(t *testing.T) {
 		_, err := driveHoldsPointers(partial, s)
 		require.Error(t, err)
 	})
+}
+
+// The trash of a drive root revokes the drive under the lock of the VFS:
+// the read of the pointers of the drive, a pointer already in a trashed
+// folder included, must not wait on that lock.
+func TestTheTrashOfADriveRootDoesNotLockTheVFS(t *testing.T) {
+	inst := pointerInstance(t)
+	withPointerSenders(t)
+	fs := inst.VFS()
+	old, err := vfs.Mkdir(fs, "/Old", nil)
+	require.NoError(t, err)
+	// Read before the pointer of the drive: the pointers are listed by document.
+	pointerFile(t, inst, old.ID(), "Old.docs-note", "aaa-old")
+	old, err = fs.DirByID(old.ID())
+	require.NoError(t, err)
+	_, err = vfs.TrashDir(fs, old)
+	require.NoError(t, err)
+	root, err := vfs.Mkdir(fs, "/Team", nil)
+	require.NoError(t, err)
+	s := teamDrive(t, inst, root.ID(), bobReady, erinReady)
+	pointerFile(t, inst, root.ID(), "Plan.docs-note", "doc")
+
+	done := make(chan error, 1)
+	go func() {
+		fresh, err := fs.DirByID(root.ID())
+		if err == nil {
+			_, err = vfs.TrashDir(fs, fresh)
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("the trash of the drive root is stuck on the lock of the VFS")
+	}
+	_, sent := published(t, inst)
+	require.Equal(t, 2, sent)
+	_ = s
+}
+
+// A drive no longer active when its members are revoked (an organization
+// drive being removed) still tells them removed.
+func TestTheMembersOfADriveBeingRemovedAreToldRemoved(t *testing.T) {
+	inst := pointerInstance(t)
+	withPointerSenders(t)
+	root, err := vfs.Mkdir(inst.VFS(), "/Team", nil)
+	require.NoError(t, err)
+	s := teamDrive(t, inst, root.ID(), bobReady)
+	pointerFile(t, inst, root.ID(), "Plan.docs-note", "doc")
+	s.Active = false
+	require.NoError(t, couchdb.UpdateDoc(inst, s))
+
+	require.NoError(t, s.Revoke(inst))
+	_, sent := published(t, inst)
+	require.Equal(t, 1, sent)
 }

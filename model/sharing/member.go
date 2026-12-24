@@ -1472,7 +1472,7 @@ func (s *Sharing) revokeMember(inst *instance.Instance, index int) error {
 
 	if m.Status == MemberStatusReady {
 		// Read while the drive is there: the cleanup may delete it.
-		s.tellsMembers(inst)
+		s.publishesMemberChanges(inst)
 	}
 	if err := s.mode().cleanupMember(inst, s, m, c); err != nil {
 		return err

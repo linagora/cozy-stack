@@ -774,11 +774,7 @@ func (s *Sharing) ChangeMemberAddress(inst *instance.Instance, m *Member, params
 		}
 	}
 	updateContactAddress(inst, m.Email, oldInstance, params.NewInstance)
-	if err := couchdb.UpdateDoc(inst, s); err != nil {
-		return err
-	}
-	s.driveMemberChanged(inst, MemberUpdated, m)
-	return nil
+	return couchdb.UpdateDoc(inst, s)
 }
 
 func updateContactAddress(inst *instance.Instance, email, oldInstance, newInstance string) {
