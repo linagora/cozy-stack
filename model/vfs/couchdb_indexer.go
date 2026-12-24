@@ -333,6 +333,10 @@ func keptTrashedFrom(stored string, given *string, restorePath string) string {
 
 var DeleteNote = func(db prefixer.Prefixer, noteID string) {}
 
+// OnDestroyed is called with the IDs of the files and directories that have
+// just been destroyed. The package of the pointers sets it.
+var OnDestroyed = func(db prefixer.Prefixer, ids []string) {}
+
 func (c *couchdbIndexer) DeleteFileDoc(doc *FileDoc) error {
 	// Ensure that fullpath is filled because it's used in realtime/@events
 	if _, err := doc.Path(c); err != nil {
@@ -352,7 +356,11 @@ func (c *couchdbIndexer) DeleteFileDoc(doc *FileDoc) error {
 // references were removed when they were trashed.
 func (c *couchdbIndexer) DestroyFileDoc(doc *FileDoc) error {
 	c.revokeSharingRefsOnFile(doc)
-	return c.DeleteFileDoc(doc)
+	if err := c.DeleteFileDoc(doc); err != nil {
+		return err
+	}
+	OnDestroyed(c.db, []string{doc.DocID})
+	return nil
 }
 
 func (c *couchdbIndexer) CreateDirDoc(doc *DirDoc) error {
@@ -451,6 +459,13 @@ func (c *couchdbIndexer) DeleteDirDocAndContent(doc *DirDoc, onlyContent bool) (
 	}, 0)
 	if err == nil {
 		err = c.BatchDelete(docs)
+	}
+	if err == nil {
+		ids := make([]string, len(docs))
+		for i, d := range docs {
+			ids[i] = d.ID()
+		}
+		OnDestroyed(c.db, ids)
 	}
 	return
 }

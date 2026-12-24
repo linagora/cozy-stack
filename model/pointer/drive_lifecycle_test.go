@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/cozy/cozy-stack/client/auth"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/sharing"
+	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
@@ -260,4 +263,101 @@ func TestDriveLeftByItsLastMemberIsToldRemovedOnce(t *testing.T) {
 	require.Len(t, memberEvents(t, inst), 1)
 	_, err := sharing.FindSharing(inst, s.SID)
 	require.True(t, couchdb.IsNotFoundError(err), "the drive is deleted")
+}
+
+func TestDriveDestroyedEvent(t *testing.T) {
+	inst := pointerInstance(t)
+	withDriveEvents(t)
+	fs := inst.VFS()
+	const removedType, destroyedType = "com.twake.drive.sharing.drive.removed.v1", "com.twake.drive.sharing.drive.destroyed.v1"
+	told := func(typ, sid string) int {
+		n := 0
+		for _, e := range lifecycleEvents(t, inst, typ) {
+			if e.Removed.SharingID == sid {
+				n++
+			}
+		}
+		return n
+	}
+	push := func(vfs.TrashJournal) error { return nil }
+	drive := func(name string) (*vfs.DirDoc, *sharing.Sharing) {
+		dir, err := vfs.Mkdir(fs, "/"+name, nil)
+		require.NoError(t, err)
+		s := teamDrive(t, inst, dir.ID())
+		// The sharing wrote its reference on the folder.
+		dir, err = fs.DirByID(dir.ID())
+		require.NoError(t, err)
+		return dir, s
+	}
+
+	// Trashed, then purged alone: the owner or the retention of the trash.
+	dir, s := drive("Purged")
+	trashed, err := vfs.TrashDir(fs, dir)
+	require.NoError(t, err)
+	require.Equal(t, 1, told(removedType, s.SID))
+	require.Zero(t, told(destroyedType, s.SID))
+	// Read again, as a purge does.
+	trashed, err = fs.DirByID(trashed.ID())
+	require.NoError(t, err)
+	require.NoError(t, fs.DestroyDirAndContent(trashed, push))
+	require.Equal(t, 1, told(destroyedType, s.SID))
+
+	// Purged with the whole trash.
+	dir, s = drive("Emptied")
+	_, err = vfs.TrashDir(fs, dir)
+	require.NoError(t, err)
+	trash, err := fs.DirByID(consts.TrashDirID)
+	require.NoError(t, err)
+	require.NoError(t, fs.DestroyDirContent(trash, push))
+	require.Equal(t, 1, told(destroyedType, s.SID))
+
+	// Destroyed without going through the trash.
+	dir, s = drive("Destroyed")
+	require.NoError(t, fs.DestroyDirAndContent(dir, push))
+	require.Equal(t, 1, told(removedType, s.SID))
+	require.Equal(t, 1, told(destroyedType, s.SID))
+
+	// Revoked with its folder left in place (as an organization drive, which
+	// keeps its sharing): told destroyed when the folder is.
+	dir, s = drive("Revoked")
+	s.Reference = &sharing.Reference{Source: "org", ID: "ref"}
+	require.NoError(t, couchdb.UpdateDoc(inst, s))
+	require.NoError(t, s.Revoke(inst))
+	require.Zero(t, told(destroyedType, s.SID))
+	dir, err = fs.DirByID(dir.ID())
+	require.NoError(t, err)
+	require.NoError(t, fs.DestroyDirAndContent(dir, push))
+	require.Equal(t, 1, told(destroyedType, s.SID))
+
+	// A drive on a single file.
+	file, err := vfs.NewFileDoc("Plan.txt", consts.RootDirID, -1, nil, "text/plain", "text", time.Now(), false, false, false, nil)
+	require.NoError(t, err)
+	w, err := fs.CreateFile(file, nil)
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	s = teamDrive(t, inst, file.ID())
+	file, err = fs.FileByID(file.ID())
+	require.NoError(t, err)
+	require.NoError(t, fs.DestroyFile(file))
+	require.Equal(t, 1, told(destroyedType, s.SID))
+	var kept couchdb.JSONDoc
+	require.True(t, couchdb.IsNotFoundError(couchdb.GetDoc(inst, consts.PointerSyncs, removedRootID(file.ID()), &kept)), "the root is dropped once told")
+
+	// Only the drives kept by the stack itself are told: neither a map in the
+	// files database nor a kept root naming an active drive.
+	dir, s = drive("Active")
+	other, _ := drive("Other")
+	require.NoError(t, couchdb.PutLocal(inst, consts.Files, "removed-drive-roots", map[string]interface{}{dir.ID(): []interface{}{s.SID}}))
+	require.NoError(t, couchdb.CreateNamedDocWithDB(inst, &couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{
+		"_id": removedRootID(other.ID()), "sids": []interface{}{s.SID},
+	}}))
+	require.NoError(t, fs.DestroyDirAndContent(other, push))
+	require.Zero(t, told(destroyedType, s.SID))
+
+	// Nothing with the switch off, when removed or destroyed.
+	total := len(lifecycleEvents(t, inst, destroyedType))
+	dir, _ = drive("Off")
+	config.GetConfig().PointerDriveEvents = false
+	require.NoError(t, fs.DestroyDirAndContent(dir, push))
+	require.Len(t, lifecycleEvents(t, inst, destroyedType), total)
 }

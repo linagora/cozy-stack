@@ -164,8 +164,8 @@ type Config struct {
 	// drives that hold pointers.
 	PointerMemberEvents bool
 	// PointerDriveEvents turns on the events of every shared drive, whether or
-	// not it holds a pointer: its creation, its removal and its members, and
-	// the answer to a describe.
+	// not it holds a pointer: its creation, removal, destruction and members,
+	// and the answer to a describe.
 	PointerDriveEvents bool
 	// PointerSenders are the side services that may send pointer commands,
 	// each named by its RabbitMQ user, with the mime types it may write.

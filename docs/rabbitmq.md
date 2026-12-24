@@ -417,7 +417,12 @@ removed with its organization, or left by its last recipient), once, whether
 its document is deleted afterwards or kept, it publishes
 `com.twake.drive.sharing.drive.removed.v1`, with `data` `sharing_id`,
 `instance` and `at`: the member events do not tell it for a drive without
-ready members. The member events (`added`, `updated`, `removed`) are then
+ready members. When the root folder or file of a removed drive is destroyed
+(purged from the trash by the owner or after `fs.auto_clean_trashed_after`, or
+destroyed directly), it publishes
+`com.twake.drive.sharing.drive.destroyed.v1` once, with the same `data` as
+`drive.removed`: a service that trashes its space at removal deletes it for
+good then. The member events (`added`, `updated`, `removed`) are then
 published for every shared drive, whether or not it holds a pointer, and
 `drive.sharing.describe` is answered for any drive the instance owns, for any
 configured sender.
@@ -434,6 +439,11 @@ and can then send `drive.sharing.describe`. A lost `drive.removed` cannot be
 recovered: `drive.sharing.describe` does not answer for a deleted drive. A retry
 of a day when the broker is away is a separate change,
 linagora/cozy-stack#5753, that this branch does not include.
+
+Limits of `drive.destroyed`: a drive revoked or left with its folder in place is
+only told destroyed if that folder is destroyed later, possibly never. A drive
+removed while the switch was off is never told destroyed, and neither are the
+drives of a deleted instance.
 
 The publisher selects the instance context's RabbitMQ node, falling back
 to `default` if no exact match exists. Restrict who can publish and consume

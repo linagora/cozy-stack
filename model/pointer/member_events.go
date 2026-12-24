@@ -11,6 +11,10 @@ import (
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/logger"
+	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/gofrs/uuid/v5"
 )
@@ -26,6 +30,7 @@ func init() {
 	sharing.DriveHoldsPointers = driveHoldsPointers
 	sharing.OnDriveCreated = driveCreated
 	sharing.OnDriveRemoved = driveRemoved
+	vfs.OnDestroyed = drivesDestroyed
 }
 
 // memberData is the data of a com.twake.drive.sharing.member event, as the
@@ -151,7 +156,8 @@ func followsEveryDrive() bool {
 	return config.GetConfig().PointerDriveEvents
 }
 
-// driveRemovedData is the data of a com.twake.drive.sharing.drive.removed event.
+// driveRemovedData is the data of the com.twake.drive.sharing.drive.removed
+// and destroyed events.
 type driveRemovedData struct {
 	SharingID string    `json:"sharing_id"`
 	Instance  string    `json:"instance"`
@@ -163,23 +169,134 @@ func driveCreated(inst *instance.Instance, s *sharing.Sharing, at time.Time) {
 		return
 	}
 	state := stateOfDrive(inst, s, at)
-	pushDriveEvent(inst, s, rabbitmq.RoutingKeyDriveCreated, &eventMessage{Created: &state})
+	pushDriveEvent(inst, s.SID, rabbitmq.RoutingKeyDriveCreated, &eventMessage{Created: &state})
 }
 
 func driveRemoved(inst *instance.Instance, s *sharing.Sharing, at time.Time) {
 	if !followsEveryDrive() {
 		return
 	}
-	pushDriveEvent(inst, s, rabbitmq.RoutingKeyDriveRemoved, &eventMessage{Removed: &driveRemovedData{SharingID: s.SID, Instance: inst.Domain, At: at}})
+	// Kept before the push: a destruction of the root comes right after this
+	// when it is destroyed without going through the trash.
+	if rule := s.FirstFilesRule(); rule != nil {
+		for _, id := range rule.Values {
+			if err := keepRemovedRoot(inst, id, s.SID); err != nil {
+				inst.Logger().WithNamespace("pointer").
+					Errorf("Cannot keep the root of drive %s, its destruction will not be told: %s", s.SID, err)
+			}
+		}
+	}
+	pushDriveEvent(inst, s.SID, rabbitmq.RoutingKeyDriveRemoved, &eventMessage{Removed: &driveRemovedData{SharingID: s.SID, Instance: inst.Domain, At: at}})
 }
 
-// pushDriveEvent pushes the job that publishes the creation or the removal of
-// a shared drive, for the side services that keep a space per drive.
-func pushDriveEvent(inst *instance.Instance, s *sharing.Sharing, typ string, msg *eventMessage) {
+// removedRootID names the document of the stack that keeps the sharings of a
+// removed drive by its root, until the root is destroyed. It lies among the
+// private documents of the pointers, which no permission reaches.
+func removedRootID(fileID string) string { return "removed-root:" + fileID }
+
+func keepRemovedRoot(inst *instance.Instance, fileID, sid string) error {
+	id := removedRootID(fileID)
+	mu := config.Lock().ReadWrite(inst, id)
+	if err := mu.Lock(); err != nil {
+		return err
+	}
+	defer mu.Unlock()
+	doc := couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{}}
+	err := couchdb.GetDoc(inst, consts.PointerSyncs, id, &doc)
+	if err != nil && !couchdb.IsNotFoundError(err) {
+		return err
+	}
+	sids, _ := doc.M["sids"].([]interface{})
+	if slices.Contains(sids, interface{}(sid)) {
+		return nil
+	}
+	doc.Type = consts.PointerSyncs
+	doc.M["sids"] = append(sids, sid)
+	if doc.Rev() != "" {
+		return couchdb.UpdateDoc(inst, &doc)
+	}
+	doc.M["_id"] = id
+	return couchdb.CreateNamedDocWithDB(inst, &doc)
+}
+
+// drivesDestroyed tells the permanent deletion of the removed drives whose
+// root is among the destroyed files and directories. The drive may be long
+// gone by then: its root was kept when it was removed. One read for all the
+// IDs, and no lock: the deletion of the kept root decides who tells it.
+func drivesDestroyed(db prefixer.Prefixer, ids []string) {
+	if !followsEveryDrive() || len(ids) == 0 {
+		return
+	}
+	at := time.Now().UTC()
+	log := logger.WithDomain(db.DomainName()).WithNamespace("pointer")
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = removedRootID(id)
+	}
+	var kept []*couchdb.JSONDoc
+	err := couchdb.GetAllDocs(db, consts.PointerSyncs, &couchdb.AllDocsRequest{Keys: keys}, &kept)
+	if err != nil {
+		if !couchdb.IsNoDatabaseError(err) {
+			log.Errorf("Cannot read the roots of the removed drives: %s", err)
+		}
+		return
+	}
+	var inst *instance.Instance
+	for _, doc := range kept {
+		if doc == nil {
+			continue
+		}
+		doc.Type = consts.PointerSyncs
+		if err := couchdb.DeleteDoc(db, doc); err != nil {
+			if !couchdb.IsNotFoundError(err) && !couchdb.IsConflictError(err) {
+				log.Errorf("Cannot drop the root %s of a removed drive: %s", doc.ID(), err)
+			}
+			continue
+		}
+		if inst == nil {
+			if inst, err = lifecycle.GetInstance(db.DomainName()); err != nil {
+				log.Errorf("Cannot tell the destruction of the drives: %s", err)
+				return
+			}
+		}
+		root := doc.ID()[len(removedRootID("")):]
+		sids, _ := doc.M["sids"].([]interface{})
+		for _, v := range sids {
+			sid, _ := v.(string)
+			if !removedDriveOf(inst, sid, root) {
+				log.Warnf("Drive %s is not a removed drive of root %s, its destruction is not told", sid, root)
+				continue
+			}
+			pushDriveEvent(inst, sid, rabbitmq.RoutingKeyDriveDestroyed, &eventMessage{Removed: &driveRemovedData{SharingID: sid, Instance: inst.Domain, At: at}})
+		}
+	}
+}
+
+// removedDriveOf tells if the sharing is a drive of the instance on that root
+// that is no longer active, or a drive already deleted, as a revoked drive is.
+func removedDriveOf(inst *instance.Instance, sid, root string) bool {
+	if sid == "" {
+		return false
+	}
+	s, err := sharing.FindSharing(inst, sid)
+	if couchdb.IsNotFoundError(err) {
+		return true
+	}
+	if err != nil || !s.Owner || !s.Drive || s.Active {
+		return false
+	}
+	rule := s.FirstFilesRule()
+	return rule != nil && slices.Contains(rule.Values, root)
+}
+
+// pushDriveEvent pushes the job that publishes the creation, the removal or
+// the destruction of a shared drive, for the side services that keep a space
+// per drive.
+func pushDriveEvent(inst *instance.Instance, sid, typ string, msg *eventMessage) {
 	log := inst.Logger().WithNamespace("pointer")
 	id, err := uuid.NewV7()
 	if err != nil {
-		log.Errorf("Cannot push the %s event of drive %s: %s", typ, s.SID, err)
+		log.Errorf("Cannot push the %s event of drive %s: %s", typ, sid, err)
 		return
 	}
 	msg.ID, msg.Type = id.String(), typ
@@ -188,6 +305,6 @@ func pushDriveEvent(inst *instance.Instance, s *sharing.Sharing, typ string, msg
 		_, err = job.System().PushJob(inst, &job.JobRequest{WorkerType: WorkerEvents, Message: raw})
 	}
 	if err != nil {
-		log.Errorf("Cannot push the %s event of drive %s: %s", typ, s.SID, err)
+		log.Errorf("Cannot push the %s event of drive %s: %s", typ, sid, err)
 	}
 }
