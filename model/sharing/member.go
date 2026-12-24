@@ -1100,17 +1100,17 @@ func (s *Sharing) AddReadOnlyFlag(inst *instance.Instance, index int) (err error
 	if index <= 0 || index >= len(s.Members) {
 		return ErrMemberNotFound
 	}
-	defer func() {
-		if err == nil {
-			s.driveMemberChanged(inst, MemberUpdated, &s.Members[index])
-		}
-	}()
 	if s.ReadOnlyFlag() {
 		return ErrInvalidSharing
 	}
 	if s.Members[index].ReadOnly {
 		return nil
 	}
+	defer func() {
+		if err == nil {
+			s.driveMemberChanged(inst, MemberUpdated, &s.Members[index])
+		}
+	}()
 	if s.shouldUpdateReadOnlyFlagWithoutRecipientSync(index) {
 		s.Members[index].ReadOnly = true
 		return couchdb.UpdateDoc(inst, s)
@@ -1280,17 +1280,17 @@ func (s *Sharing) RemoveReadOnlyFlag(inst *instance.Instance, index int) (err er
 	if index <= 0 || index >= len(s.Members) {
 		return ErrMemberNotFound
 	}
-	defer func() {
-		if err == nil {
-			s.driveMemberChanged(inst, MemberUpdated, &s.Members[index])
-		}
-	}()
 	if s.ReadOnlyFlag() {
 		return ErrInvalidSharing
 	}
 	if !s.Members[index].ReadOnly {
 		return nil
 	}
+	defer func() {
+		if err == nil {
+			s.driveMemberChanged(inst, MemberUpdated, &s.Members[index])
+		}
+	}()
 	if s.shouldUpdateReadOnlyFlagWithoutRecipientSync(index) {
 		s.Members[index].ReadOnly = false
 		return couchdb.UpdateDoc(inst, s)
@@ -1470,6 +1470,10 @@ func (s *Sharing) revokeMember(inst *instance.Instance, index int) error {
 
 	c := &s.Credentials[index-1]
 
+	if m.Status == MemberStatusReady {
+		// Read while the drive is there: the cleanup may delete it.
+		s.tellsMembers(inst)
+	}
 	if err := s.mode().cleanupMember(inst, s, m, c); err != nil {
 		return err
 	}
@@ -1483,6 +1487,7 @@ func (s *Sharing) revokeMember(inst *instance.Instance, index int) error {
 	// operation several times.
 	leftRetries := 3
 	for {
+		wasReady := m.Status == MemberStatusReady
 		// Keep the group until revokeRecipient finishes cleanup, so a retry
 		// still finds a member whose credentials have already been revoked.
 		m.Status = MemberStatusRevoked
@@ -1492,7 +1497,7 @@ func (s *Sharing) revokeMember(inst *instance.Instance, index int) error {
 
 		err := couchdb.UpdateDoc(inst, s)
 		if err == nil {
-			s.driveMemberChanged(inst, MemberRemoved, m)
+			s.driveMemberRemoved(inst, m, wasReady)
 		}
 		if !couchdb.IsConflictError(err) || leftRetries == 0 {
 			return err

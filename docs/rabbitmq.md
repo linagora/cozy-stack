@@ -394,12 +394,16 @@ credentials of the side service at Docs.
 
 The owner of a shared drive that holds a pointer of a mime type of a
 configured sender publishes `com.twake.drive.sharing.member.added.v1` when
-a member accepts, `.updated.v1` when she gets or loses the read-only flag,
-and `.removed.v1` when she is revoked or leaves. `time` is when the change
-is saved; `data` has `sharing_id`, `instance` (the owner), `owner: true`,
-`drive: true`, `member` (the URL of her instance, absent before she
-accepts), `email`, `read_only` and `status`. The service gives the members
-of the drive the documents of the drive. The logs name the drive only.
+a member accepts, `.updated.v1` when she gets or loses the read-only flag
+or her instance moves, and `.removed.v1` when she is revoked or leaves.
+Only a member who has accepted is published: an invitation, and its
+revocation, are not. `time` is when the change is saved; `data` has
+`sharing_id`, `instance` (the owner), `owner: true`, `drive: true`,
+`member` (the URL of her instance), `email`, `read_only` and `status`. The
+request reads whether the drive holds such a pointer once per operation,
+before a revocation deletes the drive, and the `pointer-events` job
+publishes what was pushed. The service gives the members of the drive the
+documents of the drive. The logs name the drive only.
 
 The publisher selects the instance context's RabbitMQ node, falling back
 to `default` if no exact match exists. Restrict who can publish and consume
