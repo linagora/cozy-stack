@@ -395,13 +395,18 @@ func inADrive(fs vfs.VFS, resolver *ScopeResolver, name string) (bool, error) {
 }
 
 // createIfNone creates the personal pointer of an ensure, unless the instance
-// holds one in the trash of a drive or in no known place, or the document was
-// removed after the ensure was read.
+// holds one (in no known place, or live in a drive it owns), or the document
+// was removed after the ensure was read.
 func (r *batchRun) createIfNone(inst *instance.Instance, resolver *ScopeResolver, b *Batch, it *BatchItem, slug string) error {
 	if removed, err := removedAfter(inst, b.Mime, it.DocExternalID, it.AsOf); err != nil || removed {
 		return err
 	}
 	if exists, err := resolver.HasPersonalPointer(b.Mime, it.DocExternalID); err != nil || exists {
+		return err
+	}
+	// The person owns the drives of the instance and sees their pointers: one
+	// she put there stands for her personal pointer.
+	if held, err := resolver.HoldsInADrive(b.Mime, it.DocExternalID); err != nil || held {
 		return err
 	}
 	// The manifest may have changed since the app was found for the batch.
