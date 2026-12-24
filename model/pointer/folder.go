@@ -53,11 +53,16 @@ func EnsureFolder(inst *instance.Instance, slug string) (*vfs.DirDoc, error) {
 	} else if id != "" {
 		dir, err := privateFolder(inst, id)
 		if err == nil && dir != nil && !slices.Contains(dir.ReferencedBy, appReference(slug)) {
-			// A folder bound before the reference was added gets it.
+			// A folder bound before the reference was added gets it, unless
+			// the reference itself would expose it: it is checked before it
+			// is saved, and the folder stays bound without it.
 			updated := dir.Clone().(*vfs.DirDoc)
 			updated.AddReferencedBy(appReference(slug))
-			if err = inst.VFS().UpdateDirDoc(dir, updated); err == nil {
-				dir, err = privateFolder(inst, id)
+			var exposed map[*vfs.DirDoc]bool
+			if exposed, err = exposedFolders(inst, []*vfs.DirDoc{updated}); err == nil && !exposed[updated] {
+				if err = inst.VFS().UpdateDirDoc(dir, updated); err == nil {
+					dir, err = privateFolder(inst, id)
+				}
 			}
 		}
 		if err != nil || dir != nil {
@@ -92,6 +97,10 @@ func EnsureFolder(inst *instance.Instance, slug string) (*vfs.DirDoc, error) {
 		if err != nil {
 			return nil, err
 		}
+		// For Drive to show the folder of the app; the binding alone places
+		// the pointers, the stack never reads this reference. Checked with
+		// the folder: a rule may match it.
+		dir.AddReferencedBy(appReference(slug))
 		candidates = append(candidates, dir)
 	}
 	exposed, err := exposedFolders(inst, candidates)
@@ -111,9 +120,6 @@ func EnsureFolder(inst *instance.Instance, slug string) (*vfs.DirDoc, error) {
 			continue
 		}
 		dir.CozyMetadata = vfs.NewCozyMetadata(inst.PageURL("/", nil))
-		// For Drive to show the folder of the app; the binding alone places
-		// the pointers, the stack never reads this reference.
-		dir.AddReferencedBy(appReference(slug))
 		if err = fs.CreateDir(dir); errors.Is(err, os.ErrExist) {
 			continue
 		} else if err == nil {
