@@ -64,7 +64,8 @@ func handleBatch(body []byte, sender config.PointerSender, domainOf func(string)
 func isPersonalCommand(it *BatchItem) bool {
 	switch it.Op {
 	case OpSync:
-		return it.Scope == ScopePersonal && !slices.ContainsFunc(it.Wanted, func(w Wanted) bool {
+		// A missing or null list is no state: only [] removes every pointer.
+		return it.Scope == ScopePersonal && it.Wanted != nil && !slices.ContainsFunc(it.Wanted, func(w Wanted) bool {
 			return !validRole(w.Role) || len(w.DocExternalID) > maxExternalID
 		})
 	case OpEnsure, OpTrash, OpRestore, OpRemove:

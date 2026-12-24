@@ -15,6 +15,9 @@ import (
 )
 
 func syncOf(inst *instance.Instance, asOf time.Time, wanted ...Wanted) string {
+	if wanted == nil {
+		wanted = []Wanted{} // the wire form of a person without documents
+	}
 	raw, _ := json.Marshal(wanted)
 	return fmt.Sprintf(`{"op":"sync","instance":%q,"scope":"personal","asOf":%q,"wanted":%s}`, inst.Domain, asOf.Format(time.RFC3339Nano), raw)
 }
