@@ -1,7 +1,7 @@
-## 2026-12-24, [Tech] A redelivered creation is not published again
+## 2026-12-24, [Tech] A pending creation event is published again until it is sent
 
-- Decision: A creation asked from Drive delivered again, which finds the pointer already there, writes nothing and publishes nothing. The proof is not kept on the file.
-- Decided by: Crash-- (CTO), 2026-12-24, on the question Q3 of the step 5 note.
-- Why: publishing it again would mean keeping the proof on the file, which the stack does not store ([Proof](../../model/pointer/command.go): "It is not stored").
+- Decision: A creation asked from Drive writes, before the pointer, a pending record in `io.cozy.pointers.syncs` (which only the stack reads), with the proof and the drive. The event `com.twake.drive.file.created.v1` takes an ID drawn from the file. A delivery of the command that finds the pointer it wrote, in any of its destinations, writes nothing, and publishes the event again under the same ID while the record is pending. The `pointer-events` job drops the record once the event is sent. The proof is not kept on the file.
+- Decided by: Crash-- (CTO), 2026-12-24, on R1 of Christophe Thiriot's second review of [#5752](https://github.com/linagora/cozy-stack/pull/5752): no data may be lost. This replaces the first answer to the question Q3 of the step 5 note ("a redelivery does not publish again") for the case of an event not sent yet.
+- Why: if the stack stopped after the pointer was committed and before the job of its event was persisted, the event was lost, and Docs never gave the drive its access. The stable ID lets the side service recognize a second copy; Docs also uses a proof once, so a second copy grants nothing more.
 - Scope: creation from Drive in `model/pointer`.
-- Limit: the proof does stay in the message of the `pointer-events` job that publishes the event, in the `io.cozy.jobs` document of the instance, readable with a permission on that doctype. Keeping it out would mean publishing from the consumer and undoing the creation when the broker refuses, which this PR does not do.
+- Limit: the proof stays in the pending record until the event is sent, and in the message of the `pointer-events` job, in the `io.cozy.jobs` document of the instance, readable with a permission on that doctype. The Docs side service at 88c8e78 does not deduplicate by event ID.

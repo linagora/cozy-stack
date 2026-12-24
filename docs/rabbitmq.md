@@ -375,14 +375,17 @@ The envelope has `specversion: "1.0"`, `source: "twake://drive"`, an event
   member. Both objects can include `email`. The service does not attribute
   link, other or unattributed actions to the owner.
 
-`com.twake.drive.file.created.v1` is published once, for a pointer Stack
-created from an `ensure` with `dirId` and `proof`, and for no other
-creation. It has no `by`: Stack wrote for the service. It carries
-`written_by` (the `app` of the sender), `creation_proof` (the `proof` of the
-command, as it came) and, in a shared drive, `drive_id` and `drive_name`.
-The service gives the proof back to Docs, which checks it. Stack does not
-keep the proof on the file: a redelivery that finds the pointer publishes
-nothing. The proof stays in the message of the `pointer-events` job, in
+`com.twake.drive.file.created.v1` is published for a pointer Stack created
+from an `ensure` with `dirId` and `proof`, and for no other creation. It has
+no `by`: Stack wrote for the service. It carries `written_by` (the `app` of
+the sender), `creation_proof` (the `proof` of the command, as it came) and,
+in a shared drive, `drive_id` and `drive_name` (of the closest drive, for
+nested drives). Its ID is drawn from the file. Stack writes a pending
+record, which only it reads, before the pointer, and drops it once the event
+is sent: a redelivery that finds the pointer publishes the event again,
+under the same ID, while it is pending. The service gives the proof back to
+Docs, which checks it. Stack does not keep the proof on the file; it stays
+in the pending record and in the message of the `pointer-events` job, in
 the `io.cozy.jobs` document of the instance, which a client with a
 permission on that doctype can read; alone, it gives nothing without the
 credentials of the side service at Docs.
@@ -482,7 +485,10 @@ the drive commands, the creations asked from Drive (an `ensure` with
   `magic_folder` of the app on the `fallback` instance; without a
   `fallback`, a folder that is gone sends it to the `magic_folder` of the
   app on the instance, and a refused member goes to the dead letters. A
-  pointer already there, personal or in that drive, changes nothing.
+  pointer this command wrote before, in the drive, the personal space or
+  on the fallback instance, is not written again, whatever the rights are
+  now. A personal pointer is not created by a command read before the last
+  sync of its instance.
 - `drive.sharing.describe` from a sender publishes
   `com.twake.drive.sharing.drive.state.v1` on `activity` for a shared drive
   the instance owns that holds a pointer of a mime type of that sender:

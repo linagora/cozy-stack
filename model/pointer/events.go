@@ -106,7 +106,13 @@ func workEvent(ctx *job.TaskContext) error {
 	if err := ctx.UnmarshalMessage(&msg); err != nil {
 		return err
 	}
-	return publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+	if err := publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg); err != nil {
+		return err
+	}
+	if msg.Type == rabbitmq.RoutingKeyDriveFileCreated {
+		return sentPending(ctx.Instance, msg.Data.ID)
+	}
+	return nil
 }
 
 func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) error {
