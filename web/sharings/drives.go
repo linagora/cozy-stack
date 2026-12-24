@@ -796,7 +796,7 @@ func applyPatch(c echo.Context, inst *instance.Instance, s *sharing.Sharing, pat
 }
 
 func captureDriveRename(c echo.Context, inst *instance.Instance, s *sharing.Sharing, old, file *vfs.FileDoc) {
-	if !pointer.RenamedWithin(old, file) {
+	if !pointer.RenamedInItsFolder(old, file) {
 		return
 	}
 	root, err := s.DriveRootID()
