@@ -438,13 +438,15 @@ creates a second pointer.
 `dry_run` is required: `true` lists the files it would adopt and writes
 nothing (it reads the instance without updating its indexes); `false`
 applies, to the files listed in `file_ids` only (the IDs, separated by
-commas, approved from a dry run). Any other value is refused.
+commas, approved from a dry run); an empty `file_ids=` binds the folder
+only. Any other value is refused. A file of the folder shared by its own ID
+is never adopted: another member may have written its metadata.
 
 When the app has no folder for its pointers yet, the run binds that folder:
 the new pointers then go there, not to a `Docs (1)` next to it. The response
-names the folder in `folder`, and in `bound_folder` when it is (or would be)
-the folder of the pointers. A second run finds the same folder: it binds it
-if the first run stopped before. When the app already has another folder for
+names the folder in `folder`, which is (or would be) the folder of the
+pointers. A second run finds the same folder: it binds it if the first run
+stopped before, with the approved IDs or an empty `file_ids=`. When the app already has another folder for
 its pointers, the run is refused (409) before any write. A pointer moved out
 of the folder is not adopted: the next `ensure` creates a second one.
 
@@ -463,7 +465,7 @@ POST /instances/alice.cozy.localhost/fixers/legacy-pointers?mime=application/vnd
 #### Response
 
 ```json
-{"domain": "alice.cozy.localhost", "dry_run": false, "adopted": 1, "file_ids": ["01a2a492-2043-7cfd-b209-6c7029d78760"], "folder": "0eeefe6d52c0e3d4b5a04e185f0067dc", "bound_folder": "0eeefe6d52c0e3d4b5a04e185f0067dc"}
+{"domain": "alice.cozy.localhost", "dry_run": false, "adopted": 1, "file_ids": ["01a2a492-2043-7cfd-b209-6c7029d78760"], "folder": "0eeefe6d52c0e3d4b5a04e185f0067dc"}
 ```
 
 ### POST /instances/:domain/fixers/password-defined

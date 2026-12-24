@@ -2,6 +2,7 @@ package pointer
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"time"
 
@@ -13,19 +14,18 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 )
 
-// LegacyAdoption is what the adoption of the legacy pointers did, or would do
-// on a dry run.
 // ErrLegacyFolderBoundElsewhere refuses an adoption whose app already has
 // another folder for its pointers.
 var ErrLegacyFolderBoundElsewhere = errors.New("the pointers of the app are bound to another folder")
 
+// LegacyAdoption is what the adoption of the legacy pointers did, or would do
+// on a dry run. The folder, when there is one, is (or would be) the folder of
+// the new pointers of the app.
 type LegacyAdoption struct {
 	// Folder is the folder of the legacy pointers of the app, if any.
 	Folder *vfs.DirDoc
 	// Adopted are the IDs of the files given their identity.
 	Adopted []string
-	// Bound tells that the folder is the folder of the new pointers of the app.
-	Bound bool
 }
 
 // AdoptLegacyPointers gives the server-owned identity to the pointers written
@@ -66,8 +66,11 @@ func AdoptLegacyPointers(inst *instance.Instance, mime, writer, slug string, app
 			continue
 		}
 		dir, err := inst.VFS().DirByPath("/" + name)
-		if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		if res.Folder, err = privateFolder(inst, dir.ID()); err != nil {
 			return nil, err
@@ -79,13 +82,14 @@ func AdoptLegacyPointers(inst *instance.Instance, mime, writer, slug string, app
 		return res, nil
 	}
 
-	var binding couchdb.JSONDoc
+	binding := couchdb.JSONDoc{Type: consts.PointerFolders, M: map[string]interface{}{}}
 	err = couchdb.GetDoc(inst, consts.PointerFolders, slug, &binding)
-	bound := err == nil
 	if err != nil && !couchdb.IsNotFoundError(err) {
 		return res, err
 	}
-	if id, _ := binding.M["directory_id"].(string); bound && id != res.Folder.ID() {
+	// A binding left without a folder, as EnsureFolder detaches one, is none.
+	boundTo, _ := binding.M["directory_id"].(string)
+	if boundTo != "" && boundTo != res.Folder.ID() {
 		return res, ErrLegacyFolderBoundElsewhere
 	}
 
@@ -105,6 +109,13 @@ func AdoptLegacyPointers(inst *instance.Instance, mime, writer, slug string, app
 		if !ok {
 			continue
 		}
+		// A file shared by its ID gets its metadata from the other members:
+		// its externalId is not the one the side service wrote.
+		if shared, err := sharedFile(inst, file.ID()); err != nil {
+			return res, err
+		} else if shared {
+			continue
+		}
 		if !dryRun {
 			if !slices.Contains(approved, file.ID()) {
 				continue
@@ -117,19 +128,26 @@ func AdoptLegacyPointers(inst *instance.Instance, mime, writer, slug string, app
 		res.Adopted = append(res.Adopted, file.ID())
 	}
 
-	switch {
-	case bound:
-		res.Bound = true
-	case dryRun:
-		res.Bound = true
-	default:
-		doc := couchdb.JSONDoc{Type: consts.PointerFolders, M: map[string]interface{}{"_id": slug, "directory_id": res.Folder.ID()}}
-		if err := couchdb.CreateNamedDocWithDB(inst, &doc); err != nil {
-			return res, err
-		}
-		res.Bound = true
+	if boundTo != "" || dryRun {
+		return res, nil
 	}
-	return res, nil
+	binding.Type = consts.PointerFolders
+	binding.M["directory_id"] = res.Folder.ID()
+	if binding.Rev() != "" {
+		return res, couchdb.UpdateDoc(inst, &binding)
+	}
+	binding.M["_id"] = slug
+	return res, couchdb.CreateNamedDocWithDB(inst, &binding)
+}
+
+// sharedFile tells if a file is shared by its own ID.
+func sharedFile(inst *instance.Instance, id string) (bool, error) {
+	var doc couchdb.JSONDoc
+	err := couchdb.GetDoc(inst, consts.Shared, consts.Files+"/"+id, &doc)
+	if couchdb.IsNotFoundError(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // legacyIdentity is the identity a legacy pointer carries in its metadata.
