@@ -347,8 +347,8 @@ The side service reads events and sends commands back to Stack.
 
 This describes [Stack's pointer code](../model/pointer/) and the
 [Docs side service at 508d2ce](https://github.com/linagora/twake-docs-side-service/tree/508d2ce840ab63db8a043ca65b0553c9e912a2cd/src).
-**Only trash and restore have both a Stack publisher and a service reader
-here, and only the personal `ensure` has a Stack consumer.** A queue name, a parser or a service binding does not mean that Stack
+**Only trash, restore and the creation asked from Drive have both a Stack
+publisher and a service reader here.** A queue name, a parser or a service binding does not mean that Stack
 handles the command or emits the corresponding event.
 
 #### File events published by Stack
@@ -375,6 +375,18 @@ The envelope has `specversion: "1.0"`, `source: "twake://drive"`, an event
   member. Both objects can include `email`. The service does not attribute
   link, other or unattributed actions to the owner.
 
+`com.twake.drive.file.created.v1` is published once, for a pointer Stack
+created from an `ensure` with `dirId` and `proof`, and for no other
+creation. It has no `by`: Stack wrote for the service. It carries
+`written_by` (the `app` of the sender), `creation_proof` (the `proof` of the
+command, as it came) and, in a shared drive, `drive_id` and `drive_name`.
+The service gives the proof back to Docs, which checks it. Stack does not
+keep the proof on the file: a redelivery that finds the pointer publishes
+nothing. The proof stays in the message of the `pointer-events` job, in
+the `io.cozy.jobs` document of the instance, which a client with a
+permission on that doctype can read; alone, it gives nothing without the
+credentials of the side service at Docs.
+
 The publisher selects the instance context's RabbitMQ node, falling back
 to `default` if no exact match exists. Restrict who can publish and consume
 on the broker: neither `source` nor `twakeorg` authenticates a sender.
@@ -393,7 +405,8 @@ Stack consumes the queue only with `pointers.commands: true` in its
 configuration, and applies for now the personal commands of a document
 (`ensure`, `trash`, `restore` and `remove`, without `fileId`, `dirId`,
 `scope: "drive"`, `member`, `fallback` or `proof`), the personal `sync`,
-the drive commands and `drive.sharing.describe`.
+the drive commands, the creations asked from Drive (an `ensure` with
+`dirId` and `proof`) and `drive.sharing.describe`.
 
 - Stack finds the one ready webapp whose manifest lists the batch `mime` in
   its `pointers` field. The pointer goes to the folder that the
@@ -459,6 +472,17 @@ the drive commands and `drive.sharing.describe`.
   trashing it revokes the drive, which is accepted. A drive pointer is
   placed by a person: the stack never creates one from a drive command.
   The sync mark does not apply to them.
+- An `ensure` with `dirId` and `proof` is a document a person created from
+  that folder of Drive. Stack creates the pointer in the folder, when it is
+  out of the trash and in the personal space of the instance or in a shared
+  drive it owns, and publishes `com.twake.drive.file.created.v1`. With a
+  `member` (the host of the instance of the person), the folder must be in
+  a drive the member writes to (ready, not read-only). A folder that is
+  gone, or a drive that refuses the member, sends the pointer to the
+  `magic_folder` of the app on the `fallback` instance; without a
+  `fallback`, a folder that is gone sends it to the `magic_folder` of the
+  app on the instance, and a refused member goes to the dead letters. A
+  pointer already there, personal or in that drive, changes nothing.
 - `drive.sharing.describe` from a sender publishes
   `com.twake.drive.sharing.drive.state.v1` on `activity` for a shared drive
   the instance owns that holds a pointer of a mime type of that sender:
@@ -496,14 +520,6 @@ the drive commands and `drive.sharing.describe`.
 
 These are also bindings on `activity`. The fields below are in `data`.
 
-- **Creation echo** (`com.twake.drive.file.created.v1`). The service
-  recognizes its own write when `written_by` matches its configured app
-  and `by` is absent or empty. Setting `by: "other"` does not work.
-  For an `ensure` with `dirId` and `proof`, the service expects that proof
-  as `creation_proof` only on the resulting creation. It passes the proof
-  and, if present, the drive identified by `drive_id` to Docs for validation.
-  Without the proof it ignores its own creation. Stack's trash and restore
-  events contain neither `written_by` nor `creation_proof`.
 - **Other file changes**: `com.twake.drive.file.updated.v1`,
   `com.twake.drive.file.copied.v1`, `com.twake.drive.file.moved.v1` and
   `com.twake.drive.file.destroyed.v1`. For a move, the service compares

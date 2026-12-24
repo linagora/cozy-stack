@@ -40,7 +40,9 @@ func TestHandleBatchAdmitsPersonalCommandsOnly(t *testing.T) {
 	ensure := fmt.Sprintf(ensureItem, "one.test", "doc")
 	for name, other := range map[string]string{
 		"drive scope":    `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","scope":"drive","asOf":"2026-01-01T00:00:00Z"}`,
-		"dirId":          `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","dirId":"dir","proof":"p","asOf":"2026-01-01T00:00:00Z"}`,
+		"dirId no proof": `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","dirId":"dir","asOf":"2026-01-01T00:00:00Z"}`,
+		"proof no dirId": `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","proof":"p","asOf":"2026-01-01T00:00:00Z"}`,
+		"proof on trash": `{"op":"trash","instance":"one.test","externalId":"doc","dirId":"dir","proof":"p","asOf":"2026-01-01T00:00:00Z"}`,
 		"fileId":         `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","fileId":"file","asOf":"2026-01-01T00:00:00Z"}`,
 		"member":         `{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","member":"bob.test","fallback":{"instance":"one.test","folder":"Docs"},"asOf":"2026-01-01T00:00:00Z"}`,
 		"invalid name":   `{"op":"ensure","instance":"one.test","externalId":"doc","name":"Private/title","asOf":"2026-01-01T00:00:00Z"}`,

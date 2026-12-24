@@ -97,7 +97,7 @@ type BatchItem struct {
 	// command than the last one applied to the pointer changes nothing.
 	AsOf time.Time `json:"asOf"`
 	// Proof, on an ensure with a dirId, is told by the event of the creation of
-	// the file in that folder, and by no other. It is not stored.
+	// the file in that folder, and by no other. It is not stored on the file.
 	Proof string `json:"proof,omitempty"`
 	// Scope and Wanted are the state a sync brings: every pointer of the scope
 	// not in Wanted goes. On another item, Scope tells where to look for the

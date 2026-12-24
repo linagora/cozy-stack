@@ -140,8 +140,15 @@ type fileData struct {
 	Name     string            `json:"name"`
 	Mime     string            `json:"mime"`
 	Metadata map[string]string `json:"metadata"`
-	// By is who acts: owner, member, link or other.
-	By string `json:"by"`
+	// By is who acts: owner, member, link or other. It is absent when the
+	// stack writes for the side service.
+	By string `json:"by,omitempty"`
+	// WrittenBy is the app of the side service the stack wrote for.
+	WrittenBy string `json:"written_by,omitempty"`
+	// CreationProof is the proof of the command that asked for the creation.
+	CreationProof string `json:"creation_proof,omitempty"`
+	DriveID       string `json:"drive_id,omitempty"`
+	DriveName     string `json:"drive_name,omitempty"`
 	// Owner is the owner of the instance, for the actions of the owner and of
 	// the members of their drives. It is absent for link and other, and on an
 	// organization instance.
