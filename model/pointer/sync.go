@@ -2,6 +2,7 @@ package pointer
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 	}
 	remove := func(f *vfs.FileDoc) {
 		if !untouched(f) {
-			step(removePointer(inst, f))
+			step(removeIfStill(inst, b.Mime, f, untouched))
 		}
 	}
 	for _, w := range it.Wanted {
@@ -49,6 +50,10 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 		item := &BatchItem{Op: OpEnsure, Instance: it.Instance, DocExternalID: w.DocExternalID, Name: w.Name,
 			Role: w.Role, OnlyIfExists: w.OnlyIfExists, Trashed: w.Trashed, AsOf: it.AsOf}
 		if kept != nil {
+			if err := completeFile(inst, kept); err != nil {
+				step(err)
+				continue
+			}
 			// An unchanged pointer is not written: the mark tells the older commands.
 			if !untouched(kept) && !unchanged(kept, w) {
 				step(updatePointer(inst, b, item, kept))
@@ -72,6 +77,31 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 		return err
 	}
 	return refused
+}
+
+// removeIfStill removes a pointer of the inventory after reading it again:
+// it must still be the personal pointer of the document, untouched since the
+// read of the service. The inventory may be older: a folder moved into a
+// drive keeps the revision of the files in it.
+func removeIfStill(inst *instance.Instance, mime string, read *vfs.FileDoc, untouched func(*vfs.FileDoc) bool) error {
+	file, err := inst.VFS().FileByID(read.ID())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !matchesTrustedDocument(file, mime, read.Pointer.ExternalID) || untouched(file) {
+		return nil
+	}
+	resolver, err := NewScopeResolver(inst)
+	if err != nil {
+		return err
+	}
+	if place, err := resolver.placementOf(file); err != nil || place != placePersonal {
+		return err
+	}
+	return removePointer(inst, file)
 }
 
 // unchanged tells if an ensure of w would change nothing in the pointer.

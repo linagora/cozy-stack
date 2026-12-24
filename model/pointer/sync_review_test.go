@@ -6,7 +6,10 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/stretchr/testify/require"
 )
@@ -93,4 +96,45 @@ func TestSyncKeepsBothFilesOfACollationGroup(t *testing.T) {
 		_, err = inst.VFS().FileByID(f.ID())
 		require.NoError(t, err, "both wanted pointers stay")
 	}
+}
+
+// The inventory may be stale when the sync removes a pointer: the removal
+// reads it again.
+func TestSyncRemovalReadsThePointerAgain(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	dir, err := EnsureFolder(inst, "docsng")
+	require.NoError(t, err)
+	stale := func(f *vfs.FileDoc) bool { return false }
+
+	// A content written since the read is kept.
+	edited := namedPointer(t, inst, dir.ID(), "edited-1", "edited")
+	writeContent(t, inst, edited, "Hello")
+	require.NoError(t, removeIfStill(inst, docsMime, edited, stale))
+	require.Equal(t, "Hello", readContent(t, inst, edited.ID()))
+
+	// A folder moved into a drive since the read keeps its pointer.
+	team, err := vfs.Mkdir(fs, "/Team", nil)
+	require.NoError(t, err)
+	moved := namedPointer(t, inst, team.ID(), "moved-1", "moved")
+	require.NoError(t, couchdb.CreateDoc(inst, &sharing.Sharing{Owner: true, Active: true, Drive: true,
+		Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{team.ID()}}}}))
+	require.NoError(t, removeIfStill(inst, docsMime, moved, stale))
+	_, err = fs.FileByID(moved.ID())
+	require.NoError(t, err)
+}
+
+// A pointer the sync keeps, whose creation stopped before its storage, gets
+// its storage back.
+func TestSyncCompletesAKeptPointer(t *testing.T) {
+	inst := pointerInstance(t)
+	dir, err := EnsureFolder(inst, "docsng")
+	require.NoError(t, err)
+	half := &vfs.FileDoc{DocID: "half-created", Type: consts.FileType, DocName: "Plan.docs-note", DirID: dir.ID(),
+		Mime: docsMime, Class: "application", Pointer: &vfs.Pointer{ExternalID: "doc", Role: "editor"},
+		CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	require.NoError(t, couchdb.CreateNamedDoc(inst, half))
+
+	require.NoError(t, deliver(batchOf(syncOf(inst, time.Now().UTC(), Wanted{DocExternalID: "doc", Name: "Plan.docs-note", Role: "editor"}))))
+	require.Equal(t, "", readContent(t, inst, "half-created"))
 }
