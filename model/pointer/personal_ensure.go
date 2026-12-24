@@ -171,7 +171,8 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 		return nil
 	}
 	restores := it.Op == OpRestore || (it.Op == OpEnsure && it.Trashed != nil && !*it.Trashed)
-	if file != nil && file.Trashed && restores {
+	// A restore refused as older than a gesture of the person makes no folder.
+	if file != nil && file.Trashed && restores && !changedSince(file, it.AsOf) {
 		if err := restoreOutOfDrives(inst, resolver, slug, file); err != nil {
 			return err
 		}

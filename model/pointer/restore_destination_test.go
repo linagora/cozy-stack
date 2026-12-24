@@ -68,3 +68,35 @@ func TestEnsureRestoreOfAPointerWhoseFolderIsADriveNow(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "/Docs/Plan.docs-note", path)
 }
+
+// A restore older than a gesture of the person changes nothing, and makes no
+// folder of the app.
+func TestAStaleRestoreMakesNoFolder(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	sub, err := vfs.MkdirAll(fs, "/Projects/Sub")
+	require.NoError(t, err)
+	// Written by the person now, after the read of the service.
+	pointer, err := vfs.NewFileDoc("Plan.docs-note", sub.ID(), 0, nil, docsMime, "", time.Now(), false, false, false, nil)
+	require.NoError(t, err)
+	pointer.SetNewPointer(vfs.Pointer{ExternalID: "doc", Role: "editor"})
+	pointer.CozyMetadata = vfs.NewCozyMetadata(inst.PageURL("/", nil))
+	f, err := fs.CreateFile(pointer, nil)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	sub, err = fs.DirByID(sub.ID())
+	require.NoError(t, err)
+	_, err = vfs.TrashDir(fs, sub)
+	require.NoError(t, err)
+	again, err := vfs.Mkdir(fs, "/Projects/Sub", nil)
+	require.NoError(t, err)
+	require.NoError(t, couchdb.CreateDoc(inst, &sharing.Sharing{Owner: true, Active: true, Drive: true,
+		Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{again.ID()}}}}))
+
+	require.NoError(t, deliver(batchOf(ensureAt(inst, "doc", "Plan.docs-note", time.Now().Add(-time.Hour).UTC()))))
+	_, err = fs.DirByPath("/Docs")
+	require.Error(t, err, "no folder of the app for a restore refused")
+	stored, err := fs.FileByID(pointer.ID())
+	require.NoError(t, err)
+	require.True(t, stored.Trashed)
+}
