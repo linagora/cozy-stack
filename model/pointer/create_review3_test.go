@@ -3,6 +3,7 @@ package pointer
 import (
 	"testing"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -61,6 +62,79 @@ func TestACreationRecordsWhereItWentAfterAnInterruption(t *testing.T) {
 	require.NoError(t, deliver(body))
 	require.Empty(t, pointersOf(t, owner, "doc"), "no second pointer in the drive")
 	require.Len(t, pointersOf(t, home, "doc"), 1)
+}
+
+// pendingChecks are the triggers that check the pending creations of the
+// instance later.
+func pendingChecks(t *testing.T, inst *instance.Instance) []job.Trigger {
+	t.Helper()
+	triggers, err := job.System().GetAllTriggers(inst)
+	require.NoError(t, err)
+	var checks []job.Trigger
+	for _, tr := range triggers {
+		if tr.Infos().WorkerType == WorkerPendingCreation {
+			checks = append(checks, tr)
+		}
+	}
+	return checks
+}
+
+// runCheck runs what a check trigger pushes, with the publisher given.
+func runCheck(t *testing.T, inst *instance.Instance, tr job.Trigger, pub messaging.Publisher) {
+	t.Helper()
+	require.NoError(t, job.System().DeleteTrigger(inst, tr.ID()))
+	ctx, cancel := job.NewTaskContext(WorkerPendingCreation+"/0", &job.Job{JobID: "check", Domain: inst.Domain, Message: tr.Infos().Message}, inst)
+	defer cancel()
+	ctx.Publisher = pub
+	require.NoError(t, checkPending(ctx))
+}
+
+// R1: once the command is acked, a creation whose job never sent its event
+// is published by a check the stack scheduled with the pending record, with
+// no other delivery of the command; the record goes once the event is sent.
+func TestAPendingCreationIsSentWithoutAnotherDelivery(t *testing.T) {
+	inst := pointerInstance(t)
+	dir, err := EnsureFolder(inst, "docsng")
+	require.NoError(t, err)
+	require.NoError(t, deliver(batchOf(creationOf(inst, "doc", dir.ID()))))
+	file := livePointer(t, inst, "doc")
+	checks := pendingChecks(t, inst)
+	require.Len(t, checks, 1, "a check is scheduled with the record")
+
+	// The job of the event is lost; the broker is away at the first check.
+	runCheck(t, inst, checks[0], publisherFunc(func(messaging.PublishRequest) error { return rabbitmq.ErrNotConfigured }))
+	var pending couchdb.JSONDoc
+	require.NoError(t, couchdb.GetDoc(inst, consts.PointerSyncs, pendingID(file.ID()), &pending), "still pending")
+	checks = pendingChecks(t, inst)
+	require.Len(t, checks, 1, "checked again later")
+
+	var sent []messaging.PublishRequest
+	runCheck(t, inst, checks[0], publisherFunc(func(req messaging.PublishRequest) error {
+		sent = append(sent, req)
+		return nil
+	}))
+	require.Len(t, sent, 1)
+	event := sent[0].Payload.(rabbitmq.CloudEvent)
+	require.Equal(t, createdEventID(file.ID()), event.ID)
+	require.Equal(t, rabbitmq.RoutingKeyDriveFileCreated, event.Type)
+	require.True(t, couchdb.IsNotFoundError(couchdb.GetDoc(inst, consts.PointerSyncs, pendingID(file.ID()), &pending)), "dropped once sent")
+	require.Empty(t, pendingChecks(t, inst))
+}
+
+// R1: the record of a creation whose file was never written goes at its
+// check, with nothing published.
+func TestTheCheckOfACreationWithoutItsFileDropsTheRecord(t *testing.T) {
+	inst := pointerInstance(t)
+	require.NoError(t, writePending(inst, inst, docsMime, "doc", "never-written", "docs-side-service", "proof-of-doc", ""))
+	checks := pendingChecks(t, inst)
+	require.Len(t, checks, 1)
+	runCheck(t, inst, checks[0], publisherFunc(func(messaging.PublishRequest) error {
+		t.Error("nothing to publish")
+		return nil
+	}))
+	var pending couchdb.JSONDoc
+	require.True(t, couchdb.IsNotFoundError(couchdb.GetDoc(inst, consts.PointerSyncs, pendingID("never-written"), &pending)))
+	require.Empty(t, pendingChecks(t, inst))
 }
 
 // Without RabbitMQ, the event of a creation is not sent: it stays pending.

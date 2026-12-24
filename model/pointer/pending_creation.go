@@ -1,6 +1,9 @@
 package pointer
 
 import (
+	"errors"
+	"os"
+	"runtime"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
@@ -35,7 +38,94 @@ func writePending(cmd, inst *instance.Instance, mime, docExternalID, fileID, app
 	doc := couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{
 		"_id": pendingID(fileID), "app": app, "proof": proof, "drive_id": driveID,
 	}}
-	return createOnce(inst, &doc)
+	if err := createOnce(inst, &doc); err != nil {
+		return err
+	}
+	// Before the pointer: once the command is acked, the check publishes the
+	// event if no job did.
+	return scheduleCheck(inst, pendingCheck{FileID: fileID, Since: time.Now().UTC(), Delay: firstPendingCheck})
+}
+
+// WorkerPendingCreation checks a pending creation later, and publishes its
+// event if it is still pending.
+const WorkerPendingCreation = "pointer-pending"
+
+// The checks of a pending creation: 10 min after the record, then twice as
+// long each time, up to 4 h between two, for a day.
+const (
+	firstPendingCheck = 10 * time.Minute
+	lastPendingCheck  = 4 * time.Hour
+	pendingFor        = 24 * time.Hour
+)
+
+type pendingCheck struct {
+	FileID string        `json:"file_id"`
+	Since  time.Time     `json:"since"`
+	Delay  time.Duration `json:"delay"`
+}
+
+func init() {
+	job.AddWorker(&job.WorkerConfig{
+		WorkerType:  WorkerPendingCreation,
+		Concurrency: runtime.NumCPU(),
+		// A second try, as a check that cannot schedule the next one ends
+		// the chain.
+		MaxExecCount: 2,
+		Reserved:     true,
+		Timeout:      time.Minute,
+		WorkerFunc:   checkPending,
+	})
+}
+
+// scheduleCheck stores the trigger of the check: it lasts across restarts.
+func scheduleCheck(inst *instance.Instance, check pendingCheck) error {
+	raw, err := job.NewMessage(&check)
+	if err != nil {
+		return err
+	}
+	t, err := job.NewTrigger(inst, job.TriggerInfos{Type: "@in", WorkerType: WorkerPendingCreation, Arguments: check.Delay.String()}, raw)
+	if err != nil {
+		return err
+	}
+	return job.System().AddTrigger(t)
+}
+
+// checkPending publishes the event of a creation still pending, drops a
+// record whose file was never written, and checks again later while the
+// event is not sent, for a day.
+func checkPending(ctx *job.TaskContext) error {
+	var check pendingCheck
+	if err := ctx.UnmarshalMessage(&check); err != nil {
+		return err
+	}
+	inst := ctx.Instance
+	msg, found, err := pendingEvent(inst, check.FileID)
+	if errors.Is(err, os.ErrNotExist) {
+		return sentPending(inst, check.FileID)
+	}
+	if err == nil && !found {
+		return nil
+	}
+	sent := false
+	if err == nil {
+		sent, err = publishEvent(ctx, ctx.Publisher, inst, msg)
+	}
+	if sent {
+		return sentPending(inst, check.FileID)
+	}
+	next := min(2*check.Delay, lastPendingCheck)
+	if time.Since(check.Since)+next > pendingFor {
+		inst.Logger().WithNamespace("pointer").
+			Errorf("The event of the creation of %s is still pending after a day: %v", check.FileID, err)
+		return nil
+	}
+	check.Delay = next
+	if err := scheduleCheck(inst, check); err != nil {
+		inst.Logger().WithNamespace("pointer").
+			Errorf("Cannot check the creation of %s again: %s", check.FileID, err)
+		return err
+	}
+	return nil
 }
 
 // recordWhere records where the creation of the document goes. A record left
@@ -93,17 +183,32 @@ func createdWhere(cmd *instance.Instance, mime, docExternalID string) (string, s
 // publishPending pushes the job of the event of the creation of the file, if
 // it is still pending. It tells if a record was found.
 func publishPending(inst *instance.Instance, fileID string) (bool, error) {
+	msg, found, err := pendingEvent(inst, fileID)
+	if err != nil || msg == nil {
+		return found, err
+	}
+	raw, err := job.NewMessage(msg)
+	if err != nil {
+		return true, err
+	}
+	_, err = pushJob(inst, &job.JobRequest{WorkerType: WorkerEvents, Message: raw})
+	return true, err
+}
+
+// pendingEvent is the event of the creation of the file, while it is
+// pending: none without a record. It tells if a record was found.
+func pendingEvent(inst *instance.Instance, fileID string) (*eventMessage, bool, error) {
 	var pending couchdb.JSONDoc
 	err := couchdb.GetDoc(inst, consts.PointerSyncs, pendingID(fileID), &pending)
 	if couchdb.IsNotFoundError(err) {
-		return false, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	doc, err := inst.VFS().FileByID(fileID)
 	if err != nil {
-		return true, err
+		return nil, true, err
 	}
 	data := fileData{
 		ID:        doc.ID(),
@@ -130,12 +235,7 @@ func publishPending(inst *instance.Instance, fileID string) (bool, error) {
 	if data.UpdatedAt.IsZero() {
 		data.UpdatedAt = time.Now().UTC()
 	}
-	raw, err := job.NewMessage(&eventMessage{ID: createdEventID(fileID), Type: rabbitmq.RoutingKeyDriveFileCreated, Data: data})
-	if err != nil {
-		return true, err
-	}
-	_, err = pushJob(inst, &job.JobRequest{WorkerType: WorkerEvents, Message: raw})
-	return true, err
+	return &eventMessage{ID: createdEventID(fileID), Type: rabbitmq.RoutingKeyDriveFileCreated, Data: data}, true, nil
 }
 
 // pushJob is replaced by the tests.
