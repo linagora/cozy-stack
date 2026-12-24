@@ -32,6 +32,37 @@ func TestCreationInADriveRevokedSince(t *testing.T) {
 	require.Empty(t, pointersOf(t, home, "doc"), "no second pointer on the fallback")
 }
 
+// R2: a creation stopped between the record of its destination and the write
+// of the file, then written elsewhere on a later delivery, records where it
+// went: a next delivery finds it there, and makes no second pointer.
+func TestACreationRecordsWhereItWentAfterAnInterruption(t *testing.T) {
+	owner := pointerInstance(t)
+	s, root := ownedDrive(t, owner)
+	s.Members = append(s.Members, sharing.Member{Status: sharing.MemberStatusReady, Instance: "https://erin.example.net", Email: "erin@example.com"})
+	require.NoError(t, couchdb.UpdateDoc(owner, s))
+	home := testutils.NewSetup(t, t.Name()+"home").GetTestInstance()
+	installPointerApp(t, home, "docsng", docsMime)
+	// The record of the drive committed, its file did not.
+	require.NoError(t, writePending(owner, owner, docsMime, "doc", "never-written", "docs-side-service", "proof-of-doc", s.SID))
+
+	body := batchOf(memberCreationOf(owner, "doc", root.ID(), "erin.example.net", home))
+	s.Active = false
+	require.NoError(t, couchdb.UpdateDoc(owner, s))
+	require.NoError(t, deliver(body))
+	created := pointersOf(t, home, "doc")
+	require.Len(t, created, 1, "written on the fallback")
+	where, fileID, err := createdWhere(owner, docsMime, "doc")
+	require.NoError(t, err)
+	require.Equal(t, home.Domain, where)
+	require.Equal(t, created[0].ID(), fileID)
+
+	s.Active = true
+	require.NoError(t, couchdb.UpdateDoc(owner, s))
+	require.NoError(t, deliver(body))
+	require.Empty(t, pointersOf(t, owner, "doc"), "no second pointer in the drive")
+	require.Len(t, pointersOf(t, home, "doc"), 1)
+}
+
 // Without RabbitMQ, the event of a creation is not sent: it stays pending.
 func TestACreationStaysPendingWithoutRabbitMQ(t *testing.T) {
 	inst := pointerInstance(t)
