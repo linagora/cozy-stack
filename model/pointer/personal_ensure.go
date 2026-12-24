@@ -171,39 +171,69 @@ func (r *batchRun) ensurePersonalPointer(inst *instance.Instance, b *Batch, it *
 // creation stopped between the Files document and the storage (Afero writes
 // the document first, then moves the content in place).
 func completeStorage(inst *instance.Instance, r *ScopeResolver, mime, docExternalID string) error {
-	// shortcut: the first page of files of the document only, which holds its personal pointer unless it has more than 100 copies
-	files, err := r.documentPage(mime, docExternalID, "", trustedDocumentLookup)
-	if err != nil {
-		return err
-	}
-	fs := inst.VFS()
-	for _, file := range files {
-		if file.ByteSize != 0 || file.Trashed || !matchesTrustedDocument(file, mime, docExternalID) {
-			continue
-		}
-		if place, err := r.placementOf(file); err != nil {
-			return err
-		} else if place != placePersonal {
-			continue
-		}
-		if f, err := fs.OpenFile(file); err == nil {
-			if err := f.Close(); err != nil {
-				return err
-			}
-			continue
-		}
-		// Rewriting an empty content loses nothing.
-		completed := file.Clone().(*vfs.FileDoc)
-		completed.MD5Sum = nil
-		f, err := fs.CreateFile(completed, file)
+	for after := ""; ; {
+		files, err := r.documentPage(mime, docExternalID, after, trustedDocumentLookup)
 		if err != nil {
 			return err
 		}
-		if err := f.Close(); err != nil {
-			return err
+		for _, file := range files {
+			if file.Type != consts.FileType || !matchesTrustedDocument(file, mime, docExternalID) {
+				continue
+			}
+			// A pointer in no known place has no storage path to complete.
+			if place, err := r.placementOf(file); err != nil {
+				return err
+			} else if place != placePersonal {
+				continue
+			}
+			if err := completeFile(inst, file); err != nil {
+				return err
+			}
 		}
+		if len(files) < lookupPageSize {
+			return nil
+		}
+		after = files[len(files)-1].ID()
 	}
-	return nil
+}
+
+// openFile is replaced by the tests.
+var openFile = openStorage
+
+func openStorage(fs vfs.VFS, file *vfs.FileDoc) (vfs.File, error) { return fs.OpenFile(file) }
+
+// completeFile gives back its empty content to a live empty pointer whose
+// storage is confirmed missing. Another read error is returned, for a retry:
+// the content may only be out of reach.
+func completeFile(inst *instance.Instance, file *vfs.FileDoc) error {
+	if file.ByteSize != 0 || file.Trashed {
+		return nil
+	}
+	fs := inst.VFS()
+	f, err := openFile(fs, file)
+	if err == nil {
+		return f.Close()
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Rewriting an empty content loses nothing.
+	completed := file.Clone().(*vfs.FileDoc)
+	completed.MD5Sum = nil
+	f, err = fs.CreateFile(completed, file)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// completeByID completes the pointer another writer committed under this ID.
+func completeByID(inst *instance.Instance, id string) error {
+	file, err := inst.VFS().FileByID(id)
+	if err != nil {
+		return err
+	}
+	return completeFile(inst, file)
 }
 
 // pointerApp is the slug of the one installed webapp whose manifest declares
@@ -276,8 +306,12 @@ func createPointer(inst *instance.Instance, r *ScopeResolver, b *Batch, it *Batc
 	fs := inst.VFS()
 	mime, class := vfs.ExtractMimeAndClass(b.Mime)
 	id, err := r.personalPointerID(mime, it.DocExternalID)
-	if err != nil || id == "" {
+	if err != nil {
 		return err
+	}
+	if id == "" {
+		// Another writer committed it: its storage may still be missing.
+		return completeStorage(inst, r, mime, it.DocExternalID)
 	}
 	if current, err := privateFolder(inst, dir.ID()); err != nil {
 		return err
@@ -303,8 +337,10 @@ func createPointer(inst *instance.Instance, r *ScopeResolver, b *Batch, it *Batc
 		}
 		if couchdb.IsConflictError(err) {
 			// Another writer committed this pointer meanwhile.
-			if held, err := r.heldBy(id, mime, it.DocExternalID); err != nil || held == heldByThePointer {
+			if held, err := r.heldBy(id, mime, it.DocExternalID); err != nil {
 				return err
+			} else if held == heldByThePointer {
+				return completeByID(inst, id)
 			}
 		}
 		if retried || !errors.Is(err, os.ErrExist) {
