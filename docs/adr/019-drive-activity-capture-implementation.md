@@ -17,7 +17,7 @@ An event is one action. It has no count: grouping belongs to the consumers.
 - `directory` is the type the stack stores. People and other services say "folder": it is the same thing.
 - The MIME type and the class tell a note, a shortcut or an Office document from another file. There is no field and no action for them.
 - No IP: the public link events keep theirs in their own documents (see "Not consumers yet").
-- `capture` cannot import `web/middlewares`, `model/sharing` or `model/office`: `model/office` will call it, and `model/sharing` imports `model/office`. So the actor has its own type (`capture.Actor`), which the callers fill, and `Via` holds an id, not a `*sharing.Sharing`.
+- `capture` cannot import `web/middlewares`, `model/sharing` or `model/office`: `model/office` calls it, and `model/sharing` imports `model/office`. So the actor has its own type (`capture.Actor`), which the callers fill, and `Via` holds an id, not a `*sharing.Sharing`.
 - The request actor has no email. The event takes the name and the email of the member from the sharing, as its owner knows them: the public name, which the member chooses, is used only when the owner has no name for them. The event of the owner has no name and no email, as each write would read the settings of the instance: a consumer that needs them reads them from the instance it is given.
 
 ## Actions
@@ -47,8 +47,8 @@ Every event comes from `capture.Record`, called once the action has succeeded.
 | The shared-drive metadata handler (`web/sharings/drives.go`) | a pointer rename inside its folder | the original actor, not the proxy credential |
 | The moves and copies to a shared drive of the same stack (`web/sharings/move.go`) | the folders and files they create on the destination, or the one they move between two drives of an instance | the member, as the owner of the drive knows them, and the drive |
 | The routes that read a file or list a folder, next to `RecordActivity` and the `Track*` calls of `web/publiclinkevents` (ADR 016, point 1), not yet | the reads: `opened`, `downloaded` | the actor, and the sharing or link of the request |
-| The change of a note (`PatchNote`), not yet | the notes: `updated` | the actor, and the sharing or link of the request |
-| The Office callback (ADR 016, point 2), not yet | the Office documents: `updated` | each person of the editing session |
+| The change of a note (`PatchNote`) | the notes: `updated` | the actor, and the sharing or link of the request |
+| The save of an Office document (`saveFile` in `model/office`), called by the document server | the Office documents: `updated` | each person who opened the editing session with the right to write, the owner of the instance included, with the sharing or link they came through (ADR 016, point 2) |
 
 - `Record` calls, in the request, each consumer whose `wants` accepts the event. A consumer that panics is logged and stops neither the others nor the request.
 - A new content gives `updated` only when its size or its checksum changes.
@@ -84,8 +84,9 @@ The routes that a member or the visitor of a link can reach, and that write a fi
 | `DELETE /files/trash/:file-id`, and the same on a shared drive | none: a deletion |
 | `POST /files/:file-id/versions`, and the same on a shared drive | none: a new version with the same content |
 | the routes of the references (`relationships`), `POST /sharings/drives/:id/:file-id/drives` | none: metadata |
-| `PATCH /notes/:id`, `PUT /notes/:id/title`, `POST /notes/:id/sync`, `PUT /notes/:id/schema` | `updated`, not yet |
-| `POST /office/callback` | `updated`, not yet |
+| `PATCH /notes/:id` | `updated`: a request with no step is refused |
+| `PUT /notes/:id/title`, `POST /notes/:id/sync`, `PUT /notes/:id/schema` | none: a rename, the write of changes already captured, the schema of the editor |
+| `POST /office/callback` | `updated`, when the content changes: one per person who opened the session with the right to write. A conflict copy made by the save gives it for the copy |
 | `POST /office/keys/:key` | none: the conflict copy that the stack makes of a document |
 | `PUT /sharings/:sharing-id/io.cozy.files/:id` and its `/metadata`, `POST /sharings/:sharing-id/_bulk_docs` | none: the synchronized shares are not supported |
 
@@ -159,6 +160,7 @@ For reference: what leaves the stack about a drive, and whether the capture feed
 - A folder moved to the drive of another instance gives one `created` per folder and file. Moved to another drive of the same instance, it gives one.
 - The same content sent again, or restored, gives no event.
 - Each route that gives an event in "The write routes" gives it with its actor.
+- An Office save gives one event per person who opened the session with the right to write, the owner included, and none for a read-only member, a token that stands for no person, or somebody who left before the last person closed the document without a change.
 - A consumer that panics stops neither the others nor the request.
 
 ## Pull requests
