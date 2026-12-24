@@ -4,7 +4,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/stretchr/testify/require"
 )
 
@@ -54,4 +57,41 @@ func TestTheTrashTraceIsWrittenByTheStackOnly(t *testing.T) {
 	require.NoError(t, deliver(batchOf(commandOf(inst, OpRemove, "doc", time.Now().Add(time.Second).UTC(), ""))))
 	_, err = fs.FileByID(trashed.ID())
 	require.NoError(t, err, "a personal remove does not take a pointer of the drive")
+}
+
+// A drive restore puts a pointer back only in a drive it was trashed from: a
+// new drive on the path of the old one does not get it.
+func TestADriveRestoreDoesNotPutThePointerInAnotherDrive(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	_, root := ownedDrive(t, inst)
+	file := pointerFile(t, inst, root.ID(), "Plan.docs-note", "doc")
+	trashedAt := time.Now().UTC()
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpTrash, "doc", trashedAt, `,"scope":"drive"`))))
+	old := "Old"
+	_, err := vfs.ModifyDirMetadata(fs, root, &vfs.DocPatch{Name: &old})
+	require.NoError(t, err)
+	again, err := vfs.Mkdir(fs, "/Team", nil)
+	require.NoError(t, err)
+	require.NoError(t, couchdb.CreateDoc(inst, &sharing.Sharing{Owner: true, Active: true, Drive: true, Description: "B",
+		Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{again.ID()}}}}))
+
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpRestore, "doc", trashedAt.Add(time.Second), `,"scope":"drive"`))))
+	stored, err := fs.FileByID(file.ID())
+	require.NoError(t, err)
+	require.True(t, stored.Trashed, "it stays in the trash rather than show in drive B")
+}
+
+// The trace of a new file is never the one sent.
+func TestANewFileHasNoTrashTrace(t *testing.T) {
+	inst := pointerInstance(t)
+	doc, err := vfs.NewFileDoc("forged.txt", consts.RootDirID, 0, nil, "text/plain", "text", time.Now(), false, false, false, nil)
+	require.NoError(t, err)
+	doc.TrashedFrom = vfs.TrashedFromPersonal
+	f, err := inst.VFS().CreateFile(doc, nil)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	stored, err := inst.VFS().FileByID(doc.ID())
+	require.NoError(t, err)
+	require.Empty(t, stored.TrashedFrom)
 }

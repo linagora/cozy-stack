@@ -449,7 +449,11 @@ func TrashFile(fs VFS, olddoc *FileDoc) (*FileDoc, error) {
 
 	var newdoc *FileDoc
 	restorePath := path.Dir(oldpath)
-	trashedFrom := trashOrigin(fs, olddoc.DirID)
+	// Only a pointer needs the trace: a trash of any other file pays nothing.
+	var trashedFrom string
+	if olddoc.Pointer != nil {
+		trashedFrom = trashOrigin(fs, olddoc.DirID)
+	}
 	err = tryOrUseSuffix(olddoc.DocName, conflictFormat, func(name string) error {
 		newdoc = olddoc.Clone().(*FileDoc)
 		newdoc.DirID = consts.TrashDirID

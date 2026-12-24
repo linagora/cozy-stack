@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 )
@@ -325,7 +326,12 @@ func TrashDir(fs VFS, olddoc *DirDoc) (*DirDoc, error) {
 
 	trashDirID := consts.TrashDirID
 	restorePath := path.Dir(oldpath)
-	trashedFrom := trashOrigin(fs, olddoc.DirID)
+	// A folder may hold pointers: it pays the trace only where the stack
+	// consumes the commands of the pointers.
+	var trashedFrom string
+	if config.GetConfig().PointerCommands {
+		trashedFrom = trashOrigin(fs, olddoc.DirID)
+	}
 
 	var newdoc *DirDoc
 	err = tryOrUseSuffix(olddoc.DocName, conflictFormat, func(name string) error {

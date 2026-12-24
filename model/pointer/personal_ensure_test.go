@@ -28,6 +28,11 @@ func pointerInstance(t *testing.T) *instance.Instance {
 	}
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
+	// The stack consumes the commands: a trashed folder gets its trace.
+	conf := config.GetConfig()
+	commands := conf.PointerCommands
+	conf.PointerCommands = true
+	t.Cleanup(func() { conf.PointerCommands = commands })
 	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
 	installPointerApp(t, inst, "docsng", docsMime)
 	return inst

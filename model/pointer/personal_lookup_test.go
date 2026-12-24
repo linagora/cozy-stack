@@ -19,6 +19,11 @@ func TestHasPersonalPointer(t *testing.T) {
 	}
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
+	// Where the stack consumes the commands, a trashed folder gets its trace.
+	conf := config.GetConfig()
+	commands := conf.PointerCommands
+	conf.PointerCommands = true
+	t.Cleanup(func() { conf.PointerCommands = commands })
 	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
 	fs := inst.VFS()
 	team, err := vfs.Mkdir(fs, "/Team", nil)
