@@ -36,9 +36,16 @@ func TestTrashOfASingleFileDriveRoot(t *testing.T) {
 	require.True(t, trashed.Trashed)
 	var revoked sharing.Sharing
 	err = couchdb.GetDoc(inst, consts.Sharings, s.SID, &revoked)
-	require.True(t, err != nil || !revoked.Active, "the trash revokes the drive")
+	if err != nil {
+		require.True(t, couchdb.IsNotFoundError(err), "the revoked drive is deleted: %s", err)
+	} else {
+		require.False(t, revoked.Active, "the trash revokes the drive")
+	}
 
 	require.NoError(t, drive(OpRestore, time.Now().Add(time.Second).UTC()), "a drive restore finds no drive")
+	still, err := inst.VFS().FileByID(file.ID())
+	require.NoError(t, err)
+	require.True(t, still.Trashed, "and changes nothing")
 	require.NoError(t, deliver(batchOf(commandOf(inst, OpRestore, "doc", time.Now().Add(2*time.Second).UTC(), ""))))
 	restored, err := inst.VFS().FileByID(file.ID())
 	require.NoError(t, err)
