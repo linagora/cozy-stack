@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/sharing"
-	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/stretchr/testify/require"
@@ -15,10 +14,7 @@ import (
 // removed, so the side service takes the documents of the drive from them.
 func TestTheTrashOfASingleFileDriveRootTellsItsMembersRemoved(t *testing.T) {
 	inst := pointerInstance(t)
-	conf := config.GetConfig()
-	senders := conf.PointerSenders
-	conf.PointerSenders = []config.PointerSender{testSenderConfig}
-	t.Cleanup(func() { conf.PointerSenders = senders })
+	withPointerSenders(t)
 	require.NoError(t, deliver(batchOf(ensureAt(inst, "doc", "Plan.docs-note", time.Now().Add(-time.Hour).UTC()))))
 	file := livePointer(t, inst, "doc")
 	s := &sharing.Sharing{Drive: true, Owner: true, Active: true, Description: "Plan",
