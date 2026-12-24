@@ -29,8 +29,23 @@ var OnDriveMemberChange func(inst *instance.Instance, s *Sharing, change MemberC
 // drive. A failure there never fails the sharing.
 var OnDriveCreated func(inst *instance.Instance, s *Sharing, at time.Time)
 
-// DriveHoldsPointers tells if a drive holds a pointer of a side service. The
-// package of the pointers sets it.
+// OnDriveRemoved is called by the owner of a shared drive once it stops being
+// active for everyone, whether its document is deleted afterwards or kept. The
+// package of the pointers sets it, as for OnDriveCreated.
+var OnDriveRemoved func(inst *instance.Instance, s *Sharing, at time.Time)
+
+// NotifyDriveRemoved tells that the drive has just become inactive. The caller
+// is the one that switches Active from true to false, so that the removal is
+// told once.
+func (s *Sharing) NotifyDriveRemoved(inst *instance.Instance) {
+	if s.Owner && s.Drive && OnDriveRemoved != nil {
+		OnDriveRemoved(inst, s, time.Now().UTC())
+	}
+}
+
+// DriveHoldsPointers tells if the changes of the members of a drive are
+// published: it holds a pointer of a side service, or the events of every
+// drive are on. The package of the pointers sets it.
 var DriveHoldsPointers func(inst *instance.Instance, s *Sharing) (bool, error)
 
 // driveMemberChanged tells the change of a member who has accepted. An

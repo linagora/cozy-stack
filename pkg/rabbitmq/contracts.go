@@ -60,6 +60,7 @@ const (
 	RoutingKeyDriveMemberUpdated          = "com.twake.drive.sharing.member.updated.v1"
 	RoutingKeyDriveMemberRemoved          = "com.twake.drive.sharing.member.removed.v1"
 	RoutingKeyDriveCreated                = "com.twake.drive.sharing.drive.created.v1"
+	RoutingKeyDriveRemoved                = "com.twake.drive.sharing.drive.removed.v1"
 	RoutingKeyQuotaPoolChanged            = "com.twake.quota.pool.changed.v1"
 	RoutingKeyQuotaMemberChanged          = "com.twake.quota.member.changed.v1"
 	RoutingKeyStorageUsageReported        = "storage.usage.reported"

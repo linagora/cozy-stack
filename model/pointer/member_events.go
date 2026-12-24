@@ -25,6 +25,7 @@ func init() {
 	sharing.OnDriveMemberChange = memberChanged
 	sharing.DriveHoldsPointers = driveHoldsPointers
 	sharing.OnDriveCreated = driveCreated
+	sharing.OnDriveRemoved = driveRemoved
 }
 
 // memberData is the data of a com.twake.drive.sharing.member event, as the
@@ -150,24 +151,43 @@ func followsEveryDrive() bool {
 	return config.GetConfig().PointerDriveEvents
 }
 
-// driveCreated pushes the job that publishes the state of a shared drive just
-// created, for the side services that keep a space per drive.
+// driveRemovedData is the data of a com.twake.drive.sharing.drive.removed event.
+type driveRemovedData struct {
+	SharingID string    `json:"sharing_id"`
+	Instance  string    `json:"instance"`
+	At        time.Time `json:"at"`
+}
+
 func driveCreated(inst *instance.Instance, s *sharing.Sharing, at time.Time) {
 	if !followsEveryDrive() {
 		return
 	}
+	state := stateOfDrive(inst, s, at)
+	pushDriveEvent(inst, s, rabbitmq.RoutingKeyDriveCreated, &eventMessage{Created: &state})
+}
+
+func driveRemoved(inst *instance.Instance, s *sharing.Sharing, at time.Time) {
+	if !followsEveryDrive() {
+		return
+	}
+	pushDriveEvent(inst, s, rabbitmq.RoutingKeyDriveRemoved, &eventMessage{Removed: &driveRemovedData{SharingID: s.SID, Instance: inst.Domain, At: at}})
+}
+
+// pushDriveEvent pushes the job that publishes the creation or the removal of
+// a shared drive, for the side services that keep a space per drive.
+func pushDriveEvent(inst *instance.Instance, s *sharing.Sharing, typ string, msg *eventMessage) {
 	log := inst.Logger().WithNamespace("pointer")
 	id, err := uuid.NewV7()
 	if err != nil {
-		log.Errorf("Cannot push the creation event of drive %s: %s", s.SID, err)
+		log.Errorf("Cannot push the %s event of drive %s: %s", typ, s.SID, err)
 		return
 	}
-	state := stateOfDrive(inst, s, at)
-	raw, err := job.NewMessage(&eventMessage{ID: id.String(), Type: rabbitmq.RoutingKeyDriveCreated, Created: &state})
+	msg.ID, msg.Type = id.String(), typ
+	raw, err := job.NewMessage(msg)
 	if err == nil {
 		_, err = job.System().PushJob(inst, &job.JobRequest{WorkerType: WorkerEvents, Message: raw})
 	}
 	if err != nil {
-		log.Errorf("Cannot push the creation event of drive %s: %s", s.SID, err)
+		log.Errorf("Cannot push the %s event of drive %s: %s", typ, s.SID, err)
 	}
 }

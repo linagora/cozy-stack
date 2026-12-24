@@ -153,3 +153,111 @@ func TestDriveEventsAloneTurnOnTheEventsOfEveryDrive(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, holds)
 }
+
+// A creation retried after the drive was revoked or deleted is dropped.
+func TestStaleDriveCreationIsDropped(t *testing.T) {
+	inst := pointerInstance(t)
+	withDriveEvents(t)
+	_, root := ownedDrive(t, inst)
+	s := teamDrive(t, inst, root.ID())
+	created := lifecycleEvents(t, inst, "com.twake.drive.sharing.drive.created.v1")
+	require.Len(t, created, 1)
+
+	stale, err := staleDriveCreation(inst, &created[0])
+	require.NoError(t, err)
+	require.False(t, stale)
+
+	require.NoError(t, s.Revoke(inst)) // deletes the drive
+	stale, err = staleDriveCreation(inst, &created[0])
+	require.NoError(t, err)
+	require.True(t, stale)
+
+	kept := teamDrive(t, inst, root.ID())
+	kept.Reference = &sharing.Reference{Source: "org", ID: "ref"}
+	require.NoError(t, couchdb.UpdateDoc(inst, kept))
+	require.NoError(t, kept.Revoke(inst)) // kept, inactive
+	stale, err = staleDriveCreation(inst, &eventMessage{Created: &driveState{SharingID: kept.SID}})
+	require.NoError(t, err)
+	require.True(t, stale)
+
+	other := eventMessage{Member: &memberData{}}
+	stale, err = staleDriveCreation(inst, &other)
+	require.NoError(t, err)
+	require.False(t, stale)
+}
+
+func TestDriveRemovedEvent(t *testing.T) {
+	inst := pointerInstance(t)
+	withPointerSenders(t)
+	removed := func() []eventMessage {
+		return lifecycleEvents(t, inst, "com.twake.drive.sharing.drive.removed.v1")
+	}
+	_, root := ownedDrive(t, inst)
+	s := teamDrive(t, inst, root.ID())
+	require.NoError(t, s.Revoke(inst))
+	require.Empty(t, removed(), "the drive events are off")
+
+	withDriveEvents(t)
+	s = teamDrive(t, inst, root.ID())
+	require.NoError(t, s.Revoke(inst))
+	events := removed()
+	require.Len(t, events, 1)
+
+	pub := &fakePublisher{}
+	sent, err := publishEvent(context.Background(), pub, inst, &events[0])
+	require.NoError(t, err)
+	require.True(t, sent)
+	raw, err := json.Marshal(pub.requests[0].Payload)
+	require.NoError(t, err)
+	var event struct {
+		Type string         `json:"type"`
+		Time string         `json:"time"`
+		Data map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &event))
+	require.Equal(t, "com.twake.drive.sharing.drive.removed.v1", event.Type)
+	require.Equal(t, event.Time, event.Data["at"])
+	require.Equal(t, s.SID, event.Data["sharing_id"])
+	require.Equal(t, inst.Domain, event.Data["instance"])
+	require.Len(t, event.Data, 3)
+}
+
+// A drive that is kept after its revocation (it has a reference, as an
+// organization drive) is told removed once, when it stops being active.
+func TestKeptDriveRevokedIsToldRemovedOnce(t *testing.T) {
+	inst := pointerInstance(t)
+	withDriveEvents(t)
+	_, root := ownedDrive(t, inst)
+	s := teamDrive(t, inst, root.ID())
+	s.Reference = &sharing.Reference{Source: "org", ID: "ref"}
+	require.NoError(t, couchdb.UpdateDoc(inst, s))
+	removed := func() int {
+		return len(lifecycleEvents(t, inst, "com.twake.drive.sharing.drive.removed.v1"))
+	}
+
+	require.NoError(t, s.Revoke(inst))
+	require.Equal(t, 1, removed())
+	kept, err := sharing.FindSharing(inst, s.SID)
+	require.NoError(t, err)
+	require.False(t, kept.Active)
+
+	// The removal job of an organization drive revokes it again.
+	require.NoError(t, kept.Revoke(inst))
+	require.Equal(t, 1, removed())
+}
+
+// The last member who leaves by herself closes the drive: told removed once.
+func TestDriveLeftByItsLastMemberIsToldRemovedOnce(t *testing.T) {
+	inst := pointerInstance(t)
+	withDriveEvents(t)
+	_, root := ownedDrive(t, inst)
+	s := teamDrive(t, inst, root.ID(), sharing.Member{Status: sharing.MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@example.com"})
+	s.Credentials[0].AccessToken = &auth.AccessToken{}
+	require.NoError(t, couchdb.UpdateDoc(inst, s))
+
+	require.NoError(t, s.RevokeRecipientByNotification(inst, &s.Members[1]))
+	require.Len(t, lifecycleEvents(t, inst, "com.twake.drive.sharing.drive.removed.v1"), 1)
+	require.Len(t, memberEvents(t, inst), 1)
+	_, err := sharing.FindSharing(inst, s.SID)
+	require.True(t, couchdb.IsNotFoundError(err), "the drive is deleted")
+}

@@ -88,9 +88,13 @@ func (driveMode) cleanupSharing(inst *instance.Instance, s *Sharing) error {
 	if err := s.RevokeInteractPermissions(inst); err != nil {
 		return err
 	}
+	wasActive := s.Active
 	s.Active = false
 	if err := couchdb.UpdateDoc(inst, s); err != nil {
 		return err
+	}
+	if wasActive {
+		s.NotifyDriveRemoved(inst)
 	}
 	return s.deleteRevokedDriveSharing(inst)
 }

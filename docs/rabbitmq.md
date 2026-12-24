@@ -412,7 +412,12 @@ need `member_events`), the owner publishes
 whether or not it holds a pointer of a side service. `time` is when the drive
 is saved; `data` has the same fields as
 `com.twake.drive.sharing.drive.state.v1` (`sharing_id`, `instance`, `name`,
-`file_ids`, `members`, `at`). The member events (`added`, `updated`, `removed`) are then
+`file_ids`, `members`, `at`). When the drive stops being active for everyone (revoked by its owner,
+removed with its organization, or left by its last recipient), once, whether
+its document is deleted afterwards or kept, it publishes
+`com.twake.drive.sharing.drive.removed.v1`, with `data` `sharing_id`,
+`instance` and `at`: the member events do not tell it for a drive without
+ready members. The member events (`added`, `updated`, `removed`) are then
 published for every shared drive, whether or not it holds a pointer, and
 `drive.sharing.describe` is answered for any drive the instance owns, for any
 configured sender.
@@ -420,6 +425,15 @@ configured sender.
 These events go to every reader of `activity`, Docs included, with the name of
 every shared drive and the e-mails of its ready members. That is accepted: the
 readers are platform services behind the authentication of RabbitMQ.
+
+A created event that is lost (the job cannot be pushed, or the broker stays
+away longer than the retries of the publication) is not sent again. The
+service does not know that drive, so it cannot describe it: it learns of it at
+the next member event of the drive, which carries `sharing_id` and `instance`,
+and can then send `drive.sharing.describe`. A lost `drive.removed` cannot be
+recovered: `drive.sharing.describe` does not answer for a deleted drive. A retry
+of a day when the broker is away is a separate change,
+linagora/cozy-stack#5753, that this branch does not include.
 
 The publisher selects the instance context's RabbitMQ node, falling back
 to `default` if no exact match exists. Restrict who can publish and consume
