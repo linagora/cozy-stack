@@ -394,8 +394,9 @@ credentials of the side service at Docs.
 
 With `pointers.member_events: true` (off by default), the owner of a shared
 drive that holds a pointer of a mime type of a configured sender publishes `com.twake.drive.sharing.member.added.v1` when
-a member accepts, `.updated.v1` when she gets or loses the read-only flag
-or her instance moves, and `.removed.v1` when she is revoked or leaves.
+a member accepts, `.updated.v1` when she gets or loses the read-only flag,
+and `.removed.v1` when she is revoked or leaves, also when the drive is
+being removed.
 Only a member who has accepted is published: an invitation, and its
 revocation, are not. `time` is when the change is saved; `data` has
 `sharing_id`, `instance` (the owner), `owner: true`, `drive: true`,
