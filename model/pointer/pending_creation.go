@@ -24,17 +24,52 @@ func createdEventID(fileID string) string {
 	return uuid.NewV5(pointerNamespace, "created\x00"+fileID).String()
 }
 
-// writePending records the event to send for the creation of the file.
-func writePending(inst *instance.Instance, fileID, app, proof, driveID string) error {
+// writePending records the event to send for the creation of the file, on
+// the instance of the file, and where the creation went, on the instance the
+// command names: a later delivery finds the file there whatever the drives
+// and the rights are by then.
+func writePending(cmd, inst *instance.Instance, mime, docExternalID, fileID, app, proof, driveID string) error {
+	marker := couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{
+		"_id": creationID(mime, docExternalID), "instance": inst.Domain, "file_id": fileID,
+	}}
+	if err := createOnce(cmd, &marker); err != nil {
+		return err
+	}
 	doc := couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{
 		"_id": pendingID(fileID), "app": app, "proof": proof, "drive_id": driveID,
 	}}
-	err := couchdb.CreateNamedDocWithDB(inst, &doc)
+	return createOnce(inst, &doc)
+}
+
+// creationID names the trace of where the creation of a document went.
+func creationID(mime, docExternalID string) string {
+	return "creation:" + mime + ":" + docExternalID
+}
+
+// createOnce writes a record of the stack, unless a delivery before wrote it:
+// the same command, the same record.
+func createOnce(inst *instance.Instance, doc *couchdb.JSONDoc) error {
+	err := couchdb.CreateNamedDocWithDB(inst, doc)
 	if couchdb.IsConflictError(err) {
-		// A delivery before wrote it: the same command, the same record.
 		return nil
 	}
 	return err
+}
+
+// createdWhere is the instance and the file of a creation of the document
+// the command instance recorded, if any.
+func createdWhere(cmd *instance.Instance, mime, docExternalID string) (string, string, error) {
+	var marker couchdb.JSONDoc
+	err := couchdb.GetDoc(cmd, consts.PointerSyncs, creationID(mime, docExternalID), &marker)
+	if couchdb.IsNotFoundError(err) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	domain, _ := marker.M["instance"].(string)
+	fileID, _ := marker.M["file_id"].(string)
+	return domain, fileID, nil
 }
 
 // publishPending pushes the job of the event of the creation of the file, if
