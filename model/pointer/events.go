@@ -2,6 +2,7 @@ package pointer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"runtime"
 	"time"
@@ -107,25 +108,33 @@ func workEvent(ctx *job.TaskContext) error {
 		return err
 	}
 	err := publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
-	if err != nil && retryEvent(err) && ctx.LastAttempt() {
-		// The retries of the job end within minutes: a longer outage of the
-		// broker would lose the event. It is pushed again later, durably.
+	switch {
+	case err != nil && retryEvent(err) && ctx.ExecCount() == 0:
+		// The retries of the job run in memory, for minutes: a stop of the
+		// stack, or a longer outage of the broker, would lose the event. From
+		// the first failure, a trigger stored in CouchDB pushes it again.
 		if errr := retryLater(ctx.Instance, msg, time.Now()); errr != nil {
 			ctx.Logger().Errorf("Cannot retry the event %s later: %s", msg.ID, errr)
+		}
+	case ctx.ExecCount() > 0 && (err == nil || !retryEvent(err)):
+		// Sent, or no retry helps: the trigger of the first failure goes.
+		if errd := dropLaterRetry(ctx.Instance, msg.ID); errd != nil {
+			ctx.Logger().Errorf("Cannot drop the later retry of the event %s: %s", msg.ID, errd)
 		}
 	}
 	return err
 }
 
-const (
+// The delays of the retries after the ones of the job, replaced by the tests.
+var (
 	firstLaterRetry = 5 * time.Minute
-	lastLaterRetry  = time.Hour
+	lastLaterRetry  = 15 * time.Minute
 	retriesFor      = 24 * time.Hour
 )
 
 // retryLater pushes the job of the event again with an @in trigger, which
 // survives a restart of the stack: after 5 minutes, then twice longer each
-// time up to an hour, for 24 hours from the first failure. The event keeps
+// time up to 15 minutes, for 24 hours from the first failure. The event keeps
 // its ID.
 func retryLater(inst *instance.Instance, msg eventMessage, now time.Time) error {
 	if msg.FailingSince.IsZero() {
@@ -147,6 +156,27 @@ func retryLater(inst *instance.Instance, msg eventMessage, now time.Time) error 
 		return err
 	}
 	return job.System().AddTrigger(t)
+}
+
+// dropLaterRetry deletes the triggers that would push the event again.
+func dropLaterRetry(inst *instance.Instance, eventID string) error {
+	triggers, err := job.System().GetAllTriggers(inst)
+	if err != nil {
+		return err
+	}
+	for _, t := range triggers {
+		infos := t.Infos()
+		if infos.Type != "@in" || infos.WorkerType != WorkerEvents {
+			continue
+		}
+		var msg eventMessage
+		if json.Unmarshal(infos.Message, &msg) == nil && msg.ID == eventID {
+			if err := job.System().DeleteTrigger(inst, infos.TID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) error {

@@ -32,31 +32,40 @@ func laterRetries(t *testing.T, inst *instance.Instance) []eventMessage {
 	return msgs
 }
 
+// runEvent runs the first try of a job of the event.
 func runEvent(t *testing.T, inst *instance.Instance, msg eventMessage, pub *fakePublisher) error {
 	t.Helper()
 	raw, err := job.NewMessage(&msg)
 	require.NoError(t, err)
 	ctx, cancel := job.NewTaskContext(WorkerEvents+"/0", &job.Job{JobID: "job", Domain: inst.Domain, Message: raw}, inst)
 	defer cancel()
-	// A context made out of the job system is on its last attempt.
 	ctx.Publisher = pub
 	return workEvent(ctx)
 }
 
-// A broker away for longer than the retries of the job: the event is pushed
-// again later, durably, with its ID; once the broker is back, it is sent once.
-func TestAnEventOutlivesAnOutageOfTheBroker(t *testing.T) {
+func retryInstance(t *testing.T) *instance.Instance {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("requires CouchDB")
 	}
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
-	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
-	msg := eventMessage{ID: "event-1", Type: rabbitmq.RoutingKeyDriveFileTrashed,
-		Data: fileData{ID: "f1", Name: "Plan.docs-note", Metadata: map[string]string{"externalId": "doc"}, By: byOwner, UpdatedAt: time.Now().UTC()}}
+	return testutils.NewSetup(t, t.Name()).GetTestInstance()
+}
 
+func trashEvent(id string) eventMessage {
+	return eventMessage{ID: id, Type: rabbitmq.RoutingKeyDriveFileTrashed,
+		Data: fileData{ID: "f-" + id, Name: "Plan.docs-note", Metadata: map[string]string{"externalId": "doc"}, By: byOwner, UpdatedAt: time.Now().UTC()}}
+}
+
+// From the first failure, a trigger stored in CouchDB holds a retry: if the
+// stack stops during the retries of the job, the event still leaves later,
+// once, with its ID.
+func TestAnEventOutlivesAStopDuringItsRetries(t *testing.T) {
+	inst := retryInstance(t)
 	down := errors.New("broker down")
-	require.ErrorIs(t, runEvent(t, inst, msg, &fakePublisher{errs: []error{down}}), down)
+	require.ErrorIs(t, runEvent(t, inst, trashEvent("event-1"), &fakePublisher{errs: []error{down}}), down)
+	// The stack stops here: no more try of the job.
 	retries := laterRetries(t, inst)
 	require.Len(t, retries, 1)
 	require.Equal(t, "event-1", retries[0].ID)
@@ -68,27 +77,53 @@ func TestAnEventOutlivesAnOutageOfTheBroker(t *testing.T) {
 	require.NoError(t, runEvent(t, inst, retries[0], up))
 	require.Len(t, up.requests, 1)
 	require.Equal(t, "event-1", up.requests[0].Payload.(rabbitmq.CloudEvent).ID)
-	require.Len(t, laterRetries(t, inst), 1, "no new retry")
+}
+
+// The trigger fires through the scheduler and pushes the job of the event.
+func TestTheLaterRetryFiresThroughTheScheduler(t *testing.T) {
+	inst := retryInstance(t)
+	firstLaterRetry = time.Second
+	t.Cleanup(func() { firstLaterRetry = 5 * time.Minute })
+	require.Error(t, runEvent(t, inst, trashEvent("event-2"), &fakePublisher{errs: []error{errors.New("broker down")}}))
+	require.Len(t, laterRetries(t, inst), 1)
+
+	require.Eventually(t, func() bool {
+		jobs, err := job.GetAllJobs(inst)
+		if err != nil {
+			return false
+		}
+		for _, j := range jobs {
+			var msg eventMessage
+			if j.WorkerType == WorkerEvents && json.Unmarshal(j.Message, &msg) == nil && msg.ID == "event-2" && msg.Retries == 1 {
+				return true
+			}
+		}
+		return false
+	}, 15*time.Second, 200*time.Millisecond, "the trigger pushes the job of the event")
+	require.Empty(t, laterRetries(t, inst), "a fired trigger is gone")
+}
+
+// Sent after a failure: the trigger of the first failure goes.
+func TestASentEventDropsItsLaterRetry(t *testing.T) {
+	inst := retryInstance(t)
+	require.Error(t, runEvent(t, inst, trashEvent("event-3"), &fakePublisher{errs: []error{errors.New("broker down")}}))
+	require.Len(t, laterRetries(t, inst), 1)
+	require.NoError(t, dropLaterRetry(inst, "event-3"))
+	require.Empty(t, laterRetries(t, inst))
 }
 
 func TestAnEventIsGivenUpAfterADayOfFailures(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires CouchDB")
-	}
-	config.UseTestFile(t)
-	testutils.NeedCouchdb(t)
-	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
-	old := eventMessage{ID: "event-2", Type: rabbitmq.RoutingKeyDriveFileTrashed, Retries: 30,
-		FailingSince: time.Now().Add(-25 * time.Hour).UTC(), Data: fileData{ID: "f2", UpdatedAt: time.Now().UTC()}}
+	inst := retryInstance(t)
+	old := trashEvent("event-4")
+	old.Retries, old.FailingSince = 30, time.Now().Add(-25*time.Hour).UTC()
 	require.Error(t, runEvent(t, inst, old, &fakePublisher{errs: []error{errors.New("broker down")}}))
 	// No queue bound: no retry helps, now or later.
-	unbound := eventMessage{ID: "event-3", Type: rabbitmq.RoutingKeyDriveFileTrashed, Data: fileData{ID: "f3", UpdatedAt: time.Now().UTC()}}
-	require.Error(t, runEvent(t, inst, unbound, &fakePublisher{errs: []error{rabbitmq.ErrPublishReturned}}))
+	require.Error(t, runEvent(t, inst, trashEvent("event-5"), &fakePublisher{errs: []error{rabbitmq.ErrPublishReturned}}))
 	require.Empty(t, laterRetries(t, inst))
 }
 
 func TestTheDelayOfTheLaterRetries(t *testing.T) {
-	for retries, want := range map[int]time.Duration{0: 5 * time.Minute, 1: 10 * time.Minute, 3: 40 * time.Minute, 4: time.Hour, 20: time.Hour} {
+	for retries, want := range map[int]time.Duration{0: 5 * time.Minute, 1: 10 * time.Minute, 2: 15 * time.Minute, 20: 15 * time.Minute} {
 		require.Equal(t, want, min(firstLaterRetry<<min(retries, 8), lastLaterRetry), "after %d retries", retries)
 	}
 }
