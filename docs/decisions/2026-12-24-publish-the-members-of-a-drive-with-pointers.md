@@ -1,0 +1,6 @@
+## 2026-12-24, [Product] Publish the changes of the members of a drive that holds pointers
+
+- Decision: The owner of a shared drive publishes `com.twake.drive.sharing.member.added.v1`, `.updated.v1` and `.removed.v1` on `activity` when a member accepts, gets or loses the read-only flag, or is revoked (by the owner or by herself), but only when the drive holds a pointer of a mime type of a configured side service (`pointers.senders`). The event always names the member by her instance and her e-mail, whatever her status.
+- Decided by: not decided yet. The publication is asked by Crash-- (CTO) to unblock the shared drives (QA finding SH-01); the bound and the e-mail are proposed by the agent that wrote the PR. Crash-- (CTO) confirms or rejects them.
+- Why: the Docs side service gives the members of a drive the documents of the drive from these events, and skips a member event without an e-mail, removals included. The bound keeps the e-mails of the members of every other drive off the bus, as `drive.sharing.describe` does.
+- Scope: `model/sharing` (the calls, on the owner only) and `model/pointer` (the bound and the publication, through the `pointer-events` job). A drive given its first pointer later is told by the move of that pointer, not by these events.

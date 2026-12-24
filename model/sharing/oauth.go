@@ -848,6 +848,7 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 				return nil, err
 			}
 			s.deletePreviousClients(inst, i)
+			s.driveMemberChanged(inst, MemberAdded, &s.Members[i+1])
 			if creds.Bitwarden != nil {
 				if err := s.SaveBitwarden(inst, &s.Members[i+1], creds.Bitwarden); err != nil {
 					// The answer is saved: a CouchDB conflict sent as it is would
