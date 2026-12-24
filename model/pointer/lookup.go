@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -242,29 +243,64 @@ func (r *ScopeResolver) placementOf(file *vfs.FileDoc) (placement, error) {
 		return placeDrive, nil
 	}
 	if file.Trashed || file.RestorePath != "" {
-		restorePath, err := r.restorePath(file)
-		if err != nil || restorePath == "" {
+		// Where it was when it went to the trash, as the stack wrote it then:
+		// the path it may be restored to proves nothing, a drive may have
+		// taken it since. Trashed before the trace existed, it is in no known
+		// place.
+		trace, err := r.trashTrace(file)
+		if err != nil {
 			return placeUnknown, err
 		}
-		dir, err := r.inst.VFS().DirByPath(restorePath)
-		if errors.Is(err, os.ErrNotExist) {
+		switch {
+		case trace == vfs.TrashedFromPersonal:
+			return placePersonal, nil
+		case len(r.trashDrives(trace)) > 0:
+			return placeDrive, nil
+		default:
 			return placeUnknown, nil
 		}
-		if err != nil {
-			return placeUnknown, err
-		}
-		place, err := r.dirPlacement(dir.ID())
-		if err != nil || place != placeDrive {
-			return place, err
-		}
-		// A file trashed from a folder that became a drive later is a personal one.
-		at, err := r.trashedAt(file)
-		if err != nil {
-			return placeUnknown, err
-		}
-		return r.drivePlacementAt(dir.ID(), at)
 	}
 	return r.dirPlacement(file.DirID)
+}
+
+// trashTrace is the trace of the place of the file when it went to the
+// trash, or of the folder that went there with it.
+func (r *ScopeResolver) trashTrace(file *vfs.FileDoc) (string, error) {
+	if file.RestorePath != "" {
+		return file.TrashedFrom, nil
+	}
+	for id, depth := file.DirID, 0; depth < 256; depth++ {
+		dir, err := r.inst.VFS().DirByID(id)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if dir.RestorePath != "" {
+			return dir.TrashedFrom, nil
+		}
+		if dir.DirID == "" || dir.ID() == consts.TrashDirID {
+			return "", nil
+		}
+		id = dir.DirID
+	}
+	return "", nil
+}
+
+// trashDrives are the drives of a trace that the instance still owns.
+func (r *ScopeResolver) trashDrives(trace string) []string {
+	ids, found := strings.CutPrefix(trace, vfs.TrashedFromDrive)
+	if !found {
+		return nil
+	}
+	var owned []string
+	for _, id := range strings.Split(ids, ",") {
+		if r.roots.OwnsDrive(id) {
+			owned = append(owned, id)
+		}
+	}
+	return owned
 }
 
 // trashedAt is when a file went to the trash, with the folder that went there
@@ -300,80 +336,6 @@ func dateOfTrash(cozyMetadata *vfs.FilesCozyMetadata, updatedAt time.Time) time.
 		}
 	}
 	return updatedAt
-}
-
-// drivePlacementAt is the place of a folder of a drive at a time: in the drive
-// if one holding it existed then and its folders have not moved since, in no
-// known place if they moved (an older drive may have taken the place of a
-// personal folder), else personal.
-func (r *ScopeResolver) drivePlacementAt(dirID string, at time.Time) (placement, error) {
-	drives, err := r.roots.DriveIDsContaining(dirID)
-	if err != nil {
-		return placeUnknown, err
-	}
-	for _, id := range drives {
-		s, err := sharing.FindSharing(r.inst, id)
-		if err != nil {
-			return placeUnknown, err
-		}
-		if s.CreatedAt.After(at) {
-			continue
-		}
-		rootID, err := s.DriveRootID()
-		if err != nil {
-			return placeUnknown, err
-		}
-		if stable, err := r.unmovedSince(dirID, rootID, at); err != nil || !stable {
-			return placeUnknown, err
-		}
-		return placeDrive, nil
-	}
-	return placePersonal, nil
-}
-
-// unmovedSince tells if the folder and its ancestors up to the root of the
-// drive were last written before the time: a move or a rename after it may
-// have changed what the path of the folder named then.
-func (r *ScopeResolver) unmovedSince(dirID, rootID string, at time.Time) (bool, error) {
-	for id, depth := dirID, 0; depth < 256; depth++ {
-		dir, err := r.inst.VFS().DirByID(id)
-		if err != nil {
-			return false, err
-		}
-		if dir.UpdatedAt.After(at) {
-			return false, nil
-		}
-		if id == rootID || dir.DirID == "" {
-			return true, nil
-		}
-		id = dir.DirID
-	}
-	return false, nil
-}
-
-// restorePath is the folder a file in the trash comes from: its own restore
-// path, or the one of the folder that went to the trash with it.
-func (r *ScopeResolver) restorePath(file *vfs.FileDoc) (string, error) {
-	if file.RestorePath != "" {
-		return file.RestorePath, nil
-	}
-	for id, depth := file.DirID, 0; depth < 256; depth++ {
-		dir, err := r.inst.VFS().DirByID(id)
-		if errors.Is(err, os.ErrNotExist) {
-			return "", nil
-		}
-		if err != nil {
-			return "", err
-		}
-		if dir.RestorePath != "" {
-			return dir.RestorePath, nil
-		}
-		if dir.DirID == "" || dir.ID() == consts.TrashDirID {
-			return "", nil
-		}
-		id = dir.DirID
-	}
-	return "", nil
 }
 
 func (r *ScopeResolver) dirPlacement(dirID string) (placement, error) {
@@ -556,26 +518,13 @@ func (r *ScopeResolver) DriveHolds(s *sharing.Sharing, mime string) (bool, error
 			found = true
 			return true, nil
 		}
-		dirID := file.DirID
 		if file.Trashed || file.RestorePath != "" {
-			// The rule of the commands: trashed before the drive, it is not one.
-			if place, err := r.placementOf(file); err != nil || place != placeDrive {
-				return false, err
-			}
-			origin, err := r.restorePath(file)
-			if err != nil || origin == "" {
-				return false, err
-			}
-			dir, err := r.inst.VFS().DirByPath(origin)
-			if errors.Is(err, os.ErrNotExist) {
-				return false, nil
-			}
-			if err != nil {
-				return false, err
-			}
-			dirID = dir.ID()
+			// The rule of the commands: the drive it was trashed from.
+			trace, err := r.trashTrace(file)
+			found = err == nil && slices.Contains(r.trashDrives(trace), s.SID)
+			return found, err
 		}
-		drives, err := r.roots.DriveIDsContaining(dirID)
+		drives, err := r.roots.DriveIDsContaining(file.DirID)
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, sharing.ErrTrashedFile) || errors.Is(err, sharing.ErrReservedSharingFolder) {
 			return false, nil
 		}

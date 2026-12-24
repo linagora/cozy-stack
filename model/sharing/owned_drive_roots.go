@@ -33,6 +33,7 @@ type OwnedDriveRoots struct {
 	byRoot    map[string][]string
 	fileRoots map[string]bool
 	ancestry  map[string]cachedDriveDirectory
+	drives    map[string]bool
 }
 
 // Each link represents one drive root. Descendants share their ancestors'
@@ -57,6 +58,7 @@ func LoadOwnedDriveRoots(inst *instance.Instance) (*OwnedDriveRoots, error) {
 		byRoot:    make(map[string][]string),
 		fileRoots: make(map[string]bool),
 		ancestry:  make(map[string]cachedDriveDirectory),
+		drives:    make(map[string]bool),
 	}
 	// A bookmark can skip a drive if the last sharing in the prior page
 	// disappears. The exclusive _id range still starts at its successor.
@@ -80,6 +82,7 @@ func LoadOwnedDriveRoots(inst *instance.Instance) (*OwnedDriveRoots, error) {
 				return nil, errors.New("owned drive page is not ordered by increasing sharing ID")
 			}
 			after = s.SID
+			roots.drives[s.SID] = true
 			id, err := s.DriveRootID()
 			if s.HasFileDriveRoot() {
 				if err == nil && id != "" {
@@ -96,6 +99,11 @@ func LoadOwnedDriveRoots(inst *instance.Instance) (*OwnedDriveRoots, error) {
 			return roots, nil
 		}
 	}
+}
+
+// OwnsDrive tells if the sharing is an active drive the instance owns.
+func (roots *OwnedDriveRoots) OwnsDrive(sharingID string) bool {
+	return roots.drives[sharingID]
 }
 
 // IsDirectoryDriveRoot checks a directory in an already verified parent chain.

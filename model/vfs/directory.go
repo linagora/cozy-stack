@@ -28,6 +28,9 @@ type DirDoc struct {
 	// Parent directory identifier
 	DirID       string `json:"dir_id,omitempty"`
 	RestorePath string `json:"restore_path,omitempty"`
+	// TrashedFrom is where the directory was when the stack put it in the
+	// trash. See TrashOrigin.
+	TrashedFrom string `json:"trashed_from,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -272,6 +275,9 @@ func ModifyDirMetadata(fs VFS, olddoc *DirDoc, patch *DocPatch) (*DirDoc, error)
 	}
 
 	newdoc.RestorePath = *patch.RestorePath
+	if newdoc.RestorePath == olddoc.RestorePath {
+		newdoc.TrashedFrom = olddoc.TrashedFrom
+	}
 	newdoc.CreatedAt = cdate
 	newdoc.UpdatedAt = *patch.UpdatedAt
 	newdoc.ReferencedBy = olddoc.ReferencedBy
@@ -317,12 +323,14 @@ func TrashDir(fs VFS, olddoc *DirDoc) (*DirDoc, error) {
 
 	trashDirID := consts.TrashDirID
 	restorePath := path.Dir(oldpath)
+	trashedFrom := trashOrigin(fs, olddoc.DirID)
 
 	var newdoc *DirDoc
 	err = tryOrUseSuffix(olddoc.DocName, conflictFormat, func(name string) error {
 		newdoc = olddoc.Clone().(*DirDoc)
 		newdoc.DirID = trashDirID
 		newdoc.RestorePath = restorePath
+		newdoc.TrashedFrom = trashedFrom
 		newdoc.DocName = name
 		newdoc.Fullpath = path.Join(TrashDirName, name)
 		newdoc.CozyMetadata = olddoc.CozyMetadata
@@ -353,6 +361,7 @@ func RestoreDir(fs VFS, olddoc *DirDoc) (*DirDoc, error) {
 		newdoc = olddoc.Clone().(*DirDoc)
 		newdoc.DirID = restoreDir.DocID
 		newdoc.RestorePath = ""
+		newdoc.TrashedFrom = ""
 		newdoc.DocName = name
 		newdoc.Fullpath = path.Join(restoreDir.Fullpath, name)
 		newdoc.CozyMetadata = olddoc.CozyMetadata
