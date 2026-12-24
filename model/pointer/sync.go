@@ -33,8 +33,18 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 			failed = err
 		}
 	}
+	// A newer sync, run by another worker while this one lost its lock, makes
+	// this one stale: it stops writing. The mark is read before each write.
+	overtaken := func() bool {
+		mark, err := readSyncMark(inst, b.Mime)
+		if err != nil {
+			step(err)
+			return true
+		}
+		return mark.After(it.AsOf)
+	}
 	remove := func(f *vfs.FileDoc) {
-		if !untouched(f) {
+		if !untouched(f) && !overtaken() {
 			step(removeIfStill(inst, b.Mime, f, untouched))
 		}
 	}
@@ -77,7 +87,9 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 		if w.OnlyIfExists || (w.Trashed != nil && *w.Trashed) {
 			continue
 		}
-		step(r.createIfNone(inst, resolver, b, item, slug))
+		if !overtaken() {
+			step(r.createIfNone(inst, resolver, b, item, slug))
+		}
 	}
 	for _, files := range current {
 		for _, f := range files {
