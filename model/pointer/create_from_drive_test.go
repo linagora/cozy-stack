@@ -97,10 +97,13 @@ func TestCreationFromAPersonalFolder(t *testing.T) {
 	_, err = time.Parse(time.RFC3339, data["updated_at"].(string))
 	require.NoError(t, err)
 
-	// A redelivery finds the pointer: nothing written, nothing told again.
+	// A redelivery finds the pointer: nothing written. The event is not sent
+	// yet (no RabbitMQ here): it is pushed again, with the same ID.
 	require.NoError(t, deliver(body))
 	require.Equal(t, file.Rev(), livePointer(t, inst, "doc").Rev())
-	require.Len(t, createdEvents(t, inst), 1)
+	again := createdEvents(t, inst)
+	require.Len(t, again, 2)
+	require.Equal(t, again[0].ID, again[1].ID)
 }
 
 func TestCreationFromAFolderThatIsGone(t *testing.T) {
@@ -145,6 +148,8 @@ func TestCreationFromAnOwnedDrive(t *testing.T) {
 		"updated_at":     data["updated_at"],
 	}, data)
 
+	// Sent: a redelivery writes and publishes nothing.
+	require.NoError(t, sentPending(inst, file.ID()))
 	require.NoError(t, deliver(body))
 	require.Equal(t, file.Rev(), livePointer(t, inst, "doc").Rev())
 	require.Len(t, createdEvents(t, inst), 1)

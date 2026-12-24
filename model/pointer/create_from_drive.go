@@ -47,7 +47,7 @@ func (r *batchRun) applyCreationFromDrive(inst *instance.Instance, b *Batch, it 
 	if it.FallbackDestination == nil {
 		return fmt.Errorf("%w: no folder the member may write to (gone, or in a drive that refuses her)", errDefinitive)
 	}
-	return r.createInFallback(b, it)
+	return r.createInFallback(inst, b, it)
 }
 
 // createInFolder creates the pointer in the folder of the creation, or in the
@@ -88,7 +88,7 @@ func (r *batchRun) createInFolder(inst *instance.Instance, b *Batch, it *BatchIt
 			}
 			return false, err
 		}
-		if err := writePending(inst, id, b.App, it.Proof, drive.SID); err != nil {
+		if err := writePending(inst, inst, mime, it.DocExternalID, id, b.App, it.Proof, drive.SID); err != nil {
 			return false, err
 		}
 		if _, err := writePointer(inst, b, it, dir, id, func() (bool, error) { return true, nil }); err != nil {
@@ -97,7 +97,7 @@ func (r *batchRun) createInFolder(inst *instance.Instance, b *Batch, it *BatchIt
 		_, err := publishPending(inst, id)
 		return false, err
 	}
-	return false, createPersonalFromDrive(inst, resolver, b, it, slug, dir)
+	return false, createPersonalFromDrive(inst, inst, resolver, b, it, slug, dir)
 }
 
 // createdBefore tells if a delivery before wrote the pointer of the
@@ -106,6 +106,23 @@ func (r *batchRun) createInFolder(inst *instance.Instance, b *Batch, it *BatchIt
 // event is published again if it is still pending.
 func createdBefore(inst *instance.Instance, b *Batch, it *BatchItem) (bool, error) {
 	mime, _ := vfs.ExtractMimeAndClass(b.Mime)
+	// Where a delivery before wrote it, as it recorded it.
+	if domain, fileID, err := createdWhere(inst, mime, it.DocExternalID); err != nil {
+		return false, err
+	} else if domain != "" {
+		dest, err := lifecycle.GetInstance(domain)
+		if err == nil {
+			var file vfs.FileDoc
+			err = couchdb.GetDoc(dest, consts.Files, fileID, &file)
+			if err == nil && matchesTrustedDocument(&file, mime, it.DocExternalID) {
+				_, err = publishPending(dest, fileID)
+				return true, err
+			}
+		}
+		if err != nil && !couchdb.IsNotFoundError(err) && !errors.Is(err, instance.ErrNotFound) {
+			return false, err
+		}
+	}
 	type candidate struct {
 		inst *instance.Instance
 		id   string
@@ -148,7 +165,7 @@ func createdBefore(inst *instance.Instance, b *Batch, it *BatchItem) (bool, erro
 
 // createInFallback creates the pointer on the fallback instance, the one of
 // the person, in the folder of the app.
-func (r *batchRun) createInFallback(b *Batch, it *BatchItem) error {
+func (r *batchRun) createInFallback(cmd *instance.Instance, b *Batch, it *BatchItem) error {
 	inst, err := lifecycle.GetInstance(it.FallbackDestination.Instance)
 	if errors.Is(err, instance.ErrNotFound) || errors.Is(err, instance.ErrIllegalDomain) {
 		return fmt.Errorf("%w: unknown fallback instance", errDefinitive)
@@ -172,13 +189,13 @@ func (r *batchRun) createInFallback(b *Batch, it *BatchItem) error {
 	if err != nil {
 		return err
 	}
-	return createPersonalFromDrive(inst, resolver, b, it, slug, nil)
+	return createPersonalFromDrive(cmd, inst, resolver, b, it, slug, nil)
 }
 
 // createPersonalFromDrive creates the personal pointer of a creation in the
 // folder, or in the folder of the app without one, unless the instance holds
 // it already.
-func createPersonalFromDrive(inst *instance.Instance, resolver *ScopeResolver, b *Batch, it *BatchItem, slug string, dir *vfs.DirDoc) error {
+func createPersonalFromDrive(cmd, inst *instance.Instance, resolver *ScopeResolver, b *Batch, it *BatchItem, slug string, dir *vfs.DirDoc) error {
 	// A newer sync of this instance, which may have dropped the tombstone of
 	// the document, wins over a creation read before it.
 	if mark, err := readSyncMark(inst, b.Mime); err != nil || it.AsOf.Before(mark) {
@@ -211,7 +228,7 @@ func createPersonalFromDrive(inst *instance.Instance, resolver *ScopeResolver, b
 	if err != nil || id == "" {
 		return err
 	}
-	if err := writePending(inst, id, b.App, it.Proof, ""); err != nil {
+	if err := writePending(cmd, inst, mime, it.DocExternalID, id, b.App, it.Proof, ""); err != nil {
 		return err
 	}
 	if _, err := writePointer(inst, b, it, dir, id, func() (bool, error) {
