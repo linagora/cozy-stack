@@ -7,17 +7,14 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
-	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
-	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/gofrs/uuid/v5"
 )
 
@@ -36,9 +33,13 @@ func isCreationFromDrive(it *BatchItem) bool {
 // of the command. A folder that is gone, or a shared drive the member may not
 // write to, sends the pointer to the folder of the app on the fallback
 // instance. Without a fallback, a folder that is gone sends it to the folder
-// of the app, and a refused member refuses the item. A pointer already there,
-// on a redelivery, changes nothing and is not told again.
+// of the app, and a refused member refuses the item. A pointer already
+// written by this command, in any of its destinations, is not written again:
+// its event is published again while it is pending.
 func (r *batchRun) applyCreationFromDrive(inst *instance.Instance, b *Batch, it *BatchItem) error {
+	if done, err := createdBefore(inst, b, it); err != nil || done {
+		return err
+	}
 	refused, err := r.createInFolder(inst, b, it)
 	if err != nil || !refused {
 		return err
@@ -87,13 +88,62 @@ func (r *batchRun) createInFolder(inst *instance.Instance, b *Batch, it *BatchIt
 			}
 			return false, err
 		}
-		doc, err := writePointer(inst, b, it, dir, id, func() (bool, error) { return true, nil })
-		if err != nil || doc == nil {
+		if err := writePending(inst, id, b.App, it.Proof, drive.SID); err != nil {
 			return false, err
 		}
-		return false, pushCreatedEvent(inst, doc, b.App, it.Proof, drive)
+		if _, err := writePointer(inst, b, it, dir, id, func() (bool, error) { return true, nil }); err != nil {
+			return false, err
+		}
+		_, err := publishPending(inst, id)
+		return false, err
 	}
 	return false, createPersonalFromDrive(inst, resolver, b, it, slug, dir)
+}
+
+// createdBefore tells if a delivery before wrote the pointer of the
+// creation, in the drive of its folder, in the personal space of the
+// instance, or on the fallback instance, whatever the rights are now. Its
+// event is published again if it is still pending.
+func createdBefore(inst *instance.Instance, b *Batch, it *BatchItem) (bool, error) {
+	mime, _ := vfs.ExtractMimeAndClass(b.Mime)
+	type candidate struct {
+		inst *instance.Instance
+		id   string
+	}
+	var candidates []candidate
+	if dir, err := inst.VFS().DirByID(it.DirID); err == nil {
+		if roots, err := sharing.LoadOwnedDriveRoots(inst); err == nil {
+			drives, _ := roots.DriveIDsContaining(dir.ID())
+			for _, d := range drives {
+				candidates = append(candidates, candidate{inst, uuid.NewV5(pointerNamespace, mime+"\x00"+it.DocExternalID+"\x00"+d).String()})
+			}
+		}
+	}
+	personalID := uuid.NewV5(pointerNamespace, mime+"\x00"+it.DocExternalID).String()
+	if it.MemberHost == "" {
+		candidates = append(candidates, candidate{inst, personalID})
+	}
+	if it.FallbackDestination != nil {
+		if fallback, err := lifecycle.GetInstance(it.FallbackDestination.Instance); err == nil {
+			candidates = append(candidates, candidate{fallback, personalID})
+		}
+	}
+	for _, c := range candidates {
+		var file vfs.FileDoc
+		err := couchdb.GetDoc(c.inst, consts.Files, c.id, &file)
+		if couchdb.IsNotFoundError(err) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if !matchesTrustedDocument(&file, mime, it.DocExternalID) {
+			continue
+		}
+		_, err = publishPending(c.inst, c.id)
+		return true, err
+	}
+	return false, nil
 }
 
 // createInFallback creates the pointer on the fallback instance, the one of
@@ -129,6 +179,11 @@ func (r *batchRun) createInFallback(b *Batch, it *BatchItem) error {
 // folder, or in the folder of the app without one, unless the instance holds
 // it already.
 func createPersonalFromDrive(inst *instance.Instance, resolver *ScopeResolver, b *Batch, it *BatchItem, slug string, dir *vfs.DirDoc) error {
+	// A newer sync of this instance, which may have dropped the tombstone of
+	// the document, wins over a creation read before it.
+	if mark, err := readSyncMark(inst, b.Mime); err != nil || it.AsOf.Before(mark) {
+		return err
+	}
 	if removed, err := removedAfter(inst, b.Mime, it.DocExternalID, it.AsOf); err != nil || removed {
 		return err
 	}
@@ -156,14 +211,17 @@ func createPersonalFromDrive(inst *instance.Instance, resolver *ScopeResolver, b
 	if err != nil || id == "" {
 		return err
 	}
-	doc, err := writePointer(inst, b, it, dir, id, func() (bool, error) {
-		held, err := resolver.heldBy(id, mime, it.DocExternalID)
-		return held == heldByThePointer, err
-	})
-	if err != nil || doc == nil {
+	if err := writePending(inst, id, b.App, it.Proof, ""); err != nil {
 		return err
 	}
-	return pushCreatedEvent(inst, doc, b.App, it.Proof, nil)
+	if _, err := writePointer(inst, b, it, dir, id, func() (bool, error) {
+		held, err := resolver.heldBy(id, mime, it.DocExternalID)
+		return held == heldByThePointer, err
+	}); err != nil {
+		return err
+	}
+	_, err = publishPending(inst, id)
+	return err
 }
 
 // creationFolder is the folder of the creation and its shared drive, or nil
@@ -195,14 +253,26 @@ func creationFolder(inst *instance.Instance, r *ScopeResolver, it *BatchItem) (*
 		}
 		return dir, nil, nil
 	}
+	// Nested drives: the one whose root is the closest to the folder first.
+	byRoot := map[string]*sharing.Sharing{}
 	for _, id := range drives {
 		s, err := sharing.FindSharing(inst, id)
 		if err != nil {
 			return nil, nil, err
 		}
-		// The roots are read once per batch: the drive may be revoked since.
-		if s.Active && (it.MemberHost == "" || writes(s, it.MemberHost)) {
+		if root, err := s.DriveRootID(); err == nil {
+			byRoot[root] = s
+		}
+	}
+	for current, depth := dir, 0; current != nil && depth < 256; depth++ {
+		if s := byRoot[current.ID()]; s != nil && s.Active && (it.MemberHost == "" || writes(s, it.MemberHost)) {
 			return dir, s, nil
+		}
+		if current.DirID == "" || current.ID() == consts.RootDirID {
+			break
+		}
+		if current, err = inst.VFS().DirByID(current.DirID); err != nil {
+			return nil, nil, err
 		}
 	}
 	return nil, nil, nil
@@ -217,38 +287,4 @@ func writes(s *sharing.Sharing, host string) bool {
 		return err == nil && strings.ToLower(u.Host) == host &&
 			m.Status == sharing.MemberStatusReady && !m.ReadOnly
 	})
-}
-
-// pushCreatedEvent pushes the job that publishes the creation, with the
-// proof of the command: the side service gives it back to Docs.
-func pushCreatedEvent(inst *instance.Instance, doc *vfs.FileDoc, app, proof string, drive *sharing.Sharing) error {
-	id, err := uuid.NewV7()
-	if err != nil {
-		return err
-	}
-	data := fileData{
-		ID:            doc.ID(),
-		DirID:         doc.DirID,
-		Name:          doc.DocName,
-		Mime:          doc.Mime,
-		Metadata:      map[string]string{"externalId": doc.Pointer.ExternalID},
-		WrittenBy:     app,
-		CreationProof: proof,
-		UpdatedAt:     doc.UpdatedAt.UTC(),
-	}
-	if doc.Pointer.Role != "" {
-		data.Metadata["externalRole"] = doc.Pointer.Role
-	}
-	if data.UpdatedAt.IsZero() {
-		data.UpdatedAt = time.Now().UTC()
-	}
-	if drive != nil {
-		data.DriveID, data.DriveName = drive.SID, drive.Description
-	}
-	raw, err := job.NewMessage(&eventMessage{ID: id.String(), Type: rabbitmq.RoutingKeyDriveFileCreated, Data: data})
-	if err != nil {
-		return err
-	}
-	_, err = job.System().PushJob(inst, &job.JobRequest{WorkerType: WorkerEvents, Message: raw})
-	return err
 }

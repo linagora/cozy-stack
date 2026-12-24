@@ -127,6 +127,9 @@ func workEvent(ctx *job.TaskContext) error {
 			ctx.Logger().Errorf("Cannot drop the later retry of the event %s: %s", msg.ID, errd)
 		}
 	}
+	if err == nil && msg.Type == rabbitmq.RoutingKeyDriveFileCreated {
+		return sentPending(ctx.Instance, msg.Data.ID)
+	}
 	return err
 }
 
