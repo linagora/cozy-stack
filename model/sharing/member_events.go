@@ -52,12 +52,13 @@ func (s *Sharing) driveMemberRemoved(inst *instance.Instance, m *Member, wasRead
 }
 
 // publishesMemberChanges tells if the changes of the members of the drive are
-// published: pointers.member_events is on, and the drive holds a pointer of
-// a side service. That is read once for the sharing in memory, before the
+// published: pointers.member_events is on and the drive holds a pointer of a
+// side service, or pointers.drive_events is on. That is read once for the sharing in memory, before the
 // operation deletes the drive. When it cannot be read, the change is
 // published: a lost removal would leave the member her access.
 func (s *Sharing) publishesMemberChanges(inst *instance.Instance) bool {
-	if !s.Owner || !s.Drive || OnDriveMemberChange == nil || !config.GetConfig().PointerMemberEvents {
+	conf := config.GetConfig()
+	if !s.Owner || !s.Drive || OnDriveMemberChange == nil || !(conf.PointerMemberEvents || conf.PointerDriveEvents) {
 		return false
 	}
 	if s.holdsPointers == nil {

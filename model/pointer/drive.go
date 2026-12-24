@@ -157,7 +157,7 @@ type driveMember struct {
 // describeDrive publishes the state of a shared drive its owner holds: its
 // members and their roles, for the side service that gives them the documents
 // of the drive. A drive the instance does not own, or that holds no pointer of
-// the types of the sender, publishes nothing. Only the members who see the
+// the types of the sender (unless the events of every drive are on), publishes nothing. Only the members who see the
 // drive are named by their e-mail.
 func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.PointerSender, body []byte) error {
 	var req describeRequest
@@ -191,16 +191,20 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 	if !s.Drive || !s.Owner || !s.Active {
 		return describeMalformed("%s is no active drive the instance owns", req.SharingID)
 	}
-	resolver, err := NewScopeResolver(inst)
-	if err != nil {
-		return err
-	}
-	holds := false
-	for _, mime := range sender.Mimes {
-		if holds, err = resolver.DriveHolds(s, mime); err != nil {
+	// With the events of every drive on, any sender is told the drives
+	// without its pointers.
+	holds := followsEveryDrive()
+	if !holds {
+		resolver, err := NewScopeResolver(inst)
+		if err != nil {
 			return err
-		} else if holds {
-			break
+		}
+		for _, mime := range sender.Mimes {
+			if holds, err = resolver.DriveHolds(s, mime); err != nil {
+				return err
+			} else if holds {
+				break
+			}
 		}
 	}
 	if !holds {
