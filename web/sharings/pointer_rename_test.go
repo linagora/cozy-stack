@@ -7,14 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
-	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/require"
 )
 
@@ -111,20 +109,6 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 		}
 		require.Equal(t, 1, found, "the rename must enqueue exactly one event on the owner")
 	}
-
-	events := testutils.CaptureEvents(env.acme)
-	patchName(fileID, "Disabled.docs-note")
-	checkSaved("Disabled.docs-note")
-	require.Empty(t, events(t), "no rename capture by default")
-	require.Empty(t, readJobs(), "no rename job by default")
-
-	const flag = "drive.pointer_rename_events.enabled"
-	// The HTTP owner server and the same-stack proxy load the instance differently.
-	env.acme.FeatureFlags = map[string]interface{}{flag: true}
-	owner, err := instance.Get(env.acme.Domain)
-	require.NoError(t, err)
-	owner.FeatureFlags = env.acme.FeatureFlags
-	require.NoError(t, instance.Update(owner))
 
 	// The HTTP proxy forwards only the drive credential; it identifies no actor.
 	patchName(fileID, "Through HTTP.docs-note")
