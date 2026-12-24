@@ -796,8 +796,7 @@ func applyPatch(c echo.Context, inst *instance.Instance, s *sharing.Sharing, pat
 }
 
 func captureDriveRename(c echo.Context, inst *instance.Instance, s *sharing.Sharing, old, file *vfs.FileDoc) {
-	if file.Trashed || file.DocName == old.DocName || file.DirID != old.DirID || file.Mime != old.Mime ||
-		!pointer.ShouldCaptureRename(inst, file) {
+	if !pointer.RenamedWithin(old, file) {
 		return
 	}
 	root, err := s.DriveRootID()
@@ -812,7 +811,7 @@ func captureDriveRename(c echo.Context, inst *instance.Instance, s *sharing.Shar
 		return
 	}
 	if s.HasFileDriveRoot() || slices.ContainsFunc(dirs, func(dir *vfs.DirDoc) bool { return dir.ID() == root }) {
-		middlewares.RecordWrite(c, capture.Renamed, capture.FileItem(file))
+		middlewares.RecordRename(c, capture.FileItem(file), capture.FileItem(old))
 	}
 }
 

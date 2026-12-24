@@ -870,11 +870,14 @@ func applyPatch(c echo.Context, fs vfs.VFS, patch *docPatch) (err error) {
 				sharing.UpdateSharingDescriptionIfNeeded(middlewares.GetInstance(c), dir.ReferencedBy, dir.DocName)
 			}
 		} else {
-			oldFileName := file.DocName
+			old := file
 			UpdateFileCozyMetadata(c, file, false)
 			file, err = vfs.ModifyFileMetadata(fs, file, &patch.DocPatch)
-			if err == nil && patch.Name != nil && oldFileName != *patch.Name {
+			if err == nil && patch.Name != nil && old.DocName != *patch.Name {
 				sharing.UpdateSharingDescriptionIfNeeded(middlewares.GetInstance(c), file.ReferencedBy, file.DocName)
+			}
+			if err == nil {
+				recordRename(c, old, file)
 			}
 		}
 	}
@@ -943,11 +946,14 @@ func applyPatches(c echo.Context, fs vfs.VFS, patches []*docPatch) (errors []*js
 				sharing.UpdateSharingDescriptionIfNeeded(middlewares.GetInstance(c), dir.ReferencedBy, dir.DocName)
 			}
 		} else if file != nil {
-			oldFileName := file.DocName
+			old := file
 			UpdateFileCozyMetadata(c, file, false)
 			file, errp = vfs.ModifyFileMetadata(fs, file, &patch.DocPatch)
-			if errp == nil && patch.Name != nil && oldFileName != *patch.Name {
+			if errp == nil && patch.Name != nil && old.DocName != *patch.Name {
 				sharing.UpdateSharingDescriptionIfNeeded(middlewares.GetInstance(c), file.ReferencedBy, file.DocName)
+			}
+			if errp == nil {
+				recordRename(c, old, file)
 			}
 		}
 		if errp != nil {

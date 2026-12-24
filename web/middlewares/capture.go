@@ -16,10 +16,18 @@ import (
 // OriginFromReq, it gives nothing when the request has no actor.
 func RecordWrite(c echo.Context, action capture.Action, item capture.Item) {
 	if origin := OriginFromReq(c); origin != nil {
-		if action == capture.Renamed && !canAttributeRename(c, origin) {
+		capture.Record(GetInstance(c), capture.Event{Action: action, Item: item, Origin: *origin})
+	}
+}
+
+// RecordRename gives the event of a file renamed within its folder, with the
+// file as it was before.
+func RecordRename(c echo.Context, item, before capture.Item) {
+	if origin := OriginFromReq(c); origin != nil {
+		if !canAttributeRename(c, origin) {
 			origin.Actor = capture.Actor{Anonymous: true}
 		}
-		capture.Record(GetInstance(c), capture.Event{Action: action, Item: item, Origin: *origin})
+		capture.Record(GetInstance(c), capture.Event{Action: capture.Renamed, Item: item, Before: &before, Origin: *origin})
 	}
 }
 
