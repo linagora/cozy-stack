@@ -783,6 +783,11 @@ contexts:
 # pointers:
 #   commands: true
 #   member_events: true
+#   # Off by default, and independent of member_events: publishes the creation
+#   # and the removal of every shared drive, its members, and answers the
+#   # describe, whether or not the drive holds a pointer of a sender. The
+#   # events go to every reader of activity, drive names and e-mails included.
+#   drive_events: true
 #   senders:
 #     - user: twake-docs
 #       app: docs-side-service

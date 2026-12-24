@@ -429,6 +429,9 @@ func (s *Sharing) Create(inst *instance.Instance) (*permission.Permission, error
 	if err := couchdb.CreateDoc(inst, s); err != nil {
 		return nil, err
 	}
+	if s.Owner && s.Drive && OnDriveCreated != nil {
+		OnDriveCreated(inst, s, time.Now().UTC())
+	}
 	if rule := s.FirstFilesRule(); rule != nil && rule.Selector != couchdb.SelectorReferencedBy {
 		if err := s.AddReferenceForSharing(inst, rule); err != nil {
 			inst.Logger().WithNamespace("sharing").

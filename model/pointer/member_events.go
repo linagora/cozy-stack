@@ -24,6 +24,7 @@ var memberEventTypes = map[sharing.MemberChange]string{
 func init() {
 	sharing.OnDriveMemberChange = memberChanged
 	sharing.DriveHoldsPointers = driveHoldsPointers
+	sharing.OnDriveCreated = driveCreated
 }
 
 // memberData is the data of a com.twake.drive.sharing.member event, as the
@@ -125,11 +126,43 @@ func driveHoldsPointers(inst *instance.Instance, s *sharing.Sharing) (bool, erro
 }
 
 func memberRequest(inst *instance.Instance, msg *eventMessage) rabbitmq.PublishRequest {
+	return driveRequest(inst, msg.ID, msg.Type, msg.Time, msg.Member)
+}
+
+func driveRequest(inst *instance.Instance, id, typ string, at time.Time, data any) rabbitmq.PublishRequest {
 	return rabbitmq.ActivityRequest(inst.ContextName, rabbitmq.CloudEvent{
-		ID:       msg.ID,
-		Type:     msg.Type,
-		Time:     msg.Time,
+		ID:       id,
+		Type:     typ,
+		Time:     at,
 		TwakeOrg: inst.OrgID,
-		Data:     msg.Member,
+		Data:     data,
 	})
+}
+
+// followsEveryDrive tells if every shared drive is told, not only those that
+// hold a pointer of a side service (pointers.drive_events).
+func followsEveryDrive() bool {
+	return config.GetConfig().PointerDriveEvents
+}
+
+// driveCreated pushes the job that publishes the state of a shared drive just
+// created, for the side services that keep a space per drive.
+func driveCreated(inst *instance.Instance, s *sharing.Sharing, at time.Time) {
+	if !followsEveryDrive() {
+		return
+	}
+	log := inst.Logger().WithNamespace("pointer")
+	id, err := uuid.NewV7()
+	if err != nil {
+		log.Errorf("Cannot push the creation event of drive %s: %s", s.SID, err)
+		return
+	}
+	state := stateOfDrive(inst, s, at)
+	raw, err := job.NewMessage(&eventMessage{ID: id.String(), Type: rabbitmq.RoutingKeyDriveCreated, Created: &state})
+	if err == nil {
+		_, err = job.System().PushJob(inst, &job.JobRequest{WorkerType: WorkerEvents, Message: raw})
+	}
+	if err != nil {
+		log.Errorf("Cannot push the creation event of drive %s: %s", s.SID, err)
+	}
 }

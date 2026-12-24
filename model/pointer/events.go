@@ -121,9 +121,12 @@ func workEvent(ctx *job.TaskContext) error {
 // RabbitMQ for the context, no side service reads the events, and it is not.
 func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) (bool, error) {
 	var req rabbitmq.PublishRequest
-	if msg.Member != nil {
+	switch {
+	case msg.Member != nil:
 		req = memberRequest(inst, msg)
-	} else {
+	case msg.Created != nil:
+		req = driveRequest(inst, msg.ID, msg.Type, msg.Created.At, msg.Created)
+	default:
 		var email string
 		if ownerSub(inst, msg.Data.By) != "" {
 			// The e-mail only helps the side service find the owner.
@@ -148,6 +151,8 @@ type eventMessage struct {
 	// instead of Data.
 	Time   time.Time   `json:"time,omitzero"`
 	Member *memberData `json:"member,omitempty"`
+	// Created is the state of a drive that was just created, instead of Data.
+	Created *driveState `json:"created,omitempty"`
 }
 
 // fileData is the data of a com.twake.drive.file event, as the side services

@@ -406,6 +406,18 @@ before a revocation deletes the drive, and the `pointer-events` job
 publishes what was pushed. The service gives the members of the drive the
 documents of the drive. The logs name the drive only.
 
+With `pointers.drive_events: true` (off by default, and on its own: it does not
+need `member_events`), the owner publishes
+`com.twake.drive.sharing.drive.created.v1` when a shared drive is created,
+whether or not it holds a pointer of a side service. `time` is when the drive
+is saved; `data` has the same fields as
+`com.twake.drive.sharing.drive.state.v1` (`sharing_id`, `instance`, `name`,
+`file_ids`, `members`, `at`).
+
+These events go to every reader of `activity`, Docs included, with the name of
+every shared drive and the e-mails of its ready members. That is accepted: the
+readers are platform services behind the authentication of RabbitMQ.
+
 The publisher selects the instance context's RabbitMQ node, falling back
 to `default` if no exact match exists. Restrict who can publish and consume
 on the broker: neither `source` nor `twakeorg` authenticates a sender.

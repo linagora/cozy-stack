@@ -206,6 +206,17 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 	if !holds {
 		return describeMalformed("%s holds no pointer of the sender", req.SharingID)
 	}
+	state := stateOfDrive(inst, s, at)
+	event, err := rabbitmq.NewActivityRequest(inst.ContextName, RoutingKeyDriveState, inst.OrgID, state)
+	if err != nil {
+		return err
+	}
+	return pub.Publish(ctx, event)
+}
+
+// stateOfDrive is the state of a drive its owner holds, as the describe and the
+// creation of a drive tell it.
+func stateOfDrive(inst *instance.Instance, s *sharing.Sharing, at time.Time) driveState {
 	state := driveState{SharingID: s.SID, Instance: inst.Domain, Name: s.Description, FileIDs: []string{}, Members: []driveMember{}, At: at}
 	if rule := s.FirstFilesRule(); rule != nil {
 		state.FileIDs = rule.Values
@@ -229,11 +240,7 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 		}
 		state.Members = append(state.Members, member)
 	}
-	event, err := rabbitmq.NewActivityRequest(inst.ContextName, RoutingKeyDriveState, inst.OrgID, state)
-	if err != nil {
-		return err
-	}
-	return pub.Publish(ctx, event)
+	return state
 }
 
 func describeMalformed(format string, args ...any) error {
