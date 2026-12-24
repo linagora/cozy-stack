@@ -104,7 +104,7 @@ func (r *batchRun) applyDrive(inst *instance.Instance, b *Batch, it *BatchItem) 
 }
 
 // restoresIntoItsDrive tells if the folder a restore would put the pointer
-// in is in one of the drives it was trashed from.
+// in is only in drives it was trashed from.
 func restoresIntoItsDrive(inst *instance.Instance, resolver *ScopeResolver, file *vfs.FileDoc) (bool, error) {
 	destination, err := restoreDestination(inst.VFS(), file)
 	if err != nil || destination == "" {
@@ -127,7 +127,9 @@ func restoresIntoItsDrive(inst *instance.Instance, resolver *ScopeResolver, file
 		if err != nil {
 			return false, nil
 		}
-		return slices.ContainsFunc(drives, func(id string) bool { return slices.Contains(origin, id) }), nil
+		// Every drive of the destination is one it was trashed from: a
+		// restore never makes it visible in another one.
+		return len(drives) > 0 && !slices.ContainsFunc(drives, func(id string) bool { return !slices.Contains(origin, id) }), nil
 	}
 }
 
