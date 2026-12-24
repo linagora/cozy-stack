@@ -1,11 +1,13 @@
 package pointer
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/sharing"
+	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/messaging"
@@ -135,6 +137,50 @@ func TestTheCheckOfACreationWithoutItsFileDropsTheRecord(t *testing.T) {
 	var pending couchdb.JSONDoc
 	require.True(t, couchdb.IsNotFoundError(couchdb.GetDoc(inst, consts.PointerSyncs, pendingID("never-written"), &pending)))
 	require.Empty(t, pendingChecks(t, inst))
+}
+
+// The job that sends the event of a creation drops its record, so a later
+// delivery publishes nothing; a failed send keeps it.
+func TestTheJobThatSendsACreationDropsItsRecord(t *testing.T) {
+	inst := pointerInstance(t)
+	dir, err := EnsureFolder(inst, "docsng")
+	require.NoError(t, err)
+	body := batchOf(creationOf(inst, "doc", dir.ID()))
+	require.NoError(t, deliver(body))
+	file := livePointer(t, inst, "doc")
+	events := createdEvents(t, inst)
+	require.Len(t, events, 1)
+	run := func(pub messaging.Publisher) error {
+		raw, err := job.NewMessage(&events[0])
+		require.NoError(t, err)
+		ctx, cancel := job.NewTaskContext(WorkerEvents+"/0", &job.Job{JobID: "job", Domain: inst.Domain, Message: raw}, inst)
+		defer cancel()
+		ctx.Publisher = pub
+		return workEvent(ctx)
+	}
+	var pending couchdb.JSONDoc
+
+	require.Error(t, run(publisherFunc(func(messaging.PublishRequest) error { return errors.New("broker down") })))
+	require.NoError(t, couchdb.GetDoc(inst, consts.PointerSyncs, pendingID(file.ID()), &pending), "kept after a failed send")
+
+	require.NoError(t, run(publisherFunc(func(messaging.PublishRequest) error { return nil })))
+	require.True(t, couchdb.IsNotFoundError(couchdb.GetDoc(inst, consts.PointerSyncs, pendingID(file.ID()), &pending)), "dropped once sent")
+	require.NoError(t, deliver(body))
+	require.Len(t, createdEvents(t, inst), 1, "a later delivery publishes nothing")
+}
+
+// A personal folder shared by a sharing is not used, as for any personal
+// pointer: the pointer goes to the folder of the app.
+func TestACreationInASharedPersonalFolderGoesToTheAppFolder(t *testing.T) {
+	inst := pointerInstance(t)
+	shared, err := vfs.Mkdir(inst.VFS(), "/Shared", nil)
+	require.NoError(t, err)
+	require.NoError(t, couchdb.CreateDoc(inst, &sharing.Sharing{Owner: true, Active: true, Description: "Shared",
+		Rules: []sharing.Rule{{Title: "Shared", DocType: consts.Files, Values: []string{shared.ID()}}}}))
+
+	require.NoError(t, deliver(batchOf(creationOf(inst, "doc", shared.ID()))))
+	file := livePointer(t, inst, "doc")
+	require.Equal(t, "/Docs/Plan.docs-note", pathOf(t, inst, file))
 }
 
 // Without RabbitMQ, the event of a creation is not sent: it stays pending.
