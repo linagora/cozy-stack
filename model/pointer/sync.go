@@ -34,14 +34,19 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 		}
 	}
 	// A newer sync, run by another worker while this one lost its lock, makes
-	// this one stale: it stops writing. The mark is read before each write.
+	// this one stale: it stops, and writes nothing more. The mark is read
+	// before each write.
+	stopped := false
 	overtaken := func() bool {
+		if stopped {
+			return true
+		}
 		mark, err := readSyncMark(inst, b.Mime)
 		if err != nil {
 			step(err)
-			return true
 		}
-		return mark.After(it.AsOf)
+		stopped = err != nil || mark.After(it.AsOf)
+		return stopped
 	}
 	remove := func(f *vfs.FileDoc) {
 		if !untouched(f) && !overtaken() {
@@ -49,6 +54,9 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 		}
 	}
 	for _, w := range it.Wanted {
+		if overtaken() {
+			break
+		}
 		files := current[w.DocExternalID]
 		delete(current, w.DocExternalID)
 		kept := pick(files)
@@ -79,7 +87,7 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 				}
 			}
 			// An unchanged pointer is not written: the mark tells the older commands.
-			if !untouched(kept) && !unchanged(kept, w) {
+			if !untouched(kept) && !unchanged(kept, w) && !overtaken() {
 				step(updatePointer(inst, b, item, kept))
 			}
 			continue
@@ -98,6 +106,10 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 	}
 	if failed != nil {
 		return failed
+	}
+	if stopped {
+		// The newer sync stands: its mark is the one.
+		return refused
 	}
 	if err := writeSyncMark(inst, b.Mime, it.AsOf); err != nil {
 		return err
