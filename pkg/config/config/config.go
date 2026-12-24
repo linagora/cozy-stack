@@ -166,6 +166,10 @@ type Config struct {
 	// PointerRenameEvents turns on the events of the pointers renamed in
 	// Drive.
 	PointerRenameEvents bool
+	// PointerDriveEvents turns on the events of every shared drive, whether or
+	// not it holds a pointer: its creation, its removal and its members, and
+	// the answer to a describe.
+	PointerDriveEvents bool
 	// PointerSenders are the side services that may send pointer commands,
 	// each named by its RabbitMQ user, with the mime types it may write.
 	PointerSenders []PointerSender
@@ -1422,6 +1426,7 @@ func UseViper(v *viper.Viper) error {
 	config.PointerWorkers = v.GetInt("pointers.workers")
 	config.PointerMemberEvents = v.GetBool("pointers.member_events")
 	config.PointerRenameEvents = v.GetBool("pointers.rename_events")
+	config.PointerDriveEvents = v.GetBool("pointers.drive_events")
 	if err = v.UnmarshalKey("pointers.senders", &config.PointerSenders); err != nil {
 		return fmt.Errorf(`failed to parse the config for "pointers.senders": %w`, err)
 	}

@@ -29,6 +29,11 @@ const (
 // or at when it has none.
 var OnDriveMemberChange func(inst *instance.Instance, s *Sharing, change MemberChange, m Member, traced, at time.Time)
 
+// OnDriveCreated is called by the owner of a shared drive once it is saved. The
+// package of the pointers sets it: it tells the side services that follow every
+// drive. A failure there never fails the sharing.
+var OnDriveCreated func(inst *instance.Instance, s *Sharing, at time.Time)
+
 // DriveHoldsPointers tells if a drive holds a pointer of a side service that
 // an app of the instance declares. The package of the pointers sets it.
 var DriveHoldsPointers func(inst *instance.Instance, s *Sharing) (bool, error)
