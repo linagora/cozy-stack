@@ -1,7 +1,7 @@
 ## 2026-12-24, [Tech] A worker that lost the lock of the pointers can still write
 
 - Decision: proposed, not decided yet. The commands of an instance take the `pointers` long-operation lock, renewed while held. When a renewal fails (Redis unreachable, a worker paused past the lease), the worker is not told: `Extend` returns the loss to the renewal loop of `pkg/lock`, which logs it and stops renewing, and nothing fences the writes. The stack adds a partial guard and no fencing:
-  - a sync reads the sync mark again before each removal and each creation, and stops writing when a newer sync wrote it;
+  - a sync reads the sync mark again before each write (a removal, a creation, an update of a kept pointer), and stops as a whole when a newer sync wrote it;
   - a creation takes an ID drawn from the document, so a second writer commits no second file (CouchDB refuses it, on every storage).
 - What stays possible: an old worker that is not overtaken by a newer sync (no newer mark) can still remove a pointer a newer personal command kept. Rereading the file does not see that case, as the kept file did not change revision; and the refusal of a stale destroy exists on Afero only. The pointer then comes back with the next sync of the service, up to a night later and only if the sync runs, in the folder of the app, without its place or its name.
 - Decided by: not decided yet. Proposed by the agent that wrote the PR, after R3 of Christophe Thiriot's second review of [#5749](https://github.com/linagora/cozy-stack/pull/5749) (and R2 of the first review of #5747), with reviews A r9 and B r9; Crash-- (CTO) and Christophe Thiriot confirm or reject it.
