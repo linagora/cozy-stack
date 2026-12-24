@@ -60,7 +60,7 @@ func (h commandHandler) Handle(ctx context.Context, d amqp.Delivery) error {
 	var err error
 	switch d.RoutingKey {
 	case RoutingKeyBatch:
-		run := &batchRun{apps: map[string]string{}, resolvers: map[string]*ScopeResolver{}}
+		run := &batchRun{apps: map[string]string{}}
 		err = handleBatch(d.Body, sender, instanceKey, 1, run.applyCommand)
 	case RoutingKeyDescribe:
 		err = describeDrive(ctx, h.publisher, sender, d.Body)
@@ -112,26 +112,12 @@ type batchRun struct {
 	mu sync.Mutex
 	// apps is the app of the pointers, by instance.
 	apps map[string]string
-	// resolvers hold the shared drive roots of each instance: the pointer
-	// writes do not change them, and a drive shared during the batch is seen
-	// by the next one.
-	resolvers map[string]*ScopeResolver
 }
 
+// resolver reads the drive roots and the folders again for each command: a
+// folder moved, or a drive made, between two items changes the scope.
 func (r *batchRun) resolver(inst *instance.Instance) (*ScopeResolver, error) {
-	r.mu.Lock()
-	resolver, ok := r.resolvers[inst.Domain]
-	r.mu.Unlock()
-	if ok {
-		return resolver, nil
-	}
-	resolver, err := NewScopeResolver(inst)
-	if err == nil {
-		r.mu.Lock()
-		r.resolvers[inst.Domain] = resolver
-		r.mu.Unlock()
-	}
-	return resolver, err
+	return NewScopeResolver(inst)
 }
 
 func (r *batchRun) applyCommand(b *Batch, it *BatchItem) error {

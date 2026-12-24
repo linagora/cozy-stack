@@ -35,7 +35,8 @@ func isDriveCommand(it *BatchItem) bool {
 		return false
 	}
 	return it.Scope == ScopeDrive && it.FileID == "" && it.DirID == "" && it.MemberHost == "" &&
-		it.FallbackDestination == nil && it.Proof == "" && len(it.Wanted) == 0 && validRole(it.Role)
+		it.FallbackDestination == nil && it.Proof == "" && len(it.Wanted) == 0 && validRole(it.Role) &&
+		len(it.DocExternalID) <= maxExternalID
 }
 
 // applyDrive applies a command on every pointer of the document in the shared
@@ -62,6 +63,14 @@ func (r *batchRun) applyDrive(inst *instance.Instance, b *Batch, it *BatchItem) 
 	for _, file := range files {
 		if file.Pointer.AsOf.After(it.AsOf) {
 			continue
+		}
+		if file.Trashed && it.Op == OpRestore {
+			// The children of a trashed folder keep their own dates.
+			if at, err := resolver.trashedAt(file); err != nil {
+				return err
+			} else if at.After(it.AsOf) {
+				continue
+			}
 		}
 		switch it.Op {
 		case OpEnsure:
@@ -120,7 +129,7 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 		return describeMalformed("missing instance or sharing_id")
 	}
 	inst, err := lifecycle.GetInstance(req.Instance)
-	if errors.Is(err, instance.ErrNotFound) {
+	if errors.Is(err, instance.ErrNotFound) || errors.Is(err, instance.ErrIllegalDomain) {
 		return describeMalformed("unknown instance")
 	}
 	if err != nil {

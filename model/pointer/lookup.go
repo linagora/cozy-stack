@@ -303,7 +303,9 @@ func dateOfTrash(cozyMetadata *vfs.FilesCozyMetadata, updatedAt time.Time) time.
 }
 
 // drivePlacementAt is the place of a folder of a drive at a time: in the drive
-// if one holding it existed then, else personal.
+// if one holding it existed then and its folders have not moved since, in no
+// known place if they moved (an older drive may have taken the place of a
+// personal folder), else personal.
 func (r *ScopeResolver) drivePlacementAt(dirID string, at time.Time) (placement, error) {
 	drives, err := r.roots.DriveIDsContaining(dirID)
 	if err != nil {
@@ -314,11 +316,39 @@ func (r *ScopeResolver) drivePlacementAt(dirID string, at time.Time) (placement,
 		if err != nil {
 			return placeUnknown, err
 		}
-		if !s.CreatedAt.After(at) {
-			return placeDrive, nil
+		if s.CreatedAt.After(at) {
+			continue
 		}
+		rootID, err := s.DriveRootID()
+		if err != nil {
+			return placeUnknown, err
+		}
+		if stable, err := r.unmovedSince(dirID, rootID, at); err != nil || !stable {
+			return placeUnknown, err
+		}
+		return placeDrive, nil
 	}
 	return placePersonal, nil
+}
+
+// unmovedSince tells if the folder and its ancestors up to the root of the
+// drive were last written before the time: a move or a rename after it may
+// have changed what the path of the folder named then.
+func (r *ScopeResolver) unmovedSince(dirID, rootID string, at time.Time) (bool, error) {
+	for id, depth := dirID, 0; depth < 256; depth++ {
+		dir, err := r.inst.VFS().DirByID(id)
+		if err != nil {
+			return false, err
+		}
+		if dir.UpdatedAt.After(at) {
+			return false, nil
+		}
+		if id == rootID || dir.DirID == "" {
+			return true, nil
+		}
+		id = dir.DirID
+	}
+	return false, nil
 }
 
 // restorePath is the folder a file in the trash comes from: its own restore
@@ -528,6 +558,10 @@ func (r *ScopeResolver) DriveHolds(s *sharing.Sharing, mime string) (bool, error
 		}
 		dirID := file.DirID
 		if file.Trashed || file.RestorePath != "" {
+			// The rule of the commands: trashed before the drive, it is not one.
+			if place, err := r.placementOf(file); err != nil || place != placeDrive {
+				return false, err
+			}
 			origin, err := r.restorePath(file)
 			if err != nil || origin == "" {
 				return false, err
