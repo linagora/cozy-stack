@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
@@ -30,10 +31,7 @@ func memberEvents(t *testing.T, inst *instance.Instance) []eventMessage {
 
 func TestDriveMemberEvents(t *testing.T) {
 	inst := pointerInstance(t)
-	conf := config.GetConfig()
-	senders := conf.PointerSenders
-	conf.PointerSenders = []config.PointerSender{testSenderConfig}
-	t.Cleanup(func() { conf.PointerSenders = senders })
+	withPointerSenders(t)
 	s, root := ownedDrive(t, inst)
 	bob := s.Members[1]
 	publish := func(msg *eventMessage) []rabbitmq.PublishRequest {
@@ -53,7 +51,14 @@ func TestDriveMemberEvents(t *testing.T) {
 	holds, err = driveHoldsPointers(inst, s)
 	require.NoError(t, err)
 	require.True(t, holds)
-	sharing.OnDriveMemberChange(inst, s, sharing.MemberRemoved, bob)
+	// R9: the publication is an explicit setting, off by default, whatever
+	// the senders are.
+	config.GetConfig().PointerMemberEvents = false
+	holds, err = driveHoldsPointers(inst, s)
+	require.NoError(t, err)
+	require.False(t, holds)
+	config.GetConfig().PointerMemberEvents = true
+	sharing.OnDriveMemberChange(inst, s, sharing.MemberRemoved, bob, time.Now().UTC())
 	events := memberEvents(t, inst)
 	require.Len(t, events, 1)
 	removed := events[0]
@@ -83,7 +88,7 @@ func TestDriveMemberEvents(t *testing.T) {
 	}, event.Data)
 
 	// A member named by neither her instance nor her e-mail tells nothing.
-	sharing.OnDriveMemberChange(inst, s, sharing.MemberAdded, sharing.Member{Status: sharing.MemberStatusReady})
+	sharing.OnDriveMemberChange(inst, s, sharing.MemberAdded, sharing.Member{Status: sharing.MemberStatusReady}, time.Now().UTC())
 	require.Len(t, memberEvents(t, inst), 1)
 
 	// Once pushed, the event is published even when the drive is gone since.
@@ -95,10 +100,7 @@ func TestDriveMemberEvents(t *testing.T) {
 // nothing, so a change of her right tells nothing.
 func TestDriveMemberEventFromTheSharing(t *testing.T) {
 	inst := pointerInstance(t)
-	conf := config.GetConfig()
-	senders := conf.PointerSenders
-	conf.PointerSenders = []config.PointerSender{testSenderConfig}
-	t.Cleanup(func() { conf.PointerSenders = senders })
+	withPointerSenders(t)
 	s, root := ownedDrive(t, inst)
 	pointerFile(t, inst, root.ID(), "Plan.docs-note", "doc")
 
