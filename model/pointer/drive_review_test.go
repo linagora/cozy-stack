@@ -54,8 +54,8 @@ func TestDriveMovedOnThePathOfATrashedPersonalPointer(t *testing.T) {
 	proj, err := vfs.Mkdir(fs, "/Proj", nil)
 	require.NoError(t, err)
 	file := pointerFile(t, inst, proj.ID(), "Plan.docs-note", "doc")
-	trashed := time.Now().Add(-time.Minute).UTC()
-	file.CozyMetadata.TrashedAt = &trashed
+	// Real dates: the folder and the drive are older than the trash, which is
+	// now, and the drive is renamed on the freed path after it.
 	_, err = vfs.TrashFile(fs, file)
 	require.NoError(t, err)
 	require.NoError(t, fs.DestroyDirAndContent(proj, fs.EnsureErased))
@@ -63,9 +63,31 @@ func TestDriveMovedOnThePathOfATrashedPersonalPointer(t *testing.T) {
 	_, err = vfs.ModifyDirMetadata(fs, old, &vfs.DocPatch{Name: &name})
 	require.NoError(t, err)
 
-	require.NoError(t, deliver(batchOf(commandOf(inst, OpRemove, "doc", time.Now().UTC(), `,"scope":"drive"`))))
+	later := time.Now().Add(time.Second).UTC()
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpRestore, "doc", later, `,"scope":"drive"`))))
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpRemove, "doc", later.Add(time.Second), `,"scope":"drive"`))))
+	stored, err := fs.FileByID(file.ID())
+	require.NoError(t, err, "the drive did not hold the pointer when it went to the trash")
+	require.True(t, stored.Trashed, "nor does a drive restore put it in the drive")
+}
+
+// A file trashed before the stack wrote the trace of its place is in no known
+// place: no command touches it, and no second pointer is made next to it.
+func TestAPointerTrashedWithoutATraceIsInNoKnownPlace(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	_, root := ownedDrive(t, inst)
+	file := pointerFile(t, inst, root.ID(), "Plan.docs-note", "doc")
+	trashed, err := vfs.TrashFile(fs, file)
+	require.NoError(t, err)
+	trashed.TrashedFrom = ""
+	require.NoError(t, couchdb.UpdateDoc(inst, trashed))
+
+	later := time.Now().Add(time.Second).UTC()
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpRemove, "doc", later, `,"scope":"drive"`))))
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpRemove, "doc", later.Add(time.Second), ""))))
 	_, err = fs.FileByID(file.ID())
-	require.NoError(t, err, "the drive did not hold that path when the pointer went to the trash")
+	require.NoError(t, err, "neither the drive nor the personal remove takes it")
 }
 
 // R5: describe follows the placement of the commands: a pointer trashed
