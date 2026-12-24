@@ -50,9 +50,23 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 		item := &BatchItem{Op: OpEnsure, Instance: it.Instance, DocExternalID: w.DocExternalID, Name: w.Name,
 			Role: w.Role, OnlyIfExists: w.OnlyIfExists, Trashed: w.Trashed, AsOf: it.AsOf}
 		if kept != nil {
-			if err := completeFile(inst, kept); err != nil {
-				step(err)
-				continue
+			if !kept.Trashed {
+				if err := completeFile(inst, kept); err != nil {
+					step(err)
+					continue
+				}
+				// Read again: a completion writes a new revision.
+				var err error
+				if kept, err = inst.VFS().FileByID(kept.ID()); err != nil {
+					step(err)
+					continue
+				}
+			} else if w.Trashed != nil && !*w.Trashed {
+				// Restored by the sync: never into a drive, as by a restore.
+				if err := restoreOutOfDrives(inst, resolver, slug, kept); err != nil {
+					step(err)
+					continue
+				}
 			}
 			// An unchanged pointer is not written: the mark tells the older commands.
 			if !untouched(kept) && !unchanged(kept, w) {
