@@ -250,6 +250,33 @@ func TestPersonalRemoveOfAPointerTrashedBeforeItsDrive(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestPersonalRestoreOfAPointerTrashedBeforeItsDrive(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	t0 := time.Now().Add(-time.Hour).UTC()
+	require.NoError(t, deliver(batchOf(ensureAt(inst, "doc", "Plan.docs-note", t0))))
+	projects, err := vfs.Mkdir(fs, "/Projects", nil)
+	require.NoError(t, err)
+	pointer := livePointer(t, inst, "doc")
+	moved, err := vfs.ModifyFileMetadata(fs, pointer, &vfs.DocPatch{DirID: &projects.DocID})
+	require.NoError(t, err)
+	moved.CozyMetadata.UpdatedAt = time.Now()
+	_, err = vfs.TrashFile(fs, moved)
+	require.NoError(t, err)
+	require.NoError(t, couchdb.CreateDoc(inst, &sharing.Sharing{Owner: true, Active: true, Drive: true, CreatedAt: time.Now().Add(time.Second),
+		Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{projects.ID()}}}}))
+
+	// The ensure of a reconcile takes it out of the trash, but not into the
+	// drive its folder became: its members would see the title.
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpEnsure, "doc", time.Now().UTC(), `,"name":"Plan.docs-note","role":"editor","trashed":false`))))
+	restored, err := fs.FileByID(pointer.ID())
+	require.NoError(t, err)
+	require.False(t, restored.Trashed)
+	path, err := restored.Path(fs)
+	require.NoError(t, err)
+	require.Equal(t, "/Docs/Plan.docs-note", path)
+}
+
 func TestPersonalRemoveLeavesAPointerTrashedWithItsDriveFolder(t *testing.T) {
 	inst := pointerInstance(t)
 	fs := inst.VFS()
