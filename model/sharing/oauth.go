@@ -728,6 +728,7 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 				}
 				return nil, ErrAlreadyAccepted
 			}
+			s.driveMemberChanged(inst, MemberAdded, &s.Members[i+1])
 			if creds.Bitwarden != nil {
 				if err := s.SaveBitwarden(inst, &s.Members[i+1], creds.Bitwarden); err != nil {
 					return nil, err

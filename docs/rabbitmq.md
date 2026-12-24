@@ -347,8 +347,8 @@ The side service reads events and sends commands back to Stack.
 
 This describes [Stack's pointer code](../model/pointer/) and the
 [Docs side service at 508d2ce](https://github.com/linagora/twake-docs-side-service/tree/508d2ce840ab63db8a043ca65b0553c9e912a2cd/src).
-**Only trash, restore and the creation asked from Drive have both a Stack
-publisher and a service reader here.** A queue name, a parser or a service binding does not mean that Stack
+**Only trash, restore, the creation asked from Drive and the members of a
+drive have both a Stack publisher and a service reader here.** A queue name, a parser or a service binding does not mean that Stack
 handles the command or emits the corresponding event.
 
 #### File events published by Stack
@@ -389,6 +389,17 @@ in the pending record and in the message of the `pointer-events` job, in
 the `io.cozy.jobs` document of the instance, which a client with a
 permission on that doctype can read; alone, it gives nothing without the
 credentials of the side service at Docs.
+
+#### Member events published by Stack
+
+The owner of a shared drive that holds a pointer of a mime type of a
+configured sender publishes `com.twake.drive.sharing.member.added.v1` when
+a member accepts, `.updated.v1` when she gets or loses the read-only flag,
+and `.removed.v1` when she is revoked or leaves. `time` is when the change
+is saved; `data` has `sharing_id`, `instance` (the owner), `owner: true`,
+`drive: true`, `member` (the URL of her instance, absent before she
+accepts), `email`, `read_only` and `status`. The service gives the members
+of the drive the documents of the drive. The logs name the drive only.
 
 The publisher selects the instance context's RabbitMQ node, falling back
 to `default` if no exact match exists. Restrict who can publish and consume
@@ -533,12 +544,6 @@ These are also bindings on `activity`. The fields below are in `data`.
   `com.twake.drive.file.copied.v1`, `com.twake.drive.file.moved.v1` and
   `com.twake.drive.file.destroyed.v1`. For a move, the service compares
   `from.drive_id` with `drive_id` to detect a change of drive.
-- **Sharing**: `com.twake.drive.sharing.member.added.v1`,
-  `com.twake.drive.sharing.member.updated.v1` and
-  `com.twake.drive.sharing.member.removed.v1` identify the sharing with
-  `sharing_id` and include an `owner` flag. The expected reply to a describe
-  command is `com.twake.drive.sharing.drive.state.v1` with `sharing_id`,
-  `members` and `at`.
 - **Refusal** (`com.twake.drive.pointer.refused.v1`). The service reads
   `app`, `mime`, `reason` and a `command` object with `op`, `instance`,
   `external_id`, `as_of` and optional `id`, `file_id` and `scope`. Only

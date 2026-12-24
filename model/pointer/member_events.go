@@ -1,0 +1,111 @@
+package pointer
+
+import (
+	"time"
+
+	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/lifecycle"
+	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/sharing"
+	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/rabbitmq"
+	"github.com/gofrs/uuid/v5"
+)
+
+var memberEventTypes = map[sharing.MemberChange]string{
+	sharing.MemberAdded:   rabbitmq.RoutingKeyDriveMemberAdded,
+	sharing.MemberUpdated: rabbitmq.RoutingKeyDriveMemberUpdated,
+	sharing.MemberRemoved: rabbitmq.RoutingKeyDriveMemberRemoved,
+}
+
+func init() {
+	sharing.OnDriveMemberChange = memberChanged
+}
+
+// memberData is the data of a com.twake.drive.sharing.member event, as the
+// side service of Docs reads it.
+type memberData struct {
+	SharingID string `json:"sharing_id"`
+	Instance  string `json:"instance"`
+	Owner     bool   `json:"owner"`
+	Drive     bool   `json:"drive"`
+	// Member is the URL of the instance of the member, absent before she
+	// accepts.
+	Member   string `json:"member,omitempty"`
+	Email    string `json:"email,omitempty"`
+	ReadOnly bool   `json:"read_only"`
+	Status   string `json:"status"`
+}
+
+// memberChanged pushes the job that publishes the change of a member of a
+// shared drive, when the drive holds a pointer of a side service: the service
+// gives its members the documents of the drive.
+func memberChanged(inst *instance.Instance, s *sharing.Sharing, change sharing.MemberChange, m sharing.Member) {
+	log := inst.Logger().WithNamespace("pointer")
+	// Named by neither, nobody could tell whose event it is.
+	if m.Instance == "" && m.Email == "" {
+		return
+	}
+	// The revocation on trash gives an instance made of the prefix and the
+	// domain only: the VFS needs the whole one.
+	if full, err := lifecycle.GetInstance(inst.Domain); err == nil {
+		inst = full
+	}
+	holds, err := holdsPointersOfSenders(inst, s)
+	if err != nil {
+		log.Errorf("Cannot tell if drive %s holds pointers: %s", s.SID, err)
+		return
+	}
+	if !holds {
+		return
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		log.Errorf("Cannot push the %s event of drive %s: %s", change, s.SID, err)
+		return
+	}
+	msg := &eventMessage{ID: id.String(), Type: memberEventTypes[change], Time: time.Now().UTC(), Member: &memberData{
+		SharingID: s.SID, Instance: inst.Domain, Owner: s.Owner, Drive: s.Drive,
+		Member: m.Instance, Email: m.Email, ReadOnly: m.ReadOnly, Status: m.Status,
+	}}
+	raw, err := job.NewMessage(msg)
+	if err == nil {
+		_, err = job.System().PushJob(inst, &job.JobRequest{WorkerType: WorkerEvents, Message: raw})
+	}
+	if err != nil {
+		// The member stays out of the logs: only the drive is named.
+		log.Errorf("Cannot push the %s event of drive %s: %s", change, s.SID, err)
+	}
+}
+
+// holdsPointersOfSenders tells if the drive holds a pointer of a mime type a
+// side service may write.
+func holdsPointersOfSenders(inst *instance.Instance, s *sharing.Sharing) (bool, error) {
+	var resolver *ScopeResolver
+	for _, sender := range config.GetConfig().PointerSenders {
+		for _, mime := range sender.Mimes {
+			mime, _ = vfs.ExtractMimeAndClass(mime)
+			if resolver == nil {
+				var err error
+				if resolver, err = NewScopeResolver(inst); err != nil {
+					return false, err
+				}
+			}
+			if holds, err := resolver.DriveHolds(s, mime); err != nil || holds {
+				return holds, err
+			}
+		}
+	}
+	return false, nil
+}
+
+func memberRequest(inst *instance.Instance, msg *eventMessage) rabbitmq.PublishRequest {
+	return rabbitmq.ActivityRequest(inst.ContextName, rabbitmq.CloudEvent{
+		ID:       msg.ID,
+		Type:     msg.Type,
+		Time:     msg.Time,
+		TwakeOrg: inst.OrgID,
+		Data:     msg.Member,
+	})
+}
