@@ -3,7 +3,10 @@ package vfs_test
 import (
 	"errors"
 	"io"
+	iofs "io/fs"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -140,6 +143,50 @@ func TestAferoDestroyFileWithoutTheDatabaseRemovesNothing(t *testing.T) {
 	require.NoError(t, err)
 	require.Error(t, away.DestroyFile(doc))
 	require.Equal(t, "Hello", readAferoFile(t, fs, doc.ID()))
+}
+
+// takenBackIndex rejects the update, after something took the old place of
+// the content.
+type takenBackIndex struct {
+	vfs.Indexer
+	storage string
+}
+
+func (i takenBackIndex) UpdateFileDoc(olddoc, newdoc *vfs.FileDoc) error {
+	_ = filepath.WalkDir(i.storage, func(p string, d iofs.DirEntry, err error) error {
+		if err == nil && d.Name() == newdoc.DocName {
+			_ = os.WriteFile(filepath.Join(filepath.Dir(p), olddoc.DocName), []byte("other"), 0o600)
+		}
+		return nil
+	})
+	// As the files database does when it rejects the update.
+	newdoc.SetID(olddoc.ID())
+	newdoc.SetRev(olddoc.Rev())
+	return &couchdb.Error{StatusCode: 409, Name: "conflict", Reason: "Document update conflict."}
+}
+
+// A move back that fails is reported with the conflict (R3 of
+// linagora/cozy-stack#5748).
+func TestAferoFailedMoveBackIsReported(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	db := &contexter{0, "swift.testvfs.example.org", "swift.testvfs.example.org", "cozy_beta"}
+	mu := config.Lock().ReadWrite(db, "vfs-afero-test")
+	storage := t.TempDir()
+	fs := makeAferoFSAt(t, db, mu, storage, "io.cozy.vfs.test")
+	withVersions(t, fs)
+	doc := writeAferoFile(t, fs, "taken.txt", "Hello", nil)
+
+	rejecting, err := vfsafero.New(db, takenBackIndex{vfs.NewCouchdbIndexer(db), storage}, &diskImpl{}, mu,
+		&url.URL{Scheme: "file", Host: "localhost", Path: storage}, "io.cozy.vfs.test")
+	require.NoError(t, err)
+	name := "moved.txt"
+	_, err = vfs.ModifyFileMetadata(rejecting, doc, &vfs.DocPatch{Name: &name})
+	require.True(t, couchdb.IsConflictError(err))
+	require.ErrorContains(t, err, "cannot move the content of "+doc.ID()+" back")
 }
 
 // laterConflictIndex writes the file, then meets a conflict on another
