@@ -330,7 +330,9 @@ func TrashDir(fs VFS, olddoc *DirDoc) (*DirDoc, error) {
 	// consumes the commands of the pointers.
 	var trashedFrom string
 	if config.GetConfig().PointerCommands {
-		trashedFrom = trashOrigin(fs, olddoc.DirID)
+		// From the folder itself: the root of a drive names its drive, read
+		// before the trash revokes it.
+		trashedFrom = trashOrigin(fs, olddoc.ID())
 	}
 
 	var newdoc *DirDoc
