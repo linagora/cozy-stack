@@ -20,8 +20,6 @@ import (
 // exchange, for the side services of Docs and Grist.
 const WorkerEvents = "pointer-events"
 
-const renameEventsFlag = "drive.pointer_rename_events.enabled"
-
 // eventTypes are the CloudEvent types of the actions on a pointer file.
 var eventTypes = map[capture.Action]string{
 	capture.Renamed:  rabbitmq.RoutingKeyDriveFileUpdated,
@@ -61,16 +59,18 @@ func retryEvent(err error) bool {
 		!errors.Is(err, context.Canceled)
 }
 
-// ShouldCaptureRename checks the explicit instance opt-in without I/O, before
-// the request validates the pointer's scope.
-func ShouldCaptureRename(inst *instance.Instance, file *vfs.FileDoc) bool {
-	enabled, _ := inst.FeatureFlags[renameEventsFlag].(bool)
-	return enabled && isDocsRenamePointer(file.Mime, file.Pointer)
+// RenamedWithin tells if a write renamed a pointer within its folder, out of
+// the trash: the app of its document takes the new name as its title. A
+// move, even with a new name, is not a rename.
+func RenamedWithin(old, file *vfs.FileDoc) bool {
+	return !file.Trashed && file.DocName != old.DocName && file.DirID == old.DirID &&
+		file.Mime == old.Mime && isRenamePointer(file.Pointer)
 }
 
-func isDocsRenamePointer(mime string, identity *vfs.Pointer) bool {
-	return mime == "application/vnd.twake.docs" && identity != nil &&
-		identity.ExternalID != "" && identity.CopyOf == ""
+// isRenamePointer tells if a file holds the identity of a document: a copy
+// still waiting for its own document is not renamed in the app.
+func isRenamePointer(identity *vfs.Pointer) bool {
+	return identity != nil && identity.ExternalID != "" && identity.CopyOf == ""
 }
 
 func wantsEvent(e capture.Event) bool {
@@ -79,7 +79,7 @@ func wantsEvent(e capture.Event) bool {
 		return false
 	}
 	if e.Action == capture.Renamed {
-		return isDocsRenamePointer(e.Item.Mime, e.Item.Pointer)
+		return isRenamePointer(e.Item.Pointer)
 	}
 	return true
 }
@@ -173,8 +173,17 @@ type fileData struct {
 	// organization instance.
 	Owner *eventOwner `json:"actor,omitempty"`
 	// Author is the member of a shared drive who acts.
-	Author    *eventAuthor `json:"author,omitempty"`
-	UpdatedAt time.Time    `json:"updated_at"`
+	Author *eventAuthor `json:"author,omitempty"`
+	// From is the file before a rename: the service takes its name as the
+	// title when the new name is only the suffix.
+	From      *eventFrom `json:"from,omitempty"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+type eventFrom struct {
+	ID       string `json:"id"`
+	Instance string `json:"instance"`
+	Name     string `json:"name,omitempty"`
 }
 
 type eventOwner struct {
@@ -210,6 +219,9 @@ func newEventMessage(e capture.Event) (*eventMessage, error) {
 	if data.By == byMember {
 		data.Author = &eventAuthor{Instance: e.Actor.Domain, Email: e.Actor.Email}
 	}
+	if e.Before != nil {
+		data.From = &eventFrom{ID: e.Before.ID, Name: e.Before.Name}
+	}
 	return &eventMessage{ID: id.String(), Type: eventTypes[e.Action], Data: data}, nil
 }
 
@@ -239,6 +251,11 @@ func ownerSub(inst *instance.Instance, by string) string {
 func eventRequest(inst *instance.Instance, ownerEmail string, msg *eventMessage) rabbitmq.PublishRequest {
 	data := msg.Data
 	data.Instance = inst.Domain
+	if data.From != nil {
+		from := *data.From
+		from.Instance = inst.Domain
+		data.From = &from
+	}
 	if sub := ownerSub(inst, data.By); sub != "" {
 		data.Owner = &eventOwner{Sub: sub, Email: ownerEmail}
 	}

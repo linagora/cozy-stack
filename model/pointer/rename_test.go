@@ -1,0 +1,162 @@
+package pointer
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/cozy/cozy-stack/model/capture"
+	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/rabbitmq"
+	"github.com/stretchr/testify/require"
+)
+
+func renameEvents(t *testing.T, inst *instance.Instance) []eventMessage {
+	t.Helper()
+	jobs, err := job.GetAllJobs(inst)
+	require.NoError(t, err)
+	var events []eventMessage
+	for _, j := range jobs {
+		var msg eventMessage
+		if j.WorkerType == WorkerEvents && json.Unmarshal(j.Message, &msg) == nil && msg.Type == rabbitmq.RoutingKeyDriveFileUpdated {
+			events = append(events, msg)
+		}
+	}
+	return events
+}
+
+// The whole event of a rename, as the side service reads it at 88c8e78
+// (drive-events.ts: the file schema, and the handler of file.updated, which
+// reads from.name when the new name is only the suffix).
+func TestARenameEventAsTheSideServiceReadsIt(t *testing.T) {
+	inst := pointerInstance(t)
+	inst.OIDCID = "alice-sub"
+	at := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	identity := &vfs.Pointer{ExternalID: "doc", Role: "editor"}
+	e := capture.Event{
+		Action: capture.Renamed,
+		Item: capture.Item{ID: "file-id", Type: consts.FileType, Name: "Budget.docs-note", DirID: "dir-id",
+			Mime: docsMime, Pointer: identity, UpdatedAt: at},
+		Before: &capture.Item{ID: "file-id", Type: consts.FileType, Name: "Plan.docs-note", DirID: "dir-id",
+			Mime: docsMime, Pointer: identity},
+		Origin: capture.Origin{Actor: capture.Actor{Owner: true}},
+	}
+	require.True(t, wantsEvent(e))
+	msg, err := newEventMessage(e)
+	require.NoError(t, err)
+	raw, err := json.Marshal(eventRequest(inst, "alice@example.com", msg).Payload)
+	require.NoError(t, err)
+	var event struct {
+		Type string         `json:"type"`
+		Data map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &event))
+	require.Equal(t, "com.twake.drive.file.updated.v1", event.Type)
+	require.Equal(t, map[string]any{
+		"id":         "file-id",
+		"instance":   inst.Domain,
+		"dir_id":     "dir-id",
+		"name":       "Budget.docs-note",
+		"mime":       docsMime,
+		"metadata":   map[string]any{"externalId": "doc", "externalRole": "editor"},
+		"by":         "owner",
+		"actor":      map[string]any{"sub": inst.OIDCID, "email": "alice@example.com"},
+		"from":       map[string]any{"id": "file-id", "instance": inst.Domain, "name": "Plan.docs-note"},
+		"updated_at": "2026-12-24T10:00:00Z",
+	}, event.Data)
+
+	// A copy waiting for its own document is not renamed in the app.
+	e.Item.Pointer = &vfs.Pointer{ExternalID: "doc", CopyOf: "source"}
+	require.False(t, wantsEvent(e))
+}
+
+func fileEnsure(inst *instance.Instance, doc, fileID, name string, asOf time.Time) string {
+	return commandOf(inst, OpEnsure, doc, asOf, fmt.Sprintf(`,"fileId":%q,"name":%q,"role":"editor","onlyIfExists":true`, fileID, name))
+}
+
+// When the app refuses a rename made in Drive, its side service sends the
+// title back to the file that was renamed (an ensure with fileId and
+// onlyIfExists). Only the file that holds the identity of the document is
+// changed, wherever it is.
+func TestAnEnsureOfTheFileThatHoldsTheDocument(t *testing.T) {
+	inst := pointerInstance(t)
+	_, root := ownedDrive(t, inst)
+	t0 := time.Now().Add(time.Second).UTC()
+	require.NoError(t, deliver(batchOf(ensureAt(inst, "doc", "Plan.docs-note", t0))))
+	personal := livePointer(t, inst, "doc")
+	inDrive := pointerFile(t, inst, root.ID(), "Renamed in the drive.docs-note", "doc")
+	other := pointerFile(t, inst, root.ID(), "Other.docs-note", "other")
+
+	// The personal pointer, renamed by the person, gets the title back.
+	_, err := vfs.ModifyFileMetadata(inst.VFS(), personal, &vfs.DocPatch{Name: ptr("Renamed.docs-note")})
+	require.NoError(t, err)
+	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", personal.ID(), "Plan.docs-note", t0.Add(time.Second)))))
+	got, err := inst.VFS().FileByID(personal.ID())
+	require.NoError(t, err)
+	require.Equal(t, "Plan.docs-note", got.DocName)
+
+	// A pointer in a drive the instance owns, the other one untouched.
+	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", inDrive.ID(), "Plan.docs-note", t0.Add(2*time.Second)))))
+	got, err = inst.VFS().FileByID(inDrive.ID())
+	require.NoError(t, err)
+	require.Equal(t, "Plan.docs-note", got.DocName)
+	require.Equal(t, root.ID(), got.DirID)
+	got, err = inst.VFS().FileByID(personal.ID())
+	require.NoError(t, err)
+	require.Equal(t, "Plan.docs-note", got.DocName)
+
+	// An older command changes nothing.
+	_, err = vfs.ModifyFileMetadata(inst.VFS(), got, &vfs.DocPatch{Name: ptr("Again.docs-note")})
+	require.NoError(t, err)
+	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", personal.ID(), "Plan.docs-note", t0))))
+	got, err = inst.VFS().FileByID(personal.ID())
+	require.NoError(t, err)
+	require.Equal(t, "Again.docs-note", got.DocName)
+
+	// A file that is gone, or in the trash, changes nothing and creates nothing.
+	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", "missing-file", "Plan.docs-note", t0.Add(3*time.Second)))))
+	trashed, err := vfs.TrashFile(inst.VFS(), got)
+	require.NoError(t, err)
+	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", trashed.ID(), "Plan.docs-note", t0.Add(4*time.Second)))))
+	got, err = inst.VFS().FileByID(personal.ID())
+	require.NoError(t, err)
+	require.True(t, got.Trashed)
+	require.Equal(t, "Again.docs-note", got.DocName)
+
+	// A file of another document is refused, and keeps its name.
+	err = deliver(batchOf(fileEnsure(inst, "doc", other.ID(), "Plan.docs-note", t0.Add(5*time.Second))))
+	require.ErrorIs(t, err, rabbitmq.ErrMalformed)
+	got, err = inst.VFS().FileByID(other.ID())
+	require.NoError(t, err)
+	require.Equal(t, "Other.docs-note", got.DocName)
+
+	// The form stays narrow: no trashed, no scope, no creation.
+	for _, fields := range []string{
+		`,"fileId":"x","name":"A.docs-note","onlyIfExists":true,"trashed":true`,
+		`,"fileId":"x","name":"A.docs-note","onlyIfExists":true,"scope":"drive"`,
+		`,"fileId":"x","name":"A.docs-note"`,
+	} {
+		require.ErrorIs(t, deliver(batchOf(commandOf(inst, OpEnsure, "doc", t0, fields))), rabbitmq.ErrMalformed, fields)
+	}
+}
+
+// Docs renames a document: the stack renames its pointers from the
+// consumer, out of any request, so no file.updated goes back to the side
+// service, which would apply it again.
+func TestARenameByTheAppTellsNothingBack(t *testing.T) {
+	inst := pointerInstance(t)
+	t0 := time.Now().Add(time.Second).UTC()
+	require.NoError(t, deliver(batchOf(ensureAt(inst, "doc", "Plan.docs-note", t0))))
+	file := livePointer(t, inst, "doc")
+
+	require.NoError(t, deliver(batchOf(ensureAt(inst, "doc", "Budget.docs-note", t0.Add(time.Second)))))
+	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", file.ID(), "Roadmap.docs-note", t0.Add(2*time.Second)))))
+	got, err := inst.VFS().FileByID(file.ID())
+	require.NoError(t, err)
+	require.Equal(t, "Roadmap.docs-note", got.DocName)
+	require.Empty(t, renameEvents(t, inst))
+}

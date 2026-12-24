@@ -5,6 +5,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/pointer"
 	"github.com/cozy/cozy-stack/model/recents"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
@@ -91,6 +92,14 @@ func recordWrite(c echo.Context, action capture.Action, dir *vfs.DirDoc, file *v
 		e.Item = capture.DirItem(dir)
 	}
 	capture.Record(middlewares.GetInstance(c), e)
+}
+
+// recordRename gives the event of a pointer renamed within its folder, as for
+// a shared drive: the app of its document takes the name as its title.
+func recordRename(c echo.Context, old, file *vfs.FileDoc) {
+	if pointer.RenamedWithin(old, file) {
+		middlewares.RecordRename(c, capture.FileItem(file), capture.FileItem(old))
+	}
 }
 
 // recordOverwrite gives the event of a new content, and nothing when the

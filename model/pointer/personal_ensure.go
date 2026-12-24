@@ -137,6 +137,8 @@ func (r *batchRun) applyCommand(b *Batch, it *BatchItem) error {
 		err = r.applyDrive(inst, b, it)
 	} else if isCreationFromDrive(it) {
 		err = r.applyCreationFromDrive(inst, b, it)
+	} else if isFileCommand(it) {
+		err = r.applyFile(inst, b, it)
 	} else {
 		err = r.applyPersonal(inst, b, it)
 	}

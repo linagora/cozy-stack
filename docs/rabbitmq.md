@@ -347,16 +347,22 @@ The side service reads events and sends commands back to Stack.
 
 This describes [Stack's pointer code](../model/pointer/) and the
 [Docs side service at 508d2ce](https://github.com/linagora/twake-docs-side-service/tree/508d2ce840ab63db8a043ca65b0553c9e912a2cd/src).
-**Only trash, restore, the creation asked from Drive and the members of a
-drive have both a Stack publisher and a service reader here.** A queue name, a parser or a service binding does not mean that Stack
+**Only trash, restore, rename, the creation asked from Drive and the members
+of a drive have both a Stack publisher and a service reader here.** A queue name, a parser or a service binding does not mean that Stack
 handles the command or emits the corresponding event.
 
 #### File events published by Stack
 
 Stack publishes CloudEvents on `activity`. The service binds its
 `twake-docs-side-service` queue to the event types and checks the exchange
-and routing key. For these two events the routing key and `type` are
-`com.twake.drive.file.trashed.v1` or `com.twake.drive.file.restored.v1`.
+and routing key. For these events the routing key and `type` are
+`com.twake.drive.file.trashed.v1`, `com.twake.drive.file.restored.v1` or,
+for a pointer a person renamed within its folder,
+`com.twake.drive.file.updated.v1`, whose `from` gives the `id`, `instance`
+and `name` of the file before. The service takes the new name as the title
+of the document, or sends the title back to the file with an `ensure` that
+names its `fileId`. Stack renames a pointer for a command out of any
+request, so that rename publishes nothing.
 
 The envelope has `specversion: "1.0"`, `source: "twake://drive"`, an event
 `id`, `type`, `time`, optional `twakeorg` and `data`:
@@ -425,7 +431,11 @@ configuration, and applies for now the personal commands of a document
 (`ensure`, `trash`, `restore` and `remove`, without `fileId`, `dirId`,
 `scope: "drive"`, `member`, `fallback` or `proof`), the personal `sync`,
 the drive commands, the creations asked from Drive (an `ensure` with
-`dirId` and `proof`) and `drive.sharing.describe`.
+`dirId` and `proof`), the `ensure` of one file (`fileId` with
+`onlyIfExists`, without `trashed` or `scope`: a name and a role for the
+file, personal or in a drive the instance owns, refused when the file holds
+another document or is a copy waiting for its own) and
+`drive.sharing.describe`.
 
 - Stack finds the one ready webapp whose manifest lists the batch `mime` in
   its `pointers` field. The pointer goes to the folder that the
