@@ -84,9 +84,19 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 					step(err)
 					continue
 				}
-			} else if w.Trashed != nil && !*w.Trashed {
-				// Restored by the sync: never into a drive, as by a restore.
-				if err := restoreOutOfDrives(inst, resolver, slug, kept); err != nil {
+			}
+			// On the state read again: it may have gone to the trash since the
+			// inventory.
+			// A pointer a person trashed since the read stays there: no folder
+			// is made for a restore that will not happen.
+			if kept.Trashed && w.Trashed != nil && !*w.Trashed && !untouched(kept) {
+				// Restored by the sync: never into a drive, as by a restore. The
+				// drives are read again too: one may have been made since.
+				fresh, err := NewScopeResolver(inst)
+				if err == nil {
+					err = restoreOutOfDrives(inst, fresh, slug, kept)
+				}
+				if err != nil {
 					step(err)
 					continue
 				}
