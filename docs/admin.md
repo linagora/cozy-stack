@@ -421,6 +421,53 @@ Content-Type: application/json
 }
 ```
 
+### POST /instances/:domain/fixers/legacy-pointers
+
+Give the server-owned `pointer` identity to the pointers that a side service
+wrote with a `metadata.externalId` only, before the identity existed, in the
+folder where it wrote them: the folder at the root named after the
+`magic_folder` of the webapp `bind=<slug>` (`docsng`), private (the `Docs`
+folder #5464 made). Only the files of that folder, of the `mime` type,
+created by the `app` given (the name the side service writes in
+`cozyMetadata.createdByApp`) are adopted, never a copy waiting for its own
+document, nor a file moved elsewhere or received in a sharing. The role and
+`asOf` come from `metadata.externalRole` and `metadata.externalAsOf`. Run it
+once per instance before turning `pointers.commands` on, or the next command
+creates a second pointer.
+
+`dry_run` is required: `true` lists the files it would adopt and writes
+nothing (it reads the instance without updating its indexes); `false`
+applies, to the files listed in `file_ids` only (the IDs, separated by
+commas, approved from a dry run); an empty `file_ids=` binds the folder
+only. Any other value is refused. A file of the folder shared by its own ID
+is never adopted: another member may have written its metadata.
+
+When the app has no folder for its pointers yet, the run binds that folder:
+the new pointers then go there, not to a `Docs (1)` next to it. The response
+names the folder in `folder`, which is (or would be) the folder of the
+pointers. A second run finds the same folder: it binds it if the first run
+stopped before, with the approved IDs or an empty `file_ids=`. When the app already has another folder for
+its pointers, the run is refused (409) before any write. A pointer moved out
+of the folder is not adopted: the next `ensure` creates a second one.
+
+`createdByApp` is the only check that the side service wrote a file: a
+`PATCH /files` can rewrite `metadata.externalId`, and a client whose app has
+the slug of the side service could have that slug written on a file of its
+own, which the fixer would then adopt. Run it on instances where no such
+client exists.
+
+#### Request
+
+```http
+POST /instances/alice.cozy.localhost/fixers/legacy-pointers?mime=application/vnd.twake.docs&app=docs-side-service&bind=docsng&dry_run=false&file_ids=01a2a492-2043-7cfd-b209-6c7029d78760 HTTP/1.1
+```
+
+#### Response
+
+```json
+{"domain": "alice.cozy.localhost", "dry_run": false, "adopted": 1, "file_ids": ["01a2a492-2043-7cfd-b209-6c7029d78760"], "folder": "0eeefe6d52c0e3d4b5a04e185f0067dc"}
+```
+
 ### POST /instances/:domain/fixers/password-defined
 
 Fill the `password_defined` field of the io.cozy.settings.instance if it was

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/account"
@@ -15,6 +16,7 @@ import (
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/move"
 	"github.com/cozy/cozy-stack/model/orgdirectory"
+	"github.com/cozy/cozy-stack/model/pointer"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/stack"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -360,6 +362,55 @@ func fixTriggerName(inst *instance.Instance, trigger job.Trigger, msg serviceMes
 	infos := trigger.Infos().Clone().(*job.TriggerInfos)
 	infos.Message = job.Message(raw)
 	return couchdb.UpdateDoc(inst, infos)
+}
+
+// legacyPointersFixer gives the server-owned pointer identity to the pointers
+// of a side service written with a metadata.externalId only.
+func legacyPointersFixer(c echo.Context) error {
+	mime, app, slug := c.QueryParam("mime"), c.QueryParam("app"), c.QueryParam("bind")
+	if mime == "" || app == "" || slug == "" {
+		return echo.NewHTTPError(http.StatusBadRequest, "mime, app and bind are required")
+	}
+	// A preview or an apply, said explicitly: anything else writes nothing.
+	var dryRun bool
+	switch c.QueryParam("dry_run") {
+	case "true":
+		dryRun = true
+	case "false":
+	default:
+		return echo.NewHTTPError(http.StatusBadRequest, "dry_run must be true or false")
+	}
+	// An apply adopts the files approved from the list of a dry run only.
+	// An empty file_ids binds the folder only.
+	var approved []string
+	if ids := c.QueryParam("file_ids"); ids != "" {
+		approved = strings.Split(ids, ",")
+	}
+	if _, given := c.QueryParams()["file_ids"]; !dryRun && !given {
+		return echo.NewHTTPError(http.StatusBadRequest, "file_ids, from a dry run, are required to apply")
+	}
+	// A preview reads the instance as it is: GetInstance may update its
+	// indexes and write its document.
+	getInstance := lifecycle.GetInstance
+	if dryRun {
+		getInstance = instance.Get
+	}
+	inst, err := getInstance(c.Param("domain"))
+	if err != nil {
+		return wrapError(err)
+	}
+	adoption, err := pointer.AdoptLegacyPointers(inst, mime, app, slug, approved, dryRun)
+	if errors.Is(err, pointer.ErrLegacyFolderBoundElsewhere) {
+		return echo.NewHTTPError(http.StatusConflict, err.Error())
+	}
+	if err != nil {
+		return err
+	}
+	res := echo.Map{"domain": inst.Domain, "dry_run": dryRun, "adopted": len(adoption.Adopted), "file_ids": adoption.Adopted}
+	if adoption.Folder != nil {
+		res["folder"] = adoption.Folder.ID()
+	}
+	return c.JSON(http.StatusOK, res)
 }
 
 func indexesFixer(c echo.Context) error {

@@ -10,6 +10,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// A preview or an apply is said explicitly: a missing or mistyped dry_run is
+// refused before the instance is even read.
+func TestLegacyPointersFixerRequiresAnExplicitDryRun(t *testing.T) {
+	for _, value := range []string{"", "tru", "1", "yes"} {
+		t.Run(value, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/?mime=application/vnd.twake.docs&app=docs-side-service&bind=docs&dry_run="+value, nil)
+			c := echo.New().NewContext(req, httptest.NewRecorder())
+			var httpErr *echo.HTTPError
+			require.ErrorAs(t, legacyPointersFixer(c), &httpErr)
+			require.Equal(t, http.StatusBadRequest, httpErr.Code)
+		})
+	}
+}
+
+// An apply names the files approved from a dry run.
+func TestLegacyPointersFixerRequiresTheApprovedFiles(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/?mime=application/vnd.twake.docs&app=docs-side-service&bind=docs&dry_run=false", nil)
+	c := echo.New().NewContext(req, httptest.NewRecorder())
+	var httpErr *echo.HTTPError
+	require.ErrorAs(t, legacyPointersFixer(c), &httpErr)
+	require.Equal(t, http.StatusBadRequest, httpErr.Code)
+}
+
 func TestOrgContactsFixerRequiresSnapshot(t *testing.T) {
 	for _, tc := range []struct{ name, count, body string }{
 		{name: "missing"},
