@@ -61,3 +61,22 @@ func TestAPointerUnderADriveInATrashedPersonalFolderIsInNoKnownPlace(t *testing.
 	_, err = fs.FileByID(nested.ID())
 	require.NoError(t, err, "a personal remove leaves the pointer of the nested drive")
 }
+
+// The root of a drive trashed, which revokes the drive: its trace names the
+// drive, read before the revocation, not the personal place of its parent,
+// so a personal remove leaves the pointers under it.
+func TestThePointersOfATrashedDriveRootAreNotPersonal(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	_, root := ownedDrive(t, inst)
+	file := pointerFile(t, inst, root.ID(), "Plan.docs-note", "doc")
+	root, err := fs.DirByID(root.ID())
+	require.NoError(t, err)
+	trashed, err := vfs.TrashDir(fs, root)
+	require.NoError(t, err)
+	require.NotEqual(t, vfs.TrashedFromPersonal, trashed.TrashedFrom)
+
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpRemove, "doc", time.Now().UTC(), ""))))
+	_, err = fs.FileByID(file.ID())
+	require.NoError(t, err, "a personal remove leaves the pointer of the drive")
+}
