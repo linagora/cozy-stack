@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/sharing"
+	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/messaging"
@@ -71,6 +75,13 @@ func (r *batchRun) applyDrive(inst *instance.Instance, b *Batch, it *BatchItem) 
 			} else if at.After(it.AsOf) {
 				continue
 			}
+			// The trace says where it comes from, not where its path leads now:
+			// another drive may hold that path. It stays in the trash then.
+			if back, err := restoresIntoItsDrive(inst, resolver, file); err != nil {
+				return err
+			} else if !back {
+				continue
+			}
 		}
 		switch it.Op {
 		case OpEnsure:
@@ -90,6 +101,34 @@ func (r *batchRun) applyDrive(inst *instance.Instance, b *Batch, it *BatchItem) 
 		}
 	}
 	return nil
+}
+
+// restoresIntoItsDrive tells if the folder a restore would put the pointer
+// in is in one of the drives it was trashed from.
+func restoresIntoItsDrive(inst *instance.Instance, resolver *ScopeResolver, file *vfs.FileDoc) (bool, error) {
+	destination, err := restoreDestination(inst.VFS(), file)
+	if err != nil || destination == "" {
+		return false, err
+	}
+	trace, err := resolver.trashTrace(file)
+	if err != nil {
+		return false, err
+	}
+	origin := resolver.trashDrives(trace)
+	for name := destination; ; name = path.Dir(name) {
+		dir, err := inst.VFS().DirByPath(name)
+		if errors.Is(err, os.ErrNotExist) && name != "/" {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		drives, err := resolver.roots.DriveIDsContaining(dir.ID())
+		if err != nil {
+			return false, nil
+		}
+		return slices.ContainsFunc(drives, func(id string) bool { return slices.Contains(origin, id) }), nil
+	}
 }
 
 type describeRequest struct {

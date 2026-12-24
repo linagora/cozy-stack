@@ -34,6 +34,7 @@ func TestPointerCommandsThroughTheBroker(t *testing.T) {
 	}
 	svc := new(rabbitmq.RabbitMQService)
 	conf := config.GetConfig()
+	conf.PointerCommands = false // as by default
 	require.Empty(t, svc.BuildExchangeSpecs([]config.RabbitExchange{exchange})[0].Queues, "off by default")
 	conf.PointerCommands = true
 	// The user of the fixture: the broker checks the user-id of a message against it.
