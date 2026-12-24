@@ -2,7 +2,6 @@ package pointer
 
 import (
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/app"
@@ -11,93 +10,119 @@ import (
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
-	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
 )
 
+// LegacyAdoption is what the adoption of the legacy pointers did, or would do
+// on a dry run.
+type LegacyAdoption struct {
+	// Folder is the folder of the legacy pointers of the app, if any.
+	Folder *vfs.DirDoc
+	// Adopted are the IDs of the files given their identity.
+	Adopted []string
+	// Bound tells that the folder is the folder of the new pointers of the app.
+	Bound bool
+}
+
 // AdoptLegacyPointers gives the server-owned identity to the pointers written
-// before it existed: the files of the mime type that a side service created
-// with its app name and only a metadata.externalId. A copy waiting for its
-// own document and a file that has an identity already are left. It returns
-// the IDs of the files adopted, or that it would adopt on a dry run.
-func AdoptLegacyPointers(inst *instance.Instance, mime, app string, dryRun bool) ([]string, error) {
-	if mime == "" || app == "" {
-		return nil, errors.New("adopting pointers requires a mime type and the app of their writer")
+// before it existed, in the folder where they were written: the one at the
+// root named after the magic_folder of the app, as the stack made it for the
+// side service. Only the files of the mime type in that folder that the side
+// service created with only a metadata.externalId are adopted; a copy
+// waiting for its own document, a file with an identity, and any file
+// elsewhere (moved, or received in a sharing) are left. The folder, private,
+// is then bound as the folder of the new pointers of the app, when the app
+// has none yet. A second run finds the same folder: it binds it if the first
+// one stopped before.
+func AdoptLegacyPointers(inst *instance.Instance, mime, writer, slug string, dryRun bool) (*LegacyAdoption, error) {
+	if mime == "" || writer == "" || slug == "" {
+		return nil, errors.New("adopting pointers requires a mime type, the app of their writer and the slug of their app")
 	}
 	mu := config.Lock().LongOperation(inst, "pointers")
 	if err := mu.Lock(); err != nil {
 		return nil, err
 	}
 	defer mu.Unlock()
+	// The lock of EnsureFolder: the binding is written by one of them only.
+	folderMu := config.Lock().LongOperation(inst, "pointer-folder-"+slug)
+	if err := folderMu.Lock(); err != nil {
+		return nil, err
+	}
+	defer folderMu.Unlock()
 
-	var adopted []string
-	for after := ""; ; {
-		var page []*vfs.FileDoc
-		req := &couchdb.FindRequest{
-			UseIndex: couchdb.LegacyPointerFilesIndex.Request.DDoc,
-			Selector: mango.And(
-				mango.Gt("metadata.externalId", after),
-				mango.Equal("type", consts.FileType),
-				mango.Equal("mime", mime),
-			),
-			Sort: mango.SortBy{
-				{Field: "metadata.externalId", Direction: mango.Asc},
-				{Field: "_id", Direction: mango.Asc},
-			},
-			Limit: lookupPageSize,
+	manifest, err := app.GetWebappBySlug(inst, slug)
+	if err != nil {
+		return nil, err
+	}
+	res := &LegacyAdoption{}
+	for _, name := range []string{manifest.MagicFolderName(""), manifest.MagicFolderName(inst.Locale)} {
+		if !validFolder(name) {
+			continue
 		}
-		err := couchdb.FindDocs(inst, consts.Files, req, &page)
-		if couchdb.IsNoUsableIndexError(err) {
-			if err = couchdb.DefineIndex(inst, couchdb.LegacyPointerFilesIndex); err == nil {
-				err = couchdb.FindDocs(inst, consts.Files, req, &page)
-			}
+		dir, err := inst.VFS().DirByPath("/" + name)
+		if err != nil {
+			continue
+		}
+		if res.Folder, err = privateFolder(inst, dir.ID()); err != nil {
+			return nil, err
+		} else if res.Folder != nil {
+			break
+		}
+	}
+	if res.Folder == nil {
+		return res, nil
+	}
+
+	iter := inst.VFS().DirIterator(res.Folder, &vfs.IteratorOptions{ByFetch: lookupPageSize})
+	for {
+		_, file, err := iter.Next()
+		if errors.Is(err, vfs.ErrIteratorDone) {
+			break
 		}
 		if err != nil {
-			return adopted, err
+			return res, err
 		}
-		if len(page) == 0 {
-			return adopted, nil
+		if file == nil {
+			continue
 		}
-		// The last document of the page may go on in the next one: it is read whole.
-		last, _ := page[len(page)-1].Metadata["externalId"].(string)
-		files := slices.DeleteFunc(page, func(f *vfs.FileDoc) bool { return f.Metadata["externalId"] == last })
-		r := &ScopeResolver{inst: inst}
-		for next := ""; ; {
-			rest, err := r.documentPage(mime, last, next, legacyDocumentLookup)
-			if err != nil {
-				return adopted, err
+		identity, ok := legacyIdentity(file, mime, writer)
+		if !ok {
+			continue
+		}
+		if !dryRun {
+			file.Pointer = &identity
+			if err := couchdb.UpdateDoc(inst, file); err != nil {
+				return res, err
 			}
-			files = append(files, rest...)
-			if len(rest) < lookupPageSize {
-				break
-			}
-			next = rest[len(rest)-1].ID()
 		}
-		for _, file := range files {
-			identity, ok := legacyIdentity(file, mime, app)
-			if !ok {
-				continue
-			}
-			if !dryRun {
-				file.Pointer = &identity
-				if err := couchdb.UpdateDoc(inst, file); err != nil {
-					return adopted, err
-				}
-			}
-			adopted = append(adopted, file.ID())
-		}
-		if len(page) < lookupPageSize {
-			return adopted, nil
-		}
-		after = last
+		res.Adopted = append(res.Adopted, file.ID())
 	}
+
+	var binding couchdb.JSONDoc
+	err = couchdb.GetDoc(inst, consts.PointerFolders, slug, &binding)
+	switch {
+	case err == nil:
+		id, _ := binding.M["directory_id"].(string)
+		res.Bound = id == res.Folder.ID()
+	case !couchdb.IsNotFoundError(err):
+		return res, err
+	case dryRun:
+		res.Bound = true
+	default:
+		doc := couchdb.JSONDoc{Type: consts.PointerFolders, M: map[string]interface{}{"_id": slug, "directory_id": res.Folder.ID()}}
+		if err := couchdb.CreateNamedDocWithDB(inst, &doc); err != nil {
+			return res, err
+		}
+		res.Bound = true
+	}
+	return res, nil
 }
 
 // legacyIdentity is the identity a legacy pointer carries in its metadata.
-func legacyIdentity(file *vfs.FileDoc, mime, app string) (vfs.Pointer, bool) {
+func legacyIdentity(file *vfs.FileDoc, mime, writer string) (vfs.Pointer, bool) {
 	id, _ := file.Metadata["externalId"].(string)
 	_, copyPending := file.Metadata["externalCopyOf"]
 	if file.Type != consts.FileType || file.Mime != mime || file.Pointer != nil || id == "" || copyPending ||
-		file.CozyMetadata == nil || file.CozyMetadata.CreatedByApp != app {
+		file.CozyMetadata == nil || file.CozyMetadata.CreatedByApp != writer {
 		return vfs.Pointer{}, false
 	}
 	identity := vfs.Pointer{ExternalID: id}
@@ -106,50 +131,4 @@ func legacyIdentity(file *vfs.FileDoc, mime, app string) (vfs.Pointer, bool) {
 		identity.AsOf, _ = time.Parse(time.RFC3339Nano, raw)
 	}
 	return identity, true
-}
-
-// BindLegacyFolder binds the folder where the legacy pointers of the app are,
-// at the root and named after its magic_folder, as the folder of its new
-// pointers, when the app has none yet. Otherwise the new pointers would go to
-// another folder next to it. It returns the folder bound, or that it would
-// bind on a dry run, or nil.
-func BindLegacyFolder(inst *instance.Instance, slug string, pointerIDs []string, dryRun bool) (*vfs.DirDoc, error) {
-	// The lock of EnsureFolder: the binding is written by one of them only.
-	mu := config.Lock().LongOperation(inst, "pointer-folder-"+slug)
-	if err := mu.Lock(); err != nil {
-		return nil, err
-	}
-	defer mu.Unlock()
-	manifest, err := app.GetWebappBySlug(inst, slug)
-	if err != nil {
-		return nil, err
-	}
-	var binding couchdb.JSONDoc
-	err = couchdb.GetDoc(inst, consts.PointerFolders, slug, &binding)
-	if err == nil {
-		return nil, nil
-	}
-	if !couchdb.IsNotFoundError(err) {
-		return nil, err
-	}
-	names := []string{manifest.MagicFolderName(""), manifest.MagicFolderName(inst.Locale)}
-	for _, id := range pointerIDs {
-		var file vfs.FileDoc
-		if err := couchdb.GetDoc(inst, consts.Files, id, &file); err != nil {
-			return nil, err
-		}
-		dir, err := privateFolder(inst, file.DirID)
-		if err != nil {
-			return nil, err
-		}
-		if dir == nil || dir.DirID != consts.RootDirID || !slices.Contains(names, dir.DocName) || !validFolder(dir.DocName) {
-			continue
-		}
-		if dryRun {
-			return dir, nil
-		}
-		doc := couchdb.JSONDoc{Type: consts.PointerFolders, M: map[string]interface{}{"_id": slug, "directory_id": dir.ID()}}
-		return dir, couchdb.CreateNamedDocWithDB(inst, &doc)
-	}
-	return nil, nil
 }

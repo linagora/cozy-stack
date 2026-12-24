@@ -366,27 +366,32 @@ func fixTriggerName(inst *instance.Instance, trigger job.Trigger, msg serviceMes
 // legacyPointersFixer gives the server-owned pointer identity to the pointers
 // of a side service written with a metadata.externalId only.
 func legacyPointersFixer(c echo.Context) error {
-	mime, app := c.QueryParam("mime"), c.QueryParam("app")
-	if mime == "" || app == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "mime and app are required")
+	mime, app, slug := c.QueryParam("mime"), c.QueryParam("app"), c.QueryParam("bind")
+	if mime == "" || app == "" || slug == "" {
+		return echo.NewHTTPError(http.StatusBadRequest, "mime, app and bind are required")
+	}
+	// A preview or an apply, said explicitly: anything else writes nothing.
+	var dryRun bool
+	switch c.QueryParam("dry_run") {
+	case "true":
+		dryRun = true
+	case "false":
+	default:
+		return echo.NewHTTPError(http.StatusBadRequest, "dry_run must be true or false")
 	}
 	inst, err := lifecycle.GetInstance(c.Param("domain"))
 	if err != nil {
 		return wrapError(err)
 	}
-	dryRun := c.QueryParam("dry_run") == "true"
-	ids, err := pointer.AdoptLegacyPointers(inst, mime, app, dryRun)
+	adoption, err := pointer.AdoptLegacyPointers(inst, mime, app, slug, dryRun)
 	if err != nil {
 		return err
 	}
-	res := echo.Map{"domain": inst.Domain, "dry_run": dryRun, "adopted": len(ids), "file_ids": ids}
-	if slug := c.QueryParam("bind"); slug != "" {
-		dir, err := pointer.BindLegacyFolder(inst, slug, ids, dryRun)
-		if err != nil {
-			return err
-		}
-		if dir != nil {
-			res["bound_folder"] = dir.ID()
+	res := echo.Map{"domain": inst.Domain, "dry_run": dryRun, "adopted": len(adoption.Adopted), "file_ids": adoption.Adopted}
+	if adoption.Folder != nil {
+		res["folder"] = adoption.Folder.ID()
+		if adoption.Bound {
+			res["bound_folder"] = adoption.Folder.ID()
 		}
 	}
 	return c.JSON(http.StatusOK, res)
