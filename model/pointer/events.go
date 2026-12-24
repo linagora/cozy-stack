@@ -10,6 +10,7 @@ import (
 	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -180,6 +181,9 @@ func workEvent(ctx *job.TaskContext) error {
 			return err
 		}
 	}
+	if stale, err := staleDriveCreation(ctx.Instance, &msg); err != nil || stale {
+		return err
+	}
 	sent, err := publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
 	// A stop of the stack cancels the job: no try in memory, but the event
 	// is kept for later.
@@ -273,6 +277,23 @@ func dropLaterRetry(inst *instance.Instance, msg eventMessage) error {
 	return err
 }
 
+// staleDriveCreation tells if a creation retried late is for a drive that is
+// gone or inactive by now: its removal has been told, and the creation would
+// come after it.
+func staleDriveCreation(inst *instance.Instance, msg *eventMessage) (bool, error) {
+	if msg.Created == nil {
+		return false, nil
+	}
+	s, err := sharing.FindSharing(inst, msg.Created.SharingID)
+	if couchdb.IsNotFoundError(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !s.Active, nil
+}
+
 // publishEvent publishes the event, and tells if it was sent: without
 // RabbitMQ for the context, no side service reads the events, and it is not.
 func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) (bool, error) {
@@ -282,6 +303,8 @@ func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.I
 		req = memberRequest(inst, msg)
 	case msg.Created != nil:
 		req = driveRequest(inst, msg.ID, msg.Type, msg.Created.At, msg.Created)
+	case msg.Removed != nil:
+		req = driveRequest(inst, msg.ID, msg.Type, msg.Removed.At, msg.Removed)
 	default:
 		var email string
 		if ownerSub(inst, msg.Data.By) != "" {
@@ -316,6 +339,8 @@ type eventMessage struct {
 	Retries      int       `json:"retries,omitempty"`
 	// Created is the state of a drive that was just created, instead of Data.
 	Created *driveState `json:"created,omitempty"`
+	// Removed is a drive that was just removed, instead of Data.
+	Removed *driveRemovedData `json:"removed,omitempty"`
 }
 
 // fileData is the data of a com.twake.drive.file event, as the side services

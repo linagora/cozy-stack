@@ -605,6 +605,7 @@ func (s *Sharing) revoke(inst *instance.Instance, opts revokeOptions) error {
 	if !s.Owner {
 		return ErrInvalidSharing
 	}
+	wasActive := s.Active
 	for i := range s.Credentials {
 		if err := s.RevokeMember(inst, i+1); err != nil {
 			errm = multierror.Append(errm, err)
@@ -640,6 +641,10 @@ func (s *Sharing) revoke(inst *instance.Instance, opts revokeOptions) error {
 	s.Active = false
 	if err := couchdb.UpdateDoc(inst, s); err != nil {
 		return err
+	}
+	// Before the mark: a retry finds the drive inactive, and tells nothing.
+	if wasActive {
+		s.NotifyDriveRemoved(inst)
 	}
 	// Without it, the drive is kept revoked, not deleted.
 	if err := s.keepDriveEnded(inst, time.Now().UTC()); err != nil {

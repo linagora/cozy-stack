@@ -86,6 +86,7 @@ func ensureDrive(inst *instance.Instance, cmd *Command) (*sharing.Sharing, error
 			if err := couchdb.UpdateDoc(inst, drive); err != nil {
 				return nil, err
 			}
+			drive.NotifyDriveRemoved(inst)
 			drive = nil
 		}
 	}
