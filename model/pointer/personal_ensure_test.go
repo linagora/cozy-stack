@@ -130,7 +130,7 @@ func TestPersonalEnsureLeavesAPointerTheyMoved(t *testing.T) {
 	require.Empty(t, pointersOf(t, inst, "trashed"), "the pointer in the trash stays the only one")
 }
 
-func TestPersonalEnsureIgnoresTheDrivePointers(t *testing.T) {
+func TestPersonalEnsureCountsAPointerInAnOwnedDrive(t *testing.T) {
 	inst := pointerInstance(t)
 	fs := inst.VFS()
 	root, err := vfs.Mkdir(fs, "/Team", nil)
@@ -146,8 +146,10 @@ func TestPersonalEnsureIgnoresTheDrivePointers(t *testing.T) {
 	require.NoError(t, f.Close())
 
 	require.NoError(t, deliver(batchOf(ensureOf(inst, "doc", "Plan.docs-note", "owner"))))
+	// The owner sees the pointer in her drive: nothing is created next to it.
 	files := pointersOf(t, inst, "doc")
-	require.Len(t, files, 2)
+	require.Len(t, files, 1)
+	require.Equal(t, inDrive.ID(), files[0].ID())
 }
 
 func TestPersonalEnsureSuffixesATakenName(t *testing.T) {

@@ -413,7 +413,9 @@ the drive commands and `drive.sharing.describe`.
   `pointer` identity of the document in the personal space of the instance,
   wherever the person moved it, in the trash when it comes from there, or in
   no known place. A pointer of a shared drive, in the trash or not, is not
-  the personal one, and no personal command touches it. A file whose last
+  the personal one, and no personal command touches it, but a live pointer
+  in a drive the instance owns stands for it: no personal one is created
+  next to it. A file whose last
   applied command is newer than the `asOf` of the command is left alone.
 - `ensure` creates the pointer when there is none, unless `onlyIfExists` or
   `trashed: true`, with the `name` (suffixed when taken in the folder),

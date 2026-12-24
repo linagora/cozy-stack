@@ -502,6 +502,17 @@ func (r *ScopeResolver) DrivePointers(mime, docExternalID string) ([]*vfs.FileDo
 	}
 }
 
+// HoldsInADrive tells if a live pointer of the document is in a shared drive
+// the instance owns. Its owner sees it there: it stands for her personal
+// pointer, while the drive commands keep deciding its life.
+func (r *ScopeResolver) HoldsInADrive(mime, docExternalID string) (bool, error) {
+	files, err := r.DrivePointers(mime, docExternalID)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(files, func(f *vfs.FileDoc) bool { return !f.Trashed }), nil
+}
+
 // DriveHolds tells if a shared drive the instance owns holds a pointer of the
 // mime type, in the trash or not.
 func (r *ScopeResolver) DriveHolds(s *sharing.Sharing, mime string) (bool, error) {
