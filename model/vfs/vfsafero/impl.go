@@ -488,6 +488,11 @@ func (afs *aferoVFS) DestroyFile(doc *vfs.FileDoc) error {
 		return lockerr
 	}
 	defer afs.mu.Unlock()
+	// The content is removed before the document: a document changed since it
+	// was read would lose the bytes of the change, and keep its row.
+	if current, err := afs.Indexer.FileByID(doc.DocID); err == nil && doc.DocRev != "" && current.DocRev != doc.DocRev {
+		return vfs.ErrConflict
+	}
 	diskUsage, _ := afs.DiskUsage()
 	name, err := afs.Indexer.FilePath(doc)
 	if err != nil {
