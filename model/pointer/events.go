@@ -108,7 +108,7 @@ func workEvent(ctx *job.TaskContext) error {
 	if err := ctx.UnmarshalMessage(&msg); err != nil {
 		return err
 	}
-	err := publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+	sent, err := publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
 	// A stop of the stack cancels the job: no try in memory, but the event
 	// is kept for later.
 	stopping := errors.Is(err, context.Canceled)
@@ -127,7 +127,8 @@ func workEvent(ctx *job.TaskContext) error {
 			ctx.Logger().Errorf("Cannot drop the later retry of the event %s: %s", msg.ID, errd)
 		}
 	}
-	if err == nil && msg.Type == rabbitmq.RoutingKeyDriveFileCreated {
+	// Without RabbitMQ, nothing was sent: the creation stays pending.
+	if sent && msg.Type == rabbitmq.RoutingKeyDriveFileCreated {
 		return sentPending(ctx.Instance, msg.Data.ID)
 	}
 	return err
@@ -196,18 +197,19 @@ func dropLaterRetry(inst *instance.Instance, msg eventMessage) error {
 	return err
 }
 
-func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) error {
+// publishEvent publishes the event, and tells if it was sent: without
+// RabbitMQ for the context, no side service reads the events, and it is not.
+func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) (bool, error) {
 	var email string
 	if ownerSub(inst, msg.Data.By) != "" {
 		// The e-mail only helps the side service find the owner.
 		email, _ = inst.SettingsEMail()
 	}
 	err := pub.Publish(ctx, eventRequest(inst, email, msg))
-	// Without RabbitMQ, no side service reads the events.
 	if errors.Is(err, rabbitmq.ErrNotConfigured) {
-		return nil
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 // eventMessage is the message of a pointer-events job: the CloudEvent, made
