@@ -88,9 +88,14 @@ func syncMarkID(mime string) string {
 	return "personal-" + strings.ReplaceAll(mime, "/", "_")
 }
 
+// tombstoneID keeps the mime type and the document apart: a mime type has no
+// colon.
 func tombstoneID(mime, docExternalID string) string {
-	return "removed-" + strings.ReplaceAll(mime, "/", "_") + "-" + docExternalID
+	return "removed:" + mime + ":" + docExternalID
 }
+
+// tombstonePage is replaced by the tests.
+var tombstonePage = 1000
 
 // readSyncMark returns the asOf of the last sync, or the zero time.
 func readSyncMark(inst *instance.Instance, mime string) (time.Time, error) {
@@ -130,23 +135,30 @@ func writeSyncMark(inst *instance.Instance, mime string, asOf time.Time) error {
 	if err := writeAsOf(inst, syncMarkID(mime), asOf); err != nil {
 		return err
 	}
-	var docs []couchdb.JSONDoc
-	if err := couchdb.GetAllDocs(inst, consts.PointerSyncs, &couchdb.AllDocsRequest{Limit: 10000}, &docs); err != nil {
-		return err
-	}
+	// The tombstones of the mime type only, page after page.
 	prefix := tombstoneID(mime, "")
-	for i := range docs {
-		doc := &docs[i]
-		raw, _ := doc.M["asOf"].(string)
-		removed, err := time.Parse(time.RFC3339Nano, raw)
-		if strings.HasPrefix(doc.ID(), prefix) && (err != nil || !removed.After(asOf)) {
-			doc.Type = consts.PointerSyncs
-			if err := couchdb.DeleteDoc(inst, doc); err != nil && !couchdb.IsNotFoundError(err) {
-				return err
+	for start := prefix; ; {
+		var docs []couchdb.JSONDoc
+		req := &couchdb.AllDocsRequest{StartKey: start, EndKey: prefix + "￿", Limit: tombstonePage}
+		if err := couchdb.GetAllDocs(inst, consts.PointerSyncs, req, &docs); err != nil {
+			return err
+		}
+		for i := range docs {
+			doc := &docs[i]
+			raw, _ := doc.M["asOf"].(string)
+			removed, err := time.Parse(time.RFC3339Nano, raw)
+			if strings.HasPrefix(doc.ID(), prefix) && (err != nil || !removed.After(asOf)) {
+				doc.Type = consts.PointerSyncs
+				if err := couchdb.DeleteDoc(inst, doc); err != nil && !couchdb.IsNotFoundError(err) {
+					return err
+				}
 			}
 		}
+		if len(docs) < tombstonePage {
+			return nil
+		}
+		start = docs[len(docs)-1].ID() + "\x00"
 	}
-	return nil
 }
 
 // writeTombstone records the asOf of the remove of a document.
