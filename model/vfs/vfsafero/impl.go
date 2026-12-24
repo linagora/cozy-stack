@@ -19,6 +19,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/filetype"
 	"github.com/cozy/cozy-stack/pkg/lock"
 
@@ -489,7 +490,9 @@ func (afs *aferoVFS) DestroyFile(doc *vfs.FileDoc) error {
 	}
 	defer afs.mu.Unlock()
 	// The content is removed before the document: a document changed since it
-	// was read would lose the bytes of the change, and keep its row.
+	// was read would lose the bytes of the change, and keep its row. A
+	// document without a revision is not checked, as before (no caller passes
+	// one).
 	if current, err := afs.Indexer.FileByID(doc.DocID); err == nil && doc.DocRev != "" && current.DocRev != doc.DocRev {
 		return vfs.ErrConflict
 	}
@@ -692,13 +695,10 @@ func (afs *aferoVFS) UpdateFileDoc(olddoc, newdoc *vfs.FileDoc) error {
 		}
 	}
 	err := afs.Indexer.UpdateFileDoc(olddoc, newdoc)
-	if err != nil && newpath != "" {
-		// The content went first: it comes back when the database still has
-		// the old place. On an unknown outcome, it stays where it is.
-		if current, errc := afs.Indexer.FileByID(olddoc.ID()); errc == nil &&
-			current.DirID == olddoc.DirID && current.DocName == olddoc.DocName {
-			_ = safeRenameFile(afs.fs, newpath, oldpath)
-		}
+	// The content went first: it comes back when CouchDB rejected the update.
+	// On another error (a timeout while CouchDB may still write), it stays.
+	if couchdb.IsConflictError(err) && newpath != "" {
+		_ = safeRenameFile(afs.fs, newpath, oldpath)
 	}
 	return err
 }
