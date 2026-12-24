@@ -198,6 +198,13 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 		return nil
 	}
 	restores := it.Op == OpRestore || (it.Op == OpEnsure && it.Trashed != nil && !*it.Trashed)
+	if file != nil && file.Trashed && restores {
+		// Decided on the pointer as it is now: a person may have restored it
+		// since the listing.
+		if file, err = inst.VFS().FileByID(file.ID()); err != nil {
+			return err
+		}
+	}
 	// A restore refused as older than a gesture of the person makes no folder.
 	if file != nil && file.Trashed && restores && !changedSince(file, it.AsOf) {
 		if err := restoreOutOfDrives(inst, resolver, slug, file); err != nil {
@@ -442,6 +449,9 @@ func updatePointer(inst *instance.Instance, b *Batch, it *BatchItem, file *vfs.F
 	fs := inst.VFS()
 	var err error
 	if trash {
+		// A trash or a restore names the file as it was: the trash may have
+		// suffixed that name, and the restore takes the suffix off.
+		before := file.DocName
 		markWrite(inst, b, file, identity)
 		if !file.Trashed {
 			// Dated like the other writes of the stack: when the service read it.
@@ -453,7 +463,7 @@ func updatePointer(inst *instance.Instance, b *Batch, it *BatchItem, file *vfs.F
 		} else {
 			file, err = vfs.TrashFile(fs, file)
 		}
-		if err != nil || file.Trashed || sameTitle(file.DocName, it.Name) {
+		if err != nil || file.Trashed || sameTitle(file.DocName, it.Name) || it.Name == before {
 			return err
 		}
 	}

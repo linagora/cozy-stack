@@ -64,7 +64,7 @@ func TestANewFolderTheReferenceWouldExposeIsNotMade(t *testing.T) {
 	shareTheReferenceOfTheApp(t, inst)
 
 	_, err := EnsureFolder(inst, "docsng")
-	require.Error(t, err)
+	require.ErrorIs(t, err, errUnsafeFolder)
 	_, err = inst.VFS().DirByPath("/Docs")
 	require.Error(t, err, "no folder made")
 }
