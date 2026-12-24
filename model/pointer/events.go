@@ -108,15 +108,18 @@ func workEvent(ctx *job.TaskContext) error {
 		return err
 	}
 	err := publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+	// A stop of the stack cancels the job: no try in memory, but the event
+	// is kept for later.
+	stopping := errors.Is(err, context.Canceled)
 	switch {
-	case err != nil && retryEvent(err) && ctx.ExecCount() == 0:
+	case err != nil && (retryEvent(err) || stopping) && ctx.ExecCount() == 0:
 		// The retries of the job run in memory, for minutes: a stop of the
 		// stack, or a longer outage of the broker, would lose the event. From
 		// the first failure, a trigger stored in CouchDB pushes it again.
 		if errr := retryLater(ctx.Instance, msg, time.Now()); errr != nil {
 			ctx.Logger().Errorf("Cannot retry the event %s later: %s", msg.ID, errr)
 		}
-	case ctx.ExecCount() > 0 && (err == nil || !retryEvent(err)):
+	case ctx.ExecCount() > 0 && (err == nil || (!retryEvent(err) && !stopping)):
 		// Sent, or no retry helps: the trigger of the first failure goes.
 		if errd := dropLaterRetry(ctx.Instance, msg.ID); errd != nil {
 			ctx.Logger().Errorf("Cannot drop the later retry of the event %s: %s", msg.ID, errd)
@@ -145,17 +148,26 @@ func retryLater(inst *instance.Instance, msg eventMessage, now time.Time) error 
 			Errorf("Event %s given up after %s of failures", msg.ID, retriesFor)
 		return nil
 	}
-	delay := min(firstLaterRetry<<min(msg.Retries, 8), lastLaterRetry)
+	delay := laterRetryDelay(msg.Retries)
 	msg.Retries++
 	raw, err := job.NewMessage(&msg)
 	if err != nil {
 		return err
 	}
-	t, err := job.NewTrigger(inst, job.TriggerInfos{Type: "@in", WorkerType: WorkerEvents, Arguments: delay.String()}, raw)
+	// One try per fired retry: it stores the next one itself, and holds no
+	// worker for the minutes of the retries in memory.
+	t, err := job.NewTrigger(inst, job.TriggerInfos{Type: "@in", WorkerType: WorkerEvents, Arguments: delay.String(),
+		Options: &job.JobOptions{MaxExecCount: 1}}, raw)
 	if err != nil {
 		return err
 	}
 	return job.System().AddTrigger(t)
+}
+
+// laterRetryDelay is the delay before the later retry that follows the ones
+// already done.
+func laterRetryDelay(retries int) time.Duration {
+	return min(firstLaterRetry<<min(retries, 8), lastLaterRetry)
 }
 
 // dropLaterRetry deletes the triggers that would push the event again.
