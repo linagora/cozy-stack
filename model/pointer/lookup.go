@@ -264,7 +264,9 @@ func (r *ScopeResolver) placementOf(file *vfs.FileDoc) (placement, error) {
 }
 
 // trashTrace is the trace of the place of the file when it went to the
-// trash, or of the folder that went there with it.
+// trash, or of the folder that went there with it. Under the root of an
+// active drive, inside that folder, there is none: the trace of the folder
+// says where the folder was, not the drive.
 func (r *ScopeResolver) trashTrace(file *vfs.FileDoc) (string, error) {
 	if file.RestorePath != "" {
 		return file.TrashedFrom, nil
@@ -276,6 +278,9 @@ func (r *ScopeResolver) trashTrace(file *vfs.FileDoc) (string, error) {
 		}
 		if err != nil {
 			return "", err
+		}
+		if r.roots.IsDirectoryDriveRoot(dir.ID()) {
+			return "", nil
 		}
 		if dir.RestorePath != "" {
 			return dir.TrashedFrom, nil
