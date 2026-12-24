@@ -29,16 +29,34 @@ func createdEventID(fileID string) string {
 // command names: a later delivery finds the file there whatever the drives
 // and the rights are by then.
 func writePending(cmd, inst *instance.Instance, mime, docExternalID, fileID, app, proof, driveID string) error {
-	marker := couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{
-		"_id": creationID(mime, docExternalID), "instance": inst.Domain, "file_id": fileID,
-	}}
-	if err := createOnce(cmd, &marker); err != nil {
+	if err := recordWhere(cmd, mime, docExternalID, inst.Domain, fileID); err != nil {
 		return err
 	}
 	doc := couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{
 		"_id": pendingID(fileID), "app": app, "proof": proof, "drive_id": driveID,
 	}}
 	return createOnce(inst, &doc)
+}
+
+// recordWhere records where the creation of the document goes. A record left
+// by a delivery that stopped before its file is written is replaced: the
+// caller found no file there, and the record must name the one it writes.
+func recordWhere(cmd *instance.Instance, mime, docExternalID, domain, fileID string) error {
+	marker := couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{}}
+	err := couchdb.GetDoc(cmd, consts.PointerSyncs, creationID(mime, docExternalID), &marker)
+	if err != nil && !couchdb.IsNotFoundError(err) {
+		return err
+	}
+	if marker.M["instance"] == domain && marker.M["file_id"] == fileID {
+		return nil
+	}
+	marker.Type = consts.PointerSyncs
+	marker.M["instance"], marker.M["file_id"] = domain, fileID
+	if marker.Rev() != "" {
+		return couchdb.UpdateDoc(cmd, &marker)
+	}
+	marker.M["_id"] = creationID(mime, docExternalID)
+	return couchdb.CreateNamedDocWithDB(cmd, &marker)
 }
 
 // creationID names the trace of where the creation of a document went.
