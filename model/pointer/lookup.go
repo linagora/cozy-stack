@@ -11,6 +11,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
+	"github.com/cozy/cozy-stack/pkg/prefixer"
 )
 
 const lookupPageSize = 100
@@ -284,17 +285,30 @@ func (r *ScopeResolver) documentPage(mime, docExternalID, after string, lookup d
 		Limit: lookupPageSize,
 	}
 	var files []*vfs.FileDoc
-	err := couchdb.FindDocs(r.inst, consts.Files, req, &files)
-	if couchdb.IsNoUsableIndexError(err) {
-		if err := couchdb.DefineIndex(r.inst, lookup.index); err != nil {
-			return nil, err
-		}
-		err = couchdb.FindDocs(r.inst, consts.Files, req, &files)
-		// CouchDB can acknowledge creation before Mango sees the index.
-		if couchdb.IsNoUsableIndexError(err) {
-			time.Sleep(100 * time.Millisecond)
-			err = couchdb.FindDocs(r.inst, consts.Files, req, &files)
-		}
-	}
+	err := findWithIndex(r.inst, lookup.index, req, &files)
 	return files, err
+}
+
+// findDocs is replaced by the tests.
+var findDocs = couchdb.FindDocs
+
+// findWithIndex finds the files, and defines the index when CouchDB has none
+// for the request. CouchDB can acknowledge the creation of an index before
+// Mango sees it (seen on 3.2): the request is tried again a few times, for
+// less than a second.
+func findWithIndex(db prefixer.Prefixer, index *mango.Index, req *couchdb.FindRequest, out interface{}) error {
+	err := findDocs(db, consts.Files, req, out)
+	if !couchdb.IsNoUsableIndexError(err) {
+		return err
+	}
+	if err := couchdb.DefineIndex(db, index); err != nil {
+		return err
+	}
+	for try := 0; ; try++ {
+		err = findDocs(db, consts.Files, req, out)
+		if !couchdb.IsNoUsableIndexError(err) || try == 3 {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond << try)
+	}
 }
