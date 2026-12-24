@@ -436,13 +436,17 @@ once per instance before turning `pointers.commands` on, or the next command
 creates a second pointer.
 
 `dry_run` is required: `true` lists the files it would adopt and writes
-nothing, not even an index; `false` applies. Any other value is refused.
+nothing (it reads the instance without updating its indexes); `false`
+applies, to the files listed in `file_ids` only (the IDs, separated by
+commas, approved from a dry run). Any other value is refused.
 
 When the app has no folder for its pointers yet, the run binds that folder:
 the new pointers then go there, not to a `Docs (1)` next to it. The response
 names the folder in `folder`, and in `bound_folder` when it is (or would be)
 the folder of the pointers. A second run finds the same folder: it binds it
-if the first run stopped before.
+if the first run stopped before. When the app already has another folder for
+its pointers, the run is refused (409) before any write. A pointer moved out
+of the folder is not adopted: the next `ensure` creates a second one.
 
 `createdByApp` is the only check that the side service wrote a file: a
 `PATCH /files` can rewrite `metadata.externalId`, and a client whose app has
@@ -453,7 +457,7 @@ client exists.
 #### Request
 
 ```http
-POST /instances/alice.cozy.localhost/fixers/legacy-pointers?mime=application/vnd.twake.docs&app=docs-side-service&bind=docsng&dry_run=false HTTP/1.1
+POST /instances/alice.cozy.localhost/fixers/legacy-pointers?mime=application/vnd.twake.docs&app=docs-side-service&bind=docsng&dry_run=false&file_ids=01a2a492-2043-7cfd-b209-6c7029d78760 HTTP/1.1
 ```
 
 #### Response

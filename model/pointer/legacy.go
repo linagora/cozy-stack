@@ -2,6 +2,7 @@ package pointer
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/app"
@@ -14,6 +15,10 @@ import (
 
 // LegacyAdoption is what the adoption of the legacy pointers did, or would do
 // on a dry run.
+// ErrLegacyFolderBoundElsewhere refuses an adoption whose app already has
+// another folder for its pointers.
+var ErrLegacyFolderBoundElsewhere = errors.New("the pointers of the app are bound to another folder")
+
 type LegacyAdoption struct {
 	// Folder is the folder of the legacy pointers of the app, if any.
 	Folder *vfs.DirDoc
@@ -32,8 +37,10 @@ type LegacyAdoption struct {
 // elsewhere (moved, or received in a sharing) are left. The folder, private,
 // is then bound as the folder of the new pointers of the app, when the app
 // has none yet. A second run finds the same folder: it binds it if the first
-// one stopped before.
-func AdoptLegacyPointers(inst *instance.Instance, mime, writer, slug string, dryRun bool) (*LegacyAdoption, error) {
+// one stopped before. An apply adopts only the files approved, by their IDs,
+// from the list of a dry run; a folder of the app bound elsewhere refuses the
+// run before any write.
+func AdoptLegacyPointers(inst *instance.Instance, mime, writer, slug string, approved []string, dryRun bool) (*LegacyAdoption, error) {
 	if mime == "" || writer == "" || slug == "" {
 		return nil, errors.New("adopting pointers requires a mime type, the app of their writer and the slug of their app")
 	}
@@ -72,6 +79,16 @@ func AdoptLegacyPointers(inst *instance.Instance, mime, writer, slug string, dry
 		return res, nil
 	}
 
+	var binding couchdb.JSONDoc
+	err = couchdb.GetDoc(inst, consts.PointerFolders, slug, &binding)
+	bound := err == nil
+	if err != nil && !couchdb.IsNotFoundError(err) {
+		return res, err
+	}
+	if id, _ := binding.M["directory_id"].(string); bound && id != res.Folder.ID() {
+		return res, ErrLegacyFolderBoundElsewhere
+	}
+
 	iter := inst.VFS().DirIterator(res.Folder, &vfs.IteratorOptions{ByFetch: lookupPageSize})
 	for {
 		_, file, err := iter.Next()
@@ -89,6 +106,9 @@ func AdoptLegacyPointers(inst *instance.Instance, mime, writer, slug string, dry
 			continue
 		}
 		if !dryRun {
+			if !slices.Contains(approved, file.ID()) {
+				continue
+			}
 			file.Pointer = &identity
 			if err := couchdb.UpdateDoc(inst, file); err != nil {
 				return res, err
@@ -97,14 +117,9 @@ func AdoptLegacyPointers(inst *instance.Instance, mime, writer, slug string, dry
 		res.Adopted = append(res.Adopted, file.ID())
 	}
 
-	var binding couchdb.JSONDoc
-	err = couchdb.GetDoc(inst, consts.PointerFolders, slug, &binding)
 	switch {
-	case err == nil:
-		id, _ := binding.M["directory_id"].(string)
-		res.Bound = id == res.Folder.ID()
-	case !couchdb.IsNotFoundError(err):
-		return res, err
+	case bound:
+		res.Bound = true
 	case dryRun:
 		res.Bound = true
 	default:

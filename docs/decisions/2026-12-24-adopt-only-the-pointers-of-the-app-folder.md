@@ -4,3 +4,4 @@
 - Decided by: not decided yet. The prudent default asked by Crash-- (CTO) while he answers R1 of Christophe Thiriot's second review of [#5751](https://github.com/linagora/cozy-stack/pull/5751); confirmed or replaced by Crash-- (CTO).
 - Why: `createdByApp` tells who created a file, not that its `externalId` still names the document it was created for; a received sharing can carry both. The folder the side service wrote to narrows what is adopted to what it placed.
 - Scope: `model/pointer/legacy.go` and the fixer. #5464 made that folder by path, without a reference to the app: the reference is not a criterion.
+- Third review of Christophe Thiriot: an apply adopts only the files approved by their IDs from a dry run (`file_ids`), a folder of the app already bound elsewhere refuses the run before any write, and a dry run reads the instance without updating its indexes. A pointer moved out of the folder is not adopted, and the next `ensure` creates a second one.
