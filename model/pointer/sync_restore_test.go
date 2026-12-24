@@ -40,3 +40,21 @@ func TestSyncRestoreOfAPointerWhoseFolderIsADriveNow(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "/Docs/Plan.docs-note", path)
 }
+
+// A sync overtaken by a newer one (another worker, while this one lost its
+// lock) removes and creates nothing more.
+func TestAnOvertakenSyncStopsWriting(t *testing.T) {
+	inst := pointerInstance(t)
+	old := time.Now().Add(-time.Hour).UTC()
+	require.NoError(t, deliver(batchOf(ensureAt(inst, "doc", "Plan.docs-note", old))))
+	require.NoError(t, writeSyncMark(inst, docsMime, time.Now().UTC()))
+	b, err := ParseBatch(batchOf(syncOf(inst, old.Add(time.Minute), Wanted{DocExternalID: "new", Name: "New.docs-note", Role: "editor"})))
+	require.NoError(t, err)
+	require.NoError(t, b.Items[0].check(b))
+	r, err := NewScopeResolver(inst)
+	require.NoError(t, err)
+	run := &batchRun{apps: map[string]string{}}
+	require.NoError(t, run.applySync(inst, r, b, &b.Items[0], "docsng"))
+	require.Len(t, pointersOf(t, inst, "doc"), 1, "not removed")
+	require.Empty(t, pointersOf(t, inst, "new"), "not created")
+}
