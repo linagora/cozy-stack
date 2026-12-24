@@ -1,6 +1,7 @@
 package pointer
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/stretchr/testify/require"
 )
@@ -34,18 +36,32 @@ func TestDriveMemberEvents(t *testing.T) {
 	t.Cleanup(func() { conf.PointerSenders = senders })
 	s, root := ownedDrive(t, inst)
 	bob := s.Members[1]
+	publish := func(msg *eventMessage) []rabbitmq.PublishRequest {
+		t.Helper()
+		pub := &fakePublisher{}
+		_, err := publishEvent(context.Background(), pub, inst, msg)
+		require.NoError(t, err)
+		return pub.requests
+	}
 
 	// A drive without a pointer of a side service tells nothing.
-	sharing.OnDriveMemberChange(inst, s, sharing.MemberUpdated, bob)
-	require.Empty(t, memberEvents(t, inst))
+	holds, err := driveHoldsPointers(inst, s)
+	require.NoError(t, err)
+	require.False(t, holds)
 
 	pointerFile(t, inst, root.ID(), "Plan.docs-note", "doc")
+	holds, err = driveHoldsPointers(inst, s)
+	require.NoError(t, err)
+	require.True(t, holds)
 	sharing.OnDriveMemberChange(inst, s, sharing.MemberRemoved, bob)
 	events := memberEvents(t, inst)
 	require.Len(t, events, 1)
+	removed := events[0]
+	requests := publish(&removed)
+	require.Len(t, requests, 1)
 
 	// What the side service reads (platform-events.ts, driveMember).
-	raw, err := json.Marshal(memberRequest(inst, &events[0]).Payload)
+	raw, err := json.Marshal(requests[0].Payload)
 	require.NoError(t, err)
 	var event struct {
 		Type string         `json:"type"`
@@ -67,12 +83,16 @@ func TestDriveMemberEvents(t *testing.T) {
 	}, event.Data)
 
 	// A member named by neither her instance nor her e-mail tells nothing.
-	sharing.OnDriveMemberChange(inst, s, sharing.MemberAdded, sharing.Member{Status: sharing.MemberStatusMailNotSent})
+	sharing.OnDriveMemberChange(inst, s, sharing.MemberAdded, sharing.Member{Status: sharing.MemberStatusReady})
 	require.Len(t, memberEvents(t, inst), 1)
-	require.Equal(t, rabbitmq.RoutingKeyDriveMemberRemoved, events[0].Type)
+
+	// Once pushed, the event is published even when the drive is gone since.
+	require.NoError(t, couchdb.DeleteDoc(inst, s))
+	require.Len(t, publish(&removed), 1)
 }
 
-// Through a call of the sharing: the owner sets a member read-only.
+// Through a call of the sharing: an invitee who has not accepted is given
+// nothing, so a change of her right tells nothing.
 func TestDriveMemberEventFromTheSharing(t *testing.T) {
 	inst := pointerInstance(t)
 	conf := config.GetConfig()
@@ -82,11 +102,7 @@ func TestDriveMemberEventFromTheSharing(t *testing.T) {
 	s, root := ownedDrive(t, inst)
 	pointerFile(t, inst, root.ID(), "Plan.docs-note", "doc")
 
-	// Carol was invited by e-mail and has not accepted: no sync is needed.
 	require.NoError(t, s.AddReadOnlyFlag(inst, 2))
-	events := memberEvents(t, inst)
-	require.Len(t, events, 1)
-	require.Equal(t, rabbitmq.RoutingKeyDriveMemberUpdated, events[0].Type)
-	require.Equal(t, &memberData{SharingID: s.SID, Instance: inst.Domain, Owner: true, Drive: true,
-		Email: "carol@example.com", ReadOnly: true, Status: sharing.MemberStatusMailNotSent}, events[0].Member)
+	require.True(t, s.Members[2].ReadOnly)
+	require.Empty(t, memberEvents(t, inst))
 }
