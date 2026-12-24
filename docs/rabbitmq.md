@@ -378,7 +378,12 @@ The envelope has `specversion: "1.0"`, `source: "twake://drive"`, an event
 The publisher selects the instance context's RabbitMQ node, falling back
 to `default` if no exact match exists. Restrict who can publish and consume
 on the broker: neither `source` nor `twakeorg` authenticates a sender.
-Retries reuse the event ID but can reorder events. `time` uses the file's
+A publish that fails retries after 10, 20, 40 and 80 s; when the broker is
+still away after the last one, the job is pushed again by an `@in` trigger,
+which survives a restart, after 5 minutes, then twice longer each time up to
+an hour, for 24 hours from the first failure, then the event is given up and
+logged. No queue bound to the event, or no RabbitMQ for the context, stops
+the retries at once. Retries reuse the event ID but can reorder events. `time` uses the file's
 write time or, if missing, the capture time. Clocks can differ across nodes;
 check current state rather than treating timestamps as proof of order.
 

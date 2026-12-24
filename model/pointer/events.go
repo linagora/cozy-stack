@@ -106,7 +106,47 @@ func workEvent(ctx *job.TaskContext) error {
 	if err := ctx.UnmarshalMessage(&msg); err != nil {
 		return err
 	}
-	return publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+	err := publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+	if err != nil && retryEvent(err) && ctx.LastAttempt() {
+		// The retries of the job end within minutes: a longer outage of the
+		// broker would lose the event. It is pushed again later, durably.
+		if errr := retryLater(ctx.Instance, msg, time.Now()); errr != nil {
+			ctx.Logger().Errorf("Cannot retry the event %s later: %s", msg.ID, errr)
+		}
+	}
+	return err
+}
+
+const (
+	firstLaterRetry = 5 * time.Minute
+	lastLaterRetry  = time.Hour
+	retriesFor      = 24 * time.Hour
+)
+
+// retryLater pushes the job of the event again with an @in trigger, which
+// survives a restart of the stack: after 5 minutes, then twice longer each
+// time up to an hour, for 24 hours from the first failure. The event keeps
+// its ID.
+func retryLater(inst *instance.Instance, msg eventMessage, now time.Time) error {
+	if msg.FailingSince.IsZero() {
+		msg.FailingSince = now.UTC()
+	}
+	if now.Sub(msg.FailingSince) > retriesFor {
+		inst.Logger().WithNamespace("pointer").
+			Errorf("Event %s given up after %s of failures", msg.ID, retriesFor)
+		return nil
+	}
+	delay := min(firstLaterRetry<<min(msg.Retries, 8), lastLaterRetry)
+	msg.Retries++
+	raw, err := job.NewMessage(&msg)
+	if err != nil {
+		return err
+	}
+	t, err := job.NewTrigger(inst, job.TriggerInfos{Type: "@in", WorkerType: WorkerEvents, Arguments: delay.String()}, raw)
+	if err != nil {
+		return err
+	}
+	return job.System().AddTrigger(t)
 }
 
 func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) error {
@@ -129,6 +169,10 @@ type eventMessage struct {
 	ID   string   `json:"id"`
 	Type string   `json:"type"`
 	Data fileData `json:"data"`
+	// FailingSince and Retries count the retries pushed after the ones of
+	// the job.
+	FailingSince time.Time `json:"failing_since,omitzero"`
+	Retries      int       `json:"retries,omitempty"`
 }
 
 // fileData is the data of a com.twake.drive.file event, as the side services
