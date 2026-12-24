@@ -475,11 +475,10 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 		moved = append(moved, job.RecentsMovePair{OldID: f.DocID, NewID: newFileDoc.DocID})
 	}
 
-	// Delete source directories bottom-up (reverse order) only if not copying
+	// Delete source directory and its contents (including old versions) only if not copying
 	if !copy {
-		_, _, err = srcInst.VFS().DeleteDirDocAndContent(srcRoot, false)
-		if err != nil {
-			return files.WrapVfsError(err)
+		if err = deleteSourceDir(srcInst.VFS(), srcRoot); err != nil {
+			return err
 		}
 		for oldID, newID := range srcToDstDirID {
 			moved = append(moved, job.RecentsMovePair{OldID: oldID, NewID: newID})
@@ -879,11 +878,10 @@ func moveDirToSharedDrive(c echo.Context, srcInst *instance.Instance,
 		}
 	}
 
-	// Delete source directories bottom-up (reverse order) only if not copying
+	// Delete source directory and its contents (including old versions) only if not copying
 	if !copy {
-		_, _, err = srcInst.VFS().DeleteDirDocAndContent(srcRoot, false)
-		if err != nil {
-			return files.WrapVfsError(err)
+		if err = deleteSourceDir(srcInst.VFS(), srcRoot); err != nil {
+			return err
 		}
 	}
 
@@ -1297,6 +1295,13 @@ func copyFileContent(destVFS vfs.VFS, newFileDoc *vfs.FileDoc, srcVFS vfs.VFS, s
 
 func deleteSourceFile(srcVFS vfs.VFS, srcFile *vfs.FileDoc) error {
 	if err := srcVFS.DestroyFile(srcFile); err != nil {
+		return files.WrapVfsError(err)
+	}
+	return nil
+}
+
+func deleteSourceDir(srcVFS vfs.VFS, srcRoot *vfs.DirDoc) error {
+	if err := srcVFS.DestroyDirAndContent(srcRoot, srcVFS.EnsureErased); err != nil {
 		return files.WrapVfsError(err)
 	}
 	return nil

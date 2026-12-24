@@ -692,10 +692,13 @@ func TestSharedDrivesMove(t *testing.T) {
 	t.Run("MoveDirectoryWithFilesAndChild_LocalToSharedDrive_SameStack", func(t *testing.T) {
 		_, eB, _ := env.createClients(t)
 
+		diskUsageBefore, err := env.betty.VFS().DiskUsage()
+		require.NoError(t, err)
+
 		localTestDirIDName := "LocalTestDir" + strings.ReplaceAll(t.Name(), "/", "_")
 		// Create a directory with files and subdirectories in Betty's local drive
 		localDirID := createDirectory(t, eB, "", localTestDirIDName, env.bettyToken)
-		_ = createFile(t, eB, localDirID, "local-file1.txt", env.bettyToken)
+		file1ID, file1Doc, oldVersion := createFileWithOldVersion(t, eB, env.betty, localDirID, "local-file1.txt", env.bettyToken)
 		_ = createFile(t, eB, localDirID, "local-file2.md", env.bettyToken)
 		subDirID := createDirectory(t, eB, localDirID, "LocalSubDir", env.bettyToken)
 		_ = createFile(t, eB, subDirID, "local-file3.bin", env.bettyToken)
@@ -736,8 +739,9 @@ func TestSharedDrivesMove(t *testing.T) {
 		_, err = env.acme.VFS().FileByPath(meetingsDir.Fullpath + "/" + localTestDirIDName + "/LocalSubDir/local-file3.bin")
 		require.NoError(t, err)
 
-		// Verify the original directory was deleted from Betty's local drive
+		// Verify the original directory, its file contents, and old versions were deleted from Betty's local drive
 		verifyNodeDeleted(t, env.betty, localDirID)
+		verifyFileAndVersionsRemoved(t, env.betty, file1ID, file1Doc, oldVersion, diskUsageBefore)
 	})
 
 	// Auto-rename on directory root conflict: Local -> Shared (same stack)
@@ -799,9 +803,12 @@ func TestSharedDrivesMove(t *testing.T) {
 		cleanup := forceCrossStack(t, env.tsA.URL)
 		defer cleanup()
 
+		diskUsageBefore, err := env.betty.VFS().DiskUsage()
+		require.NoError(t, err)
+
 		// Create a directory with files and subdirectories in Betty's local drive
 		localDirID := createDirectory(t, eB, "", "LocalTestDir", env.bettyToken)
-		_ = createFile(t, eB, localDirID, "local-file1.txt", env.bettyToken)
+		file1ID, file1Doc, oldVersion := createFileWithOldVersion(t, eB, env.betty, localDirID, "local-file1.txt", env.bettyToken)
 		_ = createFile(t, eB, localDirID, "local-file2.md", env.bettyToken)
 		subDirID := createDirectory(t, eB, localDirID, "LocalSubDir", env.bettyToken)
 		_ = createFile(t, eB, subDirID, "local-file3.bin", env.bettyToken)
@@ -842,8 +849,9 @@ func TestSharedDrivesMove(t *testing.T) {
 		_, err = env.acme.VFS().FileByPath(meetingsDir.Fullpath + "/LocalTestDir/LocalSubDir/local-file3.bin")
 		require.NoError(t, err)
 
-		// Verify the original directory was deleted from Betty's local drive
+		// Verify the original directory, its file contents, and old versions were deleted from Betty's local drive
 		verifyNodeDeleted(t, env.betty, localDirID)
+		verifyFileAndVersionsRemoved(t, env.betty, file1ID, file1Doc, oldVersion, diskUsageBefore)
 	})
 
 	// Move directory from a shared drive to Betty's local drive
@@ -2564,4 +2572,39 @@ func verifyDirectoryCopy(t *testing.T, inst *instance.Instance, dirID, expectedN
 	isEmpty, err := dirDoc.IsEmpty(fs)
 	require.NoError(t, err)
 	require.False(t, isEmpty, "Copied directory should not be empty")
+}
+
+// createFileWithOldVersion creates a file and updates it once so that an old version exists in VFS.
+func createFileWithOldVersion(t *testing.T, client *httpexpect.Expect, inst *instance.Instance, parentDirID, name, token string) (string, *vfs.FileDoc, *vfs.Version) {
+	t.Helper()
+	fileID := createFile(t, client, parentDirID, name, token)
+	client.PUT("/files/"+fileID).
+		WithHeader("Authorization", "Bearer "+token).
+		WithHeader("Content-Type", "text/plain").
+		WithBytes([]byte("updated content")).
+		Expect().Status(http.StatusOK)
+
+	fileDoc, err := inst.VFS().FileByID(fileID)
+	require.NoError(t, err)
+	versions, err := vfs.VersionsFor(inst.VFS(), fileID)
+	require.NoError(t, err)
+	require.Len(t, versions, 1)
+	return fileID, fileDoc, versions[0]
+}
+
+// verifyFileAndVersionsRemoved verifies that old version documents, version contents on storage,
+// and disk usage from the moved directory are cleaned up on the source instance.
+func verifyFileAndVersionsRemoved(t *testing.T, inst *instance.Instance, fileID string, fileDoc *vfs.FileDoc, oldVersion *vfs.Version, diskUsageBefore int64) {
+	t.Helper()
+	_, err := inst.VFS().OpenFileVersion(fileDoc, oldVersion)
+	require.Error(t, err)
+	require.True(t, os.IsNotExist(err))
+
+	versions, err := vfs.VersionsFor(inst.VFS(), fileID)
+	require.NoError(t, err)
+	require.Empty(t, versions)
+
+	diskUsageAfter, err := inst.VFS().DiskUsage()
+	require.NoError(t, err)
+	require.Equal(t, diskUsageBefore, diskUsageAfter)
 }
