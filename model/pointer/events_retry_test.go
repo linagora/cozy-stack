@@ -1,6 +1,7 @@
 package pointer
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -124,6 +125,36 @@ func TestAnEventIsGivenUpAfterADayOfFailures(t *testing.T) {
 
 func TestTheDelayOfTheLaterRetries(t *testing.T) {
 	for retries, want := range map[int]time.Duration{0: 5 * time.Minute, 1: 10 * time.Minute, 2: 15 * time.Minute, 20: 15 * time.Minute} {
-		require.Equal(t, want, min(firstLaterRetry<<min(retries, 8), lastLaterRetry), "after %d retries", retries)
+		require.Equal(t, want, laterRetryDelay(retries), "after %d retries", retries)
 	}
+}
+
+// The stored retry fires one try, after the delay of the schedule.
+func TestALaterRetryIsOneTryAfterItsDelay(t *testing.T) {
+	inst := retryInstance(t)
+	require.Error(t, runEvent(t, inst, trashEvent("event-delay"), &fakePublisher{errs: []error{errors.New("broker down")}}))
+	triggers, err := job.System().GetAllTriggers(inst)
+	require.NoError(t, err)
+	var found int
+	for _, trigger := range triggers {
+		infos := trigger.Infos()
+		if infos.WorkerType != WorkerEvents {
+			continue
+		}
+		found++
+		require.Equal(t, "5m0s", infos.Arguments)
+		require.NotNil(t, infos.Options)
+		require.Equal(t, 1, infos.Options.MaxExecCount)
+	}
+	require.Equal(t, 1, found)
+}
+
+// A stop of the stack cancels the job: the event is kept for later, not
+// dropped as one no retry would help.
+func TestAnEventCancelledByAStopIsKeptForLater(t *testing.T) {
+	inst := retryInstance(t)
+	require.Error(t, runEvent(t, inst, trashEvent("event-stop"), &fakePublisher{errs: []error{context.Canceled}}))
+	retries := laterRetries(t, inst)
+	require.Len(t, retries, 1)
+	require.Equal(t, "event-stop", retries[0].ID)
 }
