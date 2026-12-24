@@ -10,6 +10,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
@@ -59,12 +60,13 @@ func retryEvent(err error) bool {
 		!errors.Is(err, context.Canceled)
 }
 
-// RenamedWithin tells if a write renamed a pointer within its folder, out of
-// the trash: the app of its document takes the new name as its title. A
-// move, even with a new name, is not a rename.
-func RenamedWithin(old, file *vfs.FileDoc) bool {
-	return !file.Trashed && file.DocName != old.DocName && file.DirID == old.DirID &&
-		file.Mime == old.Mime && isRenamePointer(file.Pointer)
+// RenamedInItsFolder tells if a write renamed a pointer within its folder,
+// out of the trash, with pointers.rename_events on: the app of its document
+// takes the new name as its title. A move, even with a new name, is not a
+// rename. It reads no database, before the routes check the scope.
+func RenamedInItsFolder(old, file *vfs.FileDoc) bool {
+	return config.GetConfig().PointerRenameEvents && !file.Trashed && file.DocName != old.DocName &&
+		file.DirID == old.DirID && file.Mime == old.Mime && isRenamePointer(file.Pointer)
 }
 
 // isRenamePointer tells if a file holds the identity of a document: a copy
@@ -79,7 +81,7 @@ func wantsEvent(e capture.Event) bool {
 		return false
 	}
 	if e.Action == capture.Renamed {
-		return isRenamePointer(e.Item.Pointer)
+		return config.GetConfig().PointerRenameEvents && isRenamePointer(e.Item.Pointer)
 	}
 	return true
 }

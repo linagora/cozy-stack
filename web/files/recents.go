@@ -97,7 +97,7 @@ func recordWrite(c echo.Context, action capture.Action, dir *vfs.DirDoc, file *v
 // recordRename gives the event of a pointer renamed within its folder, as for
 // a shared drive: the app of its document takes the name as its title.
 func recordRename(c echo.Context, old, file *vfs.FileDoc) {
-	if pointer.RenamedWithin(old, file) {
+	if pointer.RenamedInItsFolder(old, file) {
 		middlewares.RecordRename(c, capture.FileItem(file), capture.FileItem(old))
 	}
 }

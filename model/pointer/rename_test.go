@@ -10,10 +10,19 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/stretchr/testify/require"
 )
+
+func withRenameEvents(t *testing.T) {
+	t.Helper()
+	conf := config.GetConfig()
+	events := conf.PointerRenameEvents
+	conf.PointerRenameEvents = true
+	t.Cleanup(func() { conf.PointerRenameEvents = events })
+}
 
 func renameEvents(t *testing.T, inst *instance.Instance) []eventMessage {
 	t.Helper()
@@ -34,6 +43,7 @@ func renameEvents(t *testing.T, inst *instance.Instance) []eventMessage {
 // reads from.name when the new name is only the suffix).
 func TestARenameEventAsTheSideServiceReadsIt(t *testing.T) {
 	inst := pointerInstance(t)
+	withRenameEvents(t)
 	inst.OIDCID = "alice-sub"
 	at := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
 	identity := &vfs.Pointer{ExternalID: "doc", Role: "editor"}
@@ -84,55 +94,74 @@ func fileEnsure(inst *instance.Instance, doc, fileID, name string, asOf time.Tim
 // changed, wherever it is.
 func TestAnEnsureOfTheFileThatHoldsTheDocument(t *testing.T) {
 	inst := pointerInstance(t)
+	fs := inst.VFS()
 	_, root := ownedDrive(t, inst)
+	// After the files made below, as the side service reads them.
 	t0 := time.Now().Add(time.Second).UTC()
 	require.NoError(t, deliver(batchOf(ensureAt(inst, "doc", "Plan.docs-note", t0))))
 	personal := livePointer(t, inst, "doc")
-	inDrive := pointerFile(t, inst, root.ID(), "Renamed in the drive.docs-note", "doc")
+	inDrive := pointerFile(t, inst, root.ID(), "In the drive.docs-note", "doc")
 	other := pointerFile(t, inst, root.ID(), "Other.docs-note", "other")
+	nameOf := func(id string) string {
+		t.Helper()
+		got, err := fs.FileByID(id)
+		require.NoError(t, err)
+		return got.DocName
+	}
 
-	// The personal pointer, renamed by the person, gets the title back.
-	_, err := vfs.ModifyFileMetadata(inst.VFS(), personal, &vfs.DocPatch{Name: ptr("Renamed.docs-note")})
+	// The personal pointer gets the title back; the one in the drive is untouched.
+	_, err := vfs.ModifyFileMetadata(fs, personal, &vfs.DocPatch{Name: ptr("Renamed.docs-note")})
 	require.NoError(t, err)
-	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", personal.ID(), "Plan.docs-note", t0.Add(time.Second)))))
-	got, err := inst.VFS().FileByID(personal.ID())
-	require.NoError(t, err)
-	require.Equal(t, "Plan.docs-note", got.DocName)
+	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", personal.ID(), "Personal title.docs-note", t0.Add(time.Second)))))
+	require.Equal(t, "Personal title.docs-note", nameOf(personal.ID()))
+	require.Equal(t, "In the drive.docs-note", nameOf(inDrive.ID()), "only the named file")
 
-	// A pointer in a drive the instance owns, the other one untouched.
-	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", inDrive.ID(), "Plan.docs-note", t0.Add(2*time.Second)))))
-	got, err = inst.VFS().FileByID(inDrive.ID())
-	require.NoError(t, err)
-	require.Equal(t, "Plan.docs-note", got.DocName)
-	require.Equal(t, root.ID(), got.DirID)
-	got, err = inst.VFS().FileByID(personal.ID())
-	require.NoError(t, err)
-	require.Equal(t, "Plan.docs-note", got.DocName)
+	// The pointer in a drive the instance owns; the personal one is untouched.
+	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", inDrive.ID(), "Drive title.docs-note", t0.Add(2*time.Second)))))
+	require.Equal(t, "Drive title.docs-note", nameOf(inDrive.ID()))
+	require.Equal(t, "Personal title.docs-note", nameOf(personal.ID()), "only the named file")
 
 	// An older command changes nothing.
-	_, err = vfs.ModifyFileMetadata(inst.VFS(), got, &vfs.DocPatch{Name: ptr("Again.docs-note")})
-	require.NoError(t, err)
-	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", personal.ID(), "Plan.docs-note", t0))))
-	got, err = inst.VFS().FileByID(personal.ID())
-	require.NoError(t, err)
-	require.Equal(t, "Again.docs-note", got.DocName)
+	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", personal.ID(), "Older.docs-note", t0))))
+	require.Equal(t, "Personal title.docs-note", nameOf(personal.ID()))
 
-	// A file that is gone, or in the trash, changes nothing and creates nothing.
-	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", "missing-file", "Plan.docs-note", t0.Add(3*time.Second)))))
-	trashed, err := vfs.TrashFile(inst.VFS(), got)
+	// A rename made in Drive after the command was read wins.
+	stored, err := fs.FileByID(personal.ID())
 	require.NoError(t, err)
-	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", trashed.ID(), "Plan.docs-note", t0.Add(4*time.Second)))))
-	got, err = inst.VFS().FileByID(personal.ID())
+	stored.CozyMetadata.UpdatedAt = t0.Add(4 * time.Second)
+	_, err = vfs.ModifyFileMetadata(fs, stored, &vfs.DocPatch{Name: ptr("Newer in Drive.docs-note")})
 	require.NoError(t, err)
-	require.True(t, got.Trashed)
-	require.Equal(t, "Again.docs-note", got.DocName)
+	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", personal.ID(), "Late.docs-note", t0.Add(3*time.Second)))))
+	require.Equal(t, "Newer in Drive.docs-note", nameOf(personal.ID()))
 
-	// A file of another document is refused, and keeps its name.
-	err = deliver(batchOf(fileEnsure(inst, "doc", other.ID(), "Plan.docs-note", t0.Add(5*time.Second))))
-	require.ErrorIs(t, err, rabbitmq.ErrMalformed)
-	got, err = inst.VFS().FileByID(other.ID())
+	// A file that is gone, in the trash, or no longer a pointer changes nothing.
+	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", "missing-file", "Gone.docs-note", t0.Add(5*time.Second)))))
+	stored, err = fs.FileByID(personal.ID())
 	require.NoError(t, err)
-	require.Equal(t, "Other.docs-note", got.DocName)
+	trashed, err := vfs.TrashFile(fs, stored)
+	require.NoError(t, err)
+	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", trashed.ID(), "Trashed.docs-note", t0.Add(6*time.Second)))))
+	again, err := fs.FileByID(personal.ID())
+	require.NoError(t, err)
+	require.Equal(t, trashed.Rev(), again.Rev(), "the trashed file is not written")
+	plain := pointerFile(t, inst, consts.RootDirID, "Plain.docs-note", "doc")
+	plain.SetNewPointer(vfs.Pointer{})
+	_, err = vfs.ModifyFileMetadata(fs, plain, &vfs.DocPatch{})
+	require.NoError(t, err)
+	require.NoError(t, deliver(batchOf(fileEnsure(inst, "doc", plain.ID(), "Not a pointer.docs-note", t0.Add(7*time.Second)))))
+	require.Equal(t, "Plain.docs-note", nameOf(plain.ID()))
+
+	// A file of another document, a copy waiting for its own, or another type
+	// refuses the command, and keeps its name.
+	copied := pointerFile(t, inst, consts.RootDirID, "Copy.docs-note", "doc")
+	copied.SetNewPointer(vfs.Pointer{ExternalID: "doc", CopyOf: "source"})
+	_, err = vfs.ModifyFileMetadata(fs, copied, &vfs.DocPatch{})
+	require.NoError(t, err)
+	for _, f := range []*vfs.FileDoc{other, copied} {
+		err := deliver(batchOf(fileEnsure(inst, "doc", f.ID(), "Refused.docs-note", t0.Add(8*time.Second))))
+		require.ErrorIs(t, err, rabbitmq.ErrMalformed)
+		require.NotEqual(t, "Refused.docs-note", nameOf(f.ID()))
+	}
 
 	// The form stays narrow: no trashed, no scope, no creation.
 	for _, fields := range []string{

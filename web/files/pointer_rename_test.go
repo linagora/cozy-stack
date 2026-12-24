@@ -67,6 +67,14 @@ func TestPointerRenameCapture(t *testing.T) {
 	require.NoError(t, err)
 	events(t)
 
+	// Off by default: nothing is captured.
+	patch(doc.ID(), `{"name": "Draft.docs-note"}`)
+	for _, ev := range events(t) {
+		require.NotEqual(t, capture.Renamed, ev.Action)
+	}
+	config.GetConfig().PointerRenameEvents = true
+	t.Cleanup(func() { config.GetConfig().PointerRenameEvents = false })
+
 	patch(doc.ID(), `{"name": "Budget.docs-note"}`)
 	got := events(t)
 	require.Len(t, got, 1)
@@ -74,7 +82,7 @@ func TestPointerRenameCapture(t *testing.T) {
 	require.Equal(t, "Budget.docs-note", got[0].Item.Name)
 	require.Equal(t, &vfs.Pointer{ExternalID: "doc", Role: "editor"}, got[0].Item.Pointer)
 	require.NotNil(t, got[0].Before)
-	require.Equal(t, "Plan.docs-note", got[0].Before.Name)
+	require.Equal(t, "Draft.docs-note", got[0].Before.Name)
 	require.True(t, got[0].Actor.Owner)
 
 	// The batch route captures it too.

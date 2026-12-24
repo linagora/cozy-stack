@@ -357,7 +357,8 @@ Stack publishes CloudEvents on `activity`. The service binds its
 `twake-docs-side-service` queue to the event types and checks the exchange
 and routing key. For these events the routing key and `type` are
 `com.twake.drive.file.trashed.v1`, `com.twake.drive.file.restored.v1` or,
-for a pointer a person renamed within its folder,
+for a pointer a person renamed within its folder when the stack setting
+`pointers.rename_events` is on (off by default),
 `com.twake.drive.file.updated.v1`, whose `from` gives the `id`, `instance`
 and `name` of the file before. The service takes the new name as the title
 of the document, or sends the title back to the file with an `ensure` that
@@ -555,8 +556,8 @@ another document or is a copy waiting for its own) and
 
 These are also bindings on `activity`. The fields below are in `data`.
 
-- **Other file changes**: `com.twake.drive.file.updated.v1`,
-  `com.twake.drive.file.copied.v1`, `com.twake.drive.file.moved.v1` and
+- **Other file changes**: `com.twake.drive.file.copied.v1`,
+  `com.twake.drive.file.moved.v1` and
   `com.twake.drive.file.destroyed.v1`. For a move, the service compares
   `from.drive_id` with `drive_id` to detect a change of drive.
 - **Refusal** (`com.twake.drive.pointer.refused.v1`). The service reads

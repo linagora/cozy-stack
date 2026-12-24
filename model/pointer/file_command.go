@@ -22,7 +22,8 @@ func isFileCommand(it *BatchItem) bool {
 
 // applyFile applies an ensure to the named file, personal or in a drive the
 // instance owns, when it holds the identity of the document. A file that is
-// gone or in the trash changes nothing; a file of another document, or a
+// gone, in the trash, in no known place, no longer a pointer, or renamed in
+// Drive since the read changes nothing; a file of another document, or a
 // copy still waiting for its own, refuses the command.
 func (r *batchRun) applyFile(inst *instance.Instance, b *Batch, it *BatchItem) error {
 	if _, err := r.pointerApp(inst, b.Mime); err != nil {
@@ -42,24 +43,31 @@ func (r *batchRun) applyFile(inst *instance.Instance, b *Batch, it *BatchItem) e
 	if err != nil {
 		return err
 	}
-	if file.Type != consts.FileType || file.Trashed {
+	// Gone, in the trash, or no longer a pointer (a remove took its identity
+	// meanwhile): a miss, as for an ordinary ensure.
+	if file.Type != consts.FileType || file.Trashed || file.Pointer == nil {
 		return nil
 	}
 	if !matchesTrustedDocument(file, b.Mime, it.DocExternalID) {
 		return fmt.Errorf("%w: the file holds no such document", errDefinitive)
 	}
+	// A rename made in Drive since the service read wins: its own event
+	// brings the service in step.
+	if changedSince(file, it.AsOf) || file.Pointer.AsOf.After(it.AsOf) {
+		return nil
+	}
 	resolver, err := r.resolver(inst)
 	if err != nil {
 		return err
 	}
-	scope, ok, err := resolver.FileScope(file)
+	place, err := resolver.placementOf(file)
 	if err != nil {
 		return err
 	}
-	if !ok && !resolver.roots.IsFileDriveRoot(file.ID()) {
+	if place == placeUnknown {
 		return nil
 	}
-	if scope == ScopePersonal {
+	if place == placePersonal {
 		mark, err := readSyncMark(inst, b.Mime)
 		if err != nil {
 			return err
@@ -67,9 +75,6 @@ func (r *batchRun) applyFile(inst *instance.Instance, b *Batch, it *BatchItem) e
 		if it.AsOf.Before(mark) {
 			return nil
 		}
-	}
-	if file.Pointer.AsOf.After(it.AsOf) {
-		return nil
 	}
 	item := *it
 	if item.Role == "" {
