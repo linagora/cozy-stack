@@ -1,0 +1,6 @@
+## 2026-12-24, [Tech] A pointer event is retried for a day
+
+- Decision: At the first failure of the `pointer-events` job for a reason that may pass (the broker away), an `@in` trigger is stored to push the job again, with the same message and the same event ID: after 5 minutes, then twice longer each time up to 15 minutes, for 24 hours from the first failure. Then the event is given up and logged as an error. When a later try of the job sends the event, or meets an error no retry helps, it deletes that trigger.
+- Decided by: Crash-- (CTO), 2026-12-24, on the QA finding E3: no data may be lost. The trigger at the first failure and the 15 minutes follow review B of [#5753](https://github.com/linagora/cozy-stack/pull/5753).
+- Why: the retries of the job run in memory, for a few minutes: a trash done in Drive while the broker was away for longer, or while the stack stopped during those retries, was never told to Docs, and the nightly pass then put the pointer back. A trigger is stored in CouchDB and survives a restart of the stack. 15 minutes at most lets the event arrive before the nightly pass once the broker is back.
+- Scope: `model/pointer/events.go`. A late event can reorder the events of a file; Docs refuses a trash or a restore from Drive older than the last one it applied, but not one older than a restore made in Docs itself.
