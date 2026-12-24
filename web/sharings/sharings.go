@@ -124,10 +124,6 @@ func PutSharing(c echo.Context) error {
 		return jsonapi.BadJSON()
 	}
 	s.SID = obj.ID
-	s.Reference = nil
-	s.ShortcutID = ""
-	s.MovedFrom = ""
-	s.MembersRevision = 0
 
 	if err := s.CreateRequest(inst); err != nil {
 		return wrapErrors(err)
