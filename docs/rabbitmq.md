@@ -422,7 +422,9 @@ configuration, and applies for now the personal commands of a document:
   renames the pointer (the
   name follows the title in the app; a suffixed name of the same title
   stays), writes its `role` and `asOf`, and puts it in or out of the trash
-  as `trashed` says, unless a person did it in Drive after `asOf`.
+  as `trashed` says, unless a person did it in Drive after `asOf`. A
+  pointer whose restore folder is in a shared drive now is restored to the
+  `magic_folder`, never into the drive.
 - `trash` and `restore` move the pointer to the trash and back, and write
   their `asOf` even when it is already there. `remove` destroys every empty
   personal pointer of the document, the trash included; a pointer given a
