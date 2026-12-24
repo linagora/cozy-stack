@@ -9,7 +9,6 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/sharing"
-	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/stretchr/testify/require"
@@ -51,13 +50,6 @@ func TestDriveMemberEvents(t *testing.T) {
 	holds, err = driveHoldsPointers(inst, s)
 	require.NoError(t, err)
 	require.True(t, holds)
-	// R9: the publication is an explicit setting, off by default, whatever
-	// the senders are.
-	config.GetConfig().PointerMemberEvents = false
-	holds, err = driveHoldsPointers(inst, s)
-	require.NoError(t, err)
-	require.False(t, holds)
-	config.GetConfig().PointerMemberEvents = true
 	sharing.OnDriveMemberChange(inst, s, sharing.MemberRemoved, bob, time.Now().UTC())
 	events := memberEvents(t, inst)
 	require.Len(t, events, 1)

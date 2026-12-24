@@ -101,6 +101,24 @@ func LoadOwnedDriveRoots(inst *instance.Instance) (*OwnedDriveRoots, error) {
 	}
 }
 
+// IncludeDrive counts a drive of the owner that is no longer active, as a
+// drive being removed whose members are told. Call it before any lookup.
+func (roots *OwnedDriveRoots) IncludeDrive(s *Sharing) {
+	if !s.Owner || !s.Drive || roots.drives[s.SID] {
+		return
+	}
+	id, err := s.DriveRootID()
+	if err != nil || id == "" {
+		return
+	}
+	roots.drives[s.SID] = true
+	if s.HasFileDriveRoot() {
+		roots.fileRoots[id] = true
+	} else if s.HasDirectoryDriveRoot() {
+		roots.byRoot[id] = append(roots.byRoot[id], s.SID)
+	}
+}
+
 // OwnsDrive tells if the sharing is an active drive the instance owns.
 func (roots *OwnedDriveRoots) OwnsDrive(sharingID string) bool {
 	return roots.drives[sharingID]
