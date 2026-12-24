@@ -69,6 +69,9 @@ type FileDoc struct {
 
 	// newPointer is the identity the indexer gives the file on its creation.
 	newPointer *Pointer
+	// newTrashedFrom is the trace the indexer writes at the next update: only
+	// TrashFile and RestoreFile give one, any other write keeps the stored one.
+	newTrashedFrom *string
 
 	// NOTE: Do not forget to propagate changes made to this structure to the
 	// structure DirOrFileDoc in model/vfs/vfs.go and client/files.go.
@@ -121,6 +124,7 @@ func (f *FileDoc) DocType() string { return consts.Files }
 func (f *FileDoc) Clone() couchdb.Doc {
 	cloned := *f
 	cloned.newPointer = nil
+	cloned.newTrashedFrom = nil
 	cloned.MD5Sum = make([]byte, len(f.MD5Sum))
 	copy(cloned.MD5Sum, f.MD5Sum)
 	cloned.Tags = make([]string, len(f.Tags))
@@ -411,9 +415,6 @@ func ModifyFileMetadata(fs VFS, olddoc *FileDoc, patch *DocPatch) (*FileDoc, err
 	}
 
 	newdoc.RestorePath = *patch.RestorePath
-	if newdoc.RestorePath == olddoc.RestorePath {
-		newdoc.TrashedFrom = olddoc.TrashedFrom
-	}
 	newdoc.UpdatedAt = *patch.UpdatedAt
 	newdoc.Metadata = olddoc.Metadata
 	if patch.Metadata != nil {
@@ -453,7 +454,7 @@ func TrashFile(fs VFS, olddoc *FileDoc) (*FileDoc, error) {
 		newdoc = olddoc.Clone().(*FileDoc)
 		newdoc.DirID = consts.TrashDirID
 		newdoc.RestorePath = restorePath
-		newdoc.TrashedFrom = trashedFrom
+		newdoc.newTrashedFrom = &trashedFrom
 		newdoc.DocName = name
 		newdoc.Trashed = true
 		newdoc.fullpath = path.Join(TrashDirName, name)
@@ -483,7 +484,7 @@ func RestoreFile(fs VFS, olddoc *FileDoc) (*FileDoc, error) {
 		newdoc = olddoc.Clone().(*FileDoc)
 		newdoc.DirID = restoreDir.DocID
 		newdoc.RestorePath = ""
-		newdoc.TrashedFrom = ""
+		newdoc.newTrashedFrom = new(string)
 		newdoc.DocName = name
 		newdoc.Trashed = false
 		newdoc.fullpath = path.Join(restoreDir.Fullpath, name)

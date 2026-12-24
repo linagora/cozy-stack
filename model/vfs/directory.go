@@ -46,6 +46,10 @@ type DirDoc struct {
 
 	Metadata     Metadata           `json:"metadata,omitempty"`
 	CozyMetadata *FilesCozyMetadata `json:"cozyMetadata,omitempty"`
+
+	// newTrashedFrom is the trace the indexer writes at the next update: only
+	// TrashDir and RestoreDir give one, any other write keeps the stored one.
+	newTrashedFrom *string
 }
 
 // ID returns the directory qualified identifier
@@ -60,6 +64,7 @@ func (d *DirDoc) DocType() string { return consts.Files }
 // Clone implements couchdb.Doc
 func (d *DirDoc) Clone() couchdb.Doc {
 	cloned := *d
+	cloned.newTrashedFrom = nil
 	cloned.Tags = make([]string, len(d.Tags))
 	copy(cloned.Tags, d.Tags)
 	cloned.ReferencedBy = make([]couchdb.DocReference, len(d.ReferencedBy))
@@ -275,9 +280,6 @@ func ModifyDirMetadata(fs VFS, olddoc *DirDoc, patch *DocPatch) (*DirDoc, error)
 	}
 
 	newdoc.RestorePath = *patch.RestorePath
-	if newdoc.RestorePath == olddoc.RestorePath {
-		newdoc.TrashedFrom = olddoc.TrashedFrom
-	}
 	newdoc.CreatedAt = cdate
 	newdoc.UpdatedAt = *patch.UpdatedAt
 	newdoc.ReferencedBy = olddoc.ReferencedBy
@@ -330,7 +332,7 @@ func TrashDir(fs VFS, olddoc *DirDoc) (*DirDoc, error) {
 		newdoc = olddoc.Clone().(*DirDoc)
 		newdoc.DirID = trashDirID
 		newdoc.RestorePath = restorePath
-		newdoc.TrashedFrom = trashedFrom
+		newdoc.newTrashedFrom = &trashedFrom
 		newdoc.DocName = name
 		newdoc.Fullpath = path.Join(TrashDirName, name)
 		newdoc.CozyMetadata = olddoc.CozyMetadata
@@ -361,7 +363,7 @@ func RestoreDir(fs VFS, olddoc *DirDoc) (*DirDoc, error) {
 		newdoc = olddoc.Clone().(*DirDoc)
 		newdoc.DirID = restoreDir.DocID
 		newdoc.RestorePath = ""
-		newdoc.TrashedFrom = ""
+		newdoc.newTrashedFrom = new(string)
 		newdoc.DocName = name
 		newdoc.Fullpath = path.Join(restoreDir.Fullpath, name)
 		newdoc.CozyMetadata = olddoc.CozyMetadata

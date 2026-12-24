@@ -430,6 +430,7 @@ func (fd *DirOrFileDoc) Refine() (*DirDoc, *FileDoc) {
 			DocName:       fd.DocName,
 			DirID:         fd.DirID,
 			RestorePath:   fd.RestorePath,
+			TrashedFrom:   fd.TrashedFrom,
 			CreatedAt:     fd.CreatedAt,
 			UpdatedAt:     fd.UpdatedAt,
 			ByteSize:      fd.ByteSize,

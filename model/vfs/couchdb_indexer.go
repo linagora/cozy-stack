@@ -266,6 +266,7 @@ func (c *couchdbIndexer) CreateFileDoc(doc *FileDoc) error {
 	}
 	SetAntivirusScan(c.db.GetContextName(), nil, doc)
 	doc.Pointer = doc.newPointer
+	doc.TrashedFrom = keptTrashedFrom("", doc.newTrashedFrom, "")
 	return couchdb.CreateDoc(c.db, doc)
 }
 
@@ -275,6 +276,7 @@ func (c *couchdbIndexer) CreateNamedFileDoc(doc *FileDoc) error {
 	}
 	SetAntivirusScan(c.db.GetContextName(), nil, doc)
 	doc.Pointer = doc.newPointer
+	doc.TrashedFrom = keptTrashedFrom("", doc.newTrashedFrom, "")
 	return couchdb.CreateNamedDoc(c.db, doc)
 }
 
@@ -308,10 +310,25 @@ func (c *couchdbIndexer) UpdateFileDoc(olddoc, newdoc *FileDoc) error {
 			newdoc.Pointer = nil
 		}
 	}
+	newdoc.TrashedFrom = keptTrashedFrom(olddoc.TrashedFrom, newdoc.newTrashedFrom, newdoc.RestorePath)
 
 	newdoc.SetID(olddoc.ID())
 	newdoc.SetRev(olddoc.Rev())
 	return couchdb.UpdateDocWithOld(c.db, newdoc, olddoc)
+}
+
+// keptTrashedFrom is the trace of the place of a trashed document: the one
+// the trash or the restore gives, else the stored one while it stays the
+// root of a trash. A client cannot write it.
+func keptTrashedFrom(stored string, given *string, restorePath string) string {
+	switch {
+	case given != nil:
+		return *given
+	case restorePath == "":
+		return ""
+	default:
+		return stored
+	}
 }
 
 var DeleteNote = func(db prefixer.Prefixer, noteID string) {}
@@ -339,10 +356,12 @@ func (c *couchdbIndexer) DestroyFileDoc(doc *FileDoc) error {
 }
 
 func (c *couchdbIndexer) CreateDirDoc(doc *DirDoc) error {
+	doc.TrashedFrom = keptTrashedFrom("", doc.newTrashedFrom, "")
 	return couchdb.CreateDoc(c.db, doc)
 }
 
 func (c *couchdbIndexer) CreateNamedDirDoc(doc *DirDoc) error {
+	doc.TrashedFrom = keptTrashedFrom("", doc.newTrashedFrom, "")
 	return couchdb.CreateNamedDoc(c.db, doc)
 }
 
@@ -379,6 +398,7 @@ func (c *couchdbIndexer) UpdateDirDoc(olddoc, newdoc *DirDoc) error {
 		}
 	}
 
+	newdoc.TrashedFrom = keptTrashedFrom(olddoc.TrashedFrom, newdoc.newTrashedFrom, newdoc.RestorePath)
 	if err := couchdb.UpdateDocWithOld(c.db, newdoc, olddoc); err != nil {
 		return err
 	}
