@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/account"
@@ -379,11 +380,28 @@ func legacyPointersFixer(c echo.Context) error {
 	default:
 		return echo.NewHTTPError(http.StatusBadRequest, "dry_run must be true or false")
 	}
-	inst, err := lifecycle.GetInstance(c.Param("domain"))
+	// An apply adopts the files approved from the list of a dry run only.
+	var approved []string
+	if ids := c.QueryParam("file_ids"); ids != "" {
+		approved = strings.Split(ids, ",")
+	}
+	if !dryRun && len(approved) == 0 {
+		return echo.NewHTTPError(http.StatusBadRequest, "file_ids, from a dry run, are required to apply")
+	}
+	// A preview reads the instance as it is: GetInstance may update its
+	// indexes and write its document.
+	getInstance := lifecycle.GetInstance
+	if dryRun {
+		getInstance = instance.Get
+	}
+	inst, err := getInstance(c.Param("domain"))
 	if err != nil {
 		return wrapError(err)
 	}
-	adoption, err := pointer.AdoptLegacyPointers(inst, mime, app, slug, dryRun)
+	adoption, err := pointer.AdoptLegacyPointers(inst, mime, app, slug, approved, dryRun)
+	if errors.Is(err, pointer.ErrLegacyFolderBoundElsewhere) {
+		return echo.NewHTTPError(http.StatusConflict, err.Error())
+	}
 	if err != nil {
 		return err
 	}

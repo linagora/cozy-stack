@@ -45,7 +45,7 @@ func TestAdoptLegacyPointers(t *testing.T) {
 		saveLegacy(t, inst, fmt.Sprintf("file-%03d", i), docs.ID(), "docs-side-service", legacyMime, legacyMeta(fmt.Sprintf("doc-%03d", i)))
 	}
 	saveLegacy(t, inst, "file-plain", docs.ID(), "docs-side-service", legacyMime, legacyMeta("id"))
-	saveLegacy(t, inst, "file-hidden", docs.ID(), "docs-side-service", legacyMime, legacyMeta("i​d"))
+	saveLegacy(t, inst, "file-hidden", docs.ID(), "docs-side-service", legacyMime, legacyMeta("i\u200bd"))
 	saveLegacy(t, inst, "uploaded", docs.ID(), "drive", legacyMime, legacyMeta("doc-uploaded"))
 	saveLegacy(t, inst, "other-type", docs.ID(), "docs-side-service", "text/plain", legacyMeta("doc-text"))
 	copied := legacyMeta("doc-copy")
@@ -54,19 +54,24 @@ func TestAdoptLegacyPointers(t *testing.T) {
 	// Out of the folder of the app: moved by a person, or received.
 	saveLegacy(t, inst, "elsewhere", consts.RootDirID, "docs-side-service", legacyMime, legacyMeta("doc-elsewhere"))
 
-	planned, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", true)
+	planned, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", nil, true)
 	require.NoError(t, err)
 	require.Len(t, planned.Adopted, 122)
+	seen := map[string]bool{}
+	for _, id := range planned.Adopted {
+		require.False(t, seen[id], "%s listed twice", id)
+		seen[id] = true
+	}
 	require.Equal(t, docs.ID(), planned.Folder.ID())
 	require.Nil(t, pointerOfFile(t, inst, "file-000"), "a dry run writes nothing")
 	var binding couchdb.JSONDoc
 	require.True(t, couchdb.IsNotFoundError(couchdb.GetDoc(inst, consts.PointerFolders, "docs", &binding)), "nor binds")
 
-	adopted, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", false)
+	adopted, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", planned.Adopted, false)
 	require.NoError(t, err)
 	require.ElementsMatch(t, planned.Adopted, adopted.Adopted)
 	require.True(t, adopted.Bound)
-	require.Equal(t, &vfs.Pointer{ExternalID: "i​d", Role: "editor", AsOf: legacyAsOf}, pointerOfFile(t, inst, "file-hidden"))
+	require.Equal(t, &vfs.Pointer{ExternalID: "i\u200bd", Role: "editor", AsOf: legacyAsOf}, pointerOfFile(t, inst, "file-hidden"))
 	for _, id := range []string{"uploaded", "other-type", "copy", "elsewhere"} {
 		require.Nil(t, pointerOfFile(t, inst, id), id)
 	}
@@ -74,7 +79,7 @@ func TestAdoptLegacyPointers(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, docs.ID(), dir.ID(), "the new pointers go to the folder of the old ones")
 
-	again, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", false)
+	again, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", planned.Adopted, false)
 	require.NoError(t, err)
 	require.Empty(t, again.Adopted, "a second run changes nothing")
 	require.True(t, again.Bound)
@@ -92,7 +97,7 @@ func TestAdoptLegacyPointersBindsOnASecondRun(t *testing.T) {
 	file.Pointer = &vfs.Pointer{ExternalID: "doc"}
 	require.NoError(t, couchdb.UpdateDoc(inst, file))
 
-	adoption, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", false)
+	adoption, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", []string{"legacy"}, false)
 	require.NoError(t, err)
 	require.Empty(t, adoption.Adopted)
 	require.True(t, adoption.Bound)
@@ -104,9 +109,35 @@ func TestAdoptLegacyPointersBindsOnASecondRun(t *testing.T) {
 func TestAdoptLegacyPointersWithoutTheFolder(t *testing.T) {
 	inst := docsInstance(t, "Docs")
 	saveLegacy(t, inst, "legacy", consts.RootDirID, "docs-side-service", legacyMime, legacyMeta("doc"))
-	adoption, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", false)
+	adoption, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", []string{"legacy"}, false)
 	require.NoError(t, err)
 	require.Nil(t, adoption.Folder)
 	require.Empty(t, adoption.Adopted)
 	require.Nil(t, pointerOfFile(t, inst, "legacy"))
+}
+
+// An apply adopts the files approved only, and a folder of the app bound
+// elsewhere refuses the run before any write.
+func TestAdoptLegacyPointersApprovedOnly(t *testing.T) {
+	inst := docsInstance(t, "Docs")
+	docs, err := vfs.Mkdir(inst.VFS(), "/Docs", nil)
+	require.NoError(t, err)
+	saveLegacy(t, inst, "approved", docs.ID(), "docs-side-service", legacyMime, legacyMeta("doc-1"))
+	saveLegacy(t, inst, "unlisted", docs.ID(), "docs-side-service", legacyMime, legacyMeta("doc-2"))
+	adoption, err := AdoptLegacyPointers(inst, legacyMime, "docs-side-service", "docs", []string{"approved"}, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"approved"}, adoption.Adopted)
+	require.Nil(t, pointerOfFile(t, inst, "unlisted"))
+
+	other := docsInstance(t, "Docs")
+	odocs, err := vfs.Mkdir(other.VFS(), "/Docs", nil)
+	require.NoError(t, err)
+	saveLegacy(t, other, "legacy", odocs.ID(), "docs-side-service", legacyMime, legacyMeta("doc"))
+	elsewhere, err := vfs.Mkdir(other.VFS(), "/Elsewhere", nil)
+	require.NoError(t, err)
+	require.NoError(t, couchdb.CreateNamedDocWithDB(other, &couchdb.JSONDoc{Type: consts.PointerFolders,
+		M: map[string]interface{}{"_id": "docs", "directory_id": elsewhere.ID()}}))
+	_, err = AdoptLegacyPointers(other, legacyMime, "docs-side-service", "docs", []string{"legacy"}, false)
+	require.ErrorIs(t, err, ErrLegacyFolderBoundElsewhere)
+	require.Nil(t, pointerOfFile(t, other, "legacy"), "nothing written")
 }
