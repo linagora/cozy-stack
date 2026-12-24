@@ -49,6 +49,8 @@ type Item struct {
 type Event struct {
 	Action Action
 	Item   Item
+	// Before is the item as it was before a rename, nil for the other actions.
+	Before *Item
 	Origin
 	Time time.Time
 }
