@@ -202,8 +202,7 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 		if file != nil {
 			return updatePointer(inst, b, it, file)
 		}
-		if checkPersonalPointerCreation(it.AsOf, mark, it.OnlyIfExists) != personalCreationUndetermined ||
-			(it.Trashed != nil && *it.Trashed) {
+		if it.OnlyIfExists || (it.Trashed != nil && *it.Trashed) {
 			return nil
 		}
 		return r.createIfNone(inst, resolver, b, it, slug)
