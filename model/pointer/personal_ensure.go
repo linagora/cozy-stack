@@ -282,14 +282,20 @@ func completeByID(inst *instance.Instance, id string) error {
 	return completeFile(inst, file)
 }
 
-// removePointer destroys an empty pointer. A file given a content keeps it,
-// and only loses its identity: nothing a person wrote is lost.
+// removePointer destroys an empty pointer without versions. A file given a
+// content, now or before, keeps it, and only loses its identity: nothing a
+// person wrote is lost. The VFS refuses to destroy a file changed since it
+// was read.
 func removePointer(inst *instance.Instance, file *vfs.FileDoc) error {
-	if file.ByteSize == 0 {
+	versions, err := vfs.VersionsFor(inst, file.ID())
+	if err != nil {
+		return err
+	}
+	if file.ByteSize == 0 && len(versions) == 0 {
 		return inst.VFS().DestroyFile(file)
 	}
 	file.SetNewPointer(vfs.Pointer{})
-	_, err := vfs.ModifyFileMetadata(inst.VFS(), file, &vfs.DocPatch{})
+	_, err = vfs.ModifyFileMetadata(inst.VFS(), file, &vfs.DocPatch{})
 	return err
 }
 
