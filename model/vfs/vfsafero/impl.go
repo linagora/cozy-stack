@@ -665,12 +665,14 @@ func (afs *aferoVFS) UpdateFileDoc(olddoc, newdoc *vfs.FileDoc) error {
 			return err
 		}
 	}
+	var oldpath, newpath string
 	if newdoc.DirID != olddoc.DirID || newdoc.DocName != olddoc.DocName {
-		oldpath, err := afs.Indexer.FilePath(olddoc)
+		var err error
+		oldpath, err = afs.Indexer.FilePath(olddoc)
 		if err != nil {
 			return err
 		}
-		newpath, err := afs.Indexer.FilePath(newdoc)
+		newpath, err = afs.Indexer.FilePath(newdoc)
 		if err != nil {
 			return err
 		}
@@ -689,7 +691,16 @@ func (afs *aferoVFS) UpdateFileDoc(olddoc, newdoc *vfs.FileDoc) error {
 			return err
 		}
 	}
-	return afs.Indexer.UpdateFileDoc(olddoc, newdoc)
+	err := afs.Indexer.UpdateFileDoc(olddoc, newdoc)
+	if err != nil && newpath != "" {
+		// The content went first: it comes back when the database still has
+		// the old place. On an unknown outcome, it stays where it is.
+		if current, errc := afs.Indexer.FileByID(olddoc.ID()); errc == nil &&
+			current.DirID == olddoc.DirID && current.DocName == olddoc.DocName {
+			_ = safeRenameFile(afs.fs, newpath, oldpath)
+		}
+	}
+	return err
 }
 
 // UpdateDirDoc overrides the indexer's one since the afero.Fs is by essence
