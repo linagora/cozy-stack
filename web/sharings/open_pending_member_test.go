@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/gavv/httpexpect/v2"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -46,8 +45,8 @@ func permissionTypeForPendingMember(t *testing.T, e *httpexpect.Expect, code str
 		Object().Path("$.data.attributes.type").String().Raw()
 }
 
-// A short preview code does not tell which member uses it: the request is
-// refused, whatever the other members of the drive are.
+// A short preview code tells which member uses it: the member gets their own
+// read-only code back, whatever the other members of the drive are.
 func TestOpenDriveFileWithShortPreviewCodeAndPendingMember(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
@@ -81,16 +80,11 @@ func TestOpenDriveFileWithShortPreviewCodeAndPendingMember(t *testing.T) {
 
 	for _, f := range files {
 		t.Run(f.route, func(t *testing.T) {
-			res := eOpen.GET("/"+f.route+"/"+f.id+"/open").
+			eOpen.GET("/"+f.route+"/"+f.id+"/open").
 				WithHeader("Authorization", "Bearer "+previewCode).
-				Expect()
-			status := res.Raw().StatusCode
-			assert.Equal(t, http.StatusNotFound, status)
-			if status == http.StatusOK {
-				code := res.JSON(httpexpect.ContentOpts{MediaType: jsonAPIContentType}).
-					Object().Path("$.data.attributes.sharecode").String().Raw()
-				t.Errorf("a code has been given with the type %s", permissionTypeForPendingMember(t, eA, code))
-			}
+				Expect().Status(http.StatusOK).
+				JSON(httpexpect.ContentOpts{MediaType: jsonAPIContentType}).
+				Object().Path("$.data.attributes.sharecode").String().IsEqual(previewCode)
 		})
 	}
 }

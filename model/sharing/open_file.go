@@ -107,6 +107,12 @@ func (o *FileOpener) CheckPermission(pdoc *permission.Permission, sharingID stri
 				o.MemberKey = k
 			}
 		}
+		// getPreviewCode gives the short code first, so the caller can send it.
+		for k, v := range preview.ShortCodes {
+			if v == o.Code {
+				o.MemberKey = k
+			}
+		}
 	}
 
 	// Same for shared drives. The code of a drive also takes precedence over
