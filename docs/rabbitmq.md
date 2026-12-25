@@ -416,18 +416,27 @@ is saved; `data` has the same fields as
 removed with its organization, or left by its last recipient), once, whether
 its document is deleted afterwards or kept, it publishes
 `com.twake.drive.sharing.drive.removed.v1`, with `data` `sharing_id`,
-`instance` and `at`: the member events do not tell it for a drive without
-ready members. When the root folder or file of a removed drive is destroyed
-(purged from the trash by the owner or after `fs.auto_clean_trashed_after`, or
-destroyed directly), it publishes
-`com.twake.drive.sharing.drive.destroyed.v1` once, with the same `data` as
-`drive.removed`: a service that trashes its space at removal deletes it for
+`instance`, `at` and `reason`: the member events do not tell it for a drive
+without ready members. `reason` is `trashed` when the drive stops because its
+root went to the trash or was destroyed, and `revoked` when its root stays in
+place with its owner: a service keeps its space for the owner then, and trashes
+it only on `trashed`. When the root of a revoked drive goes to the trash later,
+`drive.removed` is published again with `reason: trashed`. When the root folder
+or file of a removed drive is destroyed (purged from the trash by the owner or
+after `fs.auto_clean_trashed_after`, or destroyed directly), it publishes
+`com.twake.drive.sharing.drive.destroyed.v1` once, with `data` `sharing_id`,
+`instance` and `at`: a service that trashes its space at removal deletes it for
 good then. When the root folder or file of a removed drive comes back from the
 trash, it publishes `com.twake.drive.sharing.drive.restored.v1`, with the same
 `data`: the drive stays revoked and the root is a plain one, but a service
 that trashed its space takes it back. If that restored root goes back to the
-trash, `drive.removed` is published again. `removed` and `restored` alternate,
-each once per move of the root. These lifecycle events leave through several
+trash, `drive.removed` is published again with `reason: trashed`. Each move of
+the root to the trash or out of it is told once, for every drive kept on that
+root. Only the root itself is followed, not the trash of a parent folder. When
+an active drive is renamed (its root, by the owner or a member who can write,
+or the description of the sharing), the owner's instance publishes
+`com.twake.drive.sharing.drive.renamed.v1` once per change, with `data`
+`sharing_id`, `instance`, `name` and `at`. A blank name is not published. These lifecycle events leave through several
 workers, so two events close in time may arrive in the other order (a
 `drive.removed` right before a `drive.destroyed`, for instance): a consumer
 orders them by `at`, and treats `drive.destroyed` as final. The member events (`added`, `updated`, `removed`) are then

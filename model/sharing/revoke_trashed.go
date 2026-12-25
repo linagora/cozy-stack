@@ -38,6 +38,7 @@ func revokeTrashed(db prefixer.Prefixer, sharingID string) {
 	log := inst.Logger().WithNamespace("sharing")
 	log.Infof("revokeTrashed called for sharing %s", sharingID)
 	if s.Owner {
+		s.revokedByTrash = true
 		err = s.revoke(inst, revokeOptions{removeRootReference: false})
 		if err == nil && s.Drive && s.Reference == nil {
 			err = couchdb.DeleteDoc(inst, s)

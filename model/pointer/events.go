@@ -150,6 +150,8 @@ func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.I
 		req = driveRequest(inst, msg.ID, msg.Type, msg.Created.At, msg.Created)
 	case msg.Removed != nil:
 		req = driveRequest(inst, msg.ID, msg.Type, msg.Removed.At, msg.Removed)
+	case msg.Renamed != nil:
+		req = driveRequest(inst, msg.ID, msg.Type, msg.Renamed.At, msg.Renamed)
 	default:
 		var email string
 		if ownerSub(inst, msg.Data.By) != "" {
@@ -179,6 +181,8 @@ type eventMessage struct {
 	Created *driveState `json:"created,omitempty"`
 	// Removed is a drive that was just removed, instead of Data.
 	Removed *driveRemovedData `json:"removed,omitempty"`
+	// Renamed is a drive whose name was just changed, instead of Data.
+	Renamed *driveRenamedData `json:"renamed,omitempty"`
 }
 
 // fileData is the data of a com.twake.drive.file event, as the side services

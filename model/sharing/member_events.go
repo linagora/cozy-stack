@@ -34,6 +34,14 @@ var OnDriveCreated func(inst *instance.Instance, s *Sharing, at time.Time)
 // package of the pointers sets it, as for OnDriveCreated.
 var OnDriveRemoved func(inst *instance.Instance, s *Sharing, at time.Time)
 
+// RevokedByTrash tells if the drive stops being active because its root has
+// just gone to the trash, or been destroyed.
+func (s *Sharing) RevokedByTrash() bool { return s.revokedByTrash }
+
+// OnDriveRenamed is called by the owner of an active shared drive once its
+// name is changed, as for OnDriveCreated.
+var OnDriveRenamed func(inst *instance.Instance, s *Sharing, at time.Time)
+
 // NotifyDriveRemoved tells that the drive has just become inactive. The caller
 // is the one that switches Active from true to false, so that the removal is
 // told once.

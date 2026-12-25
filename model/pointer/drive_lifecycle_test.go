@@ -235,7 +235,141 @@ func TestDriveRemovedEvent(t *testing.T) {
 	require.Equal(t, event.Time, event.Data["at"])
 	require.Equal(t, s.SID, event.Data["sharing_id"])
 	require.Equal(t, inst.Domain, event.Data["instance"])
-	require.Len(t, event.Data, 3)
+	require.Equal(t, "revoked", event.Data["reason"])
+	require.Len(t, event.Data, 4)
+}
+
+// A drive revoked with its root in place is told revoked: its owner keeps the
+// root. The trash of that root tells it trashed, once; only a root that comes
+// back from the trash is told restored.
+func TestDriveRemovedTellsWhy(t *testing.T) {
+	inst := pointerInstance(t)
+	withDriveEvents(t)
+	fs := inst.VFS()
+	const removedType, restoredType = "com.twake.drive.sharing.drive.removed.v1", "com.twake.drive.sharing.drive.restored.v1"
+	reasons := func(sid string) []string {
+		var all []string
+		for _, e := range lifecycleEvents(t, inst, removedType) {
+			if e.Removed.SharingID == sid {
+				all = append(all, e.Removed.Reason)
+			}
+		}
+		return all
+	}
+	restored := func(sid string) int {
+		n := 0
+		for _, e := range lifecycleEvents(t, inst, restoredType) {
+			if e.Removed.SharingID == sid {
+				n++
+			}
+		}
+		return n
+	}
+
+	dir, err := vfs.Mkdir(fs, "/Unshared", nil)
+	require.NoError(t, err)
+	s := teamDrive(t, inst, dir.ID())
+	require.NoError(t, s.Revoke(inst))
+	require.Equal(t, []string{"revoked"}, reasons(s.SID))
+	// Nothing to restore: the root never left.
+	driveRestored(inst, dir.ID())
+	require.Zero(t, restored(s.SID))
+
+	dir, err = fs.DirByID(dir.ID())
+	require.NoError(t, err)
+	trashed, err := vfs.TrashDir(fs, dir)
+	require.NoError(t, err)
+	require.Equal(t, []string{"revoked", "trashed"}, reasons(s.SID))
+	driveTrashed(inst, trashed.ID())
+	require.Len(t, reasons(s.SID), 2)
+	back, err := vfs.RestoreDir(fs, trashed)
+	require.NoError(t, err)
+	require.Equal(t, 1, restored(s.SID))
+	_, err = vfs.TrashDir(fs, back)
+	require.NoError(t, err)
+	require.Equal(t, []string{"revoked", "trashed", "trashed"}, reasons(s.SID))
+
+	// The trash of the root of an active drive tells it trashed, once.
+	dir, err = vfs.Mkdir(fs, "/Trashed", nil)
+	require.NoError(t, err)
+	s = teamDrive(t, inst, dir.ID())
+	dir, err = fs.DirByID(dir.ID())
+	require.NoError(t, err)
+	trashed, err = vfs.TrashDir(fs, dir)
+	require.NoError(t, err)
+	require.Equal(t, []string{"trashed"}, reasons(s.SID))
+	// A revocation without the trash leaves the root trashed.
+	driveRemoved(inst, s, time.Now())
+	_, err = vfs.RestoreDir(fs, trashed)
+	require.NoError(t, err)
+	require.Equal(t, 1, restored(s.SID))
+
+	// Revoked, shared again on the same root, then trashed: both drives are
+	// told trashed before they are told restored.
+	dir, err = vfs.Mkdir(fs, "/Shared again", nil)
+	require.NoError(t, err)
+	first := teamDrive(t, inst, dir.ID())
+	require.NoError(t, first.Revoke(inst))
+	second := teamDrive(t, inst, dir.ID())
+	dir, err = fs.DirByID(dir.ID())
+	require.NoError(t, err)
+	trashed, err = vfs.TrashDir(fs, dir)
+	require.NoError(t, err)
+	require.Equal(t, []string{"revoked", "trashed"}, reasons(first.SID))
+	require.Equal(t, []string{"trashed"}, reasons(second.SID))
+	_, err = vfs.RestoreDir(fs, trashed)
+	require.NoError(t, err)
+	require.Equal(t, 1, restored(first.SID))
+	require.Equal(t, 1, restored(second.SID))
+}
+
+func TestDriveRenamedEvent(t *testing.T) {
+	inst := pointerInstance(t)
+	withPointerSenders(t)
+	renamed := func() []eventMessage {
+		return lifecycleEvents(t, inst, "com.twake.drive.sharing.drive.renamed.v1")
+	}
+	_, root := ownedDrive(t, inst)
+	s := teamDrive(t, inst, root.ID())
+	require.NoError(t, s.PatchDescription(inst, "Off"))
+	require.Empty(t, renamed(), "the drive events are off")
+
+	withDriveEvents(t)
+	require.NoError(t, s.PatchDescription(inst, "Projects"))
+	require.NoError(t, s.PatchDescription(inst, "Projects"))
+	events := renamed()
+	require.Len(t, events, 1, "once per change")
+	require.Equal(t, s.SID, events[0].Renamed.SharingID)
+	require.Equal(t, inst.Domain, events[0].Renamed.Instance)
+	require.Equal(t, "Projects", events[0].Renamed.Name)
+	require.NoError(t, s.PatchDescription(inst, " "))
+	require.NoError(t, s.PatchDescription(inst, "Projects"))
+	events = renamed()
+	require.Len(t, events, 2, "a blank name is not told")
+
+	pub := &fakePublisher{}
+	sent, err := publishEvent(context.Background(), pub, inst, &events[0])
+	require.NoError(t, err)
+	require.True(t, sent)
+	raw, err := json.Marshal(pub.requests[0].Payload)
+	require.NoError(t, err)
+	var event struct {
+		Type string         `json:"type"`
+		Time string         `json:"time"`
+		Data map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &event))
+	require.Equal(t, "com.twake.drive.sharing.drive.renamed.v1", event.Type)
+	require.Equal(t, event.Time, event.Data["at"])
+	require.Equal(t, "Projects", event.Data["name"])
+	require.Len(t, event.Data, 4)
+
+	// A recipient, or a drive no longer active, tells nothing.
+	s.Owner = false
+	require.NoError(t, s.PatchDescription(inst, "Recipient"))
+	s.Owner, s.Active = true, false
+	require.NoError(t, s.PatchDescription(inst, "Inactive"))
+	require.Len(t, renamed(), 2)
 }
 
 // A drive that is kept after its revocation (it has a reference, as an
