@@ -465,8 +465,11 @@ func TrashFile(fs VFS, olddoc *FileDoc) (*FileDoc, error) {
 		newdoc.CozyMetadata = olddoc.CozyMetadata
 		return fs.UpdateFileDoc(olddoc, newdoc)
 	})
-
-	return newdoc, err
+	if err != nil {
+		return newdoc, err
+	}
+	OnTrashed(fs, newdoc.DocID)
+	return newdoc, nil
 }
 
 // RestoreFile is used to restore a trashed file given its document
@@ -495,8 +498,11 @@ func RestoreFile(fs VFS, olddoc *FileDoc) (*FileDoc, error) {
 		newdoc.CozyMetadata = olddoc.CozyMetadata
 		return fs.UpdateFileDoc(olddoc, newdoc)
 	})
-
-	return newdoc, err
+	if err != nil {
+		return newdoc, err
+	}
+	OnRestored(fs, newdoc.DocID)
+	return newdoc, nil
 }
 
 func getFileMode(executable bool) os.FileMode {
