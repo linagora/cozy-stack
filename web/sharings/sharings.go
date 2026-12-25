@@ -905,6 +905,15 @@ func oidcContextForMemberEmail(email string) (string, error) {
 	return config.GetOIDCContextByDomain(domain)
 }
 
+func acceptedDriveURL(s *sharing.Sharing, m *sharing.Member, shortcut string) string {
+	if s.Drive && m.Status == sharing.MemberStatusReady && m.Instance != "" {
+		if redirectURL, err := m.GenerateOAuthURL(s, shortcut); err == nil {
+			return redirectURL
+		}
+	}
+	return ""
+}
+
 // GetDiscovery displays a form where a recipient can give the address of their
 // cozy instance
 func GetDiscovery(c echo.Context) error {
@@ -932,6 +941,9 @@ func GetDiscovery(c echo.Context) error {
 		if m.Status != sharing.MemberStatusMailNotSent &&
 			m.Status != sharing.MemberStatusPendingInvitation &&
 			m.Status != sharing.MemberStatusSeen {
+			if redirectURL := acceptedDriveURL(s, m, shortcut); redirectURL != "" {
+				return c.Redirect(http.StatusFound, redirectURL)
+			}
 			return renderAlreadyAccepted(c, inst, m.Instance)
 		}
 		if state, err = discoveryStateForMember(s, state, m); err != nil {
@@ -1016,6 +1028,9 @@ func PostDiscovery(c echo.Context) error {
 			return renderDiscoveryForm(c, inst, http.StatusPreconditionFailed, sharingID, state, sharecode, shortcut, member)
 		}
 		email = member.Email
+		if redirectURL := acceptedDriveURL(s, member, shortcut); redirectURL != "" {
+			return redirectDiscovery(c, redirectURL, email)
+		}
 		if err = s.RegisterCozyURLInteractive(inst, member, cozyURL); err != nil {
 			if c.Request().Header.Get(echo.HeaderAccept) == echo.MIMEApplicationJSON {
 				return c.JSON(http.StatusBadRequest, echo.Map{"error": err.Error()})
@@ -1043,6 +1058,10 @@ func PostDiscovery(c echo.Context) error {
 		}
 	}
 
+	return redirectDiscovery(c, redirectURL, email)
+}
+
+func redirectDiscovery(c echo.Context, redirectURL, email string) error {
 	if c.Request().Header.Get(echo.HeaderAccept) == echo.MIMEApplicationJSON {
 		m := echo.Map{"redirect": redirectURL}
 		if email != "" {
