@@ -104,6 +104,9 @@ type Sharing struct {
 
 	// holdsPointers is read once per operation on the drive.
 	holdsPointers *bool
+	// revokedByTrash tells that the revocation comes from the trash of the
+	// root, not from a revocation that leaves the root in place.
+	revokedByTrash bool
 
 	driveRootPath   string
 	driveRootLoaded bool
@@ -1258,6 +1261,7 @@ func (s *Sharing) GetPreviewURL(inst *instance.Instance, state string) (string, 
 
 // PatchDescription saves a new description for a sharing.
 func (s *Sharing) PatchDescription(inst *instance.Instance, description string) error {
+	renamed := s.Description != description
 	s.Description = description
 	if s.Drive {
 		if rule := s.FirstFilesRule(); rule != nil {
@@ -1266,6 +1270,9 @@ func (s *Sharing) PatchDescription(inst *instance.Instance, description string) 
 	}
 	if err := couchdb.UpdateDoc(inst, s); err != nil {
 		return err
+	}
+	if renamed && s.Owner && s.Drive && s.Active && OnDriveRenamed != nil {
+		OnDriveRenamed(inst, s, time.Now().UTC())
 	}
 	if s.Owner {
 		sharingID := s.SID

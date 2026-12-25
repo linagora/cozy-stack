@@ -20,3 +20,19 @@
 - Decided by: Crash-- (CTO)
 - Why: the stack keeps telling every drive, and a reader that has nothing to do with a file shared alone (Grist makes no workspace for it) can tell it from a folder without reading the root.
 - Scope: `model/pointer` (the state of a drive).
+
+## 2026-12-25, [Product] Tell why a drive is removed
+
+- Decision: `drive.removed` carries `reason`: `trashed` when the drive stops because its root went to the trash or was destroyed, `revoked` when the owner stops sharing it and its root stays in place. The kept root records `revoked`, `trashed` or `restored`. A revoked root that goes to the trash, like a restored one, is told `drive.removed` with `reason: trashed`, once, for every drive kept on that root. A trashed root never goes back to revoked. `drive.restored` is told only for a root that comes back from the trash. `drive.destroyed` is told from any state. A root kept before this change reads as trashed.
+- Decided by: Crash-- (CTO), 2026-12-25
+- Why: the owner who stops sharing a folder keeps the folder in her Drive, so she keeps the Grist documents of its workspace. Grist trashes the workspace only when the folder goes to the trash.
+- Limits: the reason is set by the trash of the root, which revokes the drive; the other paths (revocation, removal of an organization drive, last member leaving) tell `revoked`. Only the root itself is followed: when a parent folder goes to the trash, a revoked root inside it is told nothing until its destruction, and an active root inside it, told `trashed` by its revocation, is not told `restored` when the parent comes back.
+- Scope: `model/sharing` (the revocation by the trash) and `model/pointer` (the reason and the state of the kept root).
+
+## 2026-12-25, [Product] Tell the new name of a drive
+
+- Decision: When an active drive is renamed (its root, by the owner or by a member who can write, or the description of the sharing, all of which save the description on the owner's instance), the owner's instance publishes `com.twake.drive.sharing.drive.renamed.v1` (`sharing_id`, `instance`, `name`, `at`), once per change, under `pointers.drive_events`. A blank name is not published.
+- Decided by: Crash-- (CTO), 2026-12-25
+- Why: Grist names the workspace of a drive after the drive, and renames it when the drive is renamed.
+- Limits: a lost event leaves the old name until the next `drive.state` of the drive.
+- Scope: `model/sharing` (the description of a sharing) and `model/pointer` (the publication).
