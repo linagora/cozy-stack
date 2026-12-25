@@ -143,6 +143,7 @@ type driveState struct {
 	Instance  string        `json:"instance"`
 	Name      string        `json:"name"`
 	FileIDs   []string      `json:"file_ids"`
+	RootType  string        `json:"root_type"`
 	Members   []driveMember `json:"members"`
 	At        time.Time     `json:"at"`
 }
@@ -221,7 +222,8 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 // stateOfDrive is the state of a drive its owner holds, as the describe and the
 // creation of a drive tell it.
 func stateOfDrive(inst *instance.Instance, s *sharing.Sharing, at time.Time) driveState {
-	state := driveState{SharingID: s.SID, Instance: inst.Domain, Name: s.Description, FileIDs: []string{}, Members: []driveMember{}, At: at}
+	state := driveState{SharingID: s.SID, Instance: inst.Domain, Name: s.Description, FileIDs: []string{},
+		RootType: s.NormalizedDriveRootType(), Members: []driveMember{}, At: at}
 	if rule := s.FirstFilesRule(); rule != nil {
 		state.FileIDs = rule.Values
 	}

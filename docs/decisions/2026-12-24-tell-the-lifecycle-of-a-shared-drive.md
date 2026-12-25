@@ -13,3 +13,10 @@
 - Why: Grist puts the workspace of a drive in its trash when the drive is removed, as Drive puts its folder in the trash; taking the folder back out takes the workspace back out.
 - Limits: only the restoration of the root itself is told, not a root restored with a trashed folder above it. The members do not come back with the workspace: the drive has none left.
 - Scope: `model/vfs` (the calls after a file or directory is trashed or restored) and `model/pointer` (the state of the kept root and the publication).
+
+## 2026-12-25, [Tech] Tell the type of the root of a drive
+
+- Decision: `drive.created` and `drive.state` carry `root_type`: `directory`, or `file` for a file shared alone, which Drive shares as a drive whose root is that file. It is the `drive_root_type` of the sharing, `directory` for a drive saved before that type was stored.
+- Decided by: Crash-- (CTO)
+- Why: the stack keeps telling every drive, and a reader that has nothing to do with a file shared alone (Grist makes no workspace for it) can tell it from a folder without reading the root.
+- Scope: `model/pointer` (the state of a drive).

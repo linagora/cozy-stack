@@ -412,7 +412,7 @@ need `member_events`), the owner publishes
 whether or not it holds a pointer of a side service. `time` is when the drive
 is saved; `data` has the same fields as
 `com.twake.drive.sharing.drive.state.v1` (`sharing_id`, `instance`, `name`,
-`file_ids`, `members`, `at`). When the drive stops being active for everyone (revoked by its owner,
+`file_ids`, `root_type`, `members`, `at`). When the drive stops being active for everyone (revoked by its owner,
 removed with its organization, or left by its last recipient), once, whether
 its document is deleted afterwards or kept, it publishes
 `com.twake.drive.sharing.drive.removed.v1`, with `data` `sharing_id`,
@@ -559,7 +559,8 @@ the drive commands, the creations asked from Drive (an `ensure` with
   `com.twake.drive.sharing.drive.state.v1` on `activity` for a shared drive
   the instance owns that holds a pointer of a mime type of that sender (any
   drive with `pointers.drive_events`):
-  `sharing_id`, `instance`, `name`, `file_ids`, `members` (`member`,
+  `sharing_id`, `instance`, `name`, `file_ids`, `root_type` (`directory`, or
+  `file` for a file shared alone, as `drive_root_type` of the sharing), `members` (`member`,
   `read_only`, `status`, and `email` for the owner and the ready members
   only) and `at`, taken before the read. Another instance, a blocked one, an
   unknown sharing, a drive the instance does not own or without a pointer of
