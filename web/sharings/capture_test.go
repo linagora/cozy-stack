@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/capture"
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -18,25 +19,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-const captureNotePayload = `{
-  "data": {
-    "type": "io.cozy.notes.documents",
-    "attributes": {
-      "title": %q,
-      "dir_id": %q,
-      "schema": {
-        "nodes": [
-          ["doc", { "content": "block+" }],
-          ["paragraph", { "content": "inline*", "group": "block" }],
-          ["text", { "group": "inline" }]
-        ],
-        "marks": [],
-        "topNode": "doc"
-      }
-    }
-  }
-}`
 
 // captureWriter makes the write requests of one person.
 type captureWriter struct {
@@ -198,8 +180,28 @@ func TestCaptureOfWrites(t *testing.T) {
 	}
 
 	testNote := func(t *testing.T, w captureWriter, route string, actor capture.Actor, via capture.Via) {
-		noteID := w.write("POST", route, nil, "application/json", fmt.Sprintf(captureNotePayload, "New note", dirID))
+		noteID := createNote(t, w.client, route, dirID, "New note", w.token)
 		assert.Equal(t, noteID, requireEvent(t, capture.Created, actor, via).ID)
+	}
+
+	// wholeLink gives the code of a link on all the files of an instance.
+	wholeLink := func(t *testing.T, inst *instance.Instance) (string, capture.Via) {
+		perms := permission.Set{{Type: consts.Files, Verbs: permission.ALL}}
+		code, err := inst.CreateShareCode("whole", "")
+		require.NoError(t, err)
+		link, err := permission.CreateShareSet(inst,
+			&permission.Permission{Type: permission.TypeWebapp, Permissions: perms}, consts.Apps+"/whole",
+			map[string]string{"whole": code}, nil, permission.Permission{Permissions: perms}, nil, false)
+		require.NoError(t, err)
+		return code, capture.Via{Type: capture.ViaLink, ID: link.ID()}
+	}
+	bettyLinkCode, _ := wholeLink(t, env.betty)
+	testLinkOfAMember := func(t *testing.T) {
+		w := captureWriter{t, eB, bettyLinkCode, driveRoute}
+		fileID := w.create(dirID, "through a link of Betty.txt", consts.FileType, "link")
+		assert.Equal(t, fileID, requireEvent(t, capture.Created, betty, throughDrive).ID)
+		w.write("DELETE", driveRoute+"/"+fileID, nil, "", "")
+		assert.Equal(t, fileID, requireEvent(t, capture.Trashed, betty, throughDrive).ID)
 	}
 
 	t.Run("MemberOfAnotherStack", func(t *testing.T) {
@@ -208,6 +210,7 @@ func TestCaptureOfWrites(t *testing.T) {
 		testRestore(t, w, betty, throughDrive)
 		testNote(t, w, driveRoute+"/notes", betty, throughDrive)
 	})
+	t.Run("LinkOfAMemberOfAnotherStack", testLinkOfAMember)
 
 	// From now on, the owner's URL on the drive of Betty is the domain of an
 	// instance of this stack: there is no proxy request.
@@ -222,6 +225,7 @@ func TestCaptureOfWrites(t *testing.T) {
 		testRestore(t, w, betty, throughDrive)
 		testNote(t, w, driveRoute+"/notes", betty, throughDrive)
 	})
+	t.Run("LinkOfAMemberOfTheSameStack", testLinkOfAMember)
 
 	t.Run("ServiceTokens", func(t *testing.T) {
 		owner := captureWriter{t, eA, acmeService, "/files"}
@@ -245,6 +249,25 @@ func TestCaptureOfWrites(t *testing.T) {
 			"copy": true
 		}`, personalID, env.acme.Domain, driveID, dirID))
 		requireEvent(t, capture.Created, service, throughDrive)
+	})
+
+	t.Run("FolderCreatedByItsPath", func(t *testing.T) {
+		code, throughLink := wholeLink(t, env.acme)
+		w := captureWriter{t, eA, code, "/files"}
+		visitor := capture.Actor{Anonymous: true}
+		createAt := func(path, recursive string) string {
+			query := url.Values{"Path": {path}, "Type": {consts.DirType}, "Recursive": {recursive}}
+			return w.write("POST", "/files/", query, "", "")
+		}
+
+		folderID := createAt("/by path", "")
+		assert.Equal(t, folderID, requireEvent(t, capture.Created, visitor, throughLink).ID)
+
+		leafID := createAt("/by path/new/leaf", "true")
+		assert.Equal(t, leafID, requireEvent(t, capture.Created, visitor, throughLink).ID)
+
+		assert.Equal(t, leafID, createAt("/by path/new/leaf", "true"))
+		assert.Empty(t, events(t), "the folder already exists")
 	})
 
 	t.Run("VisitorOfALink", func(t *testing.T) {

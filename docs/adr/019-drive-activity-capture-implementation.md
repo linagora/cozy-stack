@@ -10,7 +10,7 @@ An event is one action. It has no count: grouping belongs to the consumers.
 |---|---|
 | Action | one of the actions listed below |
 | Item | the file or folder: its id, its type (`file` or `directory`), its name, the id of its folder, its MIME type and its class |
-| Actor | who acts, as the request resolves it (`middlewares.ResolveRequestActor`): name, email, domain, whether it is the owner of the instance, or somebody who is not named (the visitor of a link, or the holder of a preview code who has not accepted the sharing). A member who acts with their code, a drive code included, is named by that member alone: name, email and domain |
+| Actor | who acts, as the request resolves it (`middlewares.ResolveRequestActor`): name, email, domain, whether it is the owner of the instance, or somebody who is not named (the visitor of a link, or the holder of a preview code who has not accepted the sharing). A member who acts with their code, a drive code included, is named by that member alone: name, email and domain. Somebody who writes in a shared drive through a link of a member uses the drive code of that member, so the event names the member |
 | Via | what the action went through: a sharing, shared drives included, or a public link, with its id. Empty when the owner of the instance acts with their own token |
 | Time | when the stack saw the action |
 
@@ -50,7 +50,7 @@ Every event comes from `capture.Record`, called once the action has succeeded.
 | The change of a note (`PatchNote`), not yet | the notes: `updated` | the actor, and the sharing or link of the request |
 | The Office callback (ADR 016, point 2), not yet | the Office documents: `updated` | each person of the editing session |
 
-- `Record` calls, in the request, each consumer whose `wants` accepts the event. A consumer that panics is logged and stops neither the others nor the request.
+- `Record` calls, in the request, each consumer whose `wants` accepts the event. A consumer or a `wants` that panics is logged and stops neither the others nor the request.
 - A new content gives `updated` only when its size or its checksum changes.
 - A move that deletes its source gives its event before the deletion, which can fail.
 - A route that fails after its write gives no event, such as a new note whose trigger cannot be set up (`note.Create`). A client that retries creates a second item, which gives one.
@@ -65,7 +65,7 @@ The routes that a member or the visitor of a link can reach, and that write a fi
 
 | Route | Event |
 |---|---|
-| `POST /files/` and `POST /files/:file-id`, for a file (an imported note included) or a folder | `created` |
+| `POST /files/` and `POST /files/:file-id`, for a file (an imported note included) or a folder | `created`, except for the `Path` of a folder that already exists |
 | `POST /sharings/drives/:id/` and `POST /sharings/drives/:id/:file-id` | `created` |
 | `PUT /files/:file-id`, `PUT /sharings/drives/:id/:file-id` | `updated`, when the content changes |
 | `POST /files/:file-id/copy`, `POST /sharings/drives/:id/:file-id/copy` | `created` |
@@ -89,21 +89,14 @@ The routes that a member or the visitor of a link can reach, and that write a fi
 | `POST /office/keys/:key` | none: the conflict copy that the stack makes of a document |
 | `PUT /sharings/:sharing-id/io.cozy.files/:id` and its `/metadata`, `POST /sharings/:sharing-id/_bulk_docs` | none: the synchronized shares are not supported |
 
-A folder created with a `Path` (`POST /files/`) gives no event: it needs a permission on all the files, which neither a member nor a visitor has.
+A folder created with a `Path` (`POST /files/`) needs a permission on all the files, which the visitor of a link can have. With `Recursive`, the folder at the end of the path gives the event, not the parents created with it.
 
 ## Consumers
 
-A consumer is a function that receives the events it wants. It adds itself at startup:
+A consumer is a function that receives the events it wants. It adds itself at startup with `capture.Register(wants, consumer)` ([`model/capture/capture.go`](../../model/capture/capture.go)).
 
-```go
-// A Consumer is called for each event it wants, one at a time, outside the
-// request and the lock of the VFS. It logs its own errors.
-type Consumer func(inst *instance.Instance, e Event)
-
-func Register(wants func(Event) bool, consumer Consumer)
-```
-
-- `wants` is called in the request, so it reads only the event, with no I/O: the action, the item, the owner, the kind of `Via`. The instance of an event is loaded (one read of the global database) only when a consumer wants it.
+- `wants` and the consumer are called in the request. Two requests can call them at the same time: what they share between calls needs a lock.
+- `wants` reads only the event, with no I/O: the action, the item, the owner, the kind of `Via`.
 - The consumer can then read the flags and its settings. It first checks what costs nothing, such as the context of the instance.
 - A consumer that groups keeps its own window in Redis, bounds it, and flushes it with its own job, as `model/driveactivity` does today (`store.add`, `scheduleFlush`, `take`, `drop`).
 
@@ -159,7 +152,9 @@ For reference: what leaves the stack about a drive, and whether the capture feed
 - A folder moved to the drive of another instance gives one `created` per folder and file. Moved to another drive of the same instance, it gives one.
 - The same content sent again, or restored, gives no event.
 - Each route that gives an event in "The write routes" gives it with its actor.
-- A consumer that panics stops neither the others nor the request.
+- A consumer or a `wants` that panics stops neither the others nor the request.
+- A folder created by its path gives one event, and none when it already exists.
+- A link of a member gives the same actor on the two proxies of the shared drives.
 
 ## Pull requests
 
