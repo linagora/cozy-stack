@@ -3014,17 +3014,25 @@ func TestOpenNoteInPreviewReturnsReadOnlySharecode(t *testing.T) {
 	require.NoError(t, err)
 	code, ok := preview.Codes["bob@example.net"]
 	require.True(t, ok, "no preview code for bob@example.net in %v", preview.Codes)
+	shortCode, ok := preview.ShortCodes["bob@example.net"]
+	require.True(t, ok, "no short preview code for bob@example.net in %v", preview.ShortCodes)
 
-	sharecode := eA.GET("/notes/"+noteID+"/open").
-		WithHeader("Authorization", "Bearer "+code).
-		Expect().Status(200).
-		JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
-		Object().Path("$.data.attributes.sharecode").String().NotEmpty().Raw()
+	// The invitation link of the preview carries the short code.
+	for name, code := range map[string]string{"LongCode": code, "ShortCode": shortCode} {
+		t.Run(name, func(t *testing.T) {
+			eA := httpexpect.Default(t, tsA.URL)
+			sharecode := eA.GET("/notes/"+noteID+"/open").
+				WithHeader("Authorization", "Bearer "+code).
+				Expect().Status(200).
+				JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+				Object().Path("$.data.attributes.sharecode").String().NotEmpty().Raw()
 
-	permObj := eA.GET("/permissions/self").
-		WithHeader("Authorization", "Bearer "+sharecode).
-		Expect().Status(200).
-		JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
-		Object()
-	permObj.Path("$.data.attributes.type").String().IsEqual(permission.TypeSharePreview)
+			permObj := eA.GET("/permissions/self").
+				WithHeader("Authorization", "Bearer "+sharecode).
+				Expect().Status(200).
+				JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+				Object()
+			permObj.Path("$.data.attributes.type").String().IsEqual(permission.TypeSharePreview)
+		})
+	}
 }
