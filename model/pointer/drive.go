@@ -143,6 +143,7 @@ type driveState struct {
 	Instance  string        `json:"instance"`
 	Name      string        `json:"name"`
 	FileIDs   []string      `json:"file_ids"`
+	RootType  string        `json:"root_type"`
 	Members   []driveMember `json:"members"`
 	At        time.Time     `json:"at"`
 }
@@ -157,7 +158,7 @@ type driveMember struct {
 // describeDrive publishes the state of a shared drive its owner holds: its
 // members and their roles, for the side service that gives them the documents
 // of the drive. A drive the instance does not own, or that holds no pointer of
-// the types of the sender, publishes nothing. Only the members who see the
+// the types of the sender (unless the events of every drive are on), publishes nothing. Only the members who see the
 // drive are named by their e-mail.
 func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.PointerSender, body []byte) error {
 	var req describeRequest
@@ -191,22 +192,38 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 	if !s.Drive || !s.Owner || !s.Active {
 		return describeMalformed("%s is no active drive the instance owns", req.SharingID)
 	}
-	resolver, err := NewScopeResolver(inst)
-	if err != nil {
-		return err
-	}
-	holds := false
-	for _, mime := range sender.Mimes {
-		if holds, err = resolver.DriveHolds(s, mime); err != nil {
+	// With the events of every drive on, any sender is told the drives
+	// without its pointers.
+	holds := followsEveryDrive()
+	if !holds {
+		resolver, err := NewScopeResolver(inst)
+		if err != nil {
 			return err
-		} else if holds {
-			break
+		}
+		for _, mime := range sender.Mimes {
+			if holds, err = resolver.DriveHolds(s, mime); err != nil {
+				return err
+			} else if holds {
+				break
+			}
 		}
 	}
 	if !holds {
 		return describeMalformed("%s holds no pointer of the sender", req.SharingID)
 	}
-	state := driveState{SharingID: s.SID, Instance: inst.Domain, Name: s.Description, FileIDs: []string{}, Members: []driveMember{}, At: at}
+	state := stateOfDrive(inst, s, at)
+	event, err := rabbitmq.NewActivityRequest(inst.ContextName, RoutingKeyDriveState, inst.OrgID, state)
+	if err != nil {
+		return err
+	}
+	return pub.Publish(ctx, event)
+}
+
+// stateOfDrive is the state of a drive its owner holds, as the describe and the
+// creation of a drive tell it.
+func stateOfDrive(inst *instance.Instance, s *sharing.Sharing, at time.Time) driveState {
+	state := driveState{SharingID: s.SID, Instance: inst.Domain, Name: s.Description, FileIDs: []string{},
+		RootType: s.NormalizedDriveRootType(), Members: []driveMember{}, At: at}
 	if rule := s.FirstFilesRule(); rule != nil {
 		state.FileIDs = rule.Values
 	}
@@ -229,11 +246,7 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 		}
 		state.Members = append(state.Members, member)
 	}
-	event, err := rabbitmq.NewActivityRequest(inst.ContextName, RoutingKeyDriveState, inst.OrgID, state)
-	if err != nil {
-		return err
-	}
-	return pub.Publish(ctx, event)
+	return state
 }
 
 func describeMalformed(format string, args ...any) error {

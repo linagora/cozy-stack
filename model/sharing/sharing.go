@@ -101,6 +101,13 @@ type Sharing struct {
 	// On a recipient, there is only credentials[0] (for the owner)
 	Credentials []Credentials `json:"credentials,omitempty"`
 
+	// holdsPointers is read once per operation on the drive: a revocation of
+	// every member, or of the last one, deletes the drive just after.
+	holdsPointers *bool
+	// revokedByTrash tells that the revocation comes from the trash of the
+	// root, not from a revocation that leaves the root in place.
+	revokedByTrash bool
+
 	driveRootPath   string
 	driveRootLoaded bool
 	driveRootInst   *instance.Instance
@@ -425,6 +432,9 @@ func (s *Sharing) Create(inst *instance.Instance) (*permission.Permission, error
 	if err := couchdb.CreateDoc(inst, s); err != nil {
 		return nil, err
 	}
+	if s.Owner && s.Drive && OnDriveCreated != nil {
+		OnDriveCreated(inst, s, time.Now().UTC())
+	}
 	if rule := s.FirstFilesRule(); rule != nil && rule.Selector != couchdb.SelectorReferencedBy {
 		if err := s.AddReferenceForSharing(inst, rule); err != nil {
 			inst.Logger().WithNamespace("sharing").
@@ -586,6 +596,7 @@ func (s *Sharing) revoke(inst *instance.Instance, opts revokeOptions) error {
 	if !s.Owner {
 		return ErrInvalidSharing
 	}
+	wasActive := s.Active
 	for i := range s.Credentials {
 		if err := s.RevokeMember(inst, i+1); err != nil {
 			errm = multierror.Append(errm, err)
@@ -621,6 +632,9 @@ func (s *Sharing) revoke(inst *instance.Instance, opts revokeOptions) error {
 	s.Active = false
 	if err := couchdb.UpdateDoc(inst, s); err != nil {
 		return err
+	}
+	if wasActive {
+		s.NotifyDriveRemoved(inst)
 	}
 	if s.Drive && errm == nil {
 		return s.deleteRevokedDriveSharing(inst)
@@ -795,10 +809,17 @@ func (s *Sharing) RevokeRecipientByNotification(inst *instance.Instance, m *Memb
 			return err
 		}
 	}
+	wasReady := m.Status == MemberStatusReady
 	m.Status = MemberStatusRevoked
 	*c = Credentials{}
 
-	return s.NoMoreRecipient(inst)
+	// Read while the drive is there: the last recipient gone, it is deleted.
+	s.publishesMemberChanges(inst)
+	err := s.NoMoreRecipient(inst)
+	// Told even when the cleanup failed after the revocation was saved: a
+	// lost removal would leave the member her access.
+	s.driveMemberRemoved(inst, m, wasReady)
+	return err
 }
 
 // NoMoreRecipient keeps empty org drives active and cleans up other sharings.
@@ -1170,6 +1191,7 @@ func (s *Sharing) GetPreviewURL(inst *instance.Instance, state string) (string, 
 
 // PatchDescription saves a new description for a sharing.
 func (s *Sharing) PatchDescription(inst *instance.Instance, description string) error {
+	renamed := s.Description != description
 	s.Description = description
 	if s.Drive {
 		if rule := s.FirstFilesRule(); rule != nil {
@@ -1178,6 +1200,9 @@ func (s *Sharing) PatchDescription(inst *instance.Instance, description string) 
 	}
 	if err := couchdb.UpdateDoc(inst, s); err != nil {
 		return err
+	}
+	if renamed && s.Owner && s.Drive && s.Active && OnDriveRenamed != nil {
+		OnDriveRenamed(inst, s, time.Now().UTC())
 	}
 	if s.Owner {
 		sharingID := s.SID

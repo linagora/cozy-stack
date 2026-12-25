@@ -11,6 +11,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/prefixer"
 )
 
 // DirDoc is a struct containing all the informations about a
@@ -349,6 +350,7 @@ func TrashDir(fs VFS, olddoc *DirDoc) (*DirDoc, error) {
 	if err != nil {
 		return nil, err
 	}
+	OnTrashed(fs, newdoc.DocID)
 	return newdoc, nil
 }
 
@@ -381,8 +383,17 @@ func RestoreDir(fs VFS, olddoc *DirDoc) (*DirDoc, error) {
 		return nil, err
 	}
 
+	OnRestored(fs, newdoc.DocID)
 	return newdoc, nil
 }
+
+// OnTrashed and OnRestored are called with the ID of a file or directory that
+// has just been moved to the trash, or restored from it. The package of the
+// pointers sets them.
+var (
+	OnTrashed  = func(db prefixer.Prefixer, id string) {}
+	OnRestored = func(db prefixer.Prefixer, id string) {}
+)
 
 // FilterNotSynchronizedDocs filters a changes feed to replace documents in
 // not_synchronized_on directories with deleted: true entries.

@@ -9,8 +9,10 @@ import (
 	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/gofrs/uuid/v5"
@@ -106,21 +108,63 @@ func workEvent(ctx *job.TaskContext) error {
 	if err := ctx.UnmarshalMessage(&msg); err != nil {
 		return err
 	}
-	return publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+	if stale, err := staleDriveCreation(ctx.Instance, &msg); err != nil || stale {
+		return err
+	}
+	sent, err := publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+	if err != nil {
+		return err
+	}
+	// Without RabbitMQ, nothing was sent: the creation stays pending.
+	if sent && msg.Type == rabbitmq.RoutingKeyDriveFileCreated {
+		return sentPending(ctx.Instance, msg.Data.ID)
+	}
+	return nil
 }
 
-func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) error {
-	var email string
-	if ownerSub(inst, msg.Data.By) != "" {
-		// The e-mail only helps the side service find the owner.
-		email, _ = inst.SettingsEMail()
+// staleDriveCreation tells if a creation retried late is for a drive that is
+// gone or inactive by now: its removal has been told, and the creation would
+// come after it.
+func staleDriveCreation(inst *instance.Instance, msg *eventMessage) (bool, error) {
+	if msg.Created == nil {
+		return false, nil
 	}
-	err := pub.Publish(ctx, eventRequest(inst, email, msg))
-	// Without RabbitMQ, no side service reads the events.
+	s, err := sharing.FindSharing(inst, msg.Created.SharingID)
+	if couchdb.IsNotFoundError(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !s.Active, nil
+}
+
+// publishEvent publishes the event, and tells if it was sent: without
+// RabbitMQ for the context, no side service reads the events, and it is not.
+func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) (bool, error) {
+	var req rabbitmq.PublishRequest
+	switch {
+	case msg.Member != nil:
+		req = memberRequest(inst, msg)
+	case msg.Created != nil:
+		req = driveRequest(inst, msg.ID, msg.Type, msg.Created.At, msg.Created)
+	case msg.Removed != nil:
+		req = driveRequest(inst, msg.ID, msg.Type, msg.Removed.At, msg.Removed)
+	case msg.Renamed != nil:
+		req = driveRequest(inst, msg.ID, msg.Type, msg.Renamed.At, msg.Renamed)
+	default:
+		var email string
+		if ownerSub(inst, msg.Data.By) != "" {
+			// The e-mail only helps the side service find the owner.
+			email, _ = inst.SettingsEMail()
+		}
+		req = eventRequest(inst, email, msg)
+	}
+	err := pub.Publish(ctx, req)
 	if errors.Is(err, rabbitmq.ErrNotConfigured) {
-		return nil
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 // eventMessage is the message of a pointer-events job: the CloudEvent, made
@@ -129,6 +173,16 @@ type eventMessage struct {
 	ID   string   `json:"id"`
 	Type string   `json:"type"`
 	Data fileData `json:"data"`
+	// Time and Member are set for the event of a member of a shared drive,
+	// instead of Data.
+	Time   time.Time   `json:"time,omitzero"`
+	Member *memberData `json:"member,omitempty"`
+	// Created is the state of a drive that was just created, instead of Data.
+	Created *driveState `json:"created,omitempty"`
+	// Removed is a drive that was just removed, instead of Data.
+	Removed *driveRemovedData `json:"removed,omitempty"`
+	// Renamed is a drive whose name was just changed, instead of Data.
+	Renamed *driveRenamedData `json:"renamed,omitempty"`
 }
 
 // fileData is the data of a com.twake.drive.file event, as the side services
@@ -140,8 +194,15 @@ type fileData struct {
 	Name     string            `json:"name"`
 	Mime     string            `json:"mime"`
 	Metadata map[string]string `json:"metadata"`
-	// By is who acts: owner, member, link or other.
-	By string `json:"by"`
+	// By is who acts: owner, member, link or other. It is absent when the
+	// stack writes for the side service.
+	By string `json:"by,omitempty"`
+	// WrittenBy is the app of the side service the stack wrote for.
+	WrittenBy string `json:"written_by,omitempty"`
+	// CreationProof is the proof of the command that asked for the creation.
+	CreationProof string `json:"creation_proof,omitempty"`
+	DriveID       string `json:"drive_id,omitempty"`
+	DriveName     string `json:"drive_name,omitempty"`
 	// Owner is the owner of the instance, for the actions of the owner and of
 	// the members of their drives. It is absent for link and other, and on an
 	// organization instance.
