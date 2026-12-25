@@ -31,6 +31,8 @@ func init() {
 	sharing.OnDriveCreated = driveCreated
 	sharing.OnDriveRemoved = driveRemoved
 	vfs.OnDestroyed = drivesDestroyed
+	vfs.OnTrashed = driveTrashed
+	vfs.OnRestored = driveRestored
 }
 
 // memberData is the data of a com.twake.drive.sharing.member event, as the
@@ -207,11 +209,15 @@ func keepRemovedRoot(inst *instance.Instance, fileID, sid string) error {
 		return err
 	}
 	sids, _ := doc.M["sids"].([]interface{})
-	if slices.Contains(sids, interface{}(sid)) {
+	known := slices.Contains(sids, interface{}(sid))
+	if known && keptRootState(&doc) == rootRemoved {
 		return nil
 	}
 	doc.Type = consts.PointerSyncs
-	doc.M["sids"] = append(sids, sid)
+	if !known {
+		doc.M["sids"] = append(sids, sid)
+	}
+	doc.M["state"] = rootRemoved
 	if doc.Rev() != "" {
 		return couchdb.UpdateDoc(inst, &doc)
 	}
@@ -269,6 +275,80 @@ func drivesDestroyed(db prefixer.Prefixer, ids []string) {
 			}
 			pushDriveEvent(inst, sid, rabbitmq.RoutingKeyDriveDestroyed, &eventMessage{Removed: &driveRemovedData{SharingID: sid, Instance: inst.Domain, At: at}})
 		}
+	}
+}
+
+// The kept root of a removed drive is removed while the drive has just been
+// revoked or its root lies in the trash, restored once the root is back. Each
+// change of state is told once, by whoever writes it.
+const (
+	rootRemoved  = "removed"
+	rootRestored = "restored"
+)
+
+// keptRootState reads the state of a kept root: one kept before the states
+// were written is a removed one.
+func keptRootState(doc *couchdb.JSONDoc) string {
+	if state, _ := doc.M["state"].(string); state == rootRestored {
+		return rootRestored
+	}
+	return rootRemoved
+}
+
+// driveRestored tells the restoration of the removed drives whose root, a
+// folder or a file, comes back from the trash. The drive stays revoked, the
+// root is a plain one: the service takes its workspace out of the trash.
+func driveRestored(db prefixer.Prefixer, id string) {
+	moveKeptRoot(db, id, rootRemoved, rootRestored, rabbitmq.RoutingKeyDriveRestored)
+}
+
+// driveTrashed tells the removal again when the restored root of a removed
+// drive goes back to the trash. The first trash of the root of an active drive
+// is told by its revocation.
+func driveTrashed(db prefixer.Prefixer, id string) {
+	moveKeptRoot(db, id, rootRestored, rootRemoved, rabbitmq.RoutingKeyDriveRemoved)
+}
+
+// moveKeptRoot moves a kept root from one state to the other and tells it for
+// each of its drives. The kept root stays, as a later destruction still needs
+// it.
+func moveKeptRoot(db prefixer.Prefixer, id, from, to, typ string) {
+	if !followsEveryDrive() {
+		return
+	}
+	at := time.Now().UTC()
+	log := logger.WithDomain(db.DomainName()).WithNamespace("pointer")
+	doc := couchdb.JSONDoc{}
+	if err := couchdb.GetDoc(db, consts.PointerSyncs, removedRootID(id), &doc); err != nil {
+		if !couchdb.IsNotFoundError(err) && !couchdb.IsNoDatabaseError(err) {
+			log.Errorf("Cannot read the root %s of a removed drive: %s", id, err)
+		}
+		return
+	}
+	if keptRootState(&doc) != from {
+		return
+	}
+	doc.Type = consts.PointerSyncs
+	doc.M["state"] = to
+	if err := couchdb.UpdateDoc(db, &doc); err != nil {
+		if !couchdb.IsConflictError(err) {
+			log.Errorf("Cannot write the state of the root %s of a removed drive: %s", id, err)
+		}
+		return
+	}
+	inst, err := lifecycle.GetInstance(db.DomainName())
+	if err != nil {
+		log.Errorf("Cannot tell the %s drives of root %s: %s", to, id, err)
+		return
+	}
+	sids, _ := doc.M["sids"].([]interface{})
+	for _, v := range sids {
+		sid, _ := v.(string)
+		if !removedDriveOf(inst, sid, id) {
+			log.Warnf("Drive %s is not a removed drive of root %s, it is not told %s", sid, id, to)
+			continue
+		}
+		pushDriveEvent(inst, sid, typ, &eventMessage{Removed: &driveRemovedData{SharingID: sid, Instance: inst.Domain, At: at}})
 	}
 }
 

@@ -422,7 +422,15 @@ ready members. When the root folder or file of a removed drive is destroyed
 destroyed directly), it publishes
 `com.twake.drive.sharing.drive.destroyed.v1` once, with the same `data` as
 `drive.removed`: a service that trashes its space at removal deletes it for
-good then. The member events (`added`, `updated`, `removed`) are then
+good then. When the root folder or file of a removed drive comes back from the
+trash, it publishes `com.twake.drive.sharing.drive.restored.v1`, with the same
+`data`: the drive stays revoked and the root is a plain one, but a service
+that trashed its space takes it back. If that restored root goes back to the
+trash, `drive.removed` is published again. `removed` and `restored` alternate,
+each once per move of the root. These lifecycle events leave through several
+workers, so two events close in time may arrive in the other order (a
+`drive.removed` right before a `drive.destroyed`, for instance): a consumer
+orders them by `at`, and treats `drive.destroyed` as final. The member events (`added`, `updated`, `removed`) are then
 published for every shared drive, whether or not it holds a pointer, and
 `drive.sharing.describe` is answered for any drive the instance owns, for any
 configured sender.

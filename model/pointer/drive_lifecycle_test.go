@@ -361,3 +361,84 @@ func TestDriveDestroyedEvent(t *testing.T) {
 	require.NoError(t, fs.DestroyDirAndContent(dir, push))
 	require.Len(t, lifecycleEvents(t, inst, destroyedType), total)
 }
+
+func TestDriveRestoredEvent(t *testing.T) {
+	inst := pointerInstance(t)
+	withDriveEvents(t)
+	fs := inst.VFS()
+	const restoredType, destroyedType = "com.twake.drive.sharing.drive.restored.v1", "com.twake.drive.sharing.drive.destroyed.v1"
+	const removedType = "com.twake.drive.sharing.drive.removed.v1"
+	told := func(typ, sid string) int {
+		n := 0
+		for _, e := range lifecycleEvents(t, inst, typ) {
+			if e.Removed.SharingID == sid {
+				n++
+			}
+		}
+		return n
+	}
+	push := func(vfs.TrashJournal) error { return nil }
+
+	// Trashed then restored: told once, the drive stays revoked, and a later
+	// destruction is still told.
+	dir, err := vfs.Mkdir(fs, "/Restored", nil)
+	require.NoError(t, err)
+	s := teamDrive(t, inst, dir.ID())
+	dir, err = fs.DirByID(dir.ID())
+	require.NoError(t, err)
+	trashed, err := vfs.TrashDir(fs, dir)
+	require.NoError(t, err)
+	restored, err := vfs.RestoreDir(fs, trashed)
+	require.NoError(t, err)
+	require.Equal(t, 1, told(restoredType, s.SID))
+	event := lifecycleEvents(t, inst, restoredType)[0]
+	require.Equal(t, inst.Domain, event.Removed.Instance)
+	// A second restoration with no removal between tells nothing
+	driveRestored(inst, restored.ID())
+	require.Equal(t, 1, told(restoredType, s.SID))
+
+	// The restored root goes back to the trash: removed again, then restored
+	// again, each once.
+	require.Equal(t, 1, told(removedType, s.SID))
+	trashed, err = vfs.TrashDir(fs, restored)
+	require.NoError(t, err)
+	require.Equal(t, 2, told(removedType, s.SID))
+	restored, err = vfs.RestoreDir(fs, trashed)
+	require.NoError(t, err)
+	require.Equal(t, 2, told(restoredType, s.SID))
+	require.NoError(t, fs.DestroyDirAndContent(restored, push))
+	require.Equal(t, 1, told(destroyedType, s.SID))
+
+	// A drive on a single file: its root tells its restoration too.
+	file, err := vfs.NewFileDoc("Single.txt", consts.RootDirID, -1, nil, "text/plain", "text", time.Now(), false, false, false, nil)
+	require.NoError(t, err)
+	w, err := fs.CreateFile(file, nil)
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	single := teamDrive(t, inst, file.ID())
+	file, err = fs.FileByID(file.ID())
+	require.NoError(t, err)
+	trashedFile, err := vfs.TrashFile(fs, file)
+	require.NoError(t, err)
+	require.Equal(t, 1, told(removedType, single.SID))
+	restoredFile, err := vfs.RestoreFile(fs, trashedFile)
+	require.NoError(t, err)
+	require.Equal(t, 1, told(restoredType, single.SID))
+	require.NoError(t, fs.DestroyFile(restoredFile))
+	require.Equal(t, 1, told(destroyedType, single.SID))
+
+	// A plain folder, or a kept root naming an active drive: nothing.
+	plain, err := vfs.Mkdir(fs, "/Plain", nil)
+	require.NoError(t, err)
+	active, err := vfs.Mkdir(fs, "/Active", nil)
+	require.NoError(t, err)
+	live := teamDrive(t, inst, active.ID())
+	require.NoError(t, couchdb.CreateNamedDocWithDB(inst, &couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{
+		"_id": removedRootID(plain.ID()), "sids": []interface{}{live.SID},
+	}}))
+	plain, err = vfs.TrashDir(fs, plain)
+	require.NoError(t, err)
+	_, err = vfs.RestoreDir(fs, plain)
+	require.NoError(t, err)
+	require.Zero(t, told(restoredType, live.SID))
+}
