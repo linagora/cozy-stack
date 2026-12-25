@@ -91,6 +91,7 @@ func TestDriveCreatedEvent(t *testing.T) {
 			Instance  string   `json:"instance"`
 			Name      string   `json:"name"`
 			FileIDs   []string `json:"file_ids"`
+			RootType  string   `json:"root_type"`
 			Members   []map[string]any
 			At        string `json:"at"`
 		} `json:"data"`
@@ -103,10 +104,22 @@ func TestDriveCreatedEvent(t *testing.T) {
 	require.Equal(t, inst.Domain, event.Data.Instance)
 	require.Equal(t, "Team", event.Data.Name)
 	require.Equal(t, []string{root.ID()}, event.Data.FileIDs)
+	require.Equal(t, sharing.DriveRootTypeDirectory, event.Data.RootType)
 	require.Equal(t, []map[string]any{
 		{"member": inst.PageURL("", nil), "email": "alice@example.com", "read_only": false, "status": sharing.MemberStatusOwner},
 		{"member": "", "read_only": false, "status": sharing.MemberStatusMailNotSent},
 	}, event.Data.Members)
+}
+
+// A file shared alone is told as a drive whose root is a file, and a drive
+// saved before its type was stored as a folder.
+func TestDriveStateTellsTheTypeOfItsRoot(t *testing.T) {
+	inst := pointerInstance(t)
+	s := &sharing.Sharing{Owner: true, Active: true, Drive: true, Description: "Alone",
+		DriveRootType: sharing.DriveRootTypeFile, Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{"alone"}}}}
+	require.Equal(t, sharing.DriveRootTypeFile, stateOfDrive(inst, s, nil, time.Now()).RootType)
+	s.DriveRootType = ""
+	require.Equal(t, sharing.DriveRootTypeDirectory, stateOfDrive(inst, s, nil, time.Now()).RootType)
 }
 
 // The additions to a drive that holds no pointer are told only when the
