@@ -346,9 +346,10 @@ what happened to the **file**. Docs decides who can access the **document**.
 The side service reads events and sends commands back to Stack.
 
 This describes [Stack's pointer code](../model/pointer/) and the
-[Docs side service at 508d2ce](https://github.com/linagora/twake-docs-side-service/tree/508d2ce840ab63db8a043ca65b0553c9e912a2cd/src).
-**Only trash, restore, rename, the creation asked from Drive and the members
-of a drive have both a Stack publisher and a service reader here.** A queue name, a parser or a service binding does not mean that Stack
+[Docs side service at 88c8e78](https://github.com/linagora/twake-docs-side-service/tree/88c8e78de3b676a91e54f5a74a272df6c0dce662/src).
+**Only trash, restore, rename, the move into or out of a drive on one
+instance, the creation asked from Drive and the members of a drive have
+both a Stack publisher and a service reader here.** A queue name, a parser or a service binding does not mean that Stack
 handles the command or emits the corresponding event.
 
 #### File events published by Stack
@@ -364,6 +365,16 @@ and `name` of the file before. The service takes the new name as the title
 of the document, or sends the title back to the file with an `ensure` that
 names its `fileId`. Stack renames a pointer for a command out of any
 request, so that rename publishes nothing.
+
+A pointer a person moves to another folder of the same instance, through
+`POST /sharings/drives/move`, publishes `com.twake.drive.file.moved.v1`
+when the move changes its drive (the closest one above its folder):
+`drive_id` and `drive_name` name the drive it entered, absent for the
+personal space, and `from` gives its `id`, `instance`, `dir_id`, `name` and
+the `drive_id` it left, absent for the personal space. The service takes
+the document in or out of the drive in Docs, which gives its members the
+access, or takes it back. No list of members is sent: Docs takes it from
+the state of the drive.
 
 The envelope has `specversion: "1.0"`, `source: "twake://drive"`, an event
 `id`, `type`, `time`, optional `twakeorg` and `data`:
@@ -557,9 +568,8 @@ another document or is a copy waiting for its own) and
 These are also bindings on `activity`. The fields below are in `data`.
 
 - **Other file changes**: `com.twake.drive.file.copied.v1`,
-  `com.twake.drive.file.moved.v1` and
-  `com.twake.drive.file.destroyed.v1`. For a move, the service compares
-  `from.drive_id` with `drive_id` to detect a change of drive.
+  `com.twake.drive.file.destroyed.v1`, and the moves Stack does not tell
+  yet (between instances, of a folder).
 - **Refusal** (`com.twake.drive.pointer.refused.v1`). The service reads
   `app`, `mime`, `reason` and a `command` object with `op`, `instance`,
   `external_id`, `as_of` and optional `id`, `file_id` and `scope`. Only

@@ -1,0 +1,7 @@
+## 2026-12-26, [Product] Tell the app of the document a pointer moved into or out of a drive
+
+- Decision: A pointer a person moves to another folder of the same instance, through the move route of the drives, publishes `com.twake.drive.file.moved.v1` when the closest drive above its folder changes: into a drive, out of it, or from one drive to another. The event names the drive entered (`drive_id`, `drive_name`) and, in `from`, the folder and the drive left. No list of members is sent: the side service takes it from the state of the drive. Like the trash and the restore, it needs no setting of its own.
+- Decided by: Crash-- (CTO), 2026-12-26, after the QA of Docs and Grist in Drive (a member of a drive got a 403 on a pointer moved into it), with no setting of its own as the orchestrator proposed.
+- Why: the app gives the members of a drive the documents of the drive. A pointer moved into a drive was recorded as created there, which the pointer events left out, so the app never learned it and its members got no access.
+- Limits: a move to a drive of another instance, a copy, a folder moved with pointers in it, and a folder made a drive are not told by this change (later PRs of the series). A move inside a drive with `PATCH /files`, into a drive nested in it, is not told either.
+- Scope: `model/capture` (the `moved` action), `web/sharings` (the move route) and `model/pointer` (the event).
