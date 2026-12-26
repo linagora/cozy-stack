@@ -2739,6 +2739,30 @@ func TestDriveAutoAcceptAfterDiscoveryAuthorizeDoesNotConflict(t *testing.T) {
 	openSharingAuthorize(t, env.eRecipient, authorizeLink, sharingID)
 	waitForDriveSharingReadyOnOwner(t, env.eOwner, env.ownerAppToken, sharingID)
 	waitForDriveSharingActiveOnRecipient(t, env.recipientInstance, sharingID)
+
+	authorizeURL, err := url.Parse(authorizeLink)
+	require.NoError(t, err)
+	state := authorizeURL.Query().Get("state")
+	discoveryPath := "/sharings/" + sharingID + "/discovery"
+	location := env.eOwner.GET(discoveryPath).
+		WithQuery("state", state).
+		WithRedirectPolicy(httpexpect.DontFollowRedirects).
+		Expect().Status(http.StatusFound).Header("Location").IsEqual(authorizeLink).Raw()
+	openSharingAuthorize(t, env.eRecipient, location, sharingID)
+
+	env.eOwner.POST(discoveryPath).
+		WithFormField("state", state).
+		WithFormField("slug", "other.example.com").
+		WithRedirectPolicy(httpexpect.DontFollowRedirects).
+		Expect().Status(http.StatusFound).Header("Location").IsEqual(authorizeLink)
+
+	env.eOwner.POST(discoveryPath).
+		WithHeader("Accept", "application/json").
+		WithFormField("state", state).
+		WithFormField("slug", env.recipientURL).
+		Expect().Status(http.StatusOK).JSON().Object().
+		HasValue("redirect", authorizeLink).
+		HasValue("email", "recipient@example.com")
 }
 
 func TestFileRootSharedDriveAuthorizeRedirect(t *testing.T) {
