@@ -487,7 +487,13 @@ into a drive, refused, then moved out and into that drive again before the
 refusal arrives, the pointer goes back to the folder of the first move.
 The `ensure` with a `dirId` and without `fileId` or `proof` writes back a
 pointer moved to another instance: Stack keeps for a day the folder a
-pointer of the document left, and refuses any other folder.
+pointer of the document left, writes it back there once, for a command
+read after the move, and refuses any other folder. A live pointer of the
+document already there (anywhere in the drive of the folder, or in the
+personal space) is kept alone. Stack applies these commands first in a
+batch: when one is refused, a `remove` of a `fileId` of the same document
+in the batch is refused too, and the pointer stays on the instance it
+arrived on.
 
 Deploy the side services that send `refusedDirId` before the Stack that
 requires it.

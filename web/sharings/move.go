@@ -543,7 +543,7 @@ func recordMoveToDrive(c echo.Context, inst *instance.Instance, sourceSharing, d
 // drive it left and the one it entered. Out of a drive, the person is the
 // owner of the instance.
 func recordPointerMove(c echo.Context, srcInst, inst *instance.Instance, destSharing *sharing.Sharing, before, after *vfs.FileDoc) {
-	if !pointer.MovedToAnotherFolder(before, after) {
+	if !pointer.MovedToAnotherFolder(before, after, srcInst.Domain != inst.Domain) {
 		return
 	}
 	origin := middlewares.OriginFromReq(c)
@@ -556,10 +556,6 @@ func recordPointerMove(c echo.Context, srcInst, inst *instance.Instance, destSha
 	item := capture.FileItem(before)
 	if srcInst.Domain != inst.Domain {
 		item.Instance = srcInst.Domain
-		if err := pointer.RecordMovedOut(srcInst, before); err != nil {
-			srcInst.Logger().WithNamespace("pointer").
-				Warnf("Cannot keep the folder %s left by a pointer: %s", before.DirID, err)
-		}
 	}
 	capture.Record(inst, capture.Event{Action: capture.Moved, Item: capture.FileItem(after), Before: &item, Origin: *origin})
 }
@@ -600,6 +596,13 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 	if deleteSource && srcFile.Pointer != nil {
 		newFileDoc.SetNewPointer(*srcFile.Pointer)
 	}
+	// Without the folder kept, a move refused by the app would lose the
+	// pointer on both instances.
+	if deleteSource && srcInst.Domain != destInst.Domain {
+		if err := pointer.RecordMovedOut(srcInst, srcFile); err != nil {
+			return nil, err
+		}
+	}
 
 	// Check for name conflicts and resolve automatically
 	oldName := newFileDoc.DocName
@@ -626,12 +629,22 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 	if err != nil {
 		return nil, err
 	}
-	recordCreated(destInst, origin, capture.FileItem(newFileDoc))
 	if deleteSource {
-		if err := deleteSourceFile(srcInst.VFS(), srcFile); err != nil {
+		if err := DestroySource(srcInst.VFS(), srcFile); err != nil {
+			// The file stays where it was: a second one would take its
+			// identity. A destroy can fail half done: the copy is then the
+			// only one left.
+			if !sourceIsWhole(srcInst.VFS(), srcFile) {
+				return nil, err
+			}
+			if undo := destInst.VFS().DestroyFile(newFileDoc); undo != nil {
+				destInst.Logger().WithNamespace("move").
+					Errorf("Cannot destroy the copy %s of a file left in place: %s", newFileDoc.ID(), undo)
+			}
 			return nil, err
 		}
 	}
+	recordCreated(destInst, origin, capture.FileItem(newFileDoc))
 	return newFileDoc, nil
 }
 
@@ -1327,6 +1340,23 @@ func copyFileContent(destVFS vfs.VFS, newFileDoc *vfs.FileDoc, srcVFS vfs.VFS, s
 		return files.WrapVfsError(err)
 	}
 	return nil
+}
+
+// DestroySource allows tests to make the destruction of a moved file fail.
+var DestroySource = deleteSourceFile
+
+// sourceIsWhole tells if the file is still there with its content.
+func sourceIsWhole(fs vfs.VFS, file *vfs.FileDoc) bool {
+	doc, err := fs.FileByID(file.ID())
+	if err != nil {
+		return false
+	}
+	f, err := fs.OpenFile(doc)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
 }
 
 func deleteSourceFile(srcVFS vfs.VFS, srcFile *vfs.FileDoc) error {
