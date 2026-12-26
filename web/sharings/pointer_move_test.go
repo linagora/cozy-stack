@@ -152,6 +152,36 @@ func withDocsSender(t *testing.T) {
 	t.Cleanup(func() { conf.PointerSenders = senders })
 }
 
+// A member destroys a pointer of the drive by PATCH: the app is told, as by
+// the DELETE of the trash.
+func TestAPointerDestroyedByPatchInADriveIsTold(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	env := setupSharedDrivesEnv(t)
+	withDocsSender(t)
+	eA, eB, _ := env.createClients(t)
+	id := createFileWithMime(t, eA, env.productDirID, "Gone.docs-note", env.acmeToken, "application/vnd.twake.docs")
+	makePointer(t, env.acme, id, "gone-doc")
+
+	eB.PATCH("/sharings/drives/"+env.firstSharingID+"/"+id).
+		WithHeader("Authorization", "Bearer "+env.bettyToken).
+		WithHeader("Content-Type", "application/json").
+		WithBytes([]byte(`{"data": {"type": "io.cozy.files", "id": "` + id + `", "attributes": {"permanent_delete": true}}}`)).
+		Expect().Status(200)
+
+	jobs, err := job.GetAllJobs(env.acme)
+	require.NoError(t, err)
+	var told []string
+	for _, j := range jobs {
+		var event movedEvent
+		if j.WorkerType == "pointer-events" && json.Unmarshal(j.Message, &event) == nil && event.Type == "com.twake.drive.file.destroyed.v1" {
+			told = append(told, event.Data.ID)
+		}
+	}
+	require.Equal(t, []string{id}, told)
+}
+
 // The owner moves a folder of their personal space into their shared drive,
 // then out of it: a job tells each pointer under the folder, one event each,
 // as if the pointer had left its folder for the same one in the other drive.

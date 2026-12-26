@@ -790,7 +790,10 @@ func applyPatch(c echo.Context, inst *instance.Instance, s *sharing.Sharing, pat
 		if dir != nil {
 			return fs.DestroyDirAndContent(dir, fs.EnsureErased)
 		}
-		return fs.DestroyFile(file)
+		if err = fs.DestroyFile(file); err == nil {
+			files.TellDestroyed(c, file)
+		}
+		return err
 	}
 
 	if patch.DirID != nil {
