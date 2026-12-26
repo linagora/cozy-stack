@@ -16,7 +16,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/prefixer"
 )
 
-const lookupPageSize = 100
+var lookupPageSize = 100
 
 type documentLookup struct {
 	field   string
@@ -272,7 +272,7 @@ func (r *ScopeResolver) trashTrace(file *vfs.FileDoc) (string, error) {
 		return file.TrashedFrom, nil
 	}
 	for id, depth := file.DirID, 0; depth < 256; depth++ {
-		dir, err := r.inst.VFS().DirByID(id)
+		dir, err := r.storedDir(id)
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil
 		}
@@ -291,6 +291,23 @@ func (r *ScopeResolver) trashTrace(file *vfs.FileDoc) (string, error) {
 		id = dir.DirID
 	}
 	return "", nil
+}
+
+// storedDir reads a folder from CouchDB, not through the VFS: the trace is
+// also read from the trash of a drive root, which holds the lock of the VFS.
+func (r *ScopeResolver) storedDir(id string) (*vfs.DirDoc, error) {
+	dir := &vfs.DirDoc{}
+	err := couchdb.GetDoc(r.inst, consts.Files, id, dir)
+	if couchdb.IsNotFoundError(err) {
+		return nil, os.ErrNotExist
+	}
+	if err != nil {
+		return nil, err
+	}
+	if dir.Type != consts.DirType {
+		return nil, os.ErrNotExist
+	}
+	return dir, nil
 }
 
 // trashDrives are the drives of a trace that the instance still owns.

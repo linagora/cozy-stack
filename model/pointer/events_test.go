@@ -32,8 +32,14 @@ func TestEventWants(t *testing.T) {
 	require.False(t, wantsEvent(capture.Event{Action: capture.Trashed, Item: plain}))
 	require.False(t, wantsEvent(capture.Event{Action: capture.Trashed, Item: folder}))
 
+	// The rename of a pointer is told only with pointers.rename_events on.
+	config.UseTestFile(t)
+	require.False(t, wantsEvent(capture.Event{Action: capture.Renamed, Item: pointer}), "off by default")
+	config.GetConfig().PointerRenameEvents = true
+	t.Cleanup(func() { config.GetConfig().PointerRenameEvents = false })
+	// Of any app: Grist reads it as Docs does.
 	pointer.Mime = "application/vnd.twake.grist"
-	require.False(t, wantsEvent(capture.Event{Action: capture.Renamed, Item: pointer}))
+	require.True(t, wantsEvent(capture.Event{Action: capture.Renamed, Item: pointer}))
 	pointer.Mime = "application/vnd.twake.docs"
 	require.True(t, wantsEvent(capture.Event{Action: capture.Renamed, Item: pointer}))
 	require.False(t, wantsEvent(capture.Event{Action: capture.Updated, Item: pointer}))

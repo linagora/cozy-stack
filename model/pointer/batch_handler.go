@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unicode/utf8"
 
@@ -15,7 +16,9 @@ import (
 var errDefinitive = errors.New("definitive")
 
 // handleBatch processes a batch body from a sender the broker identified.
-// Only a batch of personal and drive commands is admitted, and as a whole: another app
+// Only a batch of personal and drive commands, of creations asked from
+// Drive, of commands of one file and of moves back across instances, is
+// admitted, and as a whole: another app
 // name or mime type than the sender's, an invalid item, another command or
 // another form refuses the batch before any write. apply follows dispatchBatch's concurrency contract, marks
 // the item errors a redelivery cannot fix with errDefinitive and logs them.
@@ -37,12 +40,37 @@ func handleBatch(body []byte, sender config.PointerSender, domainOf func(string)
 		if err := b.Items[i].check(b); err != nil {
 			return malformed("item %d is invalid", i)
 		}
-		if !isPersonalCommand(&b.Items[i]) && !isDriveCommand(&b.Items[i]) {
-			return malformed("item %d is no personal or drive command", i)
+		if !isPersonalCommand(&b.Items[i]) && !isDriveCommand(&b.Items[i]) && !isCreationFromDrive(&b.Items[i]) &&
+			!isFileCommand(&b.Items[i]) && !isMoveBackAcross(&b.Items[i]) {
+			return malformed("item %d is no personal, drive, creation, file or move back command", i)
 		}
 	}
 	var refused atomic.Bool
-	err = dispatchBatch(b, domainOf, workers, func(b *Batch, it *BatchItem) error {
+	var mu sync.Mutex
+	held := map[string]bool{}
+	// A move refused across instances puts the pointer back on the instance it
+	// left before the same batch removes it from the other one, and the
+	// remove waits for that: a move back refused would lose the pointer.
+	backs, rest := splitMovesBack(b)
+	err = dispatchBatch(backs, domainOf, workers, func(b *Batch, it *BatchItem) error {
+		err := apply(b, it)
+		if errors.Is(err, errDefinitive) {
+			refused.Store(true)
+			mu.Lock()
+			held[it.DocExternalID] = true
+			mu.Unlock()
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	err = dispatchBatch(rest, domainOf, workers, func(b *Batch, it *BatchItem) error {
+		if it.Op == OpRemove && it.FileID != "" && held[it.DocExternalID] {
+			refused.Store(true)
+			return nil
+		}
 		err := apply(b, it)
 		if errors.Is(err, errDefinitive) {
 			refused.Store(true)
@@ -54,6 +82,21 @@ func handleBatch(body []byte, sender config.PointerSender, domainOf func(string)
 		return malformed("refused items")
 	}
 	return err
+}
+
+// splitMovesBack parts the moves back across instances from the other items,
+// in their order.
+func splitMovesBack(b *Batch) (*Batch, *Batch) {
+	backs, rest := *b, *b
+	backs.Items, rest.Items = nil, nil
+	for _, it := range b.Items {
+		if isMoveBackAcross(&it) {
+			backs.Items = append(backs.Items, it)
+		} else {
+			rest.Items = append(rest.Items, it)
+		}
+	}
+	return &backs, &rest
 }
 
 // isPersonalCommand matches the commands a side service sends on the

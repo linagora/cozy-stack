@@ -10,6 +10,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
@@ -20,13 +21,12 @@ import (
 // exchange, for the side services of Docs and Grist.
 const WorkerEvents = "pointer-events"
 
-const renameEventsFlag = "drive.pointer_rename_events.enabled"
-
 // eventTypes are the CloudEvent types of the actions on a pointer file.
 var eventTypes = map[capture.Action]string{
 	capture.Renamed:  rabbitmq.RoutingKeyDriveFileUpdated,
 	capture.Trashed:  rabbitmq.RoutingKeyDriveFileTrashed,
 	capture.Restored: rabbitmq.RoutingKeyDriveFileRestored,
+	capture.Moved:    rabbitmq.RoutingKeyDriveFileMoved,
 }
 
 // Who acts, in the by field of an event.
@@ -61,25 +61,46 @@ func retryEvent(err error) bool {
 		!errors.Is(err, context.Canceled)
 }
 
-// ShouldCaptureRename checks the explicit instance opt-in without I/O, before
-// the request validates the pointer's scope.
-func ShouldCaptureRename(inst *instance.Instance, file *vfs.FileDoc) bool {
-	enabled, _ := inst.FeatureFlags[renameEventsFlag].(bool)
-	return enabled && isDocsRenamePointer(file.Mime, file.Pointer)
+// RenamedInItsFolder tells if a write renamed a pointer within its folder,
+// out of the trash, with pointers.rename_events on: the app of its document
+// takes the new name as its title. A move, even with a new name, is not a
+// rename. It reads no database, before the routes check the scope.
+func RenamedInItsFolder(old, file *vfs.FileDoc) bool {
+	return config.GetConfig().PointerRenameEvents && !file.Trashed && file.DocName != old.DocName &&
+		file.DirID == old.DirID && file.Mime == old.Mime && isRenamePointer(file.Pointer)
 }
 
-func isDocsRenamePointer(mime string, identity *vfs.Pointer) bool {
-	return mime == "application/vnd.twake.docs" && identity != nil &&
-		identity.ExternalID != "" && identity.CopyOf == ""
+// isRenamePointer tells if a file holds the identity of a document: a copy
+// still waiting for its own document is not renamed in the app.
+func isRenamePointer(identity *vfs.Pointer) bool {
+	return identity != nil && identity.ExternalID != "" && identity.CopyOf == ""
+}
+
+// eventType is the CloudEvent type of an action: the creation of a copy of a
+// pointer, waiting for its own document, is told as a copy.
+func eventType(e capture.Event) string {
+	if e.Action == capture.Created {
+		if isPendingCopy(e.Item.Pointer) {
+			return rabbitmq.RoutingKeyDriveFileCopied
+		}
+		return ""
+	}
+	return eventTypes[e.Action]
 }
 
 func wantsEvent(e capture.Event) bool {
-	_, ok := eventTypes[e.Action]
-	if !ok || e.Item.Type != consts.FileType || e.Item.Pointer == nil {
+	if eventType(e) == "" || e.Item.Type != consts.FileType || e.Item.Pointer == nil {
 		return false
 	}
-	if e.Action == capture.Renamed {
-		return isDocsRenamePointer(e.Item.Mime, e.Item.Pointer)
+	switch e.Action {
+	case capture.Created:
+		// Only an app that sends pointer commands can take a copy in.
+		return config.GetConfig().PointerCommands
+	case capture.Renamed:
+		return config.GetConfig().PointerRenameEvents && isRenamePointer(e.Item.Pointer)
+	case capture.Moved:
+		// Only an app that sends pointer commands can answer a move.
+		return config.GetConfig().PointerCommands && e.Before != nil && isRenamePointer(e.Item.Pointer)
 	}
 	return true
 }
@@ -106,21 +127,47 @@ func workEvent(ctx *job.TaskContext) error {
 	if err := ctx.UnmarshalMessage(&msg); err != nil {
 		return err
 	}
-	return publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+	// Told only when the move changes the drive of the pointer.
+	if msg.Type == rabbitmq.RoutingKeyDriveFileMoved && msg.Data.From != nil && !msg.Decided {
+		if told, err := decideMove(ctx.Instance, &msg); err != nil || !told {
+			return err
+		}
+	}
+	if msg.Type == rabbitmq.RoutingKeyDriveFileCopied {
+		if told, err := tellCopyDrive(ctx.Instance, &msg); err != nil || !told {
+			return err
+		}
+	}
+	sent, err := publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+	if err != nil {
+		return err
+	}
+	// Without RabbitMQ, nothing was sent: the creation stays pending.
+	if sent && msg.Type == rabbitmq.RoutingKeyDriveFileCreated {
+		return sentPending(ctx.Instance, msg.Data.ID)
+	}
+	return nil
 }
 
-func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) error {
-	var email string
-	if ownerSub(inst, msg.Data.By) != "" {
-		// The e-mail only helps the side service find the owner.
-		email, _ = inst.SettingsEMail()
+// publishEvent publishes the event, and tells if it was sent: without
+// RabbitMQ for the context, no side service reads the events, and it is not.
+func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) (bool, error) {
+	var req rabbitmq.PublishRequest
+	if msg.Member != nil {
+		req = memberRequest(inst, msg)
+	} else {
+		var email string
+		if ownerSub(inst, msg.Data.By) != "" {
+			// The e-mail only helps the side service find the owner.
+			email, _ = inst.SettingsEMail()
+		}
+		req = eventRequest(inst, email, msg)
 	}
-	err := pub.Publish(ctx, eventRequest(inst, email, msg))
-	// Without RabbitMQ, no side service reads the events.
+	err := pub.Publish(ctx, req)
 	if errors.Is(err, rabbitmq.ErrNotConfigured) {
-		return nil
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 // eventMessage is the message of a pointer-events job: the CloudEvent, made
@@ -129,6 +176,13 @@ type eventMessage struct {
 	ID   string   `json:"id"`
 	Type string   `json:"type"`
 	Data fileData `json:"data"`
+	// Time and Member are set for the event of a member of a shared drive,
+	// instead of Data.
+	Time   time.Time   `json:"time,omitzero"`
+	Member *memberData `json:"member,omitempty"`
+	// Decided is set when the drives of a move are already told: the folder
+	// of the pointer moved with it, so it cannot tell the drive it left.
+	Decided bool `json:"decided,omitempty"`
 }
 
 // fileData is the data of a com.twake.drive.file event, as the side services
@@ -140,15 +194,33 @@ type fileData struct {
 	Name     string            `json:"name"`
 	Mime     string            `json:"mime"`
 	Metadata map[string]string `json:"metadata"`
-	// By is who acts: owner, member, link or other.
-	By string `json:"by"`
+	// By is who acts: owner, member, link or other. It is absent when the
+	// stack writes for the side service.
+	By string `json:"by,omitempty"`
+	// WrittenBy is the app of the side service the stack wrote for.
+	WrittenBy string `json:"written_by,omitempty"`
+	// CreationProof is the proof of the command that asked for the creation.
+	CreationProof string `json:"creation_proof,omitempty"`
+	DriveID       string `json:"drive_id,omitempty"`
+	DriveName     string `json:"drive_name,omitempty"`
 	// Owner is the owner of the instance, for the actions of the owner and of
 	// the members of their drives. It is absent for link and other, and on an
 	// organization instance.
 	Owner *eventOwner `json:"actor,omitempty"`
 	// Author is the member of a shared drive who acts.
-	Author    *eventAuthor `json:"author,omitempty"`
-	UpdatedAt time.Time    `json:"updated_at"`
+	Author *eventAuthor `json:"author,omitempty"`
+	// From is the file before a rename: the service takes its name as the
+	// title when the new name is only the suffix.
+	From      *eventFrom `json:"from,omitempty"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+type eventFrom struct {
+	ID       string `json:"id"`
+	Instance string `json:"instance"`
+	DirID    string `json:"dir_id,omitempty"`
+	DriveID  string `json:"drive_id,omitempty"`
+	Name     string `json:"name,omitempty"`
 }
 
 type eventOwner struct {
@@ -184,7 +256,16 @@ func newEventMessage(e capture.Event) (*eventMessage, error) {
 	if data.By == byMember {
 		data.Author = &eventAuthor{Instance: e.Actor.Domain, Email: e.Actor.Email}
 	}
-	return &eventMessage{ID: id.String(), Type: eventTypes[e.Action], Data: data}, nil
+	if e.Before != nil {
+		data.From = &eventFrom{ID: e.Before.ID, Name: e.Before.Name}
+	}
+	if e.Action == capture.Moved && e.Before != nil {
+		data.From.DirID = e.Before.DirID
+		data.From.Instance = e.Before.Instance
+		// The move route keeps the cozyMetadata of the file as it was.
+		data.UpdatedAt = e.Time.UTC()
+	}
+	return &eventMessage{ID: id.String(), Type: eventType(e), Data: data}, nil
 }
 
 func actedBy(origin capture.Origin) string {
@@ -213,6 +294,13 @@ func ownerSub(inst *instance.Instance, by string) string {
 func eventRequest(inst *instance.Instance, ownerEmail string, msg *eventMessage) rabbitmq.PublishRequest {
 	data := msg.Data
 	data.Instance = inst.Domain
+	if data.From != nil {
+		from := *data.From
+		if from.Instance == "" {
+			from.Instance = inst.Domain
+		}
+		data.From = &from
+	}
 	if sub := ownerSub(inst, data.By); sub != "" {
 		data.Owner = &eventOwner{Sub: sub, Email: ownerEmail}
 	}
