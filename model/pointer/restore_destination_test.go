@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A pointer trashed with its folder is restored where the folder was. When a
-// shared drive took that place since, the pointer goes to the folder of the
+// A pointer trashed alone is restored in the folder it was trashed from. When
+// a shared drive took that place since, the pointer goes to the folder of the
 // app: the members of the drive would see its title.
 func TestRestoreOfAPointerWhoseFolderIsADriveNow(t *testing.T) {
 	inst := pointerInstance(t)
@@ -21,7 +21,9 @@ func TestRestoreOfAPointerWhoseFolderIsADriveNow(t *testing.T) {
 	sub, err := vfs.MkdirAll(fs, "/Projects/Sub")
 	require.NoError(t, err)
 	pointer := livePointer(t, inst, "doc")
-	_, err = vfs.ModifyFileMetadata(fs, pointer, &vfs.DocPatch{DirID: &sub.DocID})
+	moved, err := vfs.ModifyFileMetadata(fs, pointer, &vfs.DocPatch{DirID: &sub.DocID})
+	require.NoError(t, err)
+	_, err = vfs.TrashFile(fs, moved)
 	require.NoError(t, err)
 	sub, err = fs.DirByID(sub.ID())
 	require.NoError(t, err)
@@ -49,7 +51,9 @@ func TestEnsureRestoreOfAPointerWhoseFolderIsADriveNow(t *testing.T) {
 	sub, err := vfs.MkdirAll(fs, "/Projects/Sub")
 	require.NoError(t, err)
 	pointer := livePointer(t, inst, "doc")
-	_, err = vfs.ModifyFileMetadata(fs, pointer, &vfs.DocPatch{DirID: &sub.DocID})
+	moved, err := vfs.ModifyFileMetadata(fs, pointer, &vfs.DocPatch{DirID: &sub.DocID})
+	require.NoError(t, err)
+	_, err = vfs.TrashFile(fs, moved)
 	require.NoError(t, err)
 	sub, err = fs.DirByID(sub.ID())
 	require.NoError(t, err)
@@ -84,6 +88,8 @@ func TestAStaleRestoreMakesNoFolder(t *testing.T) {
 	f, err := fs.CreateFile(pointer, nil)
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
+	_, err = vfs.TrashFile(fs, pointer)
+	require.NoError(t, err)
 	sub, err = fs.DirByID(sub.ID())
 	require.NoError(t, err)
 	_, err = vfs.TrashDir(fs, sub)
