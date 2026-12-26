@@ -1,0 +1,78 @@
+package sharing
+
+import (
+	"testing"
+	"time"
+
+	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/stretchr/testify/require"
+)
+
+func withMemberEvents(t *testing.T) {
+	t.Helper()
+	conf := config.GetConfig()
+	events := conf.PointerMemberEvents
+	conf.PointerMemberEvents = true
+	t.Cleanup(func() { conf.PointerMemberEvents = events })
+}
+
+func TestDriveMemberChangedOnTheOwnerOfADrive(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	var changes []MemberChange
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) {
+		changes = append(changes, change)
+	}
+	t.Cleanup(func() { OnDriveMemberChange = nil })
+	m := &Member{Instance: "https://bob.example.net", Email: "bob@example.com", Status: MemberStatusReady}
+
+	(&Sharing{Owner: true, Drive: true}).driveMemberChanged(nil, MemberAdded, m)
+	(&Sharing{Owner: false, Drive: true}).driveMemberChanged(nil, MemberUpdated, m)
+	(&Sharing{Owner: true, Drive: false}).driveMemberChanged(nil, MemberRemoved, m)
+	require.Equal(t, []MemberChange{MemberAdded}, changes, "only the owner of a drive tells")
+
+	// Off by default.
+	config.GetConfig().PointerMemberEvents = false
+	(&Sharing{Owner: true, Drive: true}).driveMemberChanged(nil, MemberAdded, m)
+	require.Len(t, changes, 1)
+}
+
+func TestDriveMemberChangedOnlyForAMemberWhoAccepted(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	var changes []MemberChange
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) {
+		changes = append(changes, change)
+	}
+	t.Cleanup(func() { OnDriveMemberChange = nil })
+	s := &Sharing{Owner: true, Drive: true}
+	invitee := &Member{Email: "carol@example.com", Status: MemberStatusPendingInvitation}
+	revoked := &Member{Instance: "https://bob.example.net", Email: "bob@example.com", Status: MemberStatusRevoked}
+
+	s.driveMemberChanged(nil, MemberUpdated, invitee)
+	s.driveMemberRemoved(nil, invitee, false)
+	require.Empty(t, changes)
+	s.driveMemberRemoved(nil, revoked, true)
+	require.Equal(t, []MemberChange{MemberRemoved}, changes)
+}
+
+// R2: the change is dated when the sharing calls the hook, before the read
+// of the pointers of the drive: a slow read does not date an older change
+// after a newer one.
+func TestAMemberChangeIsDatedBeforeTheReadOfThePointers(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	var at, readEnd time.Time
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, _ MemberChange, _ Member, when time.Time) { at = when }
+	DriveHoldsPointers = func(*instance.Instance, *Sharing) (bool, error) {
+		time.Sleep(100 * time.Millisecond)
+		readEnd = time.Now()
+		return true, nil
+	}
+	t.Cleanup(func() { OnDriveMemberChange, DriveHoldsPointers = nil, nil })
+	m := &Member{Instance: "https://bob.example.net", Email: "bob@example.com", Status: MemberStatusReady}
+
+	(&Sharing{Owner: true, Drive: true}).driveMemberChanged(nil, MemberUpdated, m)
+	require.True(t, at.Before(readEnd.Add(-50*time.Millisecond)), "dated %s, read ended %s", at, readEnd)
+}

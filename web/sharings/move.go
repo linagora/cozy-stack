@@ -19,6 +19,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/note"
+	"github.com/cozy/cozy-stack/model/pointer"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -537,6 +538,28 @@ func recordMoveToDrive(c echo.Context, inst *instance.Instance, sourceSharing, d
 	recordCreated(inst, destDriveOrigin(c, inst, destSharing), item)
 }
 
+// recordPointerMove gives the event of a pointer moved to another folder of
+// the instance, or from another instance of the stack: its app learns the
+// drive it left and the one it entered. Out of a drive, the person is the
+// owner of the instance.
+func recordPointerMove(c echo.Context, srcInst, inst *instance.Instance, destSharing *sharing.Sharing, before, after *vfs.FileDoc) {
+	if !pointer.MovedToAnotherFolder(before, after, srcInst.Domain != inst.Domain) {
+		return
+	}
+	origin := middlewares.OriginFromReq(c)
+	if destSharing != nil {
+		origin = destDriveOrigin(c, inst, destSharing)
+	}
+	if origin == nil {
+		return
+	}
+	item := capture.FileItem(before)
+	if srcInst.Domain != inst.Domain {
+		item.Instance = srcInst.Domain
+	}
+	capture.Record(inst, capture.Event{Action: capture.Moved, Item: capture.FileItem(after), Before: &item, Origin: *origin})
+}
+
 // findDriveMember returns the member that holds the credentials of s, the copy
 // of a drive on the instance of a recipient, as the owner of the drive knows
 // them.
@@ -568,6 +591,18 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 	if err != nil {
 		return nil, files.WrapVfsError(err)
 	}
+	// A pointer moved takes the identity of its document with it; a copy
+	// does not.
+	if deleteSource && srcFile.Pointer != nil {
+		newFileDoc.SetNewPointer(*srcFile.Pointer)
+	}
+	// Without the folder kept, a move refused by the app would lose the
+	// pointer on both instances.
+	if deleteSource && srcInst.Domain != destInst.Domain {
+		if err := pointer.RecordMovedOut(srcInst, srcFile); err != nil {
+			return nil, err
+		}
+	}
 
 	// Check for name conflicts and resolve automatically
 	oldName := newFileDoc.DocName
@@ -594,12 +629,22 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 	if err != nil {
 		return nil, err
 	}
-	recordCreated(destInst, origin, capture.FileItem(newFileDoc))
 	if deleteSource {
-		if err := deleteSourceFile(srcInst.VFS(), srcFile); err != nil {
+		if err := DestroySource(srcInst.VFS(), srcFile); err != nil {
+			// The file stays where it was: a second one would take its
+			// identity. A destroy can fail half done: the copy is then the
+			// only one left.
+			if !sourceIsWhole(srcInst.VFS(), srcFile) {
+				return nil, err
+			}
+			if undo := destInst.VFS().DestroyFile(newFileDoc); undo != nil {
+				destInst.Logger().WithNamespace("move").
+					Errorf("Cannot destroy the copy %s of a file left in place: %s", newFileDoc.ID(), undo)
+			}
 			return nil, err
 		}
 	}
+	recordCreated(destInst, origin, capture.FileItem(newFileDoc))
 	return newFileDoc, nil
 }
 
@@ -630,6 +675,7 @@ func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *ins
 			destSharing.LoadDriveRootPathOnUse(destInst)
 		}
 		recordMoveToDrive(c, destInst, sourceSharing, destSharing, capture.FileItem(newFile))
+		recordPointerMove(c, srcInst, destInst, destSharing, srcFile, newFile)
 		obj := files.NewFile(newFile, destInst, destSharing)
 		return jsonapi.Data(c, http.StatusCreated, obj, nil)
 	}
@@ -641,6 +687,7 @@ func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *ins
 	}
 	if deleteSource {
 		pushRecentsMove(srcInst, destInst, sourceSharing, []job.RecentsMovePair{{OldID: fileID, NewID: newFileDoc.DocID}})
+		recordPointerMove(c, srcInst, destInst, destSharing, srcFile, newFileDoc)
 	}
 	if destSharing != nil {
 		destSharing.LoadDriveRootPathOnUse(destInst)
@@ -1293,6 +1340,23 @@ func copyFileContent(destVFS vfs.VFS, newFileDoc *vfs.FileDoc, srcVFS vfs.VFS, s
 		return files.WrapVfsError(err)
 	}
 	return nil
+}
+
+// DestroySource allows tests to make the destruction of a moved file fail.
+var DestroySource = deleteSourceFile
+
+// sourceIsWhole tells if the file is still there with its content.
+func sourceIsWhole(fs vfs.VFS, file *vfs.FileDoc) bool {
+	doc, err := fs.FileByID(file.ID())
+	if err != nil {
+		return false
+	}
+	f, err := fs.OpenFile(doc)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
 }
 
 func deleteSourceFile(srcVFS vfs.VFS, srcFile *vfs.FileDoc) error {
