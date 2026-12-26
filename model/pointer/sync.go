@@ -108,6 +108,9 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 				continue
 			}
 			if kept.Trashed && w.Trashed != nil && !*w.Trashed {
+				if trashedWithItsFolder(kept) {
+					continue
+				}
 				// Restored by the sync: never into a drive, as by a restore.
 				if err := restoreOutOfDrives(inst, fresh, slug, kept); err != nil {
 					step(err)
