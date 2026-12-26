@@ -100,3 +100,31 @@ func TestAStaleRestoreMakesNoFolder(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, stored.Trashed)
 }
+
+// The same for the restore of one file: renamed in the trash after the date
+// of the restore, the pointer keeps the folder it is to come back to.
+func TestAStaleRestoreOfOneFileKeepsItsRestorePath(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	plans, err := vfs.Mkdir(fs, "/Plans", nil)
+	require.NoError(t, err)
+	pointer := pointerFile(t, inst, plans.ID(), "Plan.docs-note", "doc")
+	trashed, err := vfs.TrashFile(fs, pointer)
+	require.NoError(t, err)
+	trashedAt := time.Now().Add(-time.Hour).UTC()
+	trashed.CozyMetadata.TrashedAt = &trashedAt
+	trashed.Pointer.AsOf = trashedAt
+	require.NoError(t, couchdb.UpdateDoc(inst, trashed))
+	require.NoError(t, couchdb.CreateDoc(inst, &sharing.Sharing{Owner: true, Active: true, Drive: true,
+		Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{plans.ID()}}}}))
+	renamed := "Renamed.docs-note"
+	_, err = vfs.ModifyFileMetadata(fs, storedFile(t, inst, pointer.ID()), &vfs.DocPatch{Name: &renamed})
+	require.NoError(t, err)
+
+	require.NoError(t, deliver(batchOf(fileGestureOf(inst, OpRestore, "doc", pointer.ID(), time.Now().Add(-time.Minute).UTC()))))
+	stored := storedFile(t, inst, pointer.ID())
+	require.True(t, stored.Trashed)
+	require.Equal(t, "/Plans", stored.RestorePath)
+	_, err = fs.DirByPath("/Docs")
+	require.Error(t, err, "no folder of the app for a restore refused")
+}
