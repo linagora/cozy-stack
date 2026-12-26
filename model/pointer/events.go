@@ -110,6 +110,27 @@ func wantsEvent(e capture.Event) bool {
 	return true
 }
 
+// TellDestroyed pushes the event of a pointer a person destroyed, by any
+// route. The event is made in the request, from the file read before it went:
+// the job would find nothing to read. Only a side service of pointers reads
+// it, as the trash of a folder.
+func TellDestroyed(inst *instance.Instance, file *vfs.FileDoc, origin capture.Origin) {
+	if len(config.GetConfig().PointerSenders) == 0 || !isRenamePointer(file.Pointer) {
+		return
+	}
+	now := time.Now()
+	item := capture.FileItem(file)
+	item.UpdatedAt = now
+	msg, err := newEventMessage(capture.Event{Action: capture.Trashed, Item: item, Origin: origin, Time: now})
+	if err == nil {
+		msg.Type = rabbitmq.RoutingKeyDriveFileDestroyed
+		err = pushEventJob(inst, msg)
+	}
+	if err != nil {
+		inst.Logger().WithNamespace("pointer").Errorf("Cannot push the destroyed event of %s: %s", file.ID(), err)
+	}
+}
+
 // isFolderTrash tells if a folder went to the trash or came out of it: each
 // pointer under it is told, by the job of the folder.
 func isFolderTrash(e capture.Event) bool {
