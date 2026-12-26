@@ -208,6 +208,26 @@ func TestARefusedMoveBackKeepsThePointerWhereItArrived(t *testing.T) {
 	require.Equal(t, root.ID(), livePointer(t, inst, "doc").DirID)
 }
 
+// Known behaviour: the stack cannot tell a remove sent alone from any other,
+// so one that lost its move back takes the pointer out of both instances.
+// The side services never split the pair.
+func TestARemoveWithoutItsMoveBackTakesThePointerOutOfBothInstances(t *testing.T) {
+	inst := pointerInstance(t)
+	_, root := ownedDrive(t, inst)
+	member := testutils.NewSetup(t, t.Name()+"member").GetTestInstance()
+	installPointerApp(t, member, "docsng", docsMime)
+	arrived := pointerFile(t, member, consts.RootDirID, "Plan.docs-note", "doc")
+	t0 := time.Now().Add(time.Second).UTC()
+
+	remove := fileGestureOf(member, OpRemove, "doc", arrived.ID(), t0)
+	require.ErrorIs(t, deliver(batchOf(remove, moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0))), rabbitmq.ErrMalformed)
+	require.Equal(t, arrived.ID(), livePointer(t, member, "doc").ID())
+
+	require.NoError(t, deliver(batchOf(remove)))
+	require.Empty(t, pointersOf(t, member, "doc"))
+	require.Empty(t, pointersOf(t, inst, "doc"))
+}
+
 // A folder kept more than a day lets no move back, and goes with the next
 // move out.
 func TestAFolderKeptExpires(t *testing.T) {

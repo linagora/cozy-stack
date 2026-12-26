@@ -16,7 +16,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/prefixer"
 )
 
-const lookupPageSize = 100
+var lookupPageSize = 100
 
 type documentLookup struct {
 	field   string

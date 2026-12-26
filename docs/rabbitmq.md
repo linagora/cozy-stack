@@ -397,6 +397,25 @@ and the `refusedDirId` the move put it in (`dir_id`), or a `trash` or a
 arrived and sends to the instance it left an `ensure` with the `dirId` it
 came from, without `fileId`, `proof` or `refusedDirId`.
 
+A folder that changes drive, moved through `POST /sharings/drives/move` or
+made a drive (`POST /sharings/drives` with a `folder_id`, or a drive nested
+in another one), publishes the
+same event for each pointer under it, out of the trash, not in a drive
+inside the folder and not the root of a single-file drive. The pointer
+stays in its folder: `from.dir_id` is its `dir_id`, and `updated_at` is the
+time of the gesture. A job reads the tree of the folder by folder ID, never
+by path, one page at a time, so a folder renamed meanwhile is read on;
+a retry sends the same events under the same IDs. A folder moved to another instance of the stack moves its pointers
+one by one, each with the identity of its document, and each is told as a
+pointer moved alone across instances, from the folder it was in. Stack
+keeps no folder for such a pointer, as the move destroys the folders it
+left: when Docs refuses the move, Stack refuses the move back and the
+`remove` that comes with it in the batch, and the pointer stays where it
+arrived. A `remove` of that `fileId` sent alone, without its move back,
+takes it out of both instances. A pointer of a folder moved within one
+instance keeps its own folder (`from.dir_id` is its `dir_id`): there is no
+folder to put it back in, and the service leaves it there.
+
 A pointer a person copies, with `POST /files/:id/copy`, the copy route of a
 shared drive or `POST /sharings/drives/move` with `copy: true` (one file,
 or the files of a folder copied, to the same instance or another one of
@@ -521,7 +540,11 @@ move, and refuses any other folder. A live pointer of the document already
 there (anywhere in the drive of the folder, or in the personal space) is
 kept alone. Stack applies these commands first in a batch: when one is
 refused, a `remove` of a `fileId` of the same document in the batch is
-refused too, and the pointer stays on the instance it arrived on.
+refused too, and the pointer stays on the instance it arrived on. The
+service sends the `remove` and its move back together, in one batch: Stack
+applies a `remove` sent alone, which takes the pointer out of both
+instances. A side service that splits its commands into batches never
+splits that pair, nor sends the `remove` when it drops the move back.
 
 Deploy the side services that send `refusedDirId` before the Stack that
 requires it.
@@ -661,7 +684,7 @@ These are also bindings on `activity`. The fields below are in `data`.
 
 - **Other file changes**: `com.twake.drive.file.destroyed.v1`, and the
   moves Stack does not tell
-  yet (to another stack, of a folder).
+  yet (to another stack).
 - **Refusal** (`com.twake.drive.pointer.refused.v1`). The service reads
   `app`, `mime`, `reason` and a `command` object with `op`, `instance`,
   `external_id`, `as_of` and optional `id`, `file_id` and `scope`. Only
