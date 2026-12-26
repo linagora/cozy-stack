@@ -24,7 +24,8 @@ const (
 	Trashed Action = "trashed"
 	// Restored is for a file or a folder taken out of the trash.
 	Restored Action = "restored"
-	// Moved is for a pointer file moved to another folder of the instance.
+	// Moved is for a pointer file moved to another folder, of the instance or
+	// from another instance of the stack.
 	Moved Action = "moved"
 )
 
@@ -45,6 +46,9 @@ type Item struct {
 	// document: it follows the order of the writes, the time of the event does
 	// not.
 	UpdatedAt time.Time
+	// Instance is the domain of the instance that held the item, when it is
+	// not the one of the event: a file moved from another instance.
+	Instance string
 }
 
 // Event is one action of one actor on one item.

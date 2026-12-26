@@ -1,7 +1,10 @@
 package pointer
 
 import (
+	"errors"
+
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -14,8 +17,9 @@ func MovedToAnotherFolder(old, file *vfs.FileDoc) bool {
 	return !file.Trashed && file.DirID != old.DirID && isRenamePointer(file.Pointer)
 }
 
-// decideMove gives the event of a pointer moved on the instance the closest
-// drive it left and the one it entered. It is decided by the job, out of the
+// decideMove gives the event of a pointer moved to the instance, from one of
+// its folders or from another instance of the stack, the closest drive it
+// left and the one it entered. It is decided by the job, out of the
 // request and again on a retry. It tells false when the move keeps the
 // pointer in the same drive, or out of any, since nothing changes for the
 // app then, and when one of the folders is in no known place, since the
@@ -32,7 +36,23 @@ func decideMove(inst *instance.Instance, msg *eventMessage) (bool, error) {
 	if roots.IsFileDriveRoot(msg.Data.ID) {
 		return false, nil
 	}
-	left, err := roots.ClosestDriveIDContaining(msg.Data.From.DirID)
+	// From another instance of the stack, the folder left is read there.
+	leftRoots := roots
+	if from := msg.Data.From.Instance; from != "" && from != inst.Domain {
+		source, err := lifecycle.GetInstance(from)
+		if errors.Is(err, instance.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if leftRoots, err = sharing.LoadOwnedDriveRoots(source); err != nil && !couchdb.IsNoDatabaseError(err) {
+			return false, err
+		} else if err != nil {
+			return false, nil
+		}
+	}
+	left, err := leftRoots.ClosestDriveIDContaining(msg.Data.From.DirID)
 	if inNoKnownPlace(err) {
 		return false, nil
 	}
