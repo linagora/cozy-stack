@@ -57,7 +57,21 @@ func (r *batchRun) applyFile(inst *instance.Instance, b *Batch, it *BatchItem) e
 	}
 	// Gone, in the trash, or no longer a pointer (a remove took its identity
 	// meanwhile): a miss, as for an ordinary ensure.
-	if file.Type != consts.FileType || file.Trashed || file.Pointer == nil {
+	if file.Type != consts.FileType || file.Pointer == nil {
+		return nil
+	}
+	if isPendingCopy(file.Pointer) {
+		resolver, err := r.resolver(inst)
+		if err != nil {
+			return err
+		}
+		place, err := resolver.placementOf(file)
+		if err != nil || place == placeUnknown {
+			return err
+		}
+		return applyPendingCopy(inst, resolver, place, b, it, file)
+	}
+	if file.Trashed {
 		return nil
 	}
 	if !matchesTrustedDocument(file, b.Mime, it.DocExternalID) {

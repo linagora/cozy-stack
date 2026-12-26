@@ -29,6 +29,7 @@ import (
 	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/office"
 	"github.com/cozy/cozy-stack/model/permission"
+	"github.com/cozy/cozy-stack/model/pointer"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/assets/statik"
@@ -475,6 +476,11 @@ func CopyFile(c echo.Context, inst *instance.Instance, sharedDrive *sharing.Shar
 	newdoc, err := vfs.CreateFileDocCopy(olddoc, destinationDirID, copyName)
 	if err != nil {
 		return WrapVfsError(err)
+	}
+	if identity := pointer.PendingCopy(olddoc); identity != nil {
+		// The app opens the copy by its type, whatever its name.
+		newdoc.Mime, newdoc.Class = olddoc.Mime, olddoc.Class
+		newdoc.SetNewPointer(*identity)
 	}
 
 	err = checkPerm(c, permission.POST, nil, newdoc)

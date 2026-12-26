@@ -76,12 +76,26 @@ func isRenamePointer(identity *vfs.Pointer) bool {
 	return identity != nil && identity.ExternalID != "" && identity.CopyOf == ""
 }
 
+// eventType is the CloudEvent type of an action: the creation of a copy of a
+// pointer, waiting for its own document, is told as a copy.
+func eventType(e capture.Event) string {
+	if e.Action == capture.Created {
+		if isPendingCopy(e.Item.Pointer) {
+			return rabbitmq.RoutingKeyDriveFileCopied
+		}
+		return ""
+	}
+	return eventTypes[e.Action]
+}
+
 func wantsEvent(e capture.Event) bool {
-	_, ok := eventTypes[e.Action]
-	if !ok || e.Item.Type != consts.FileType || e.Item.Pointer == nil {
+	if eventType(e) == "" || e.Item.Type != consts.FileType || e.Item.Pointer == nil {
 		return false
 	}
 	switch e.Action {
+	case capture.Created:
+		// Only an app that sends pointer commands can take a copy in.
+		return config.GetConfig().PointerCommands
 	case capture.Renamed:
 		return config.GetConfig().PointerRenameEvents && isRenamePointer(e.Item.Pointer)
 	case capture.Moved:
@@ -116,6 +130,11 @@ func workEvent(ctx *job.TaskContext) error {
 	// Told only when the move changes the drive of the pointer.
 	if msg.Type == rabbitmq.RoutingKeyDriveFileMoved && msg.Data.From != nil {
 		if told, err := decideMove(ctx.Instance, &msg); err != nil || !told {
+			return err
+		}
+	}
+	if msg.Type == rabbitmq.RoutingKeyDriveFileCopied {
+		if told, err := tellCopyDrive(ctx.Instance, &msg); err != nil || !told {
 			return err
 		}
 	}
@@ -243,7 +262,7 @@ func newEventMessage(e capture.Event) (*eventMessage, error) {
 		// The move route keeps the cozyMetadata of the file as it was.
 		data.UpdatedAt = e.Time.UTC()
 	}
-	return &eventMessage{ID: id.String(), Type: eventTypes[e.Action], Data: data}, nil
+	return &eventMessage{ID: id.String(), Type: eventType(e), Data: data}, nil
 }
 
 func actedBy(origin capture.Origin) string {
