@@ -367,7 +367,13 @@ names its `fileId`. Stack renames a pointer for a command out of any
 request, so that rename publishes nothing.
 
 When the service may not trash the document, it sends a `restore` that
-names the `fileId` of the pointer.
+names the `fileId` of the pointer. A folder a person puts in the trash, or
+takes out of it, publishes `com.twake.drive.file.trashed.v1` or
+`com.twake.drive.file.restored.v1` for each pointer under it, in the trash
+(or out of it) when its job reads it, with the person of the gesture and
+`updated_at` its time. The same job as for a folder that changes drive
+reads the tree, one page at a time, and a retry sends the same events under
+the same IDs.
 
 A pointer a person moves to another folder of the same instance, or to
 another instance of the same stack, through `POST /sharings/drives/move`,

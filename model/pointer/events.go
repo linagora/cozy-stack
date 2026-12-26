@@ -89,6 +89,9 @@ func eventType(e capture.Event) string {
 }
 
 func wantsEvent(e capture.Event) bool {
+	if isFolderTrash(e) {
+		return len(config.GetConfig().PointerSenders) > 0
+	}
 	if eventType(e) == "" || e.Item.Type != consts.FileType || e.Item.Pointer == nil {
 		return false
 	}
@@ -105,9 +108,25 @@ func wantsEvent(e capture.Event) bool {
 	return true
 }
 
+// isFolderTrash tells if a folder went to the trash or came out of it: each
+// pointer under it is told, by the job of the folder.
+func isFolderTrash(e capture.Event) bool {
+	return e.Item.Type == consts.DirType && (e.Action == capture.Trashed || e.Action == capture.Restored)
+}
+
 // consumeEvent pushes a job per event, so that an outage of the broker loses
 // no event.
 func consumeEvent(inst *instance.Instance, e capture.Event) {
+	if isFolderTrash(e) {
+		gesture, err := uuid.NewV7()
+		if err == nil {
+			err = pushFolderMove(inst, &folderMove{DirID: e.Item.ID, Action: e.Action, Origin: e.Origin, At: e.Time.UTC(), Gesture: gesture.String()})
+		}
+		if err != nil {
+			inst.Logger().WithNamespace("pointer").Errorf("Cannot push the %s job of the folder %s: %s", e.Action, e.Item.ID, err)
+		}
+		return
+	}
 	msg, err := newEventMessage(e)
 	var raw job.Message
 	if err == nil {

@@ -43,6 +43,8 @@ type folderMove struct {
 	FromDrive string         `json:"from_drive,omitempty"`
 	Origin    capture.Origin `json:"origin"`
 	At        time.Time      `json:"at"`
+	// Action is the trash or the restore of the folder, empty for a move.
+	Action capture.Action `json:"action,omitempty"`
 	// Gesture names the move: the events of a page keep their IDs on a retry.
 	Gesture string `json:"gesture"`
 	// Reading holds a cursor per folder from the root down to the one being
@@ -123,21 +125,54 @@ func workFolderMove(ctx *job.TaskContext) error {
 	if err != nil {
 		return err
 	}
+	tell, err := folderTeller(inst, resolver, &m, dir)
+	if err != nil || tell == nil {
+		return err
+	}
+	return walkFolder(inst, &m, tell)
+}
+
+// folderTeller is what a folder job pushes for each file of the tree: the
+// event of a pointer in the trash with its folder, or out of it with its
+// folder, or moved with its folder to another drive. It is nil when the
+// folder no longer is in another drive than the one it left.
+func folderTeller(inst *instance.Instance, resolver *ScopeResolver, m *folderMove, dir *vfs.DirDoc) (func(*vfs.FileDoc) error, error) {
+	if m.Action == capture.Trashed || m.Action == capture.Restored {
+		trashed := m.Action == capture.Trashed
+		return func(file *vfs.FileDoc) error {
+			if file.Trashed != trashed || file.Pointer == nil || !matchesTrustedDocument(file, file.Mime, file.Pointer.ExternalID) {
+				return nil
+			}
+			return pushFolderTrash(inst, m, file)
+		}, nil
+	}
 	to, err := resolver.roots.ClosestDriveIDContaining(dir.ID())
 	if inNoKnownPlace(err) || (err == nil && to == m.FromDrive) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	driveName := ""
 	if to != "" {
 		s, err := sharing.FindSharing(inst, to)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		driveName = s.Description
 	}
+	return func(file *vfs.FileDoc) error {
+		if told, err := toldWithFolder(resolver, to, file); err != nil || !told {
+			return err
+		}
+		return pushFolderEvent(inst, m, file, to, driveName)
+	}, nil
+}
+
+// walkFolder reads a page of the tree of the folder, the subfolders and
+// pointers of each folder by ID, calls tell on each pointer, and hands the
+// rest to the next job.
+func walkFolder(inst *instance.Instance, m *folderMove, tell func(*vfs.FileDoc) error) error {
 	var mimes []interface{}
 	for _, mime := range pointerMimes() {
 		mimes = append(mimes, mime)
@@ -146,7 +181,7 @@ func workFolderMove(ctx *job.TaskContext) error {
 		return nil
 	}
 	// A folder of the cursor renamed or moved since the last page is read to
-	// its end: each pointer is told only if it is in the drive entered.
+	// its end: tell checks each pointer where it is now.
 	reading := m.Reading
 	if len(reading) == 0 {
 		reading = []readCursor{{DirID: m.DirID}}
@@ -180,19 +215,15 @@ func workFolderMove(ctx *job.TaskContext) error {
 				reading = append(reading, readCursor{DirID: sub.ID()})
 				break
 			}
-			if told, err := toldWithFolder(resolver, to, file); err != nil {
+			if err := tell(file); err != nil {
 				return err
-			} else if told {
-				if err := pushFolderEvent(inst, &m, file, to, driveName); err != nil {
-					return err
-				}
 			}
 		}
 	}
 	if len(reading) == 0 {
 		return nil
 	}
-	rest := m
+	rest := *m
 	rest.Reading = reading
 	return pushFolderMove(inst, &rest)
 }
@@ -224,6 +255,28 @@ func pushFolderEvent(inst *instance.Instance, m *folderMove, file *vfs.FileDoc, 
 
 var folderEventNamespace = uuid.Must(uuid.FromString("8d1c4a6e-2f3b-5e7a-9c0d-1e2f3a4b5c6d"))
 
+// pushFolderTrash pushes the event of a pointer trashed or restored with its
+// folder, dated by that gesture rather than by the last write of the file.
+func pushFolderTrash(inst *instance.Instance, m *folderMove, file *vfs.FileDoc) error {
+	item := capture.FileItem(file)
+	item.UpdatedAt = m.At
+	msg, err := newEventMessage(capture.Event{Action: m.Action, Item: item, Origin: m.Origin, Time: m.At})
+	if err != nil {
+		return err
+	}
+	msg.ID = uuid.NewV5(folderEventNamespace, m.Gesture+"\x00"+file.ID()).String()
+	return pushEventJob(inst, msg)
+}
+
+func pushEventJob(inst *instance.Instance, msg *eventMessage) error {
+	raw, err := job.NewMessage(msg)
+	if err != nil {
+		return err
+	}
+	_, err = job.System().PushJob(inst, &job.JobRequest{WorkerType: WorkerEvents, Message: raw})
+	return err
+}
+
 // pushDecidedMove pushes the job of a moved event whose drives are already
 // known, which the job publishes as is. An empty id keeps the drawn one.
 func pushDecidedMove(inst *instance.Instance, e capture.Event, id, fromDrive, to, driveName string) error {
@@ -242,12 +295,7 @@ func pushDecidedMove(inst *instance.Instance, e capture.Event, id, fromDrive, to
 	msg.Data.From.DriveID = fromDrive
 	msg.Data.DriveID, msg.Data.DriveName = to, driveName
 	msg.Decided = true
-	raw, err := job.NewMessage(msg)
-	if err != nil {
-		return err
-	}
-	_, err = job.System().PushJob(inst, &job.JobRequest{WorkerType: WorkerEvents, Message: raw})
-	return err
+	return pushEventJob(inst, msg)
 }
 
 // TellMovedAcross pushes the event of a pointer of a folder moved from
