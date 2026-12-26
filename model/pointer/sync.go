@@ -86,23 +86,35 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 				step(err)
 				continue
 			}
-			if untouched(kept) {
+			// Still the pointer of this document, before its identity is read: a
+			// remove may have taken it meanwhile.
+			if !matchesTrustedDocument(kept, b.Mime, w.DocExternalID) {
+				continue
+			}
+			// An unchanged pointer is not written: the mark tells the older commands.
+			if untouched(kept) || unchanged(kept, w) {
+				continue
+			}
+			// Still personal, as removeIfStill checks: a folder made a drive
+			// keeps the revision of its files. The drives are read again: one
+			// may have been made since.
+			fresh, err := NewScopeResolver(inst)
+			if err != nil {
+				step(err)
+				continue
+			}
+			if place, err := fresh.placementOf(kept); err != nil || place != placePersonal {
+				step(err)
 				continue
 			}
 			if kept.Trashed && w.Trashed != nil && !*w.Trashed {
-				// Restored by the sync: never into a drive, as by a restore. The
-				// drives are read again too: one may have been made since.
-				fresh, err := NewScopeResolver(inst)
-				if err == nil {
-					err = restoreOutOfDrives(inst, fresh, slug, kept)
-				}
-				if err != nil {
+				// Restored by the sync: never into a drive, as by a restore.
+				if err := restoreOutOfDrives(inst, fresh, slug, kept); err != nil {
 					step(err)
 					continue
 				}
 			}
-			// An unchanged pointer is not written: the mark tells the older commands.
-			if !unchanged(kept, w) && !overtaken() {
+			if !overtaken() {
 				step(updatePointer(inst, b, item, kept))
 			}
 			continue

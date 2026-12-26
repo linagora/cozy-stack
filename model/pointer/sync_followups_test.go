@@ -52,6 +52,13 @@ func TestASyncOvertakenDuringTheRemovalOfASecondFileStopsAtOnce(t *testing.T) {
 // again (nil: nothing between).
 func syncAfterARead(t *testing.T, inst *instance.Instance, asOf time.Time, between func(f *vfs.FileDoc)) {
 	t.Helper()
+	syncWantingAfterARead(t, inst, asOf, false, between)
+}
+
+// syncWantingAfterARead is syncAfterARead, the pointer wanted in or out of
+// the trash.
+func syncWantingAfterARead(t *testing.T, inst *instance.Instance, asOf time.Time, trashed bool, between func(f *vfs.FileDoc)) {
+	t.Helper()
 	if between != nil {
 		openFile = func(fs vfs.VFS, f *vfs.FileDoc) (vfs.File, error) {
 			openFile = openStorage
@@ -62,7 +69,6 @@ func syncAfterARead(t *testing.T, inst *instance.Instance, asOf time.Time, betwe
 		}
 		t.Cleanup(func() { openFile = openStorage })
 	}
-	trashed := false
 	b, err := ParseBatch(batchOf(syncOf(inst, asOf, Wanted{DocExternalID: "doc", Name: "Plan.docs-note", Role: "owner", Trashed: &trashed})))
 	require.NoError(t, err)
 	require.NoError(t, b.Items[0].check(b))
@@ -86,6 +92,41 @@ func requireRestoredInTheAppFolder(t *testing.T, inst *instance.Instance, id str
 	path, err := stored.Path(inst.VFS())
 	require.NoError(t, err)
 	require.Equal(t, "/Docs/Plan.docs-note", path, "in the folder of the app, not in the drive")
+}
+
+// The folder of a pointer made a drive between the inventory and the read
+// again: the pointer is the drive's now, and the sync leaves it.
+func TestASyncLeavesAPointerWhoseFolderBecameADrive(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	plans, err := vfs.Mkdir(fs, "/Plans", nil)
+	require.NoError(t, err)
+	file := pointerFile(t, inst, plans.ID(), "Plan.docs-note", "doc")
+	syncWantingAfterARead(t, inst, time.Now().UTC(), true, func(*vfs.FileDoc) {
+		makeDrive(t, inst, plans)
+	})
+	stored, err := fs.FileByID(file.ID())
+	require.NoError(t, err)
+	require.False(t, stored.Trashed, "the sync does not trash a pointer of the drive")
+}
+
+// A pointer whose identity a remove took between the inventory and the read
+// again (a file with a content keeps it) is left alone, without a panic.
+func TestASyncLeavesAPointerWhoseIdentityWasTaken(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	file := pointerFile(t, inst, consts.RootDirID, "Plan.docs-note", "doc")
+	syncWantingAfterARead(t, inst, time.Now().UTC(), true, func(f *vfs.FileDoc) {
+		stored, err := fs.FileByID(f.ID())
+		require.NoError(t, err)
+		stored.SetNewPointer(vfs.Pointer{})
+		_, err = vfs.ModifyFileMetadata(fs, stored, &vfs.DocPatch{})
+		require.NoError(t, err)
+	})
+	stored, err := fs.FileByID(file.ID())
+	require.NoError(t, err)
+	require.Nil(t, stored.Pointer)
+	require.False(t, stored.Trashed)
 }
 
 // #5749 R7/R9: a pointer trashed, and its folder made a drive, between the
@@ -199,4 +240,73 @@ func TestARestoreKeepsTheNameOfThePointer(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, restored.Trashed)
 	require.Equal(t, "Plan.docs-note", restored.DocName)
+}
+
+// The same for a pointer of a drive, by the drive commands.
+func TestADriveRestoreKeepsTheNameOfThePointer(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	_, root := ownedDrive(t, inst)
+	id := pointerFile(t, inst, root.ID(), "Plan.docs-note", "doc").ID()
+	// After the pointer, which a person makes now.
+	t0 := time.Now().Add(time.Second).UTC()
+	other := pointerFile(t, inst, consts.RootDirID, "Plan.docs-note", "other")
+	_, err := vfs.TrashFile(fs, other)
+	require.NoError(t, err)
+
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpTrash, "doc", t0, `,"scope":"drive"`))))
+	trashed, err := fs.FileByID(id)
+	require.NoError(t, err)
+	require.True(t, trashed.Trashed)
+	require.NotEqual(t, "Plan.docs-note", trashed.DocName, "suffixed in the trash")
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpRestore, "doc", t0.Add(time.Minute), `,"scope":"drive"`))))
+	restored, err := fs.FileByID(id)
+	require.NoError(t, err)
+	require.False(t, restored.Trashed)
+	require.Equal(t, root.ID(), restored.DirID)
+	require.Equal(t, "Plan.docs-note", restored.DocName)
+}
+
+// A pointer restored when another file took its name in its folder gets the
+// name the stack gives a taken one, "Plan (2).docs-note", by a restore, an
+// ensure out of the trash, a sync and a drive restore.
+func TestARestoreIntoATakenNameGetsTheStackSuffix(t *testing.T) {
+	for _, how := range []string{"restore", "ensure", "sync", "drive restore"} {
+		t.Run(how, func(t *testing.T) {
+			inst := pointerInstance(t)
+			fs := inst.VFS()
+			// After the pointer of the drive, which a person makes now.
+			t0 := time.Now().Add(time.Second).UTC()
+			scope, dirID := "", ""
+			var id string
+			if how == "drive restore" {
+				_, root := ownedDrive(t, inst)
+				dirID = root.ID()
+				id = pointerFile(t, inst, root.ID(), "Plan.docs-note", "doc").ID()
+				scope = `,"scope":"drive"`
+			} else {
+				require.NoError(t, deliver(batchOf(ensureAt(inst, "doc", "Plan.docs-note", t0))))
+				pointer := livePointer(t, inst, "doc")
+				id, dirID = pointer.ID(), pointer.DirID
+			}
+			require.NoError(t, deliver(batchOf(commandOf(inst, OpTrash, "doc", t0.Add(time.Minute), scope))))
+			taker := pointerFile(t, inst, dirID, "Plan.docs-note", "other")
+			require.Equal(t, "Plan.docs-note", taker.DocName)
+
+			at := t0.Add(2 * time.Minute)
+			switch how {
+			case "restore", "drive restore":
+				require.NoError(t, deliver(batchOf(commandOf(inst, OpRestore, "doc", at, scope))))
+			case "ensure":
+				require.NoError(t, deliver(batchOf(ensureAt(inst, "doc", "Plan.docs-note", at))))
+			case "sync":
+				out := false
+				require.NoError(t, deliver(batchOf(syncOf(inst, at, Wanted{DocExternalID: "doc", Name: "Plan.docs-note", Role: "editor", Trashed: &out}))))
+			}
+			restored, err := fs.FileByID(id)
+			require.NoError(t, err)
+			require.False(t, restored.Trashed)
+			require.Equal(t, "Plan (2).docs-note", restored.DocName)
+		})
+	}
 }

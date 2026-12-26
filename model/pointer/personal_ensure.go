@@ -234,7 +234,9 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 			return nil
 		}
 		trashed := it.Op == OpTrash
-		return updatePointer(inst, b, &BatchItem{Op: OpEnsure, DocExternalID: it.DocExternalID, Name: file.DocName,
+		// The name without the suffix of the trash: a restore asks for no
+		// rename, but a name taken meanwhile gets the suffix of the stack.
+		return updatePointer(inst, b, &BatchItem{Op: OpEnsure, DocExternalID: it.DocExternalID, Name: vfs.StripConflictSuffix(file.DocName),
 			Role: file.Pointer.Role, Trashed: &trashed, AsOf: it.AsOf}, file)
 	}
 	return fmt.Errorf("%w: unknown op %q", errDefinitive, it.Op)
@@ -449,9 +451,6 @@ func updatePointer(inst *instance.Instance, b *Batch, it *BatchItem, file *vfs.F
 	fs := inst.VFS()
 	var err error
 	if trash {
-		// A trash or a restore names the file as it was: the trash may have
-		// suffixed that name, and the restore takes the suffix off.
-		before := file.DocName
 		markWrite(inst, b, file, identity)
 		if !file.Trashed {
 			// Dated like the other writes of the stack: when the service read it.
@@ -463,7 +462,7 @@ func updatePointer(inst *instance.Instance, b *Batch, it *BatchItem, file *vfs.F
 		} else {
 			file, err = vfs.TrashFile(fs, file)
 		}
-		if err != nil || file.Trashed || sameTitle(file.DocName, it.Name) || it.Name == before {
+		if err != nil || file.Trashed || sameTitle(file.DocName, it.Name) {
 			return err
 		}
 	}

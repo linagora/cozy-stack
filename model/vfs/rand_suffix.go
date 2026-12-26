@@ -60,6 +60,10 @@ func tryOrUseSuffix(name, format string, do func(suffix string) error) error {
 	return err
 }
 
+// StripConflictSuffix is the name without the suffix the trash, or a
+// restore, adds when the name is taken: "A.txt (123)" gives "A.txt".
+func StripConflictSuffix(name string) string { return stripConflictSuffix(name) }
+
 func stripConflictSuffix(name string) string {
 	loc := strings.LastIndex(name, "(")
 	if loc <= 0 {
