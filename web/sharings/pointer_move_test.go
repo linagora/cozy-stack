@@ -9,6 +9,7 @@ import (
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/gavv/httpexpect/v2"
 	"github.com/stretchr/testify/require"
@@ -25,8 +26,9 @@ type movedEvent struct {
 			Email    string `json:"email"`
 		} `json:"author"`
 		From *struct {
-			ID    string `json:"id"`
-			DirID string `json:"dir_id"`
+			ID       string `json:"id"`
+			DirID    string `json:"dir_id"`
+			Instance string `json:"instance"`
 		} `json:"from"`
 	} `json:"data"`
 }
@@ -161,4 +163,58 @@ func TestAPointerMovedByAMemberNamesHer(t *testing.T) {
 	betty := findSharingMemberByEmail(t, env.acme, otherDriveID, "betty@example.net")
 	require.Equal(t, betty.InstanceHost(), events[0].Data.Author.Instance)
 	require.Equal(t, "betty@example.net", events[0].Data.Author.Email)
+}
+
+// A member moves a pointer of her personal space into the drive of another
+// instance of the stack: the file there takes the identity of the document,
+// and its event names the instance it came from, so that the app gives the
+// document to the drive. A copy takes no identity.
+func TestAPointerMovedFromAnotherInstanceIsTold(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	env := setupSharedDrivesEnv(t)
+	withPointerCommands(t, true)
+	_, eB, _ := env.createClients(t)
+	const mime = "application/vnd.twake.docs"
+	id := createFileWithMime(t, eB, "", "Mine.docs-note", env.bettyToken, mime)
+	makePointer(t, env.betty, id, "across-doc")
+	copied := createFileWithMime(t, eB, "", "Copied.docs-note", env.bettyToken, mime)
+	makePointer(t, env.betty, copied, "copied-doc")
+	person := desktopToken(t, env.betty)
+	dest := map[string]string{"instance": "https://" + env.acme.Domain, "sharing_id": env.firstSharingID, "dir_id": env.productDirID}
+
+	movedID := eB.POST("/sharings/drives/move").
+		WithHeader("Authorization", "Bearer "+person).
+		WithJSON(map[string]interface{}{"source": map[string]string{"file_id": id}, "dest": dest}).
+		Expect().Status(201).JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+		Object().Path("$.data.id").String().Raw()
+	moved, err := env.acme.VFS().FileByID(movedID)
+	require.NoError(t, err)
+	require.NotNil(t, moved.Pointer)
+	require.Equal(t, "across-doc", moved.Pointer.ExternalID)
+
+	events := movedEventsOf(t, env.acme, movedID)
+	require.Len(t, events, 1)
+	require.Equal(t, env.productDirID, events[0].Data.DirID)
+	require.Equal(t, id, events[0].Data.From.ID)
+	require.Equal(t, env.betty.Domain, events[0].Data.From.Instance)
+	require.Equal(t, consts.RootDirID, events[0].Data.From.DirID)
+	require.Equal(t, "member", events[0].Data.By)
+	require.NotNil(t, events[0].Data.Author)
+	require.Equal(t, "betty@example.net", events[0].Data.Author.Email)
+	jobs, err := job.GetAllJobs(env.betty)
+	require.NoError(t, err)
+	for _, j := range jobs {
+		require.NotEqual(t, "pointer-events", j.WorkerType, "the source tells nothing, as a trash would")
+	}
+
+	copyID := eB.POST("/sharings/drives/move").
+		WithHeader("Authorization", "Bearer "+person).
+		WithJSON(map[string]interface{}{"source": map[string]string{"file_id": copied}, "dest": dest, "copy": true}).
+		Expect().Status(201).JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+		Object().Path("$.data.id").String().Raw()
+	copy, err := env.acme.VFS().FileByID(copyID)
+	require.NoError(t, err)
+	require.Nil(t, copy.Pointer, "a copy takes no identity")
 }

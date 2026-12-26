@@ -323,6 +323,7 @@ func newEventMessage(e capture.Event) (*eventMessage, error) {
 	}
 	if e.Action == capture.Moved && e.Before != nil {
 		data.From.DirID = e.Before.DirID
+		data.From.Instance = e.Before.Instance
 		// The move route keeps the cozyMetadata of the file as it was.
 		data.UpdatedAt = e.Time.UTC()
 	}
@@ -357,7 +358,9 @@ func eventRequest(inst *instance.Instance, ownerEmail string, msg *eventMessage)
 	data.Instance = inst.Domain
 	if data.From != nil {
 		from := *data.From
-		from.Instance = inst.Domain
+		if from.Instance == "" {
+			from.Instance = inst.Domain
+		}
 		data.From = &from
 	}
 	if sub := ownerSub(inst, data.By); sub != "" {
