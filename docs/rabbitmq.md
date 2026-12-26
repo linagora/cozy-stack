@@ -359,8 +359,8 @@ The side service reads events and sends commands back to Stack.
 This describes [Stack's pointer code](../model/pointer/) and the
 [Docs side service at 88c8e78](https://github.com/linagora/twake-docs-side-service/tree/88c8e78de3b676a91e54f5a74a272df6c0dce662/src).
 **Only trash, restore, rename, the move into or out of a drive on one
-stack, the creation asked from Drive and the members of a drive have
-both a Stack publisher and a service reader here.** A queue name, a parser or a service binding does not mean that Stack
+stack, the copy, the creation asked from Drive and the members of a drive
+have both a Stack publisher and a service reader here.** A queue name, a parser or a service binding does not mean that Stack
 handles the command or emits the corresponding event.
 
 #### File events published by Stack
@@ -384,8 +384,8 @@ publishes `com.twake.drive.file.moved.v1` when the move changes its drive
 drive it entered, absent for the personal space, and `from` gives its `id`,
 `instance`, `dir_id`, `name` and the `drive_id` it left, absent for the
 personal space. Across instances, the instance that publishes is the one
-the pointer arrived on, the file there takes the identity of the document
-(a copy does not), and `from` names the instance and the file it left. It
+the pointer arrived on, the file there takes the identity of the document,
+and `from` names the instance and the file it left. It
 is published
 only with `pointers.commands: true`. The service takes the document in or
 out of the drive in Docs, which gives its members the access, or takes it
@@ -396,6 +396,25 @@ and the `refusedDirId` the move put it in (`dir_id`), or a `trash` or a
 `remove` of that `fileId`. Across instances, it removes the file where it
 arrived and sends to the instance it left an `ensure` with the `dirId` it
 came from, without `fileId`, `proof` or `refusedDirId`.
+
+A pointer a person copies, with `POST /files/:id/copy`, the copy route of a
+shared drive or `POST /sharings/drives/move` with `copy: true` (one file,
+or the files of a folder copied, to the same instance or another one of
+the stack), becomes a copy waiting for its own document: it keeps the
+document copied as `externalId`, with `externalCopyOf` set to that same
+document, and its mime type, with no role. The instance of the copy
+publishes `com.twake.drive.file.copied.v1`, with `drive_id` and
+`drive_name` of the closest drive the copy is in, absent for the personal
+space, and nothing for a copy in no known place. Both happen only with
+`pointers.commands: true`: without it, the copy is a plain file.
+The files of a folder moved are no copies. The service makes the document
+of the copy in Docs and sends an `ensure` of that new document that names
+the `fileId` of the copy, with `onlyIfExists`: Stack takes the copy in, with
+that identity and role (`owner` when the `ensure` gives none), whatever
+the person did to it meanwhile (only a
+name the person gave stays). When Docs refuses, it sends a `trash` or a
+`remove` of that `fileId` under the document copied; a copy in the trash
+stays a copy.
 
 The envelope has `specversion: "1.0"`, `source: "twake://drive"`, an event
 `id`, `type`, `time`, optional `twakeorg` and `data`:
@@ -479,21 +498,30 @@ folder is gone, in the trash or in no known place, or when the file is no
 longer in `refusedDirId`: it moved on since the move refused), and a
 `trash` or a `remove` applies to that file alone, with no tombstone. They
 apply to a file personal or in a drive the instance owns, and are refused
-when it holds another document or is a copy waiting for its own. A move
-back without `refusedDirId` is refused alone: the other items of its batch
-are applied, then the batch goes to the dead letters. `refusedDirId` tells
-a later move apart only when it put the pointer in another folder: moved
-into a drive, refused, then moved out and into that drive again before the
-refusal arrives, the pointer goes back to the folder of the first move.
-The `ensure` with a `dirId` and without `fileId` or `proof` writes back a
-pointer moved to another instance: Stack keeps for a day the folder a
-pointer of the document left, writes it back there once, for a command
-read after the move, and refuses any other folder. A live pointer of the
-document already there (anywhere in the drive of the folder, or in the
-personal space) is kept alone. Stack applies these commands first in a
-batch: when one is refused, a `remove` of a `fileId` of the same document
-in the batch is refused too, and the pointer stays on the instance it
-arrived on.
+when it holds another document. A move back without `refusedDirId` is
+refused alone: the other items of its batch are applied, then the batch
+goes to the dead letters. `refusedDirId` tells a later move apart only
+when it put the pointer in another folder: moved into a drive, refused,
+then moved out and into that drive again before the refusal arrives, the
+pointer goes back to the folder of the first move. On a copy waiting for its own document, only the
+`ensure` of another document without `dirId`, and the `trash` or the
+`remove` under the document copied, apply. Docs makes a new document for
+each copy, so the only pointer of it that can come first is the personal
+one Stack makes when the `ensure` of the new document comes before the
+take-in, under the first ID drawn from the document. That one is removed
+for the copy when no route wrote it since (empty, without versions), or
+when it is in the trash; renamed or moved by the person (into the drive of
+the copy too), it stays and the take-in changes nothing. A pointer of the new document from before the
+copy, where the copy is (anywhere in the personal space, or in the drive
+of the copy), refuses the take-in. The `ensure` with a
+`dirId` and without `fileId` or `proof` writes back a pointer moved to
+another instance: Stack keeps for a day the folder a pointer of the
+document left, writes it back there once, for a command read after the
+move, and refuses any other folder. A live pointer of the document already
+there (anywhere in the drive of the folder, or in the personal space) is
+kept alone. Stack applies these commands first in a batch: when one is
+refused, a `remove` of a `fileId` of the same document in the batch is
+refused too, and the pointer stays on the instance it arrived on.
 
 Deploy the side services that send `refusedDirId` before the Stack that
 requires it.
@@ -631,8 +659,8 @@ requires it.
 
 These are also bindings on `activity`. The fields below are in `data`.
 
-- **Other file changes**: `com.twake.drive.file.copied.v1`,
-  `com.twake.drive.file.destroyed.v1`, and the moves Stack does not tell
+- **Other file changes**: `com.twake.drive.file.destroyed.v1`, and the
+  moves Stack does not tell
   yet (to another stack, of a folder).
 - **Refusal** (`com.twake.drive.pointer.refused.v1`). The service reads
   `app`, `mime`, `reason` and a `command` object with `op`, `instance`,

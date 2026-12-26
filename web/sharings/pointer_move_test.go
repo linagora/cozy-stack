@@ -121,7 +121,14 @@ func TestAPointerMovedIntoADriveIsTold(t *testing.T) {
 	require.Equal(t, personalDirID, events[0].Data.From.DirID)
 
 	move(with(inDrive, "file_id", id), with(inDrive, "dir_id", env.meetingsDirID))
+	before, err := env.acme.VFS().FileByID(id)
+	require.NoError(t, err)
 	move(with(inDrive, "file_id", id), map[string]string{"dir_id": personalDirID})
+	// Dated as the other routes do: the stack tells a gesture of the person
+	// from its own writes by it.
+	after, err := env.acme.VFS().FileByID(id)
+	require.NoError(t, err)
+	require.True(t, after.CozyMetadata.UpdatedAt.After(before.CozyMetadata.UpdatedAt))
 	from := map[string]bool{}
 	for _, event := range movedEventsOf(t, env.acme, id) {
 		from[event.Data.From.DirID+">"+event.Data.DirID] = true
@@ -222,7 +229,8 @@ func TestAPointerMovedFromAnotherInstanceIsTold(t *testing.T) {
 		Object().Path("$.data.id").String().Raw()
 	copy, err := env.acme.VFS().FileByID(copyID)
 	require.NoError(t, err)
-	require.Nil(t, copy.Pointer, "a copy takes no identity")
+	require.NotNil(t, copy.Pointer)
+	require.Equal(t, "copied-doc", copy.Pointer.CopyOf, "a copy waits for its own document")
 }
 
 // A file the move cannot destroy stays where it was, alone with its

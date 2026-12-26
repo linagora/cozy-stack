@@ -33,8 +33,10 @@ func isFileCommand(it *BatchItem) bool {
 // applyFile applies a command to the named file, personal or in a drive the
 // instance owns, when it holds the identity of the document. A file that is
 // gone, in the trash, in no known place, no longer a pointer, or changed in
-// Drive since the read changes nothing; a file of another document, or a
-// copy still waiting for its own, refuses the command.
+// Drive since the read changes nothing; a file of another document refuses
+// the command. A copy still waiting for its own document, in the trash too,
+// takes the ensure of that document, and a trash or a remove under the
+// document copied (applyPendingCopy).
 func (r *batchRun) applyFile(inst *instance.Instance, b *Batch, it *BatchItem) error {
 	// Refused here rather than with the batch: the other items still apply.
 	if it.DirID != "" && it.RefusedDirID == "" {
@@ -57,9 +59,24 @@ func (r *batchRun) applyFile(inst *instance.Instance, b *Batch, it *BatchItem) e
 	if err != nil {
 		return err
 	}
-	// Gone, in the trash, or no longer a pointer (a remove took its identity
-	// meanwhile): a miss, as for an ordinary ensure.
-	if file.Type != consts.FileType || file.Trashed || file.Pointer == nil {
+	// Gone, or no longer a pointer (a remove took its identity meanwhile): a
+	// miss, as for an ordinary ensure.
+	if file.Type != consts.FileType || file.Pointer == nil {
+		return nil
+	}
+	if isPendingCopy(file.Pointer) {
+		resolver, err := r.resolver(inst)
+		if err != nil {
+			return err
+		}
+		place, err := resolver.placementOf(file)
+		if err != nil || place == placeUnknown {
+			return err
+		}
+		return applyPendingCopy(inst, resolver, place, b, it, file)
+	}
+	// In the trash: a miss too.
+	if file.Trashed {
 		return nil
 	}
 	if !matchesTrustedDocument(file, b.Mime, it.DocExternalID) {
