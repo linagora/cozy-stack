@@ -852,8 +852,8 @@ func applyPatch(c echo.Context, fs vfs.VFS, patch *docPatch) (err error) {
 		if dir != nil {
 			inst := middlewares.GetInstance(c)
 			err = fs.DestroyDirAndContent(dir, pushTrashJob(inst))
-		} else {
-			err = fs.DestroyFile(file)
+		} else if err = fs.DestroyFile(file); err == nil {
+			TellDestroyed(c, file)
 		}
 	} else if patch.Trash {
 		if dir != nil {
@@ -930,7 +930,9 @@ func applyPatches(c echo.Context, fs vfs.VFS, patches []*docPatch) (errors []*js
 				inst := middlewares.GetInstance(c)
 				errp = fs.DestroyDirAndContent(dir, pushTrashJob(inst))
 			} else if file != nil {
-				errp = fs.DestroyFile(file)
+				if errp = fs.DestroyFile(file); errp == nil {
+					TellDestroyed(c, file)
+				}
 			}
 		} else if patch.Trash {
 			if dir != nil {
@@ -1934,8 +1936,18 @@ func Destroy(c echo.Context, sharedDrive *sharing.Sharing) error {
 	if err != nil {
 		return WrapVfsError(err)
 	}
+	if file != nil {
+		TellDestroyed(c, file)
+	}
 
 	return c.NoContent(204)
+}
+
+// TellDestroyed tells the app of a pointer the request destroyed, by any route.
+func TellDestroyed(c echo.Context, file *vfs.FileDoc) {
+	if origin := middlewares.OriginFromReq(c); origin != nil {
+		pointer.TellDestroyed(middlewares.GetInstance(c), file, *origin)
+	}
 }
 
 // GetAllDocs is the handler for POST /files/_all_docs
