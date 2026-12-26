@@ -373,7 +373,8 @@ takes out of it, publishes `com.twake.drive.file.trashed.v1` or
 (or out of it) when its job reads it, with the person of the gesture and
 `updated_at` its time. The same job as for a folder that changes drive
 reads the tree, one page at a time, and a retry sends the same events under
-the same IDs. A pointer a person
+the same IDs. A pointer trashed with its folder stays with it: no command
+takes it out of the trash, the folder brings it back. A pointer a person
 destroys from the trash (`DELETE /files/trash/:id`) publishes
 `com.twake.drive.file.destroyed.v1` when `pointers.senders` is set, with
 the fields of the trashed event;

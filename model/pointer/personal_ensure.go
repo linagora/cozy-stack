@@ -204,6 +204,9 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 		return nil
 	}
 	restores := it.Op == OpRestore || (it.Op == OpEnsure && it.Trashed != nil && !*it.Trashed)
+	if file != nil && restores && trashedWithItsFolder(file) {
+		return nil
+	}
 	// A restore refused as older than a gesture of the person makes no folder.
 	if file != nil && file.Trashed && restores && !changedSince(file, it.AsOf) {
 		if err := restoreOutOfDrives(inst, resolver, slug, file); err != nil {
@@ -336,6 +339,13 @@ func restoreOutOfDrives(inst *instance.Instance, resolver *ScopeResolver, slug s
 	}
 	file.RestorePath = folder.Fullpath
 	return nil
+}
+
+// trashedWithItsFolder tells if a file went to the trash inside a folder: a
+// restore of the file alone would make that folder again, beside the one in
+// the trash, so only the restore of the folder takes it out.
+func trashedWithItsFolder(file *vfs.FileDoc) bool {
+	return file.Trashed && file.RestorePath == "" && file.DirID != consts.TrashDirID
 }
 
 // restoreDestination is the path of the folder vfs.RestoreFile would restore

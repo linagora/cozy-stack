@@ -130,7 +130,7 @@ func (r *batchRun) applyFile(inst *instance.Instance, b *Batch, it *BatchItem) e
 // drive pointer. A restore older than the trash, or than the last command
 // applied to the pointer, changes nothing.
 func (r *batchRun) restoreFile(inst *instance.Instance, b *Batch, it *BatchItem, file *vfs.FileDoc) error {
-	if !file.Trashed {
+	if !file.Trashed || trashedWithItsFolder(file) {
 		return nil
 	}
 	if !matchesTrustedDocument(file, b.Mime, it.DocExternalID) {

@@ -69,7 +69,9 @@ func (r *batchRun) applyDrive(inst *instance.Instance, b *Batch, it *BatchItem) 
 			continue
 		}
 		if file.Trashed && it.Op == OpRestore {
-			// The children of a trashed folder keep their own dates.
+			if trashedWithItsFolder(file) {
+				continue
+			}
 			if at, err := resolver.trashedAt(file); err != nil {
 				return err
 			} else if at.After(it.AsOf) {
