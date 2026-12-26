@@ -347,7 +347,7 @@ The side service reads events and sends commands back to Stack.
 
 This describes [Stack's pointer code](../model/pointer/) and the
 [Docs side service at 88c8e78](https://github.com/linagora/twake-docs-side-service/tree/88c8e78de3b676a91e54f5a74a272df6c0dce662/src).
-**Only trash, restore, rename, the move into or out of a drive on one
+**Only trash, restore, destruction, rename, the move into or out of a drive on one
 stack, the copy, the creation asked from Drive and the members of a drive
 have both a Stack publisher and a service reader here.** A queue name, a parser or a service binding does not mean that Stack
 handles the command or emits the corresponding event.
@@ -373,7 +373,12 @@ takes out of it, publishes `com.twake.drive.file.trashed.v1` or
 (or out of it) when its job reads it, with the person of the gesture and
 `updated_at` its time. The same job as for a folder that changes drive
 reads the tree, one page at a time, and a retry sends the same events under
-the same IDs.
+the same IDs. A pointer a person
+destroys from the trash (`DELETE /files/trash/:id`) publishes
+`com.twake.drive.file.destroyed.v1` when `pointers.senders` is set, with
+the fields of the trashed event;
+the destruction of a folder, the emptying of the trash and the cleaning of
+an old trash publish nothing.
 
 A pointer a person moves to another folder of the same instance, or to
 another instance of the same stack, through `POST /sharings/drives/move`,
@@ -642,9 +647,8 @@ refused too, and the pointer stays on the instance it arrived on.
 
 These are also bindings on `activity`. The fields below are in `data`.
 
-- **Other file changes**: `com.twake.drive.file.destroyed.v1`, and the
-  moves Stack does not tell
-  yet (to another stack).
+- **Other file changes**: the moves Stack does not tell yet (to another
+  stack).
 - **Refusal** (`com.twake.drive.pointer.refused.v1`). The service reads
   `app`, `mime`, `reason` and a `command` object with `op`, `instance`,
   `external_id`, `as_of` and optional `id`, `file_id` and `scope`. Only

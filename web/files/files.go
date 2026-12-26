@@ -1934,6 +1934,9 @@ func Destroy(c echo.Context, sharedDrive *sharing.Sharing) error {
 	if err != nil {
 		return WrapVfsError(err)
 	}
+	if origin := middlewares.OriginFromReq(c); file != nil && origin != nil {
+		pointer.TellDestroyed(inst, file, *origin)
+	}
 
 	return c.NoContent(204)
 }

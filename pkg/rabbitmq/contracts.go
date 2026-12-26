@@ -58,6 +58,7 @@ const (
 	RoutingKeyDriveFileRestored           = "com.twake.drive.file.restored.v1"
 	RoutingKeyDriveFileMoved              = "com.twake.drive.file.moved.v1"
 	RoutingKeyDriveFileCopied             = "com.twake.drive.file.copied.v1"
+	RoutingKeyDriveFileDestroyed          = "com.twake.drive.file.destroyed.v1"
 	RoutingKeyDriveMemberAdded            = "com.twake.drive.sharing.member.added.v1"
 	RoutingKeyDriveMemberUpdated          = "com.twake.drive.sharing.member.updated.v1"
 	RoutingKeyDriveMemberRemoved          = "com.twake.drive.sharing.member.removed.v1"
