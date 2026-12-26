@@ -539,9 +539,10 @@ func recordMoveToDrive(c echo.Context, inst *instance.Instance, sourceSharing, d
 }
 
 // recordPointerMove gives the event of a pointer moved to another folder of
-// the same instance: its app learns the drive it left and the one it
-// entered. Out of a drive, the person is the owner of the instance.
-func recordPointerMove(c echo.Context, inst *instance.Instance, destSharing *sharing.Sharing, before, after *vfs.FileDoc) {
+// the instance, or from another instance of the stack: its app learns the
+// drive it left and the one it entered. Out of a drive, the person is the
+// owner of the instance.
+func recordPointerMove(c echo.Context, srcInst, inst *instance.Instance, destSharing *sharing.Sharing, before, after *vfs.FileDoc) {
 	if !pointer.MovedToAnotherFolder(before, after) {
 		return
 	}
@@ -549,10 +550,18 @@ func recordPointerMove(c echo.Context, inst *instance.Instance, destSharing *sha
 	if destSharing != nil {
 		origin = destDriveOrigin(c, inst, destSharing)
 	}
-	if origin != nil {
-		item := capture.FileItem(before)
-		capture.Record(inst, capture.Event{Action: capture.Moved, Item: capture.FileItem(after), Before: &item, Origin: *origin})
+	if origin == nil {
+		return
 	}
+	item := capture.FileItem(before)
+	if srcInst.Domain != inst.Domain {
+		item.Instance = srcInst.Domain
+		if err := pointer.RecordMovedOut(srcInst, before); err != nil {
+			srcInst.Logger().WithNamespace("pointer").
+				Warnf("Cannot keep the folder %s left by a pointer: %s", before.DirID, err)
+		}
+	}
+	capture.Record(inst, capture.Event{Action: capture.Moved, Item: capture.FileItem(after), Before: &item, Origin: *origin})
 }
 
 // findDriveMember returns the member that holds the credentials of s, the copy
@@ -585,6 +594,11 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 	newFileDoc, err := createFileDocFromSource(srcFile, destDirID)
 	if err != nil {
 		return nil, files.WrapVfsError(err)
+	}
+	// A pointer moved takes the identity of its document with it; a copy
+	// does not.
+	if deleteSource && srcFile.Pointer != nil {
+		newFileDoc.SetNewPointer(*srcFile.Pointer)
 	}
 
 	// Check for name conflicts and resolve automatically
@@ -648,7 +662,7 @@ func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *ins
 			destSharing.LoadDriveRootPathOnUse(destInst)
 		}
 		recordMoveToDrive(c, destInst, sourceSharing, destSharing, capture.FileItem(newFile))
-		recordPointerMove(c, destInst, destSharing, srcFile, newFile)
+		recordPointerMove(c, srcInst, destInst, destSharing, srcFile, newFile)
 		obj := files.NewFile(newFile, destInst, destSharing)
 		return jsonapi.Data(c, http.StatusCreated, obj, nil)
 	}
@@ -660,6 +674,7 @@ func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *ins
 	}
 	if deleteSource {
 		pushRecentsMove(srcInst, destInst, sourceSharing, []job.RecentsMovePair{{OldID: fileID, NewID: newFileDoc.DocID}})
+		recordPointerMove(c, srcInst, destInst, destSharing, srcFile, newFileDoc)
 	}
 	if destSharing != nil {
 		destSharing.LoadDriveRootPathOnUse(destInst)

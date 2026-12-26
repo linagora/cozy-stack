@@ -39,7 +39,7 @@ func handleBatch(body []byte, sender config.PointerSender, domainOf func(string)
 			return malformed("item %d is invalid", i)
 		}
 		if !isPersonalCommand(&b.Items[i]) && !isDriveCommand(&b.Items[i]) && !isCreationFromDrive(&b.Items[i]) &&
-			!isFileCommand(&b.Items[i]) {
+			!isFileCommand(&b.Items[i]) && !isMoveBackAcross(&b.Items[i]) {
 			return malformed("item %d is no personal, drive, creation or file command", i)
 		}
 	}

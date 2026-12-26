@@ -139,6 +139,8 @@ func (r *batchRun) applyCommand(b *Batch, it *BatchItem) error {
 		err = r.applyCreationFromDrive(inst, b, it)
 	} else if isFileCommand(it) {
 		err = r.applyFile(inst, b, it)
+	} else if isMoveBackAcross(it) {
+		err = r.applyMoveBackAcross(inst, b, it)
 	} else {
 		err = r.applyPersonal(inst, b, it)
 	}

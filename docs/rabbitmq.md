@@ -348,7 +348,7 @@ The side service reads events and sends commands back to Stack.
 This describes [Stack's pointer code](../model/pointer/) and the
 [Docs side service at 88c8e78](https://github.com/linagora/twake-docs-side-service/tree/88c8e78de3b676a91e54f5a74a272df6c0dce662/src).
 **Only trash, restore, rename, the move into or out of a drive on one
-instance, the creation asked from Drive and the members of a drive have
+stack, the creation asked from Drive and the members of a drive have
 both a Stack publisher and a service reader here.** A queue name, a parser or a service binding does not mean that Stack
 handles the command or emits the corresponding event.
 
@@ -366,18 +366,24 @@ of the document, or sends the title back to the file with an `ensure` that
 names its `fileId`. Stack renames a pointer for a command out of any
 request, so that rename publishes nothing.
 
-A pointer a person moves to another folder of the same instance, through
-`POST /sharings/drives/move`, publishes `com.twake.drive.file.moved.v1`
-when the move changes its drive (the closest one above its folder):
-`drive_id` and `drive_name` name the drive it entered, absent for the
-personal space, and `from` gives its `id`, `instance`, `dir_id`, `name` and
-the `drive_id` it left, absent for the personal space. It is published
+A pointer a person moves to another folder of the same instance, or to
+another instance of the same stack, through `POST /sharings/drives/move`,
+publishes `com.twake.drive.file.moved.v1` when the move changes its drive
+(the closest one above its folder): `drive_id` and `drive_name` name the
+drive it entered, absent for the personal space, and `from` gives its `id`,
+`instance`, `dir_id`, `name` and the `drive_id` it left, absent for the
+personal space. Across instances, the instance that publishes is the one
+the pointer arrived on, the file there takes the identity of the document
+(a copy does not), and `from` names the instance and the file it left. It
+is published
 only with `pointers.commands: true`. The service takes the document in or
 out of the drive in Docs, which gives its members the access, or takes it
 back. No list of members is sent: Docs takes it from the state of the
 drive. When Docs refuses the move, the service sends the pointer back with
 an `ensure` that names its `fileId` and the `dirId` it came from, or a
-`trash` or a `remove` of that `fileId`.
+`trash` or a `remove` of that `fileId`. Across instances, it removes the
+file where it arrived and sends to the instance it left an `ensure` with
+the `dirId` it came from, without `fileId` or `proof`.
 
 The envelope has `specversion: "1.0"`, `source: "twake://drive"`, an event
 `id`, `type`, `time`, optional `twakeorg` and `data`:
@@ -448,13 +454,17 @@ configuration, and applies for now the personal commands of a document
 the drive commands, the creations asked from Drive (an `ensure` with
 `dirId` and `proof`), the commands of one file and
 `drive.sharing.describe`. The commands of one file name a `fileId`, without
-`trashed`, `scope`, `member`, `fallback` or `proof`: an `ensure` with
-`onlyIfExists` gives the file a name and a role, an `ensure` with `dirId`
-and without `onlyIfExists` puts it back in that folder (nothing when the
-folder is gone, in the trash or in no known place), and a `trash` or a
-`remove` applies to that file alone, with no tombstone. They apply to a
-file personal or in a drive the instance owns, and are refused when it
-holds another document or is a copy waiting for its own.
+`trashed`, `scope`, `member`, `fallback` or `proof`: an `ensure` without
+`dirId` gives the file a name and a role, with or without `onlyIfExists`
+(it never creates a file), an `ensure` with `dirId` and without
+`onlyIfExists` puts it back in that folder (nothing when the folder is
+gone, in the trash or in no known place), and a `trash` or a `remove`
+applies to that file alone, with no tombstone. They apply to a file
+personal or in a drive the instance owns, and are refused when it holds
+another document or is a copy waiting for its own. The `ensure` with a
+`dirId` and without `fileId` or `proof` writes back a pointer moved to
+another instance: Stack keeps for a day the folder a pointer of the
+document left, and refuses any other folder.
 
 - Stack finds the one ready webapp whose manifest lists the batch `mime` in
   its `pointers` field. The pointer goes to the folder that the
@@ -576,7 +586,7 @@ These are also bindings on `activity`. The fields below are in `data`.
 
 - **Other file changes**: `com.twake.drive.file.copied.v1`,
   `com.twake.drive.file.destroyed.v1`, and the moves Stack does not tell
-  yet (between instances, of a folder).
+  yet (to another stack, of a folder).
 - **Refusal** (`com.twake.drive.pointer.refused.v1`). The service reads
   `app`, `mime`, `reason` and a `command` object with `op`, `instance`,
   `external_id`, `as_of` and optional `id`, `file_id` and `scope`. Only

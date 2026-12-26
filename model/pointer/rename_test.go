@@ -163,14 +163,22 @@ func TestAnEnsureOfTheFileThatHoldsTheDocument(t *testing.T) {
 		require.NotEqual(t, "Refused.docs-note", nameOf(f.ID()))
 	}
 
-	// The form stays narrow: no trashed, no scope, no creation.
+	// The form stays narrow: no trashed, no scope.
 	for _, fields := range []string{
 		`,"fileId":"x","name":"A.docs-note","onlyIfExists":true,"trashed":true`,
 		`,"fileId":"x","name":"A.docs-note","onlyIfExists":true,"scope":"drive"`,
-		`,"fileId":"x","name":"A.docs-note"`,
 	} {
 		require.ErrorIs(t, deliver(batchOf(commandOf(inst, OpEnsure, "doc", t0, fields))), rabbitmq.ErrMalformed, fields)
 	}
+
+	// Without onlyIfExists, as the side service sends it after a move from
+	// another instance: the same command, never a creation.
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpEnsure, "doc", t0.Add(9*time.Second),
+		fmt.Sprintf(`,"fileId":%q,"name":"Unchecked.docs-note"`, inDrive.ID())))))
+	require.Equal(t, "Unchecked.docs-note", nameOf(inDrive.ID()))
+	count := len(pointersOf(t, inst, "doc"))
+	require.NoError(t, deliver(batchOf(commandOf(inst, OpEnsure, "doc", t0.Add(10*time.Second), `,"fileId":"missing-file","name":"New.docs-note"`))))
+	require.Len(t, pointersOf(t, inst, "doc"), count, "no pointer made for a file that is gone")
 }
 
 // Docs renames a document: the stack renames its pointers from the

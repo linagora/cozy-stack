@@ -23,8 +23,9 @@ func isFileCommand(it *BatchItem) bool {
 	}
 	switch it.Op {
 	case OpEnsure:
-		// Back to its folder, or a title in the one it is in.
-		return it.Trashed == nil && it.OnlyIfExists == (it.DirID == "")
+		// Back to its folder, or a title in the one it is in: with a fileId,
+		// never a creation, onlyIfExists or not.
+		return it.Trashed == nil && (it.DirID == "" || !it.OnlyIfExists)
 	case OpTrash, OpRemove:
 		return it.DirID == "" && !it.OnlyIfExists && it.Trashed == nil
 	}
