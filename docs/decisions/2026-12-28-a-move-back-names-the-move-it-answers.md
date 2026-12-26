@@ -1,0 +1,10 @@
+## 2026-12-28, [Architecture] A move back names the folder of the move it answers
+
+- Decision: the `ensure` a side service sends to put a pointer back after the app refused its move (a `fileId` and a `dirId`) also names `refusedDirId`, the folder the refused move put the pointer in (`dir_id` of `com.twake.drive.file.moved.v1`). The stack moves the pointer back only while it is still in that folder; moved on since, it stays where it is, and that later move has its own event and its own answer. Without `refusedDirId`, the item is refused alone: the other items of the batch are applied, then the batch goes to the dead letters. This completes [Tell the app of the document a pointer moved into or out of a drive](2026-12-26-tell-the-app-a-pointer-moved-into-a-drive.md), whose move back trusted any later state.
+- Decided by: an agent session (Claude Code), 2026-12-28, to be confirmed by Crash-- (CTO).
+- Why: the side service dates its answer with the time it sends it, and the move route does not date the file, so a refusal of a first move that arrives after a second move took the pointer out of the place the person chose last.
+- Limits:
+  - `refusedDirId` tells a later move apart only when it put the pointer in another folder. Moved from P into drive Y, back to P, then into Y again before the refusal of the first move arrives, the pointer goes back to P, though the last move may be one the app accepts. Naming the event of the move (its `id`) would tell them apart, at the cost of writing that `id` on the file with each move; it is left as a later change.
+  - A pointer moved with its folder keeps its own folder (`from.dir_id` is its `dir_id`): there is no folder to put it back in, and `refusedDirId` does not change that.
+  - Deploy the side services that send `refusedDirId` before the stack that requires it; no deployment sets `pointers.commands` yet.
+- Scope: `model/pointer` (the commands of one file), the contract of `drive.pointer.batch` in `docs/rabbitmq.md`, and the side services of Docs and Grist.

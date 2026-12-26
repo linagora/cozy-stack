@@ -83,6 +83,9 @@ type BatchItem struct {
 	Name   string `json:"name,omitempty"`
 	Role   string `json:"role,omitempty"`
 	DirID  string `json:"dirId,omitempty"`
+	// RefusedDirID, on the ensure that moves a fileId back to its dirId, is
+	// the folder the refused move put it in: a pointer moved on since stays.
+	RefusedDirID string `json:"refusedDirId,omitempty"`
 	// MemberHost is the host of the member's Cozy instance (e.g. alice.example.net).
 	// With DirID, an ensure targets the shared drive only if the member can write to it.
 	MemberHost          string               `json:"member,omitempty"`
