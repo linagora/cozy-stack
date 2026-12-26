@@ -377,6 +377,9 @@ of the document, or sends the title back to the file with an `ensure` that
 names its `fileId`. Stack renames a pointer for a command out of any
 request, so that rename publishes nothing.
 
+When the service may not trash the document, it sends a `restore` that
+names the `fileId` of the pointer.
+
 A pointer a person moves to another folder of the same instance, or to
 another instance of the same stack, through `POST /sharings/drives/move`,
 publishes `com.twake.drive.file.moved.v1` when the move changes its drive
@@ -514,15 +517,17 @@ the drive commands, the creations asked from Drive (an `ensure` with
 (it never creates a file), an `ensure` with `dirId` and `refusedDirId`,
 without `onlyIfExists`, puts it back in that folder (nothing when the
 folder is gone, in the trash or in no known place, or when the file is no
-longer in `refusedDirId`: it moved on since the move refused), and a
-`trash` or a `remove` applies to that file alone, with no tombstone. They
-apply to a file personal or in a drive the instance owns, and are refused
-when it holds another document. A move back without `refusedDirId` is
-refused alone: the other items of its batch are applied, then the batch
-goes to the dead letters. `refusedDirId` tells a later move apart only
-when it put the pointer in another folder: moved into a drive, refused,
-then moved out and into that drive again before the refusal arrives, the
-pointer goes back to the folder of the first move. On a copy waiting for its own document, only the
+longer in `refusedDirId`: it moved on since the move refused), a `trash`
+or a `remove` applies to that file alone, with no tombstone, and a
+`restore` takes it out of the trash where a `restore` without `fileId`
+would put it. They apply to a file personal or in a drive the instance
+owns, and are refused when it holds another document. A move back without
+`refusedDirId` is refused alone: the other items of its batch are applied,
+then the batch goes to the dead letters. `refusedDirId` tells a later move
+apart only when it put the pointer in another folder: moved into a drive,
+refused, then moved out and into that drive again before the refusal
+arrives, the pointer goes back to the folder of the first move. On a copy
+waiting for its own document, only the
 `ensure` of another document without `dirId`, and the `trash` or the
 `remove` under the document copied, apply. Docs makes a new document for
 each copy, so the only pointer of it that can come first is the personal
