@@ -1096,7 +1096,7 @@ func (s *Sharing) ownerTarget(index int) (*Member, *Credentials, *url.URL, error
 // AddReadOnlyFlag adds the read-only flag of a recipient, and send
 // an access token with a short validity to let it synchronize its last
 // changes.
-func (s *Sharing) AddReadOnlyFlag(inst *instance.Instance, index int) error {
+func (s *Sharing) AddReadOnlyFlag(inst *instance.Instance, index int) (err error) {
 	if index <= 0 || index >= len(s.Members) {
 		return ErrMemberNotFound
 	}
@@ -1106,6 +1106,11 @@ func (s *Sharing) AddReadOnlyFlag(inst *instance.Instance, index int) error {
 	if s.Members[index].ReadOnly {
 		return nil
 	}
+	defer func() {
+		if err == nil {
+			s.driveMemberChanged(inst, MemberUpdated, &s.Members[index])
+		}
+	}()
 	if s.shouldUpdateReadOnlyFlagWithoutRecipientSync(index) {
 		s.Members[index].ReadOnly = true
 		return couchdb.UpdateDoc(inst, s)
@@ -1271,7 +1276,7 @@ func (s *Sharing) DowngradeToReadOnly(inst *instance.Instance, creds *APICredent
 
 // RemoveReadOnlyFlag removes the read-only flag of a recipient, and send
 // credentials to their cozy so that it can push its changes.
-func (s *Sharing) RemoveReadOnlyFlag(inst *instance.Instance, index int) error {
+func (s *Sharing) RemoveReadOnlyFlag(inst *instance.Instance, index int) (err error) {
 	if index <= 0 || index >= len(s.Members) {
 		return ErrMemberNotFound
 	}
@@ -1281,6 +1286,11 @@ func (s *Sharing) RemoveReadOnlyFlag(inst *instance.Instance, index int) error {
 	if !s.Members[index].ReadOnly {
 		return nil
 	}
+	defer func() {
+		if err == nil {
+			s.driveMemberChanged(inst, MemberUpdated, &s.Members[index])
+		}
+	}()
 	if s.shouldUpdateReadOnlyFlagWithoutRecipientSync(index) {
 		s.Members[index].ReadOnly = false
 		return couchdb.UpdateDoc(inst, s)
@@ -1460,6 +1470,10 @@ func (s *Sharing) revokeMember(inst *instance.Instance, index int) error {
 
 	c := &s.Credentials[index-1]
 
+	if m.Status == MemberStatusReady {
+		// Read while the drive is there: the cleanup may delete it.
+		s.publishesMemberChanges(inst)
+	}
 	if err := s.mode().cleanupMember(inst, s, m, c); err != nil {
 		return err
 	}
@@ -1473,6 +1487,7 @@ func (s *Sharing) revokeMember(inst *instance.Instance, index int) error {
 	// operation several times.
 	leftRetries := 3
 	for {
+		wasReady := m.Status == MemberStatusReady
 		// Keep the group until revokeRecipient finishes cleanup, so a retry
 		// still finds a member whose credentials have already been revoked.
 		m.Status = MemberStatusRevoked
@@ -1481,6 +1496,9 @@ func (s *Sharing) revokeMember(inst *instance.Instance, index int) error {
 		*c = Credentials{}
 
 		err := couchdb.UpdateDoc(inst, s)
+		if err == nil {
+			s.driveMemberRemoved(inst, m, wasReady)
+		}
 		if !couchdb.IsConflictError(err) || leftRetries == 0 {
 			return err
 		}
