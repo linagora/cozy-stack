@@ -12,9 +12,10 @@ import (
 
 // MovedToAnotherFolder tells if a write moved a pointer that holds the
 // identity of a document to another folder, out of the trash. The app of
-// its document then learns the drive it left and the one it entered.
-func MovedToAnotherFolder(old, file *vfs.FileDoc) bool {
-	return !file.Trashed && file.DirID != old.DirID && isRenamePointer(file.Pointer)
+// its document then learns the drive it left and the one it entered. Across
+// instances, the folder is always another one, even when both are the root.
+func MovedToAnotherFolder(old, file *vfs.FileDoc, acrossInstances bool) bool {
+	return !file.Trashed && (acrossInstances || file.DirID != old.DirID) && isRenamePointer(file.Pointer)
 }
 
 // decideMove gives the event of a pointer moved to the instance, from one of
@@ -46,10 +47,12 @@ func decideMove(inst *instance.Instance, msg *eventMessage) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if leftRoots, err = sharing.LoadOwnedDriveRoots(source); err != nil && !couchdb.IsNoDatabaseError(err) {
-			return false, err
-		} else if err != nil {
+		leftRoots, err = sharing.LoadOwnedDriveRoots(source)
+		if couchdb.IsNoDatabaseError(err) {
 			return false, nil
+		}
+		if err != nil {
+			return false, err
 		}
 	}
 	left, err := leftRoots.ClosestDriveIDContaining(msg.Data.From.DirID)

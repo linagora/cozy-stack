@@ -4,9 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -18,20 +21,83 @@ import (
 // lets the app put it back there.
 const movedOutFor = 24 * time.Hour
 
+// moveBackSkew is how far behind the clock of the stack the clock of the
+// service may be, for a move back read after the move.
+const moveBackSkew = 10 * time.Second
+
 // RecordMovedOut keeps on the instance the folder a pointer left for another
 // instance of the stack: when the app refuses the move, its side service may
 // put the pointer back in that folder, and in no other.
+// The move route writes it before it destroys the file, and fails without
+// it. The folders kept more than a day ago go at the same time. Without
+// pointers.commands, the app is not told and nothing is kept.
 func RecordMovedOut(inst *instance.Instance, file *vfs.FileDoc) error {
-	if !isRenamePointer(file.Pointer) {
+	if !config.GetConfig().PointerCommands || !isRenamePointer(file.Pointer) {
 		return nil
+	}
+	if err := purgeMovedOut(inst); err != nil {
+		return err
 	}
 	return writeAsOf(inst, movedOutID(file.Mime, file.DirID, file.Pointer.ExternalID), time.Now())
 }
 
+const movedOutPrefix = "moved-out:"
+
 // movedOutID keeps the mime type, the folder and the document apart: neither
 // a mime type nor a folder ID has a colon.
 func movedOutID(mime, dirID, docExternalID string) string {
-	return "moved-out:" + mime + ":" + dirID + ":" + docExternalID
+	return movedOutPrefix + mime + ":" + dirID + ":" + docExternalID
+}
+
+// purgeMovedOut drops the folders kept for more than a day, page after page.
+func purgeMovedOut(inst *instance.Instance) error {
+	for start := movedOutPrefix; ; {
+		var docs []couchdb.JSONDoc
+		req := &couchdb.AllDocsRequest{StartKey: start, EndKey: movedOutPrefix + "\uffff", Limit: tombstonePage}
+		err := couchdb.GetAllDocs(inst, consts.PointerSyncs, req, &docs)
+		if couchdb.IsNoDatabaseError(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for i := range docs {
+			doc := &docs[i]
+			raw, _ := doc.M["asOf"].(string)
+			left, err := time.Parse(time.RFC3339Nano, raw)
+			if strings.HasPrefix(doc.ID(), movedOutPrefix) && (err != nil || time.Since(left) > movedOutFor) {
+				if err := dropMovedOut(inst, doc); err != nil {
+					return err
+				}
+			}
+		}
+		if len(docs) < tombstonePage {
+			return nil
+		}
+		start = docs[len(docs)-1].ID() + "\x00"
+	}
+}
+
+func dropMovedOut(inst *instance.Instance, doc *couchdb.JSONDoc) error {
+	doc.Type = consts.PointerSyncs
+	if err := couchdb.DeleteDoc(inst, doc); err != nil && !couchdb.IsNotFoundError(err) {
+		return err
+	}
+	return nil
+}
+
+// takeMovedOut drops the folder kept for the document: a move back is done
+// once.
+func takeMovedOut(inst *instance.Instance, id string) error {
+	var doc couchdb.JSONDoc
+	err := couchdb.GetDoc(inst, consts.PointerSyncs, id, &doc)
+	if couchdb.IsNotFoundError(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return dropMovedOut(inst, &doc)
 }
 
 // isMoveBackAcross matches the ensure a side service sends to the instance
@@ -46,8 +112,11 @@ func isMoveBackAcross(it *BatchItem) bool {
 
 // applyMoveBackAcross writes the pointer back in the folder it left for
 // another instance, when the stack kept that folder for the document less
-// than a day ago. A folder gone, in the trash or in no known place changes
-// nothing; another folder refuses the command.
+// than a day ago and before the command was read, and drops the folder kept.
+// A live pointer of the document already there (anywhere in the drive of the
+// folder, or in the personal space) is kept alone.
+// Another folder, or one gone, in the trash or in no known place, refuses the
+// command: handleBatch then keeps the pointer on the other instance.
 func (r *batchRun) applyMoveBackAcross(inst *instance.Instance, b *Batch, it *BatchItem) error {
 	if _, err := r.pointerApp(inst, b.Mime); err != nil {
 		return err
@@ -59,34 +128,85 @@ func (r *batchRun) applyMoveBackAcross(inst *instance.Instance, b *Batch, it *Ba
 	defer mu.Unlock()
 
 	mime, _ := vfs.ExtractMimeAndClass(b.Mime)
-	left, err := readAsOf(inst, movedOutID(mime, it.DirID, it.DocExternalID))
+	kept := movedOutID(mime, it.DirID, it.DocExternalID)
+	resolver, err := r.resolver(inst)
+	if err != nil {
+		return err
+	}
+	dir, err := inst.VFS().DirByID(it.DirID)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: the folder is gone", errDefinitive)
+	}
+	if err != nil {
+		return err
+	}
+	place, err := resolver.dirPlacement(it.DirID)
+	if err != nil {
+		return err
+	} else if place == placeUnknown {
+		return fmt.Errorf("%w: the folder is in no known place", errDefinitive)
+	}
+	if there, err := livePointerFor(inst, resolver, place, mime, it.DocExternalID, it.DirID); err != nil {
+		return err
+	} else if there {
+		return takeMovedOut(inst, kept)
+	}
+	left, err := readAsOf(inst, kept)
 	if err != nil {
 		return err
 	}
 	if left.IsZero() || time.Since(left) > movedOutFor {
 		return fmt.Errorf("%w: no pointer of the document left this folder", errDefinitive)
 	}
-	dir, err := inst.VFS().DirByID(it.DirID)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	if it.AsOf.Before(left.Add(-moveBackSkew)) {
+		return fmt.Errorf("%w: the command was read before the move", errDefinitive)
 	}
-	if err != nil {
-		return err
-	}
-	resolver, err := r.resolver(inst)
-	if err != nil {
-		return err
-	}
-	if place, err := resolver.dirPlacement(it.DirID); err != nil || place == placeUnknown {
-		return err
-	}
-	// One pointer for one move out: a redelivery finds the one it wrote.
+	// One pointer for one move out, if the folder kept outlives the write.
 	id := uuid.NewV5(pointerNamespace, "back\x00"+mime+"\x00"+it.DocExternalID+"\x00"+it.DirID+"\x00"+
 		left.UTC().Format(time.RFC3339Nano)).String()
 	var file vfs.FileDoc
-	if err := couchdb.GetDoc(inst, consts.Files, id, &file); !couchdb.IsNotFoundError(err) {
+	if err := couchdb.GetDoc(inst, consts.Files, id, &file); couchdb.IsNotFoundError(err) {
+		if _, err := writePointer(inst, b, it, dir, id, func() (bool, error) { return true, nil }); err != nil {
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
-	_, err = writePointer(inst, b, it, dir, id, func() (bool, error) { return true, nil })
-	return err
+	return takeMovedOut(inst, kept)
+}
+
+// livePointerFor tells if the person already has a pointer of the document
+// out of the trash where the move back would write one: anywhere in the
+// personal space, or in the drive of the folder.
+func livePointerFor(inst *instance.Instance, r *ScopeResolver, place placement, mime, docExternalID, dirID string) (bool, error) {
+	if place != placeDrive {
+		files, err := r.FindTrustedByExternalID(mime, docExternalID, ScopePersonal)
+		if err != nil {
+			return false, err
+		}
+		return slices.ContainsFunc(files, func(f *vfs.FileDoc) bool { return !f.Trashed }), nil
+	}
+	files, err := r.FindTrustedByExternalID(mime, docExternalID, ScopeDrive)
+	if err != nil || len(files) == 0 {
+		return false, err
+	}
+	roots, err := sharing.LoadOwnedDriveRoots(inst)
+	if err != nil {
+		return false, err
+	}
+	drive, err := roots.ClosestDriveIDContaining(dirID)
+	if err != nil {
+		return false, err
+	}
+	for _, f := range files {
+		if f.Trashed {
+			continue
+		}
+		if in, err := roots.ClosestDriveIDContaining(f.DirID); err == nil && in == drive {
+			return true, nil
+		} else if err != nil && !inNoKnownPlace(err) {
+			return false, err
+		}
+	}
+	return false, nil
 }

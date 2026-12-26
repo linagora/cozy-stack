@@ -2,6 +2,7 @@ package sharings_test
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/cozy/cozy-stack/model/instance"
@@ -11,6 +12,8 @@ import (
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/web/files"
+	"github.com/cozy/cozy-stack/web/sharings"
 	"github.com/gavv/httpexpect/v2"
 	"github.com/stretchr/testify/require"
 )
@@ -208,6 +211,9 @@ func TestAPointerMovedFromAnotherInstanceIsTold(t *testing.T) {
 	for _, j := range jobs {
 		require.NotEqual(t, "pointer-events", j.WorkerType, "the source tells nothing, as a trash would")
 	}
+	var kept couchdb.JSONDoc
+	require.NoError(t, couchdb.GetDoc(env.betty, consts.PointerSyncs, "moved-out:"+mime+":"+consts.RootDirID+":across-doc", &kept),
+		"the folder left is kept for a move back")
 
 	copyID := eB.POST("/sharings/drives/move").
 		WithHeader("Authorization", "Bearer "+person).
@@ -217,4 +223,53 @@ func TestAPointerMovedFromAnotherInstanceIsTold(t *testing.T) {
 	copy, err := env.acme.VFS().FileByID(copyID)
 	require.NoError(t, err)
 	require.Nil(t, copy.Pointer, "a copy takes no identity")
+}
+
+// A file the move cannot destroy stays where it was, alone with its
+// identity.
+func TestAMoveThatCannotDestroyTheSourceLeavesNoCopy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	env := setupSharedDrivesEnv(t)
+	withPointerCommands(t, true)
+	_, eB, _ := env.createClients(t)
+	const mime = "application/vnd.twake.docs"
+	id := createFileWithMime(t, eB, "", "Stuck.docs-note", env.bettyToken, mime)
+	makePointer(t, env.betty, id, "stuck-doc")
+	prev := sharings.DestroySource
+	sharings.DestroySource = func(vfs.VFS, *vfs.FileDoc) error { return files.WrapVfsError(vfs.ErrConflict) }
+	t.Cleanup(func() { sharings.DestroySource = prev })
+
+	eB.POST("/sharings/drives/move").
+		WithHeader("Authorization", "Bearer "+desktopToken(t, env.betty)).
+		WithJSON(map[string]interface{}{"source": map[string]string{"file_id": id},
+			"dest": map[string]string{"instance": "https://" + env.acme.Domain, "sharing_id": env.firstSharingID, "dir_id": env.productDirID}}).
+		Expect().Status(409)
+
+	src, err := env.betty.VFS().FileByID(id)
+	require.NoError(t, err)
+	require.Equal(t, "stuck-doc", src.Pointer.ExternalID)
+	dir, err := env.acme.VFS().DirByID(env.productDirID)
+	require.NoError(t, err)
+	_, err = env.acme.VFS().FileByPath(dir.Fullpath + "/Stuck.docs-note")
+	require.ErrorIs(t, err, os.ErrNotExist, "no copy with its identity")
+
+	// A destroy that fails half done: the copy is the only one left, it stays.
+	gone := createFileWithMime(t, eB, "", "Gone.docs-note", env.bettyToken, mime)
+	makePointer(t, env.betty, gone, "gone-doc")
+	sharings.DestroySource = func(fs vfs.VFS, file *vfs.FileDoc) error {
+		require.NoError(t, fs.DestroyFile(file))
+		return files.WrapVfsError(vfs.ErrConflict)
+	}
+	eB.POST("/sharings/drives/move").
+		WithHeader("Authorization", "Bearer "+desktopToken(t, env.betty)).
+		WithJSON(map[string]interface{}{"source": map[string]string{"file_id": gone},
+			"dest": map[string]string{"instance": "https://" + env.acme.Domain, "sharing_id": env.firstSharingID, "dir_id": env.productDirID}}).
+		Expect().Status(409)
+	_, err = env.betty.VFS().FileByID(gone)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	kept, err := env.acme.VFS().FileByPath(dir.Fullpath + "/Gone.docs-note")
+	require.NoError(t, err, "the copy stays")
+	require.Equal(t, "gone-doc", kept.Pointer.ExternalID)
 }

@@ -464,7 +464,12 @@ personal or in a drive the instance owns, and are refused when it holds
 another document or is a copy waiting for its own. The `ensure` with a
 `dirId` and without `fileId` or `proof` writes back a pointer moved to
 another instance: Stack keeps for a day the folder a pointer of the
-document left, and refuses any other folder.
+document left, writes it back there once, for a command read after the
+move, and refuses any other folder. A live pointer of the document already
+there (anywhere in the drive of the folder, or in the personal space) is
+kept alone. Stack applies these commands first in a batch: when one is
+refused, a `remove` of a `fileId` of the same document in the batch is
+refused too, and the pointer stays on the instance it arrived on.
 
 - Stack finds the one ready webapp whose manifest lists the batch `mime` in
   its `pointers` field. The pointer goes to the folder that the
