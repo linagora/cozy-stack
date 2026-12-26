@@ -130,7 +130,7 @@ func workEvent(ctx *job.TaskContext) error {
 		return err
 	}
 	// Told only when the move changes the drive of the pointer.
-	if msg.Type == rabbitmq.RoutingKeyDriveFileMoved && msg.Data.From != nil {
+	if msg.Type == rabbitmq.RoutingKeyDriveFileMoved && msg.Data.From != nil && !msg.Decided {
 		if told, err := decideMove(ctx.Instance, &msg); err != nil || !told {
 			return err
 		}
@@ -260,6 +260,9 @@ type eventMessage struct {
 	// instead of Data.
 	Time   time.Time   `json:"time,omitzero"`
 	Member *memberData `json:"member,omitempty"`
+	// Decided is set when the drives of a move are already told: the folder
+	// of the pointer moved with it, so it cannot tell the drive it left.
+	Decided bool `json:"decided,omitempty"`
 	// FailingSince and Retries count the retries pushed after the ones of
 	// the job.
 	FailingSince time.Time `json:"failing_since,omitzero"`
