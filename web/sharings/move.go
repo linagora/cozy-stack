@@ -19,6 +19,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/note"
+	"github.com/cozy/cozy-stack/model/pointer"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -537,6 +538,23 @@ func recordMoveToDrive(c echo.Context, inst *instance.Instance, sourceSharing, d
 	recordCreated(inst, destDriveOrigin(c, inst, destSharing), item)
 }
 
+// recordPointerMove gives the event of a pointer moved to another folder of
+// the same instance: its app learns the drive it left and the one it
+// entered. Out of a drive, the person is the owner of the instance.
+func recordPointerMove(c echo.Context, inst *instance.Instance, destSharing *sharing.Sharing, before, after *vfs.FileDoc) {
+	if !pointer.MovedToAnotherFolder(before, after) {
+		return
+	}
+	origin := middlewares.OriginFromReq(c)
+	if destSharing != nil {
+		origin = destDriveOrigin(c, inst, destSharing)
+	}
+	if origin != nil {
+		item := capture.FileItem(before)
+		capture.Record(inst, capture.Event{Action: capture.Moved, Item: capture.FileItem(after), Before: &item, Origin: *origin})
+	}
+}
+
 // findDriveMember returns the member that holds the credentials of s, the copy
 // of a drive on the instance of a recipient, as the owner of the drive knows
 // them.
@@ -630,6 +648,7 @@ func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *ins
 			destSharing.LoadDriveRootPathOnUse(destInst)
 		}
 		recordMoveToDrive(c, destInst, sourceSharing, destSharing, capture.FileItem(newFile))
+		recordPointerMove(c, destInst, destSharing, srcFile, newFile)
 		obj := files.NewFile(newFile, destInst, destSharing)
 		return jsonapi.Data(c, http.StatusCreated, obj, nil)
 	}

@@ -28,6 +28,7 @@ var eventTypes = map[capture.Action]string{
 	capture.Renamed:  rabbitmq.RoutingKeyDriveFileUpdated,
 	capture.Trashed:  rabbitmq.RoutingKeyDriveFileTrashed,
 	capture.Restored: rabbitmq.RoutingKeyDriveFileRestored,
+	capture.Moved:    rabbitmq.RoutingKeyDriveFileMoved,
 }
 
 // Who acts, in the by field of an event.
@@ -82,8 +83,12 @@ func wantsEvent(e capture.Event) bool {
 	if !ok || e.Item.Type != consts.FileType || e.Item.Pointer == nil {
 		return false
 	}
-	if e.Action == capture.Renamed {
+	switch e.Action {
+	case capture.Renamed:
 		return config.GetConfig().PointerRenameEvents && isRenamePointer(e.Item.Pointer)
+	case capture.Moved:
+		// Only an app that sends pointer commands can answer a move.
+		return config.GetConfig().PointerCommands && e.Before != nil && isRenamePointer(e.Item.Pointer)
 	}
 	return true
 }
@@ -109,6 +114,12 @@ func workEvent(ctx *job.TaskContext) error {
 	var msg eventMessage
 	if err := ctx.UnmarshalMessage(&msg); err != nil {
 		return err
+	}
+	// Told only when the move changes the drive of the pointer.
+	if msg.Type == rabbitmq.RoutingKeyDriveFileMoved && msg.Data.From != nil {
+		if told, err := decideMove(ctx.Instance, &msg); err != nil || !told {
+			return err
+		}
 	}
 	sent, err := publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
 	// A stop of the stack cancels the job: no try in memory, but the event
@@ -269,6 +280,8 @@ type fileData struct {
 type eventFrom struct {
 	ID       string `json:"id"`
 	Instance string `json:"instance"`
+	DirID    string `json:"dir_id,omitempty"`
+	DriveID  string `json:"drive_id,omitempty"`
 	Name     string `json:"name,omitempty"`
 }
 
@@ -307,6 +320,11 @@ func newEventMessage(e capture.Event) (*eventMessage, error) {
 	}
 	if e.Before != nil {
 		data.From = &eventFrom{ID: e.Before.ID, Name: e.Before.Name}
+	}
+	if e.Action == capture.Moved && e.Before != nil {
+		data.From.DirID = e.Before.DirID
+		// The move route keeps the cozyMetadata of the file as it was.
+		data.UpdatedAt = e.Time.UTC()
 	}
 	return &eventMessage{ID: id.String(), Type: eventTypes[e.Action], Data: data}, nil
 }
