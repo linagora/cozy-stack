@@ -57,7 +57,7 @@ func runFolderMoves(t *testing.T, inst *instance.Instance, done map[string]bool,
 			for _, req := range pub.requests {
 				event := req.Payload.(rabbitmq.CloudEvent)
 				id := event.Data.(fileData).ID
-				if event.Time.Equal(at) && !slices.ContainsFunc(published[id], func(e rabbitmq.CloudEvent) bool { return e.ID == event.ID }) {
+				if (at.IsZero() || event.Time.Equal(at)) && !slices.ContainsFunc(published[id], func(e rabbitmq.CloudEvent) bool { return e.ID == event.ID }) {
 					published[id] = append(published[id], event)
 				}
 			}
