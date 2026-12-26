@@ -174,9 +174,9 @@ func TestAFolderMovedAcrossInstancesMakesNoCopy(t *testing.T) {
 	require.NoError(t, err)
 	moved, err := env.acme.VFS().FileByPath(dir.Fullpath + "/Folder/Plan.docs-note")
 	require.NoError(t, err)
-	if moved.Pointer != nil {
-		require.Empty(t, moved.Pointer.CopyOf)
-	}
+	require.NotNil(t, moved.Pointer, "a pointer moved keeps the identity of its document")
+	require.Equal(t, "folder-doc", moved.Pointer.ExternalID)
+	require.Empty(t, moved.Pointer.CopyOf)
 
 	// A folder copied makes a copy of each of its pointers.
 	again := eB.POST("/files/").

@@ -385,6 +385,20 @@ an `ensure` that names its `fileId` and the `dirId` it came from, or a
 file where it arrived and sends to the instance it left an `ensure` with
 the `dirId` it came from, without `fileId` or `proof`.
 
+A folder that changes drive, moved through `POST /sharings/drives/move` or
+made a drive (`POST /sharings/drives` with a `folder_id`, or a drive nested
+in another one), publishes the
+same event for each pointer under it, out of the trash, not in a drive
+inside the folder and not the root of a single-file drive. The pointer
+stays in its folder: `from.dir_id` is its `dir_id`, and `updated_at` is the
+time of the gesture. A job reads the tree of the folder by folder ID, never
+by path, one page at a time, so a folder renamed meanwhile is read on;
+a retry sends the same events under the same IDs. A folder moved to another instance of the stack moves its pointers
+one by one, each with the identity of its document, and each is told as a
+pointer moved alone across instances, from the folder it was in. When Docs
+refuses such a move, the folder the service sends the pointer back to is
+gone: Stack refuses the batch and the pointer stays where it arrived.
+
 A pointer a person copies, with `POST /files/:id/copy`, the copy route of a
 shared drive or `POST /sharings/drives/move` with `copy: true` (one file,
 or the files of a folder copied, to the same instance or another one of
@@ -620,7 +634,7 @@ These are also bindings on `activity`. The fields below are in `data`.
 
 - **Other file changes**: `com.twake.drive.file.destroyed.v1`, and the
   moves Stack does not tell
-  yet (to another stack, of a folder).
+  yet (to another stack).
 - **Refusal** (`com.twake.drive.pointer.refused.v1`). The service reads
   `app`, `mime`, `reason` and a `command` object with `op`, `instance`,
   `external_id`, `as_of` and optional `id`, `file_id` and `scope`. Only
