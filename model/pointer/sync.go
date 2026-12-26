@@ -41,7 +41,7 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 		if stopped {
 			return true
 		}
-		mark, err := readSyncMark(inst, b.Mime)
+		mark, err := rereadSyncMark(inst, b.Mime)
 		if err != nil {
 			step(err)
 		}
@@ -65,29 +65,56 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 				remove(extra)
 			}
 		}
+		// A removal that saw a newer mark stops the sync before the kept
+		// pointer is completed or restored.
+		if stopped {
+			break
+		}
 		item := &BatchItem{Op: OpEnsure, Instance: it.Instance, DocExternalID: w.DocExternalID, Name: w.Name,
 			Role: w.Role, OnlyIfExists: w.OnlyIfExists, Trashed: w.Trashed, AsOf: it.AsOf}
 		if kept != nil {
-			if !kept.Trashed {
-				if err := completeFile(inst, kept); err != nil {
-					step(err)
-					continue
-				}
-				// Read again: a completion writes a new revision.
-				var err error
-				if kept, err = inst.VFS().FileByID(kept.ID()); err != nil {
-					step(err)
-					continue
-				}
-			} else if w.Trashed != nil && !*w.Trashed {
+			if err := completeFile(inst, kept); err != nil {
+				step(err)
+				continue
+			}
+			// Read again, as a completion writes a new revision, and the
+			// pointer may have gone to the trash, or out of it, since the
+			// inventory. A pointer a person changed since the read stays as it
+			// is: no folder is made for a restore that will not happen.
+			var err error
+			if kept, err = inst.VFS().FileByID(kept.ID()); err != nil {
+				step(err)
+				continue
+			}
+			// Still the pointer of this document, before its identity is read: a
+			// remove may have taken it meanwhile.
+			if !matchesTrustedDocument(kept, b.Mime, w.DocExternalID) {
+				continue
+			}
+			// An unchanged pointer is not written: the mark tells the older commands.
+			if untouched(kept) || unchanged(kept, w) {
+				continue
+			}
+			// Still personal, as removeIfStill checks: a folder made a drive
+			// keeps the revision of its files. The drives are read again: one
+			// may have been made since.
+			fresh, err := NewScopeResolver(inst)
+			if err != nil {
+				step(err)
+				continue
+			}
+			if place, err := fresh.placementOf(kept); err != nil || place != placePersonal {
+				step(err)
+				continue
+			}
+			if kept.Trashed && w.Trashed != nil && !*w.Trashed {
 				// Restored by the sync: never into a drive, as by a restore.
-				if err := restoreOutOfDrives(inst, resolver, slug, kept); err != nil {
+				if err := restoreOutOfDrives(inst, fresh, slug, kept); err != nil {
 					step(err)
 					continue
 				}
 			}
-			// An unchanged pointer is not written: the mark tells the older commands.
-			if !untouched(kept) && !unchanged(kept, w) && !overtaken() {
+			if !overtaken() {
 				step(updatePointer(inst, b, item, kept))
 			}
 			continue
@@ -165,6 +192,10 @@ func tombstoneID(mime, docExternalID string) string {
 // tombstonePage is replaced by the tests.
 var tombstonePage = 1000
 
+// rereadSyncMark is how a sync reads the mark again before a write; the
+// tests replace it.
+var rereadSyncMark = readSyncMark
+
 // readSyncMark returns the asOf of the last sync, or the zero time.
 func readSyncMark(inst *instance.Instance, mime string) (time.Time, error) {
 	return readAsOf(inst, syncMarkID(mime))
@@ -200,7 +231,9 @@ func readAsOf(inst *instance.Instance, id string) (time.Time, error) {
 // drops the tombstones it makes useless. The caller holds the pointers lock of
 // the instance.
 func writeSyncMark(inst *instance.Instance, mime string, asOf time.Time) error {
-	if err := writeAsOf(inst, syncMarkID(mime), asOf); err != nil {
+	newer, err := writeAsOf(inst, syncMarkID(mime), asOf)
+	if err != nil || newer {
+		// A newer sync stands: its own mark drops the tombstones.
 		return err
 	}
 	// The tombstones of the mime type only, page after page.
@@ -231,25 +264,28 @@ func writeSyncMark(inst *instance.Instance, mime string, asOf time.Time) error {
 
 // writeTombstone records the asOf of the remove of a document.
 func writeTombstone(inst *instance.Instance, mime, docExternalID string, asOf time.Time) error {
-	return writeAsOf(inst, tombstoneID(mime, docExternalID), asOf)
+	_, err := writeAsOf(inst, tombstoneID(mime, docExternalID), asOf)
+	return err
 }
 
-func writeAsOf(inst *instance.Instance, id string, asOf time.Time) error {
+// writeAsOf records the asOf unless a later one is stored, and tells if one
+// is.
+func writeAsOf(inst *instance.Instance, id string, asOf time.Time) (newer bool, err error) {
 	doc := couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{}}
-	err := couchdb.GetDoc(inst, consts.PointerSyncs, id, &doc)
+	err = couchdb.GetDoc(inst, consts.PointerSyncs, id, &doc)
 	if err != nil && !couchdb.IsNotFoundError(err) {
-		return err
+		return false, err
 	}
 	if raw, _ := doc.M["asOf"].(string); raw != "" {
 		if previous, err := time.Parse(time.RFC3339Nano, raw); err == nil && !previous.Before(asOf) {
-			return nil
+			return previous.After(asOf), nil
 		}
 	}
 	doc.Type = consts.PointerSyncs
 	doc.M["asOf"] = asOf.UTC().Format(time.RFC3339Nano)
 	if doc.Rev() != "" {
-		return couchdb.UpdateDoc(inst, &doc)
+		return false, couchdb.UpdateDoc(inst, &doc)
 	}
 	doc.M["_id"] = id
-	return couchdb.CreateNamedDocWithDB(inst, &doc)
+	return false, couchdb.CreateNamedDocWithDB(inst, &doc)
 }

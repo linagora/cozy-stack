@@ -90,7 +90,7 @@ func (r *batchRun) applyDrive(inst *instance.Instance, b *Batch, it *BatchItem) 
 			}
 		case OpTrash, OpRestore:
 			trashed := it.Op == OpTrash
-			err = updatePointer(inst, b, &BatchItem{Op: OpEnsure, DocExternalID: it.DocExternalID, Name: file.DocName,
+			err = updatePointer(inst, b, &BatchItem{Op: OpEnsure, DocExternalID: it.DocExternalID, Name: vfs.StripConflictSuffix(file.DocName),
 				Role: file.Pointer.Role, Trashed: &trashed, AsOf: it.AsOf}, file)
 		case OpRemove:
 			// In the trash too: a pointer restored later would show the title again.

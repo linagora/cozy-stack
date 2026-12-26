@@ -198,6 +198,13 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 		return nil
 	}
 	restores := it.Op == OpRestore || (it.Op == OpEnsure && it.Trashed != nil && !*it.Trashed)
+	if file != nil && file.Trashed && restores {
+		// Decided on the pointer as it is now: a person may have restored it
+		// since the listing.
+		if file, err = inst.VFS().FileByID(file.ID()); err != nil {
+			return err
+		}
+	}
 	// A restore refused as older than a gesture of the person makes no folder.
 	if file != nil && file.Trashed && restores && !changedSince(file, it.AsOf) {
 		if err := restoreOutOfDrives(inst, resolver, slug, file); err != nil {
@@ -227,7 +234,9 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 			return nil
 		}
 		trashed := it.Op == OpTrash
-		return updatePointer(inst, b, &BatchItem{Op: OpEnsure, DocExternalID: it.DocExternalID, Name: file.DocName,
+		// The name without the suffix of the trash: a restore asks for no
+		// rename, but a name taken meanwhile gets the suffix of the stack.
+		return updatePointer(inst, b, &BatchItem{Op: OpEnsure, DocExternalID: it.DocExternalID, Name: vfs.StripConflictSuffix(file.DocName),
 			Role: file.Pointer.Role, Trashed: &trashed, AsOf: it.AsOf}, file)
 	}
 	return fmt.Errorf("%w: unknown op %q", errDefinitive, it.Op)

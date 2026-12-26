@@ -492,12 +492,14 @@ func (afs *aferoVFS) DestroyFile(doc *vfs.FileDoc) error {
 	// The content is removed before the document: a document changed since it
 	// was read would lose the bytes of the change, and keep its row. A
 	// document without a revision is not checked, as before (no caller passes
-	// one). When the document cannot be read, nothing is removed.
+	// one). When the document cannot be read, or is gone, nothing is
+	// removed: the content goes before the document, so a missing document
+	// leaves nothing to clean, and another file may have taken its path.
 	current, err := afs.Indexer.FileByID(doc.DocID)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil {
 		return err
 	}
-	if err == nil && doc.DocRev != "" && current.DocRev != doc.DocRev {
+	if doc.DocRev != "" && current.DocRev != doc.DocRev {
 		return vfs.ErrConflict
 	}
 	diskUsage, _ := afs.DiskUsage()
@@ -699,15 +701,16 @@ func (afs *aferoVFS) UpdateFileDoc(olddoc, newdoc *vfs.FileDoc) error {
 		}
 	}
 	err := afs.Indexer.UpdateFileDoc(olddoc, newdoc)
-	// The content went first: it comes back when CouchDB rejected the update
-	// and the files database still has the old place. A conflict can come from
-	// another write than the one of the file (the sharing indexer writes
-	// io.cozy.shared after it), and another error from a timeout while CouchDB
-	// may still write: the content stays then.
-	if couchdb.IsConflictError(err) && newpath != "" {
-		if current, errc := afs.Indexer.FileByID(olddoc.ID()); errc == nil &&
-			current.DirID == olddoc.DirID && current.DocName == olddoc.DocName {
-			_ = safeRenameFile(afs.fs, newpath, oldpath)
+	// The content went first: it comes back when the files database rejected
+	// the update. The write of the file gives the new document its revision:
+	// still the old one, it did not commit. A conflict can come from another
+	// write than the one of the file (the sharing indexer writes
+	// io.cozy.shared after it), and another error from a timeout while
+	// CouchDB may still write: the content stays then. The VFS lock keeps
+	// other writes of the file out meanwhile.
+	if couchdb.IsConflictError(err) && newpath != "" && newdoc.DocRev == olddoc.DocRev {
+		if errr := safeRenameFile(afs.fs, newpath, oldpath); errr != nil {
+			return errors.Join(err, fmt.Errorf("cannot move the content of %s back: %w", olddoc.ID(), errr))
 		}
 	}
 	return err
