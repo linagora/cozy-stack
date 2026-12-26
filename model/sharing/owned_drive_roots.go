@@ -142,6 +142,32 @@ func (roots *OwnedDriveRoots) IsFileDriveRoot(fileID string) bool {
 // ErrTrashedFile and ErrReservedSharingFolder respectively. An inconsistent
 // path or parent chain outside those folders returns vfs.ErrIllegalPath.
 func (roots *OwnedDriveRoots) DriveIDsContaining(dirID string) ([]string, error) {
+	chain, err := roots.chainContaining(dirID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for ; chain != nil; chain = chain.parent {
+		ids = append(ids, chain.ids...)
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+// ClosestDriveIDContaining returns the ID of the drive whose root is the
+// closest above dirID, or dirID itself, and "" when it is in none. Of the
+// drives on one root, it is the first ID. Errors are those of
+// DriveIDsContaining.
+func (roots *OwnedDriveRoots) ClosestDriveIDContaining(dirID string) (string, error) {
+	chain, err := roots.chainContaining(dirID)
+	if err != nil || chain == nil {
+		return "", err
+	}
+	return slices.Min(chain.ids), nil
+}
+
+// chainContaining returns the drives containing dirID, closest root first.
+func (roots *OwnedDriveRoots) chainContaining(dirID string) (*ownedDriveChain, error) {
 	dirs, chain, err := ancestryUntilCached(roots.dirByID, dirID, roots.ancestry)
 	if err != nil {
 		return nil, err
@@ -154,12 +180,7 @@ func (roots *OwnedDriveRoots) DriveIDsContaining(dirID string) ([]string, error)
 		}
 		roots.ancestry[dir.ID()] = cachedDriveDirectory{path: dir.Fullpath, chain: chain}
 	}
-	var ids []string
-	for ; chain != nil; chain = chain.parent {
-		ids = append(ids, chain.ids...)
-	}
-	slices.Sort(ids)
-	return ids, nil
+	return chain, nil
 }
 
 type cachedDriveDirectory struct {

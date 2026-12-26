@@ -1,0 +1,164 @@
+package sharings_test
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/sharing"
+	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/gavv/httpexpect/v2"
+	"github.com/stretchr/testify/require"
+)
+
+type movedEvent struct {
+	Type string `json:"type"`
+	Data struct {
+		ID     string `json:"id"`
+		DirID  string `json:"dir_id"`
+		By     string `json:"by"`
+		Author *struct {
+			Instance string `json:"instance"`
+			Email    string `json:"email"`
+		} `json:"author"`
+		From *struct {
+			ID    string `json:"id"`
+			DirID string `json:"dir_id"`
+		} `json:"from"`
+	} `json:"data"`
+}
+
+func movedEventsOf(t *testing.T, inst *instance.Instance, id string) []movedEvent {
+	t.Helper()
+	jobs, err := job.GetAllJobs(inst)
+	require.NoError(t, err)
+	var events []movedEvent
+	for _, j := range jobs {
+		var event movedEvent
+		if j.WorkerType == "pointer-events" && json.Unmarshal(j.Message, &event) == nil &&
+			event.Type == "com.twake.drive.file.moved.v1" && event.Data.ID == id {
+			events = append(events, event)
+		}
+	}
+	return events
+}
+
+func withPointerCommands(t *testing.T, on bool) {
+	t.Helper()
+	conf := config.GetConfig()
+	was := conf.PointerCommands
+	conf.PointerCommands = on
+	t.Cleanup(func() { conf.PointerCommands = was })
+}
+
+func makePointer(t *testing.T, inst *instance.Instance, id, externalID string) {
+	t.Helper()
+	doc, err := inst.VFS().FileByID(id)
+	require.NoError(t, err)
+	doc.Pointer = &vfs.Pointer{ExternalID: externalID, Role: "owner"}
+	require.NoError(t, couchdb.UpdateDoc(inst, doc))
+}
+
+func postDriveMove(t *testing.T, e *httpexpect.Expect, token string, source, dest map[string]string) {
+	t.Helper()
+	e.POST("/sharings/drives/move").
+		WithHeader("Authorization", "Bearer "+token).
+		WithJSON(map[string]interface{}{"source": source, "dest": dest}).
+		Expect().Status(201)
+}
+
+func with(side map[string]string, key, value string) map[string]string {
+	out := map[string]string{key: value}
+	for k, v := range side {
+		out[k] = v
+	}
+	return out
+}
+
+// The owner moves a pointer of her personal space into her shared drive,
+// inside it, then out of it: each move to another folder pushes the job of
+// its event, which tells the app of the document when the drive changes
+// (decided by the job, see model/pointer), so that the members of the drive
+// get the document, then lose it.
+func TestAPointerMovedIntoADriveIsTold(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	env := setupSharedDrivesEnv(t)
+	eA, _, _ := env.createClients(t)
+	const mime = "application/vnd.twake.docs"
+	personalDirID := createRootDirectory(t, eA, "Personal plans", env.acmeToken)
+	id := createFileWithMime(t, eA, personalDirID, "Plan.docs-note", env.acmeToken, mime)
+	makePointer(t, env.acme, id, "moved-doc")
+
+	// A token of the person, as Drive has: the move is hers, as the owner.
+	person := desktopToken(t, env.acme)
+	move := func(source, dest map[string]string) { postDriveMove(t, eA, person, source, dest) }
+	inDrive := map[string]string{"instance": "https://" + env.acme.Domain, "sharing_id": env.firstSharingID}
+
+	// Without the pointer commands, the app cannot answer: nothing is told.
+	withPointerCommands(t, false)
+	move(map[string]string{"file_id": id}, with(inDrive, "dir_id", env.productDirID))
+	move(with(inDrive, "file_id", id), map[string]string{"dir_id": personalDirID})
+	require.Empty(t, movedEventsOf(t, env.acme, id), "off with pointers.commands")
+	withPointerCommands(t, true)
+
+	move(map[string]string{"file_id": id}, with(inDrive, "dir_id", env.productDirID))
+	events := movedEventsOf(t, env.acme, id)
+	require.Len(t, events, 1, "the move into the drive")
+	require.Equal(t, env.productDirID, events[0].Data.DirID)
+	require.Equal(t, "owner", events[0].Data.By)
+	require.NotNil(t, events[0].Data.From)
+	require.Equal(t, id, events[0].Data.From.ID)
+	require.Equal(t, personalDirID, events[0].Data.From.DirID)
+
+	move(with(inDrive, "file_id", id), with(inDrive, "dir_id", env.meetingsDirID))
+	move(with(inDrive, "file_id", id), map[string]string{"dir_id": personalDirID})
+	from := map[string]bool{}
+	for _, event := range movedEventsOf(t, env.acme, id) {
+		from[event.Data.From.DirID+">"+event.Data.DirID] = true
+	}
+	require.Equal(t, map[string]bool{
+		personalDirID + ">" + env.productDirID:     true,
+		env.productDirID + ">" + env.meetingsDirID: true,
+		env.meetingsDirID + ">" + personalDirID:    true,
+	}, from)
+}
+
+// A member moves a pointer between two drives of the same owner, from her
+// own instance: the event names her as the author, as the app needs it to
+// check her right on the document.
+func TestAPointerMovedByAMemberNamesHer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	env := setupSharedDrivesEnv(t)
+	withPointerCommands(t, true)
+	eA, eB, _ := env.createClients(t)
+	otherDriveID := createAcceptedSharedDriveForRecipient(t, env,
+		RecipientInfo{Name: "Betty", Email: "betty@example.net"}, env.betty, env.tsB.URL)
+	other, err := sharing.FindSharing(env.acme, otherDriveID)
+	require.NoError(t, err)
+	otherRootID, err := other.DriveRootID()
+	require.NoError(t, err)
+	id := createFileWithMime(t, eA, env.productDirID, "Shared.docs-note", env.acmeToken, "application/vnd.twake.docs")
+	makePointer(t, env.acme, id, "member-moved-doc")
+
+	acme := "https://" + env.acme.Domain
+	postDriveMove(t, eB, desktopToken(t, env.betty),
+		map[string]string{"instance": acme, "sharing_id": env.firstSharingID, "file_id": id},
+		map[string]string{"instance": acme, "sharing_id": otherDriveID, "dir_id": otherRootID})
+
+	events := movedEventsOf(t, env.acme, id)
+	require.Len(t, events, 1)
+	require.Equal(t, otherRootID, events[0].Data.DirID)
+	require.Equal(t, env.productDirID, events[0].Data.From.DirID)
+	require.Equal(t, "member", events[0].Data.By)
+	require.NotNil(t, events[0].Data.Author)
+	betty := findSharingMemberByEmail(t, env.acme, otherDriveID, "betty@example.net")
+	require.Equal(t, betty.InstanceHost(), events[0].Data.Author.Instance)
+	require.Equal(t, "betty@example.net", events[0].Data.Author.Email)
+}

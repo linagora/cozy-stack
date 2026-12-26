@@ -24,6 +24,8 @@ const (
 	Trashed Action = "trashed"
 	// Restored is for a file or a folder taken out of the trash.
 	Restored Action = "restored"
+	// Moved is for a pointer file moved to another folder of the instance.
+	Moved Action = "moved"
 )
 
 // Item is the file or the folder of an event, as it was at that time.
@@ -49,7 +51,8 @@ type Item struct {
 type Event struct {
 	Action Action
 	Item   Item
-	// Before is the item as it was before a rename, nil for the other actions.
+	// Before is the item as it was before a rename or a move, nil for the
+	// other actions.
 	Before *Item
 	Origin
 	Time time.Time
