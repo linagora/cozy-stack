@@ -382,10 +382,14 @@ A pointer a person moves to another folder of the same instance, through
 when the move changes its drive (the closest one above its folder):
 `drive_id` and `drive_name` name the drive it entered, absent for the
 personal space, and `from` gives its `id`, `instance`, `dir_id`, `name` and
-the `drive_id` it left, absent for the personal space. The service takes
-the document in or out of the drive in Docs, which gives its members the
-access, or takes it back. No list of members is sent: Docs takes it from
-the state of the drive.
+the `drive_id` it left, absent for the personal space. It is published
+only with `pointers.commands: true`. The service takes the document in or
+out of the drive in Docs, which gives its members the access, or takes it
+back. No list of members is sent: Docs takes it from the state of the
+drive. When Docs refuses the move, the service sends the pointer back with
+an `ensure` that names its `fileId`, the `dirId` it came from (`from.dir_id`)
+and the `refusedDirId` the move put it in (`dir_id`), or a `trash` or a
+`remove` of that `fileId`.
 
 The envelope has `specversion: "1.0"`, `source: "twake://drive"`, an event
 `id`, `type`, `time`, optional `twakeorg` and `data`:
@@ -459,11 +463,26 @@ configuration, and applies for now the personal commands of a document
 (`ensure`, `trash`, `restore` and `remove`, without `fileId`, `dirId`,
 `scope: "drive"`, `member`, `fallback` or `proof`), the personal `sync`,
 the drive commands, the creations asked from Drive (an `ensure` with
-`dirId` and `proof`), the `ensure` of one file (`fileId` with
-`onlyIfExists`, without `trashed` or `scope`: a name and a role for the
-file, personal or in a drive the instance owns, refused when the file holds
-another document or is a copy waiting for its own) and
-`drive.sharing.describe`.
+`dirId` and `proof`), the commands of one file and
+`drive.sharing.describe`. The commands of one file name a `fileId`, without
+`trashed`, `scope`, `member`, `fallback` or `proof`: an `ensure` without
+`dirId` gives the file a name and a role, with or without `onlyIfExists`
+(it never creates a file), an `ensure` with `dirId` and `refusedDirId`,
+without `onlyIfExists`, puts it back in that folder
+(nothing when the folder is gone, in the trash or in no known place, or
+when the file is no longer in `refusedDirId`: it moved on since the move
+refused), and a `trash` or a
+`remove` applies to that file alone, with no tombstone. They apply to a
+file personal or in a drive the instance owns, and are refused when it
+holds another document or is a copy waiting for its own. A move back
+without `refusedDirId` is refused alone: the other items of its batch are
+applied, then the batch goes to the dead letters. `refusedDirId` tells a
+later move apart only when it put the pointer in another folder: moved
+into a drive, refused, then moved out and into that drive again before the
+refusal arrives, the pointer goes back to the folder of the first move.
+
+Deploy the side services that send `refusedDirId` before the Stack that
+requires it.
 
 - Stack finds the one ready webapp whose manifest lists the batch `mime` in
   its `pointers` field. The pointer goes to the folder that the
