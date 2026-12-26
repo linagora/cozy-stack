@@ -492,20 +492,14 @@ func (afs *aferoVFS) DestroyFile(doc *vfs.FileDoc) error {
 	// The content is removed before the document: a document changed since it
 	// was read would lose the bytes of the change, and keep its row. A
 	// document without a revision is not checked, as before (no caller passes
-	// one). When the document cannot be read, nothing is removed.
+	// one). When the document cannot be read, or is gone, nothing is
+	// removed: the content goes before the document, so a missing document
+	// leaves nothing to clean, and another file may have taken its path.
 	current, err := afs.Indexer.FileByID(doc.DocID)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil {
 		return err
 	}
-	if err != nil {
-		// The indexer tells a missing database as a missing document: that
-		// is no proof the document is gone.
-		errdb := couchdb.GetDoc(afs, consts.Files, doc.DocID, &couchdb.JSONDoc{})
-		if errdb == nil || !couchdb.IsNotFoundError(errdb) || couchdb.IsNoDatabaseError(errdb) {
-			return fmt.Errorf("cannot tell that %s is gone: %w", doc.DocID, errors.Join(err, errdb))
-		}
-	}
-	if err == nil && doc.DocRev != "" && current.DocRev != doc.DocRev {
+	if doc.DocRev != "" && current.DocRev != doc.DocRev {
 		return vfs.ErrConflict
 	}
 	diskUsage, _ := afs.DiskUsage()

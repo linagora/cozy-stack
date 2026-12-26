@@ -121,6 +121,24 @@ func TestAferoDestroyFileWithoutTheDocumentRemovesNothing(t *testing.T) {
 	require.Equal(t, "Hello", readAferoFile(t, fs, doc.ID()))
 }
 
+// A document already destroyed leaves nothing to remove: a destroy delivered
+// again does not remove the content of the file that took its name since.
+func TestAferoDestroyFileOfAGoneDocumentKeepsTheNewFile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	fs := makeAferoFS(t)
+	withVersions(t, fs)
+	gone := writeAferoFile(t, fs, "taken-again.txt", "Old", nil)
+	require.NoError(t, fs.DestroyFile(gone))
+	again := writeAferoFile(t, fs, "taken-again.txt", "New", nil)
+
+	require.Error(t, fs.DestroyFile(gone))
+	require.Equal(t, "New", readAferoFile(t, fs, again.ID()))
+}
+
 // A missing database of files is no proof the document is gone: DestroyFile
 // removes nothing (R1 of linagora/cozy-stack#5748).
 func TestAferoDestroyFileWithoutTheDatabaseRemovesNothing(t *testing.T) {
