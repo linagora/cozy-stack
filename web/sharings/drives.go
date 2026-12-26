@@ -246,9 +246,14 @@ func CreateSharedDrive(c echo.Context) error {
 	if rootID == "" {
 		rootID = attrs.FolderID
 	}
+	var before folderBeforeDrive
+	if newDir == nil {
+		before = readFolderBeforeDrive(inst, attrs.FolderID)
+	}
 	if err := createDriveFromContacts(c, inst, obj, rootID, attrs.Description); err != nil {
 		return err
 	}
+	before.tell(inst, middlewares.OriginFromReq(c))
 	// This route makes the folder of the drive without the files handlers.
 	if newDir != nil {
 		files.RecordActivity(c, newDir, nil, recents.KindEdit)
@@ -388,7 +393,44 @@ func CreateNestedSharedDriveHandler(c echo.Context, owner *instance.Instance, pa
 	if err != nil {
 		return jsonapi.BadJSON()
 	}
-	return createDriveFromContacts(c, owner, obj, c.Param("file-id"), attrs.Description)
+	before := readFolderBeforeDrive(owner, c.Param("file-id"))
+	if err := createDriveFromContacts(c, owner, obj, c.Param("file-id"), attrs.Description); err != nil {
+		return err
+	}
+	before.tell(owner, middlewares.OriginFromReq(c))
+	return nil
+}
+
+// folderBeforeDrive is an existing folder about to be made a drive, with the
+// drive above it then: its pointers are told they entered the new one.
+type folderBeforeDrive struct {
+	dirID, fromDrive string
+	known            bool
+}
+
+// readFolderBeforeDrive reads the drive above the root of a drive to be, when
+// it is a folder in a known place.
+func readFolderBeforeDrive(inst *instance.Instance, rootID string) folderBeforeDrive {
+	if rootID == "" {
+		return folderBeforeDrive{}
+	}
+	if _, err := inst.VFS().DirByID(rootID); err != nil {
+		return folderBeforeDrive{}
+	}
+	from, known, err := pointer.DriveAbove(inst, rootID)
+	if err != nil {
+		inst.Logger().WithNamespace("pointer").Warnf("Cannot read the drive of the folder %s: %s", rootID, err)
+	}
+	return folderBeforeDrive{dirID: rootID, fromDrive: from, known: known}
+}
+
+func (f folderBeforeDrive) tell(inst *instance.Instance, origin *capture.Origin) {
+	if !f.known || origin == nil {
+		return
+	}
+	if err := pointer.TellFolderMove(inst, f.dirID, f.fromDrive, *origin, time.Now()); err != nil {
+		inst.Logger().WithNamespace("pointer").Errorf("Cannot tell the pointers of the folder %s: %s", f.dirID, err)
+	}
 }
 
 // createDriveForMember accepts resolved recipients after proxy has authorized the member.
@@ -407,6 +449,7 @@ func createDriveForMember(c echo.Context, owner *instance.Instance, parent *shar
 	if _, _, err := loadDirOrFileFromParam(c, owner, permission.POST); err != nil {
 		return err
 	}
+	before := readFolderBeforeDrive(owner, c.Param("file-id"))
 	newSharing, err := sharing.CreateDrive(owner, c.Param("file-id"), req.Description, parent.AppSlug)
 	if err != nil {
 		return wrapDriveRootErrors(err)
@@ -420,6 +463,7 @@ func createDriveForMember(c echo.Context, owner *instance.Instance, parent *shar
 			return wrapErrors(err)
 		}
 	}
+	before.tell(owner, destDriveOrigin(c, owner, parent))
 	return jsonapi.Data(c, http.StatusCreated, &sharing.APISharing{Sharing: newSharing}, nil)
 }
 
@@ -796,8 +840,7 @@ func applyPatch(c echo.Context, inst *instance.Instance, s *sharing.Sharing, pat
 }
 
 func captureDriveRename(c echo.Context, inst *instance.Instance, s *sharing.Sharing, old, file *vfs.FileDoc) {
-	if file.Trashed || file.DocName == old.DocName || file.DirID != old.DirID || file.Mime != old.Mime ||
-		!pointer.ShouldCaptureRename(inst, file) {
+	if !pointer.RenamedInItsFolder(old, file) {
 		return
 	}
 	root, err := s.DriveRootID()
@@ -812,7 +855,7 @@ func captureDriveRename(c echo.Context, inst *instance.Instance, s *sharing.Shar
 		return
 	}
 	if s.HasFileDriveRoot() || slices.ContainsFunc(dirs, func(dir *vfs.DirDoc) bool { return dir.ID() == root }) {
-		middlewares.RecordWrite(c, capture.Renamed, capture.FileItem(file))
+		middlewares.RecordRename(c, capture.FileItem(file), capture.FileItem(old))
 	}
 }
 

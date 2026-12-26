@@ -135,6 +135,12 @@ func (r *batchRun) applyCommand(b *Batch, it *BatchItem) error {
 	}
 	if it.Scope == ScopeDrive {
 		err = r.applyDrive(inst, b, it)
+	} else if isCreationFromDrive(it) {
+		err = r.applyCreationFromDrive(inst, b, it)
+	} else if isFileCommand(it) {
+		err = r.applyFile(inst, b, it)
+	} else if isMoveBackAcross(it) {
+		err = r.applyMoveBackAcross(inst, b, it)
 	} else {
 		err = r.applyPersonal(inst, b, it)
 	}
@@ -198,6 +204,9 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 		return nil
 	}
 	restores := it.Op == OpRestore || (it.Op == OpEnsure && it.Trashed != nil && !*it.Trashed)
+	if file != nil && restores && trashedWithItsFolder(file) {
+		return nil
+	}
 	// A restore refused as older than a gesture of the person makes no folder.
 	if file != nil && file.Trashed && restores && !changedSince(file, it.AsOf) {
 		if err := restoreOutOfDrives(inst, resolver, slug, file); err != nil {
@@ -330,6 +339,13 @@ func restoreOutOfDrives(inst *instance.Instance, resolver *ScopeResolver, slug s
 	}
 	file.RestorePath = folder.Fullpath
 	return nil
+}
+
+// trashedWithItsFolder tells if a file went to the trash inside a folder: a
+// restore of the file alone would make that folder again, beside the one in
+// the trash, so only the restore of the folder takes it out.
+func trashedWithItsFolder(file *vfs.FileDoc) bool {
+	return file.Trashed && file.RestorePath == "" && file.DirID != consts.TrashDirID
 }
 
 // restoreDestination is the path of the folder vfs.RestoreFile would restore
@@ -586,8 +602,7 @@ func checkPointerApp(inst *instance.Instance, slug, mime string) error {
 // folder is checked again right before the write; a share or a move made
 // after that check can still show the title there.
 func createPointer(inst *instance.Instance, r *ScopeResolver, b *Batch, it *BatchItem, dir *vfs.DirDoc) error {
-	fs := inst.VFS()
-	mime, class := vfs.ExtractMimeAndClass(b.Mime)
+	mime, _ := vfs.ExtractMimeAndClass(b.Mime)
 	id, err := r.personalPointerID(mime, it.DocExternalID)
 	if err != nil {
 		return err
@@ -601,11 +616,25 @@ func createPointer(inst *instance.Instance, r *ScopeResolver, b *Batch, it *Batc
 	} else if current == nil {
 		return errUnsafeFolder
 	}
+	_, err = writePointer(inst, b, it, dir, id, func() (bool, error) {
+		held, err := r.heldBy(id, mime, it.DocExternalID)
+		return held == heldByThePointer, err
+	})
+	return err
+}
+
+// writePointer writes an empty pointer file of this ID in the folder, with
+// its server-owned identity, and returns it. A name taken in the folder gets
+// a suffix. On a conflict on the ID, written tells if another writer already
+// wrote this pointer: nothing is returned then.
+func writePointer(inst *instance.Instance, b *Batch, it *BatchItem, dir *vfs.DirDoc, id string, written func() (bool, error)) (*vfs.FileDoc, error) {
+	fs := inst.VFS()
+	mime, class := vfs.ExtractMimeAndClass(b.Mime)
 	name := it.Name
 	for retried := false; ; retried = true {
 		doc, err := vfs.NewFileDoc(name, dir.ID(), 0, nil, mime, class, time.Now(), false, false, false, nil)
 		if err != nil {
-			return fmt.Errorf("%w: %w", errDefinitive, err)
+			return nil, fmt.Errorf("%w: %w", errDefinitive, err)
 		}
 		doc.SetID(id)
 		doc.SetNewPointer(vfs.Pointer{ExternalID: it.DocExternalID, Role: it.Role, AsOf: it.AsOf.UTC()})
@@ -618,16 +647,20 @@ func createPointer(inst *instance.Instance, r *ScopeResolver, b *Batch, it *Batc
 		if err == nil {
 			err = f.Close()
 		}
+		if err == nil {
+			return doc, nil
+		}
 		if couchdb.IsConflictError(err) {
-			// Another writer committed this pointer meanwhile.
-			if held, err := r.heldBy(id, mime, it.DocExternalID); err != nil {
-				return err
-			} else if held == heldByThePointer {
-				return completeByID(inst, id)
+			// Another writer committed this pointer meanwhile: its storage may
+			// still be missing.
+			if done, err := written(); err != nil {
+				return nil, err
+			} else if done {
+				return nil, completeByID(inst, id)
 			}
 		}
 		if retried || !errors.Is(err, os.ErrExist) {
-			return err
+			return nil, err
 		}
 		name = vfs.ConflictName(fs, dir.ID(), name, true)
 	}

@@ -26,16 +26,17 @@ An event is one action. It has no count: grouping belongs to the consumers.
 |---|---|---|---|
 | `created` | a file or folder appears: an upload, a copy, a new note, a new folder, a move to another drive | file, directory | the write routes, and the moves between drives |
 | `updated` | the content of a file is replaced | file | an upload over the file, a restored version, a note change, an Office save |
-| `renamed` | a pointer file gets a new name in the same folder without changing type | pointer file | the shared-drive metadata route |
+| `renamed` | a pointer file gets a new name in the same folder without changing type | pointer file | `PATCH /files` and the shared-drive metadata route, with `pointers.rename_events` |
 | `trashed` | a file or folder is moved to the trash | file, directory | the trash routes, and `move_to_trash` in a `PATCH` |
 | `restored` | a file or folder is taken out of the trash | file, directory | the restore routes |
+| `moved` | a pointer file goes to another folder of the same instance | pointer file | `POST /sharings/drives/move`, between two folders of one instance |
 | `opened`, planned | the content of a file is fetched to be shown, or a folder is listed | file, directory | the read routes |
 | `downloaded`, planned | a file, a folder or an archive is downloaded | file, directory | the read routes |
 
 - The words are those used by the other features: `opened` and `downloaded` in `model/publiclink`, `created` and `updated` in `model/driveactivity`.
 - Ordinary renames, moves inside a drive, permanent deletions and other metadata changes give no event. A folder gives one event, not one per file it holds.
-- The pointer consumer maps `renamed` to `com.twake.drive.file.updated.v1` on `activity` for established Docs pointers only. Recording a rename requires `drive.pointer_rename_events.enabled` to be true in the instance flags, off by default. Without it, the route does not look up the pointer’s scope. The pointer must belong to the requested drive. A request forwarded with only the drive credential, or with a different original person than the member of that credential, gives `by: other` and no named author.
-- This version has `created`, `updated`, `renamed`, `trashed` and `restored`. `opened` and `downloaded` come with the pull request of the reads, which adds them to `model/capture`. They are told from the read routes. [ADR 016](016-adr-drive-notifications.md) (point 1) lists them, with their rules: `Dl=1`, the `Range` header, the temporary links, the document server. The read of the metadata of a file (`GET /files/:file-id`), a thumbnail and a `HEAD` are never an event.
+- `renamed` is told for a pointer renamed within its folder, by `PATCH /files` and by the routes of a shared drive, when the stack setting `pointers.rename_events` is on (off by default), and the event keeps the item as it was before. The pointer consumer maps it to `com.twake.drive.file.updated.v1` on `activity`, with `from.name`, for a file that holds the identity of a document, not for a copy waiting for its own. On the routes of a drive, the pointer must belong to the requested drive. A request forwarded with only the drive credential, or with a different original person than the member of that credential, gives `by: other` and no named author.
+- This version has `created`, `updated`, `renamed`, `trashed`, `restored` and `moved`. `opened` and `downloaded` come with the pull request of the reads, which adds them to `model/capture`. They are told from the read routes. [ADR 016](016-adr-drive-notifications.md) (point 1) lists them, with their rules: `Dl=1`, the `Range` header, the temporary links, the document server. The read of the metadata of a file (`GET /files/:file-id`), a thumbnail and a `HEAD` are never an event.
 
 ## Where the events come from
 
@@ -77,8 +78,8 @@ The routes that a member or the visitor of a link can reach, and that write a fi
 | `POST /sharings/drives/move`, a move to another drive of the same instance | `created`, for the file or folder moved |
 | `POST /sharings/drives/move`, a move inside a drive | none: only the metadata changes |
 | `POST /sharings/drives/move`, to the personal drive of the person | none: they write in their own drive |
-| `PATCH /files/:file-id`, `PATCH /files/`, `PATCH /files/metadata` | `trashed` with `move_to_trash`, else none: a rename, a move or another metadata |
-| `PATCH /sharings/drives/:id/:file-id` | `renamed` for an established Docs pointer within the requested drive that changes name without moving or changing type, only with the instance flag. A member trashes with `DELETE` |
+| `PATCH /files/:file-id`, `PATCH /files/`, `PATCH /files/metadata` | `trashed` with `move_to_trash`; `renamed` for a pointer renamed within its folder, with `pointers.rename_events` (`middlewares.RecordRename`); else none: a move or another metadata |
+| `PATCH /sharings/drives/:id/:file-id` | `renamed` for a pointer within the requested drive that changes name without moving or changing type, with `pointers.rename_events`. A member trashes with `DELETE` |
 | `DELETE /files/:file-id`, and the same on a shared drive | `trashed` |
 | `POST /files/trash/:file-id`, and the same on a shared drive | `restored` |
 | `DELETE /files/trash/:file-id`, and the same on a shared drive | none: a deletion |
@@ -112,7 +113,7 @@ func Register(wants func(Event) bool, consumer Consumer)
 | Mails ([ADR 016](016-adr-drive-notifications.md)) | what the toggles of the owner select (below), through a shared drive or a public link | what the owner does, the synchronized shares, the instances that do not own the sharing, the toggles that are off | per sharing or link, by person, item and action | mails, from the journal `io.cozy.sharings.activity` | the flag `drive.sharing-activity.enabled` | proposed |
 | Shared drive digest ([ADR 010](010-adr-drive-activity-digest.md)) | `created`, `updated`, `trashed` (to add) on a file, by a member of a shared drive that reports its activity | the events without a member's email | per drive, by member and folder | one event per member and top folder on the `activity` exchange | `activity: true` on the drive | on master, with its own capture (`driveactivity.Count`) |
 | Drive events ([#5362](https://github.com/linagora/cozy-stack/pull/5362)) | `created`, `updated`, `trashed` (to add) on a file, in the personal drive | for its author to say | the updates of a file | one CloudEvent per file on the `activity` exchange | `drive_activity.file_events` in the context | open pull request, with its own capture |
-| Pointer events ([ADR 012](012-adr-external-document-pointers.md)) | `trashed`, `restored` on a pointer file; `renamed` on an eligible Docs pointer | other files and other renames | none: one job per event | one CloudEvent per event on the `activity` exchange, read by the side services of Docs and Grist | a pointer file, which only the stack writes; for `renamed`, also the `drive.pointer_rename_events.enabled` instance flag | `model/pointer/events.go` |
+| Pointer events ([ADR 012](012-adr-external-document-pointers.md)) | `trashed`, `restored` on a pointer file; `renamed`, and `moved` to another drive, on a pointer that holds the identity of a document | other files and other renames | none: one job per event | one CloudEvent per event on the `activity` exchange, read by the side services of Docs and Grist | a pointer file, which only the stack writes; for `renamed`, also `pointers.rename_events`; for `moved`, also `pointers.commands` | `model/pointer/events.go` |
 
 The names of what a consumer sends out, such as its CloudEvent types, are defined with that consumer, not here.
 

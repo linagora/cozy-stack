@@ -1,0 +1,7 @@
+## 2026-12-26, [Product] A pointer trashed with its folder stays with it
+
+- Decision: a command never takes out of the trash a pointer that went there with its folder: a `restore` (with or without `fileId`, personal or drive), an `ensure` with `trashed: false` and a `sync` that wants it out of the trash leave it where it is, and create no folder. It comes back when the person restores the folder, which tells the app ([decision](2026-12-26-tell-the-pointers-of-a-folder-trashed-or-restored.md)). This replaces, in the [decision of 2026-12-24](2026-12-24-restore-a-personal-pointer-out-of-a-drive.md), the restore of such a pointer at the place of its folder; a pointer trashed alone is restored as that decision says.
+- Decided by: agent (cozy-stack pointer session), to be confirmed by Crash-- (CTO), 2026-12-26. It changes part of a decision of Crash-- (CTO).
+- Why: the app does not see the folders. A restore of one pointer recreated the folder the person had put in the trash, or put the pointer in the folder of the app, apart from the folder it went to the trash with. The side service sends such a restore for each pointer of a folder whose trash the app refuses.
+- Limits: a pointer the person may not trash stays in the trash with its folder, and the app keeps the document out of its trash; where a refused pointer should go is an open decision of Crash-- (CTO).
+- Scope: `model/pointer` (personal, sync, drive and one-file commands).

@@ -29,6 +29,7 @@ import (
 	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/office"
 	"github.com/cozy/cozy-stack/model/permission"
+	"github.com/cozy/cozy-stack/model/pointer"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/assets/statik"
@@ -476,6 +477,11 @@ func CopyFile(c echo.Context, inst *instance.Instance, sharedDrive *sharing.Shar
 	if err != nil {
 		return WrapVfsError(err)
 	}
+	if identity := pointer.PendingCopy(olddoc); identity != nil {
+		// The app opens the copy by its type, whatever its name.
+		newdoc.Mime, newdoc.Class = olddoc.Mime, olddoc.Class
+		newdoc.SetNewPointer(*identity)
+	}
 
 	err = checkPerm(c, permission.POST, nil, newdoc)
 	if err != nil {
@@ -870,11 +876,14 @@ func applyPatch(c echo.Context, fs vfs.VFS, patch *docPatch) (err error) {
 				sharing.UpdateSharingDescriptionIfNeeded(middlewares.GetInstance(c), dir.ReferencedBy, dir.DocName)
 			}
 		} else {
-			oldFileName := file.DocName
+			old := file
 			UpdateFileCozyMetadata(c, file, false)
 			file, err = vfs.ModifyFileMetadata(fs, file, &patch.DocPatch)
-			if err == nil && patch.Name != nil && oldFileName != *patch.Name {
+			if err == nil && patch.Name != nil && old.DocName != *patch.Name {
 				sharing.UpdateSharingDescriptionIfNeeded(middlewares.GetInstance(c), file.ReferencedBy, file.DocName)
+			}
+			if err == nil {
+				recordRename(c, old, file)
 			}
 		}
 	}
@@ -943,11 +952,14 @@ func applyPatches(c echo.Context, fs vfs.VFS, patches []*docPatch) (errors []*js
 				sharing.UpdateSharingDescriptionIfNeeded(middlewares.GetInstance(c), dir.ReferencedBy, dir.DocName)
 			}
 		} else if file != nil {
-			oldFileName := file.DocName
+			old := file
 			UpdateFileCozyMetadata(c, file, false)
 			file, errp = vfs.ModifyFileMetadata(fs, file, &patch.DocPatch)
-			if errp == nil && patch.Name != nil && oldFileName != *patch.Name {
+			if errp == nil && patch.Name != nil && old.DocName != *patch.Name {
 				sharing.UpdateSharingDescriptionIfNeeded(middlewares.GetInstance(c), file.ReferencedBy, file.DocName)
+			}
+			if errp == nil {
+				recordRename(c, old, file)
 			}
 		}
 		if errp != nil {
@@ -1921,6 +1933,9 @@ func Destroy(c echo.Context, sharedDrive *sharing.Sharing) error {
 	}
 	if err != nil {
 		return WrapVfsError(err)
+	}
+	if origin := middlewares.OriginFromReq(c); file != nil && origin != nil {
+		pointer.TellDestroyed(inst, file, *origin)
 	}
 
 	return c.NoContent(204)

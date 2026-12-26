@@ -346,17 +346,92 @@ what happened to the **file**. Docs decides who can access the **document**.
 The side service reads events and sends commands back to Stack.
 
 This describes [Stack's pointer code](../model/pointer/) and the
-[Docs side service at 508d2ce](https://github.com/linagora/twake-docs-side-service/tree/508d2ce840ab63db8a043ca65b0553c9e912a2cd/src).
-**Only trash and restore have both a Stack publisher and a service reader
-here, and only the personal `ensure` has a Stack consumer.** A queue name, a parser or a service binding does not mean that Stack
+[Docs side service at 88c8e78](https://github.com/linagora/twake-docs-side-service/tree/88c8e78de3b676a91e54f5a74a272df6c0dce662/src).
+**Only trash, restore, destruction, rename, the move into or out of a drive on one
+stack, the copy, the creation asked from Drive and the members of a drive
+have both a Stack publisher and a service reader here.** A queue name, a parser or a service binding does not mean that Stack
 handles the command or emits the corresponding event.
 
 #### File events published by Stack
 
 Stack publishes CloudEvents on `activity`. The service binds its
 `twake-docs-side-service` queue to the event types and checks the exchange
-and routing key. For these two events the routing key and `type` are
-`com.twake.drive.file.trashed.v1` or `com.twake.drive.file.restored.v1`.
+and routing key. For these events the routing key and `type` are
+`com.twake.drive.file.trashed.v1`, `com.twake.drive.file.restored.v1` or,
+for a pointer a person renamed within its folder when the stack setting
+`pointers.rename_events` is on (off by default),
+`com.twake.drive.file.updated.v1`, whose `from` gives the `id`, `instance`
+and `name` of the file before. The service takes the new name as the title
+of the document, or sends the title back to the file with an `ensure` that
+names its `fileId`. Stack renames a pointer for a command out of any
+request, so that rename publishes nothing.
+
+When the service may not trash the document, it sends a `restore` that
+names the `fileId` of the pointer. A folder a person puts in the trash, or
+takes out of it, publishes `com.twake.drive.file.trashed.v1` or
+`com.twake.drive.file.restored.v1` for each pointer under it, in the trash
+(or out of it) when its job reads it, with the person of the gesture and
+`updated_at` its time. The same job as for a folder that changes drive
+reads the tree, one page at a time, and a retry sends the same events under
+the same IDs. A pointer trashed with its folder stays with it: no command
+takes it out of the trash, the folder brings it back. A pointer a person
+destroys from the trash (`DELETE /files/trash/:id`) publishes
+`com.twake.drive.file.destroyed.v1` when `pointers.senders` is set, with
+the fields of the trashed event;
+the destruction of a folder, the emptying of the trash and the cleaning of
+an old trash publish nothing.
+
+A pointer a person moves to another folder of the same instance, or to
+another instance of the same stack, through `POST /sharings/drives/move`,
+publishes `com.twake.drive.file.moved.v1` when the move changes its drive
+(the closest one above its folder): `drive_id` and `drive_name` name the
+drive it entered, absent for the personal space, and `from` gives its `id`,
+`instance`, `dir_id`, `name` and the `drive_id` it left, absent for the
+personal space. Across instances, the instance that publishes is the one
+the pointer arrived on, the file there takes the identity of the document,
+and `from` names the instance and the file it left. It
+is published
+only with `pointers.commands: true`. The service takes the document in or
+out of the drive in Docs, which gives its members the access, or takes it
+back. No list of members is sent: Docs takes it from the state of the
+drive. When Docs refuses the move, the service sends the pointer back with
+an `ensure` that names its `fileId` and the `dirId` it came from, or a
+`trash` or a `remove` of that `fileId`. Across instances, it removes the
+file where it arrived and sends to the instance it left an `ensure` with
+the `dirId` it came from, without `fileId` or `proof`.
+
+A folder that changes drive, moved through `POST /sharings/drives/move` or
+made a drive (`POST /sharings/drives` with a `folder_id`, or a drive nested
+in another one), publishes the
+same event for each pointer under it, out of the trash, not in a drive
+inside the folder and not the root of a single-file drive. The pointer
+stays in its folder: `from.dir_id` is its `dir_id`, and `updated_at` is the
+time of the gesture. A job reads the tree of the folder by folder ID, never
+by path, one page at a time, so a folder renamed meanwhile is read on;
+a retry sends the same events under the same IDs. A folder moved to another instance of the stack moves its pointers
+one by one, each with the identity of its document, and each is told as a
+pointer moved alone across instances, from the folder it was in. When Docs
+refuses such a move, the folder the service sends the pointer back to is
+gone: Stack refuses the batch and the pointer stays where it arrived.
+
+A pointer a person copies, with `POST /files/:id/copy`, the copy route of a
+shared drive or `POST /sharings/drives/move` with `copy: true` (one file,
+or the files of a folder copied, to the same instance or another one of
+the stack), becomes a copy waiting for its own document: it keeps the
+document copied as `externalId`, with `externalCopyOf` set to that same
+document, and its mime type, with no role. The instance of the copy
+publishes `com.twake.drive.file.copied.v1`, with `drive_id` and
+`drive_name` of the closest drive the copy is in, absent for the personal
+space, and nothing for a copy in no known place. Both happen only with
+`pointers.commands: true`: without it, the copy is a plain file.
+The files of a folder moved are no copies. The service makes the document
+of the copy in Docs and sends an `ensure` of that new document that names
+the `fileId` of the copy, with `onlyIfExists`: Stack takes the copy in, with
+that identity and role (`owner` when the `ensure` gives none), whatever
+the person did to it meanwhile (only a
+name the person gave stays). When Docs refuses, it sends a `trash` or a
+`remove` of that `fileId` under the document copied; a copy in the trash
+stays a copy.
 
 The envelope has `specversion: "1.0"`, `source: "twake://drive"`, an event
 `id`, `type`, `time`, optional `twakeorg` and `data`:
@@ -374,6 +449,37 @@ The envelope has `specversion: "1.0"`, `source: "twake://drive"`, an event
   organization instance. For a member, `author.instance` identifies the
   member. Both objects can include `email`. The service does not attribute
   link, other or unattributed actions to the owner.
+
+`com.twake.drive.file.created.v1` is published for a pointer Stack created
+from an `ensure` with `dirId` and `proof`, and for no other creation. It has
+no `by`: Stack wrote for the service. It carries `written_by` (the `app` of
+the sender), `creation_proof` (the `proof` of the command, as it came) and,
+in a shared drive, `drive_id` and `drive_name` (of the closest drive, for
+nested drives). Its ID is drawn from the file. Stack writes a pending
+record, which only it reads, before the pointer, and drops it once the event
+is sent: a redelivery that finds the pointer publishes the event again,
+under the same ID, while it is pending. The service gives the proof back to
+Docs, which checks it. Stack does not keep the proof on the file; it stays
+in the pending record and in the message of the `pointer-events` job, in
+the `io.cozy.jobs` document of the instance, which a client with a
+permission on that doctype can read; alone, it gives nothing without the
+credentials of the side service at Docs.
+
+#### Member events published by Stack
+
+With `pointers.member_events: true` (off by default), the owner of a shared
+drive that holds a pointer of a mime type of a configured sender publishes `com.twake.drive.sharing.member.added.v1` when
+a member accepts, `.updated.v1` when she gets or loses the read-only flag,
+and `.removed.v1` when she is revoked or leaves, also when the drive is
+being removed.
+Only a member who has accepted is published: an invitation, and its
+revocation, are not. `time` is when the change is saved; `data` has
+`sharing_id`, `instance` (the owner), `owner: true`, `drive: true`,
+`member` (the URL of her instance), `email`, `read_only` and `status`. The
+request reads whether the drive holds such a pointer once per operation,
+before a revocation deletes the drive, and the `pointer-events` job
+publishes what was pushed. The service gives the members of the drive the
+documents of the drive. The logs name the drive only.
 
 The publisher selects the instance context's RabbitMQ node, falling back
 to `default` if no exact match exists. Restrict who can publish and consume
@@ -393,7 +499,36 @@ Stack consumes the queue only with `pointers.commands: true` in its
 configuration, and applies for now the personal commands of a document
 (`ensure`, `trash`, `restore` and `remove`, without `fileId`, `dirId`,
 `scope: "drive"`, `member`, `fallback` or `proof`), the personal `sync`,
-the drive commands and `drive.sharing.describe`.
+the drive commands, the creations asked from Drive (an `ensure` with
+`dirId` and `proof`), the commands of one file and
+`drive.sharing.describe`. The commands of one file name a `fileId`, without
+`trashed`, `scope`, `member`, `fallback` or `proof`: an `ensure` without
+`dirId` gives the file a name and a role, with or without `onlyIfExists`
+(it never creates a file), an `ensure` with `dirId` and without
+`onlyIfExists` puts it back in that folder (nothing when the folder is
+gone, in the trash or in no known place), a `trash` or a `remove`
+applies to that file alone, with no tombstone, and a `restore` takes it out
+of the trash where a `restore` without `fileId` would put it. They apply to a file
+personal or in a drive the instance owns, and are refused when it holds
+another document. On a copy waiting for its own document, only the
+`ensure` of another document without `dirId`, and the `trash` or the
+`remove` under the document copied, apply. Docs makes a new document for
+each copy, so the only pointer of it that can come first is the personal
+one Stack makes when the `ensure` of the new document comes before the
+take-in, under the first ID drawn from the document. That one is removed
+for the copy when no route wrote it since (empty, without versions), or
+when it is in the trash; renamed or moved by the person (into the drive of
+the copy too), it stays and the take-in changes nothing. A pointer of the new document from before the
+copy, where the copy is (anywhere in the personal space, or in the drive
+of the copy), refuses the take-in. The `ensure` with a
+`dirId` and without `fileId` or `proof` writes back a pointer moved to
+another instance: Stack keeps for a day the folder a pointer of the
+document left, writes it back there once, for a command read after the
+move, and refuses any other folder. A live pointer of the document already
+there (anywhere in the drive of the folder, or in the personal space) is
+kept alone. Stack applies these commands first in a batch: when one is
+refused, a `remove` of a `fileId` of the same document in the batch is
+refused too, and the pointer stays on the instance it arrived on.
 
 - Stack finds the one ready webapp whose manifest lists the batch `mime` in
   its `pointers` field. The pointer goes to the folder that the
@@ -459,6 +594,23 @@ the drive commands and `drive.sharing.describe`.
   trashing it revokes the drive, which is accepted. A drive pointer is
   placed by a person: the stack never creates one from a drive command.
   The sync mark does not apply to them.
+- An `ensure` with `dirId` and `proof` is a document a person created from
+  that folder of Drive. Stack creates the pointer in the folder, when it is
+  out of the trash and in the personal space of the instance or in a shared
+  drive it owns, and publishes `com.twake.drive.file.created.v1`. With a
+  `member` (the host of the instance of the person), the folder must be in
+  a drive the member writes to (ready, not read-only). A folder that is
+  gone, or a drive that refuses the member, sends the pointer to the
+  `magic_folder` of the app on the `fallback` instance; without a
+  `fallback`, a folder that is gone sends it to the `magic_folder` of the
+  app on the instance when no `member` is named, and the item goes to the
+  dead letters otherwise (the folder of the app of the owner is not the
+  member's), as for a refused member. A personal folder shared by a
+  sharing or a link counts as gone. A
+  pointer this command wrote before, in the drive, the personal space or
+  on the fallback instance, is not written again, whatever the rights are
+  now. A personal pointer is not created by a command read before the last
+  sync of its instance.
 - `drive.sharing.describe` from a sender publishes
   `com.twake.drive.sharing.drive.state.v1` on `activity` for a shared drive
   the instance owns that holds a pointer of a mime type of that sender:
@@ -496,24 +648,8 @@ the drive commands and `drive.sharing.describe`.
 
 These are also bindings on `activity`. The fields below are in `data`.
 
-- **Creation echo** (`com.twake.drive.file.created.v1`). The service
-  recognizes its own write when `written_by` matches its configured app
-  and `by` is absent or empty. Setting `by: "other"` does not work.
-  For an `ensure` with `dirId` and `proof`, the service expects that proof
-  as `creation_proof` only on the resulting creation. It passes the proof
-  and, if present, the drive identified by `drive_id` to Docs for validation.
-  Without the proof it ignores its own creation. Stack's trash and restore
-  events contain neither `written_by` nor `creation_proof`.
-- **Other file changes**: `com.twake.drive.file.updated.v1`,
-  `com.twake.drive.file.copied.v1`, `com.twake.drive.file.moved.v1` and
-  `com.twake.drive.file.destroyed.v1`. For a move, the service compares
-  `from.drive_id` with `drive_id` to detect a change of drive.
-- **Sharing**: `com.twake.drive.sharing.member.added.v1`,
-  `com.twake.drive.sharing.member.updated.v1` and
-  `com.twake.drive.sharing.member.removed.v1` identify the sharing with
-  `sharing_id` and include an `owner` flag. The expected reply to a describe
-  command is `com.twake.drive.sharing.drive.state.v1` with `sharing_id`,
-  `members` and `at`.
+- **Other file changes**: the moves Stack does not tell yet (to another
+  stack).
 - **Refusal** (`com.twake.drive.pointer.refused.v1`). The service reads
   `app`, `mime`, `reason` and a `command` object with `op`, `instance`,
   `external_id`, `as_of` and optional `id`, `file_id` and `scope`. Only

@@ -1,11 +1,13 @@
 package files
 
 import (
+	"encoding/json"
 	"net/url"
 	"testing"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/capture"
+	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/session"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -176,4 +178,36 @@ func TestPointerTrashCapture(t *testing.T) {
 	}
 	require.Equal(t, []capture.Action{capture.Trashed, capture.Restored, capture.Trashed, capture.Restored, capture.Trashed}, actions)
 	require.Equal(t, []string{consts.TrashDirID, consts.RootDirID, consts.TrashDirID, consts.RootDirID, consts.TrashDirID}, dirIDs)
+
+	// Destroyed from the trash: told when a side service reads the pointers,
+	// with the event made before the file goes.
+	other, err := inst.VFS().FileByID(createRecentsFile(t, inst, "Other.docs-note").ID())
+	require.NoError(t, err)
+	other.Pointer = &vfs.Pointer{ExternalID: "other", Role: "editor"}
+	require.NoError(t, couchdb.UpdateDoc(inst, other))
+	e.DELETE("/files/"+other.ID()).WithHeader("Authorization", auth).Expect().Status(200)
+	e.DELETE("/files/trash/"+other.ID()).WithHeader("Authorization", auth).Expect().Status(204)
+	conf := config.GetConfig()
+	senders := conf.PointerSenders
+	conf.PointerSenders = []config.PointerSender{{User: "twake-docs", App: "docs-side-service", Mimes: []string{doc.Mime}}}
+	t.Cleanup(func() { conf.PointerSenders = senders })
+	e.DELETE("/files/trash/"+doc.ID()).WithHeader("Authorization", auth).Expect().Status(204)
+	jobs, err := job.GetAllJobs(inst)
+	require.NoError(t, err)
+	destroyed := 0
+	for _, j := range jobs {
+		var msg struct {
+			Type string `json:"type"`
+			Data struct {
+				ID       string         `json:"id"`
+				Metadata map[string]any `json:"metadata"`
+			} `json:"data"`
+		}
+		if j.WorkerType == "pointer-events" && json.Unmarshal(j.Message, &msg) == nil && msg.Type == "com.twake.drive.file.destroyed.v1" {
+			require.Equal(t, doc.ID(), msg.Data.ID)
+			require.Equal(t, "doc", msg.Data.Metadata["externalId"])
+			destroyed++
+		}
+	}
+	require.Equal(t, 1, destroyed)
 }
