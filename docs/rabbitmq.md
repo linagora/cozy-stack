@@ -366,6 +366,9 @@ of the document, or sends the title back to the file with an `ensure` that
 names its `fileId`. Stack renames a pointer for a command out of any
 request, so that rename publishes nothing.
 
+When the service may not trash the document, it sends a `restore` that
+names the `fileId` of the pointer.
+
 A pointer a person moves to another folder of the same instance, or to
 another instance of the same stack, through `POST /sharings/drives/move`,
 publishes `com.twake.drive.file.moved.v1` when the move changes its drive
@@ -491,8 +494,9 @@ the drive commands, the creations asked from Drive (an `ensure` with
 `dirId` gives the file a name and a role, with or without `onlyIfExists`
 (it never creates a file), an `ensure` with `dirId` and without
 `onlyIfExists` puts it back in that folder (nothing when the folder is
-gone, in the trash or in no known place), and a `trash` or a `remove`
-applies to that file alone, with no tombstone. They apply to a file
+gone, in the trash or in no known place), a `trash` or a `remove`
+applies to that file alone, with no tombstone, and a `restore` takes it out
+of the trash where a `restore` without `fileId` would put it. They apply to a file
 personal or in a drive the instance owns, and are refused when it holds
 another document. On a copy waiting for its own document, only the
 `ensure` of another document without `dirId`, and the `trash` or the
