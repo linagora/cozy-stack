@@ -1,7 +1,9 @@
 package pointer
 
 import (
+	"errors"
 	"fmt"
+	"os"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/vfs"
@@ -10,19 +12,28 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 )
 
-// isFileCommand matches the ensure a side service sends to the one file of
-// an event, to give it back the title of the document when the app refused a
-// rename made in Drive: a name and a role, never a trash, a scope or a
-// creation.
+// isFileCommand matches the commands a side service sends to the one file of
+// an event when the app refused what was done to it in Drive: an ensure that
+// gives it back the title of the document, or its folder with a dirId, and a
+// trash or a remove of that file alone. Never a scope, a creation or a sync.
 func isFileCommand(it *BatchItem) bool {
-	return it.Op == OpEnsure && it.FileID != "" && it.OnlyIfExists && it.Trashed == nil && it.Scope == "" &&
-		it.DirID == "" && it.MemberHost == "" && it.FallbackDestination == nil && it.Proof == "" &&
-		len(it.Wanted) == 0 && validRole(it.Role) && len(it.DocExternalID) <= maxExternalID
+	if it.FileID == "" || it.Scope != "" || it.MemberHost != "" || it.FallbackDestination != nil ||
+		it.Proof != "" || len(it.Wanted) != 0 || !validRole(it.Role) || len(it.DocExternalID) > maxExternalID {
+		return false
+	}
+	switch it.Op {
+	case OpEnsure:
+		// Back to its folder, or a title in the one it is in.
+		return it.Trashed == nil && it.OnlyIfExists == (it.DirID == "")
+	case OpTrash, OpRemove:
+		return it.DirID == "" && !it.OnlyIfExists && it.Trashed == nil
+	}
+	return false
 }
 
-// applyFile applies an ensure to the named file, personal or in a drive the
+// applyFile applies a command to the named file, personal or in a drive the
 // instance owns, when it holds the identity of the document. A file that is
-// gone, in the trash, in no known place, no longer a pointer, or renamed in
+// gone, in the trash, in no known place, no longer a pointer, or changed in
 // Drive since the read changes nothing; a file of another document, or a
 // copy still waiting for its own, refuses the command.
 func (r *batchRun) applyFile(inst *instance.Instance, b *Batch, it *BatchItem) error {
@@ -80,5 +91,44 @@ func (r *batchRun) applyFile(inst *instance.Instance, b *Batch, it *BatchItem) e
 	if item.Role == "" {
 		item.Role = file.Pointer.Role
 	}
+	switch {
+	case it.Op == OpRemove:
+		// That file only: the service brings the people of the document in
+		// step right after, so no tombstone keeps their pointers away.
+		return removePointer(inst, file)
+	case it.Op == OpTrash:
+		trashed := true
+		item = BatchItem{Op: OpEnsure, DocExternalID: it.DocExternalID, Name: file.DocName,
+			Role: file.Pointer.Role, Trashed: &trashed, AsOf: it.AsOf}
+	case it.DirID != "" && it.DirID != file.DirID:
+		return moveBack(inst, resolver, b, &item, file)
+	}
 	return updatePointer(inst, b, &item, file)
+}
+
+// moveBack puts a pointer back in the folder it came from, with the title of
+// the document. A folder that is gone, in the trash, or in no known place
+// (a folder of sharings received) changes nothing: the pointer stays.
+func moveBack(inst *instance.Instance, resolver *ScopeResolver, b *Batch, it *BatchItem, file *vfs.FileDoc) error {
+	fs := inst.VFS()
+	if _, err := fs.DirByID(it.DirID); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if place, err := resolver.dirPlacement(it.DirID); err != nil || place == placeUnknown {
+		return err
+	}
+	name := file.DocName
+	if !sameTitle(name, it.Name) {
+		name = it.Name
+	}
+	if taken, err := fs.GetIndexer().DirChildExists(it.DirID, name); err != nil {
+		return err
+	} else if taken {
+		name = vfs.ConflictName(fs, it.DirID, name, true)
+	}
+	markWrite(inst, b, file, vfs.Pointer{ExternalID: it.DocExternalID, Role: it.Role, AsOf: it.AsOf.UTC()})
+	_, err := vfs.ModifyFileMetadata(fs, file, &vfs.DocPatch{DirID: &it.DirID, Name: &name})
+	return err
 }

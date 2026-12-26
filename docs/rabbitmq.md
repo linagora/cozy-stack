@@ -371,10 +371,13 @@ A pointer a person moves to another folder of the same instance, through
 when the move changes its drive (the closest one above its folder):
 `drive_id` and `drive_name` name the drive it entered, absent for the
 personal space, and `from` gives its `id`, `instance`, `dir_id`, `name` and
-the `drive_id` it left, absent for the personal space. The service takes
-the document in or out of the drive in Docs, which gives its members the
-access, or takes it back. No list of members is sent: Docs takes it from
-the state of the drive.
+the `drive_id` it left, absent for the personal space. It is published
+only with `pointers.commands: true`. The service takes the document in or
+out of the drive in Docs, which gives its members the access, or takes it
+back. No list of members is sent: Docs takes it from the state of the
+drive. When Docs refuses the move, the service sends the pointer back with
+an `ensure` that names its `fileId` and the `dirId` it came from, or a
+`trash` or a `remove` of that `fileId`.
 
 The envelope has `specversion: "1.0"`, `source: "twake://drive"`, an event
 `id`, `type`, `time`, optional `twakeorg` and `data`:
@@ -443,11 +446,15 @@ configuration, and applies for now the personal commands of a document
 (`ensure`, `trash`, `restore` and `remove`, without `fileId`, `dirId`,
 `scope: "drive"`, `member`, `fallback` or `proof`), the personal `sync`,
 the drive commands, the creations asked from Drive (an `ensure` with
-`dirId` and `proof`), the `ensure` of one file (`fileId` with
-`onlyIfExists`, without `trashed` or `scope`: a name and a role for the
-file, personal or in a drive the instance owns, refused when the file holds
-another document or is a copy waiting for its own) and
-`drive.sharing.describe`.
+`dirId` and `proof`), the commands of one file and
+`drive.sharing.describe`. The commands of one file name a `fileId`, without
+`trashed`, `scope`, `member`, `fallback` or `proof`: an `ensure` with
+`onlyIfExists` gives the file a name and a role, an `ensure` with `dirId`
+and without `onlyIfExists` puts it back in that folder (nothing when the
+folder is gone, in the trash or in no known place), and a `trash` or a
+`remove` applies to that file alone, with no tombstone. They apply to a
+file personal or in a drive the instance owns, and are refused when it
+holds another document or is a copy waiting for its own.
 
 - Stack finds the one ready webapp whose manifest lists the batch `mime` in
   its `pointers` field. The pointer goes to the folder that the
