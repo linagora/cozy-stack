@@ -672,6 +672,21 @@ func TestProcessAnswerTwice(t *testing.T) {
 		require.Equal(t, MemberStatusPendingInvitation, find(s).Members[1].Status)
 	})
 
+	t.Run("bitwarden failure after the save", func(t *testing.T) {
+		s := newSharing()
+		s.Rules = []Rule{{Title: "org", DocType: consts.BitwardenOrganizations, Values: []string{"missing-org"}}}
+		require.NoError(t, couchdb.UpdateDoc(inst, s))
+		creds := answer("first")
+		creds.Bitwarden = &APIBitwarden{UserID: "bob"}
+
+		_, err := s.ProcessAnswer(inst, creds)
+
+		// The bare sentinel: a CouchDB error would be read as a refused answer,
+		// and its detail would reach the member.
+		require.Equal(t, ErrInternalServerError, err)
+		checkKept(s, "first")
+	})
+
 	t.Run("member out of reach", func(t *testing.T) {
 		s := newSharing()
 		_, err := s.ProcessAnswer(inst, answer("first"))
