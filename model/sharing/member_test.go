@@ -716,6 +716,45 @@ func TestProcessAnswerTwice(t *testing.T) {
 	})
 }
 
+func TestAcceptKeepsTheClientUnlessRefused(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	require.NoError(t, safehttp.SetTrustedPrivateNetworks([]string{"127.0.0.0/8"}))
+	t.Cleanup(func() { _ = safehttp.SetTrustedPrivateNetworks(nil) })
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+
+	countClients := func() int {
+		clients, _, err := oauth.GetAll(inst, 100, "")
+		require.NoError(t, err)
+		return len(clients)
+	}
+	// After any failure but a 409, the owner may have saved the answer.
+	for status, kept := range map[int]int{
+		http.StatusConflict:            0,
+		http.StatusInternalServerError: 1,
+		http.StatusServiceUnavailable:  1,
+	} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(owner.Close)
+			s := &Sharing{
+				Members:     []Member{{Status: MemberStatusOwner, Instance: owner.URL}, {Status: MemberStatusPendingInvitation, Instance: inst.PageURL("", nil)}},
+				Credentials: []Credentials{{State: "state"}},
+			}
+			require.NoError(t, couchdb.CreateDoc(inst, s))
+
+			before := countClients()
+			require.ErrorIs(t, s.Accept(inst, "state"), ErrRequestFailed)
+			require.Equal(t, before+kept, countClients())
+		})
+	}
+}
+
 func TestDowngradeToReadOnlyRejectsBrokenPayload(t *testing.T) {
 	validToken := &auth.AccessToken{AccessToken: "token"}
 	validClient := &auth.Client{ClientID: "client-id"}

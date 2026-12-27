@@ -524,6 +524,15 @@ func (s *Sharing) sendAnswer(inst *instance.Instance, state string) error {
 		Body: bytes.NewReader(body),
 	})
 	if err != nil {
+		// A refused answer is not saved by the owner, and the next try makes
+		// another client. Any other failure may follow a save.
+		if res != nil && res.StatusCode == http.StatusConflict {
+			refused := &Credentials{InboundClientID: cli.ClientID}
+			if err := DeleteOAuthClient(inst, &s.Members[0], refused); err != nil {
+				inst.Logger().WithNamespace("sharing").
+					Warnf("Cannot delete the client of a refused answer: %s", err)
+			}
+		}
 		return fmt.Errorf("%w: %w", ErrRequestFailed, err)
 	}
 	defer res.Body.Close()
