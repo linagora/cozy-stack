@@ -163,6 +163,9 @@ type Config struct {
 	// PointerSenders are the side services that may send pointer commands,
 	// each named by its RabbitMQ user, with the mime types it may write.
 	PointerSenders []PointerSender
+	// PointerWorkers is how many instances of a pointer batch are applied at
+	// once, 1 when it is not set.
+	PointerWorkers int
 
 	// SafeHTTPTrustedNetworks is a list of private CIDRs that safehttp
 	// callers are allowed to reach. For closed-network deployments only.
@@ -1410,6 +1413,7 @@ func UseViper(v *viper.Viper) error {
 		return fmt.Errorf(`failed to parse the config for "rabbitmq": %w`, err)
 	}
 	config.PointerCommands = v.GetBool("pointers.commands")
+	config.PointerWorkers = v.GetInt("pointers.workers")
 	if err = v.UnmarshalKey("pointers.senders", &config.PointerSenders); err != nil {
 		return fmt.Errorf(`failed to parse the config for "pointers.senders": %w`, err)
 	}

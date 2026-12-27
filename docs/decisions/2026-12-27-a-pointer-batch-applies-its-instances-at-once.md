@@ -1,0 +1,6 @@
+## 2026-12-27, [Architecture] A batch of pointer commands applies its instances at once, 1 by default
+
+- Decision: Stack applies up to `pointers.workers` instances of a `drive.pointer.batch` at once (1 when it is not set), and the items of one instance one by one, in the order of the batch; when an instance cannot be read, it applies the whole batch as one group, in order.
+- Decided by: an agent session (Claude Code), 2026-12-28, to be confirmed by Crash-- (CTO), after the review of Anton Shepilov on [#5766](https://github.com/linagora/cozy-stack/pull/5766).
+- Why: in a load test, a document shared with 100 people got its 100 pointers in 7.5 s with 8 workers instead of 16.8 s, and CouchDB used about 70 % more memory (850 MB to 1440 MB). A default of 1 keeps the current behaviour and memory on upgrade; a deployment raises it once its CouchDB is sized for that.
+- Scope: `model/pointer` (`newCommandHandler`, `Handle`, `byInstance`), `pointers.workers` in the config. The items of one instance keep their order, since two items on the same pointer read at the same time, or racing on a name in a folder, are only told apart by it. A domain that cannot be read might be an alias of another item's instance, hence the single group: the other items still apply, and the failed ones send the batch back to the queue.

@@ -12,7 +12,7 @@ import (
 // apply checks each item, handles definitive rejections itself and returns only
 // failures for redelivery. It may read the batch envelope and edit its own
 // item, but must not access the other items or modify the batch.
-func dispatchBatch(b *Batch, domainOf func(string) string, workers int, apply func(*Batch, *BatchItem) error) error {
+func dispatchBatch(b *Batch, domainOf func(string) (string, error), workers int, apply func(*Batch, *BatchItem) error) error {
 	workers = max(1, workers)
 	groups, err := byInstance(b.Items, domainOf, workers)
 	if err != nil {

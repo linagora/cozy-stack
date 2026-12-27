@@ -26,22 +26,27 @@ import (
 )
 
 func init() {
-	rabbitmq.RegisterHandler(Queue, func(p messaging.Publisher) rabbitmq.Handler {
-		conf := config.GetConfig()
-		if !conf.PointerCommands {
-			return nil
+	rabbitmq.RegisterHandler(Queue, newCommandHandler)
+}
+
+func newCommandHandler(p messaging.Publisher) rabbitmq.Handler {
+	return commandHandlerOf(config.GetConfig(), p)
+}
+
+func commandHandlerOf(conf *config.Config, p messaging.Publisher) rabbitmq.Handler {
+	if !conf.PointerCommands {
+		return nil
+	}
+	h := commandHandler{publisher: p, senders: map[string]config.PointerSender{}, workers: max(1, conf.PointerWorkers)}
+	for _, sender := range conf.PointerSenders {
+		mimes := make([]string, len(sender.Mimes))
+		for i, mime := range sender.Mimes {
+			mimes[i], _ = vfs.ExtractMimeAndClass(mime)
 		}
-		h := commandHandler{publisher: p, senders: map[string]config.PointerSender{}}
-		for _, sender := range conf.PointerSenders {
-			mimes := make([]string, len(sender.Mimes))
-			for i, mime := range sender.Mimes {
-				mimes[i], _ = vfs.ExtractMimeAndClass(mime)
-			}
-			sender.Mimes = mimes
-			h.senders[sender.User] = sender
-		}
-		return h
-	})
+		sender.Mimes = mimes
+		h.senders[sender.User] = sender
+	}
+	return h
 }
 
 // commandHandler consumes the pointer commands of the side services.
@@ -49,6 +54,8 @@ type commandHandler struct {
 	publisher messaging.Publisher
 	// senders are the side services, by RabbitMQ user.
 	senders map[string]config.PointerSender
+	// workers is how many instances of a batch are applied at once.
+	workers int
 }
 
 func (h commandHandler) Handle(ctx context.Context, d amqp.Delivery) error {
@@ -61,7 +68,7 @@ func (h commandHandler) Handle(ctx context.Context, d amqp.Delivery) error {
 	switch d.RoutingKey {
 	case RoutingKeyBatch:
 		run := &batchRun{apps: map[string]string{}}
-		err = handleBatch(d.Body, sender, instanceKey, 1, run.applyCommand)
+		err = handleBatch(d.Body, sender, instanceKey, h.workers, run.applyCommand)
 	case RoutingKeyDescribe:
 		err = describeDrive(ctx, h.publisher, sender, d.Body)
 	default:
@@ -100,11 +107,21 @@ func backOffDelay(d amqp.Delivery) time.Duration {
 }
 
 // instanceKey is the domain of the instance an item names, aliases included.
-func instanceKey(domain string) string {
-	if inst, err := lifecycle.GetInstance(domain); err == nil {
-		return inst.Domain
+// An unknown instance is keyed by its own domain, as its items are refused
+// anyway; any other failure is returned, and the batch is applied in one group.
+func instanceKey(domain string) (string, error) {
+	return instanceKeyFrom(domain, lifecycle.GetInstance)
+}
+
+func instanceKeyFrom(domain string, get func(string) (*instance.Instance, error)) (string, error) {
+	inst, err := get(domain)
+	if errors.Is(err, instance.ErrNotFound) || errors.Is(err, instance.ErrIllegalDomain) {
+		return domain, nil
 	}
-	return domain
+	if err != nil {
+		return "", err
+	}
+	return inst.Domain, nil
 }
 
 // batchRun keeps what the items of a batch read on their instance.

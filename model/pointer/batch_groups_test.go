@@ -24,16 +24,16 @@ func TestByInstance(t *testing.T) {
 		var err error
 		go func() {
 			defer close(done)
-			groups, err = byInstance(items, func(domain string) string {
+			groups, err = byInstance(items, func(domain string) (string, error) {
 				started <- domain
 				switch domain {
 				case alias:
 					<-releaseAlias
-					return canonical
+					return canonical, nil
 				case other:
 					<-releaseOther
 				}
-				return domain
+				return domain, nil
 			}, 2)
 		}()
 

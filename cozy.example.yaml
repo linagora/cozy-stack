@@ -780,6 +780,11 @@ contexts:
 # may write; without senders nothing is accepted.
 # pointers:
 #   commands: true
+#   # Instances of a batch applied at once (default 1). The items of an instance
+#   # are applied one by one, in the order of the batch. More workers use more
+#   # CouchDB memory (see docs/rabbitmq.md). Read when the RabbitMQ service
+#   # starts: a change needs a restart.
+#   workers: 8
 #   senders:
 #     - user: twake-docs
 #       app: docs-side-service

@@ -89,7 +89,7 @@ func TestDriveCommands(t *testing.T) {
 
 func TestDriveEnsureNeverCreates(t *testing.T) {
 	err := handleBatch(batchOf(`{"op":"ensure","instance":"one.test","externalId":"doc","name":"A.docs-note","scope":"drive","asOf":"2026-01-01T00:00:00Z"}`),
-		testSenderConfig, func(host string) string { return host }, 1, func(*Batch, *BatchItem) error {
+		testSenderConfig, sameDomain, 1, func(*Batch, *BatchItem) error {
 			t.Error("applied a drive ensure without onlyIfExists")
 			return nil
 		})
