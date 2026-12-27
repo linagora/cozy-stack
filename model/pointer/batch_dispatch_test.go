@@ -27,11 +27,11 @@ func TestDispatchBatchOrdersInstanceAliasesAndLimitsWorkers(t *testing.T) {
 			]
 		}`))
 		require.NoError(t, err)
-		domainOf := func(host string) string {
+		domainOf := func(host string) (string, error) {
 			if host == alias {
-				return alice
+				return alice, nil
 			}
-			return host
+			return host, nil
 		}
 
 		releaseAlice := make(chan struct{})
@@ -44,7 +44,7 @@ func TestDispatchBatchOrdersInstanceAliasesAndLimitsWorkers(t *testing.T) {
 				if err := it.check(batch); err != nil {
 					return err
 				}
-				domain := domainOf(it.Instance)
+				domain, _ := domainOf(it.Instance)
 				mu.Lock()
 				if it.Op == OpEnsure {
 					state[domain] = it.Name
@@ -105,7 +105,7 @@ func TestDispatchBatchLetsOtherCommandsProgressAfterFailure(t *testing.T) {
 				{Instance: alice, Name: "Next draft"},
 			}}
 			state := map[string]string{}
-			err := dispatchBatch(b, func(host string) string { return host }, 0, func(_ *Batch, it *BatchItem) error {
+			err := dispatchBatch(b, sameDomain, 0, func(_ *Batch, it *BatchItem) error {
 				if it.Name == "Failed draft" {
 					return tc.fail()
 				}
@@ -135,17 +135,17 @@ func TestDispatchBatchDoesNotApplyAnUnresolvedBatch(t *testing.T) {
 		return nil
 	}
 
-	err := dispatchBatch(b, func(host string) string {
+	err := dispatchBatch(b, func(host string) (string, error) {
 		if host == alias {
 			panic(rabbitmq.ErrMalformed)
 		}
-		return host
+		return host, nil
 	}, 1, apply)
 	require.ErrorContains(t, err, RoutingKeyBatch+": instance resolver panic")
 	require.NotErrorIs(t, err, rabbitmq.ErrMalformed)
 	require.Empty(t, applied, "the already resolved item might share an instance with the unresolved one")
 
-	require.NoError(t, dispatchBatch(b, func(string) string { return resolved }, 1, apply))
+	require.NoError(t, dispatchBatch(b, func(string) (string, error) { return resolved, nil }, 1, apply))
 	require.Equal(t, []string{resolved, alias}, applied)
 }
 
@@ -157,7 +157,7 @@ func TestDispatchBatchLogsPanicAfterEarlierGroupError(t *testing.T) {
 	const failed, panicked = "failed.example", "panicked.example"
 	unavailable := errors.New("instance temporarily unavailable")
 	b := &Batch{Items: []BatchItem{{Instance: failed}, {Instance: panicked}}}
-	err := dispatchBatch(b, func(host string) string { return host }, 1, func(_ *Batch, it *BatchItem) error {
+	err := dispatchBatch(b, sameDomain, 1, func(_ *Batch, it *BatchItem) error {
 		if it.Instance == failed {
 			return unavailable
 		}

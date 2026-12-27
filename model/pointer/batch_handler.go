@@ -22,7 +22,7 @@ var errDefinitive = errors.New("definitive")
 // A failure that may pass sends the batch again. Otherwise a refused item puts
 // the batch in the dead letters, whose replay changes nothing to the items
 // already applied.
-func handleBatch(body []byte, sender config.PointerSender, domainOf func(string) string, workers int, apply func(*Batch, *BatchItem) error) error {
+func handleBatch(body []byte, sender config.PointerSender, domainOf func(string) (string, error), workers int, apply func(*Batch, *BatchItem) error) error {
 	b, err := ParseBatch(body)
 	if err != nil {
 		return err

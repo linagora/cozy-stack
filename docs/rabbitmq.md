@@ -477,6 +477,15 @@ the drive commands and `drive.sharing.describe`.
   the titles of the documents, and Stack logs no title: bound the dead letter
   queue with a broker policy (`message-ttl`, `max-length`), as the queue
   settings of Stack carry no arguments.
+- Stack applies up to `pointers.workers` instances of a batch at once (1 by
+  default), and the items of one instance one by one, in the order of the
+  batch. When an instance cannot be read, other than unknown, Stack cannot
+  tell which items name the same instance: it applies the whole batch one item
+  at a time, in order. In a load test with 8 workers, a document shared with
+  100 people got its 100 pointers in 7.5 s instead of 16.8 s, and CouchDB
+  used about 70 % more memory (850 MB to 1440 MB): raise it with CouchDB
+  sized for that. Stack reads it when its RabbitMQ service starts, so a
+  change needs a restart.
 
 - `drive.pointer.batch`: `app`, `mime`, `folder` and `items`. Stack's parser
   accepts 1 to 200 items. Each item names an `instance`, an operation
