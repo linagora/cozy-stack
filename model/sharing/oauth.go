@@ -24,6 +24,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
+	"github.com/cozy/cozy-stack/pkg/lock"
 	"github.com/cozy/cozy-stack/pkg/safehttp"
 	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
@@ -634,6 +635,73 @@ func (s *Sharing) checkIssuedByMember(m *Member, creds *APICredentials) error {
 	return nil
 }
 
+// answerDeadline is how long after the arrival of an answer the owner can still
+// start to save it: the member gives up after 10s (safehttp.DefaultClient), and
+// must get the 503 before that.
+var answerDeadline = 8 * time.Second
+
+// ownerAnswersLock serializes, on the owner's side of any sharing, the saves
+// made while the members accept all at once. With Redis, Lock waits 20s at
+// most, then returns lock.ErrTooManyRetries, a 503.
+func (s *Sharing) ownerAnswersLock(inst *instance.Instance) lock.ErrorLocker {
+	return config.Lock().ReadWrite(inst, "sharings/"+s.SID+"/answer")
+}
+
+// lockBefore takes the lock, unless the deadline comes first.
+func lockBefore(mu lock.ErrorLocker, deadline time.Time) error {
+	locked := make(chan error, 1)
+	go func() { locked <- mu.Lock() }()
+	select {
+	case err := <-locked:
+		return err
+	case <-time.After(time.Until(deadline)):
+		go func() {
+			if <-locked == nil {
+				mu.Unlock()
+			}
+		}()
+		return lock.ErrTooManyRetries
+	}
+}
+
+// saveAnswer saves the member and the credentials of an answer, or returns
+// ErrAlreadyAccepted if the invitation has changed meanwhile. The other writers
+// of the sharing do not all take the lock, hence the retries.
+func (s *Sharing) saveAnswer(inst *instance.Instance, i int, loaded Credentials, deadline time.Time) error {
+	mu := s.ownerAnswersLock(inst)
+	if err := lockBefore(mu, deadline); err != nil {
+		return err
+	}
+	defer mu.Unlock()
+	latest, err := FindSharing(inst, s.SID)
+	if err != nil {
+		return err
+	}
+	refused := false
+	reconcile := func(latest *Sharing) bool {
+		// Another answer, or a revocation, has been saved meanwhile
+		refused = latest.Credentials[i].State != loaded.State ||
+			latest.Credentials[i].InboundClientID != loaded.InboundClientID
+		if refused {
+			return true
+		}
+		latest.Members[i+1] = s.Members[i+1]
+		latest.Credentials[i] = s.Credentials[i]
+		latest.Active = s.Active
+		return false
+	}
+	if !reconcile(latest) {
+		if err := updateSharingWithConflictRetry(inst, latest, 3, reconcile); err != nil {
+			return err
+		}
+	}
+	if refused {
+		return ErrAlreadyAccepted
+	}
+	*s = *latest
+	return nil
+}
+
 // ProcessAnswer takes somes credentials and update the sharing with those.
 func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) (*APICredentials, error) {
 	if !s.Owner || len(s.Members) != len(s.Credentials)+1 {
@@ -645,6 +713,7 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 	if creds.State == "" {
 		return nil, ErrInvalidSharing
 	}
+	deadline := time.Now().Add(answerDeadline)
 	for i, c := range s.Credentials {
 		if c.State == creds.State {
 			// The member can answer again if they have lost our response. But
@@ -707,26 +776,13 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 			}
 
 			s.Active = true
-			if err := updateSharingWithConflictRetry(inst, s, 1, func(latest *Sharing) bool {
-				// Another answer, or a revocation, has been saved meanwhile
-				if latest.Credentials[i].State != c.State ||
-					latest.Credentials[i].InboundClientID != c.InboundClientID {
-					return true
-				}
-				latest.Members[i+1] = s.Members[i+1]
-				latest.Credentials[i] = s.Credentials[i]
-				latest.Active = s.Active
-				return false
-			}); err != nil {
-				return nil, err
-			}
-			if s.Credentials[i].InboundClientID != cli.ClientID {
+			if err := s.saveAnswer(inst, i, c, deadline); err != nil {
 				refused := &Credentials{InboundClientID: cli.ClientID}
 				if err := DeleteOAuthClient(inst, &member, refused); err != nil {
 					inst.Logger().WithNamespace("sharing").
 						Warnf("Cannot delete the client of a refused answer: %s", err)
 				}
-				return nil, ErrAlreadyAccepted
+				return nil, err
 			}
 			if creds.Bitwarden != nil {
 				if err := s.SaveBitwarden(inst, &s.Members[i+1], creds.Bitwarden); err != nil {

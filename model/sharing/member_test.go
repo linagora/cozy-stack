@@ -30,6 +30,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
 	"github.com/cozy/cozy-stack/pkg/limits"
+	"github.com/cozy/cozy-stack/pkg/lock"
 	"github.com/cozy/cozy-stack/pkg/mail"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
@@ -603,6 +604,72 @@ func TestProcessAnswerTwice(t *testing.T) {
 		checkKept(s, "first")
 		require.Equal(t, MemberStatusReady, find(s).Members[2].Status)
 		require.Equal(t, "carol", find(s).Credentials[1].Client.ClientID)
+	})
+
+	t.Run("many members at once", func(t *testing.T) {
+		const n = 20
+		s := newSharing()
+		for k := 1; k < n; k++ {
+			s.Members = append(s.Members, Member{Status: MemberStatusPendingInvitation, Email: fmt.Sprintf("m%d@example.net", k), Instance: member.URL})
+			s.Credentials = append(s.Credentials, Credentials{State: fmt.Sprintf("state-%d", k), XorKey: MakeXorKey()})
+		}
+		require.NoError(t, couchdb.UpdateDoc(inst, s))
+
+		before := countClients()
+		acs := make([]*APICredentials, n)
+		errs := make([]error, n)
+		var wg sync.WaitGroup
+		for k := range errs {
+			loaded, creds := find(s), answer(fmt.Sprintf("m%d", k))
+			creds.State = loaded.Credentials[k].State
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				acs[k], errs[k] = loaded.ProcessAnswer(inst, creds)
+			}()
+		}
+		wg.Wait()
+
+		for k, err := range errs {
+			require.NoError(t, err, "member %d", k)
+		}
+		saved := find(s)
+		for k, ac := range acs {
+			require.Equal(t, MemberStatusReady, saved.Members[k+1].Status)
+			require.Equal(t, fmt.Sprintf("m%d", k), saved.Credentials[k].Client.ClientID)
+			require.Equal(t, ac.Client.ClientID, saved.Credentials[k].InboundClientID)
+		}
+		require.Equal(t, before+n, countClients())
+	})
+
+	t.Run("owner too busy to answer in time", func(t *testing.T) {
+		require.Less(t, answerDeadline, safehttp.DefaultClient.Timeout)
+		deadline := answerDeadline
+		answerDeadline = 200 * time.Millisecond
+		t.Cleanup(func() { answerDeadline = deadline })
+		s := newSharing()
+		mu := s.ownerAnswersLock(inst)
+		require.NoError(t, mu.Lock())
+		release := sync.OnceFunc(mu.Unlock)
+		defer release()
+
+		before := countClients()
+		loaded := find(s)
+		done := make(chan error, 1)
+		go func() {
+			_, err := loaded.ProcessAnswer(inst, answer("first"))
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, lock.ErrTooManyRetries)
+		case <-time.After(5 * time.Second):
+			require.Fail(t, "the answer waits for the lock past its deadline")
+		}
+		require.Equal(t, before, countClients(), "the client of the unsaved answer is deleted")
+
+		release()
+		require.Equal(t, MemberStatusPendingInvitation, find(s).Members[1].Status)
 	})
 
 	t.Run("member out of reach", func(t *testing.T) {
@@ -1528,6 +1595,54 @@ func TestUpdateMemberStatusesKeepsAChangeMadeMeanwhile(t *testing.T) {
 			assert.Equal(t, tc.want, stored.Members[1].Status)
 		})
 	}
+}
+
+func TestUpdateMemberStatusesWaitsForTheAnswers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+	s := &Sharing{
+		Owner:       true,
+		Members:     []Member{{Status: MemberStatusOwner}, {Status: MemberStatusMailNotSent, Email: "bob@example.net"}},
+		Credentials: []Credentials{{State: "state"}},
+	}
+	require.NoError(t, couchdb.CreateDoc(inst, s))
+	invited, err := FindSharing(inst, s.SID)
+	require.NoError(t, err)
+
+	mu := s.ownerAnswersLock(inst)
+	require.NoError(t, mu.Lock())
+	release := sync.OnceFunc(mu.Unlock)
+	defer release()
+	done := make(chan error, 1)
+	go func() {
+		done <- invited.updateMemberStatusesWithRetry(inst, []string{"", MemberStatusPendingInvitation})
+	}()
+	// More writes than the save has retries, while the answers hold the lock.
+	// A conflict only means that the save did not wait, which is checked below.
+	for k := range 5 {
+		latest, err := FindSharing(inst, s.SID)
+		require.NoError(t, err)
+		latest.Description = fmt.Sprintf("answer %d", k)
+		if err := couchdb.UpdateDoc(inst, latest); !couchdb.IsConflictError(err) {
+			require.NoError(t, err)
+		}
+	}
+	// A save slower than this passes without the lock, never fails with it.
+	select {
+	case err := <-done:
+		require.Fail(t, "the statuses were saved without waiting for the answers", "error: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+
+	require.NoError(t, <-done)
+	found, err := FindSharing(inst, s.SID)
+	require.NoError(t, err)
+	require.Equal(t, MemberStatusPendingInvitation, found.Members[1].Status)
 }
 
 func TestSendInvitationsMailLimits(t *testing.T) {

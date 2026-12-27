@@ -15,7 +15,7 @@ When a group is added to a drive, all its members are invited at once, and every
 1. The owner starts one goroutine per new member, with no limit ([invitation](../../model/sharing/invitation.go)).
 2. Each member who trusts the owner queues an auto-accept job ([auto-accept job](../../model/sharing/autoaccept_job.go)).
 3. The job sends the answer to the owner over HTTP, even when both instances run on the same stack ([answer](../../model/sharing/oauth.go)).
-4. The owner saves each answer in the sharing document. The answers can all start from the same revision, and `ProcessAnswer` retries a conflict only once.
+4. The owner saves each answer in the sharing document. The answers can all start from the same revision, and `ProcessAnswer` retries a conflict only once (since [PR #5767](https://github.com/linagora/cozy-stack/pull/5767), the owner saves the answers one at a time, under a lock per sharing).
 5. Each saved answer starts `Setup`, which takes the sharing lock and sends the member list to all the other members ([setup](../../model/sharing/setup.go)).
 
 For a group of 100 members, that is 100 answers competing for one document, and up to 100 rounds of almost the same member list, each sent to all the other members.
@@ -85,7 +85,7 @@ Calling the code directly skips the routes of the recipient, so the batch does t
 
 ## Alternatives
 
-- **Lock the owner step.** Take a lock around `ProcessAnswer` in the answer route. A small change that also removes the conflicts of manual and external answers. But each member still costs a job and HTTP calls, 100 answers queue on a lock that gives up after 20 seconds, and the member-list rounds stay. It can be added later for the answers that the batch does not cover.
+- **Lock the owner step.** Take a lock around `ProcessAnswer` in the answer route. A small change that also removes the conflicts of manual and external answers. But each member still costs a job and HTTP calls, 100 answers queue on a lock that gives up after 20 seconds, and the member-list rounds stay. It can be added later for the answers that the batch does not cover. [PR #5767](https://github.com/linagora/cozy-stack/pull/5767) adds a narrower form of it: the lock covers only the save, and an answer gives up 8 seconds after its arrival.
 - **Only batch the member-list rounds** ([ADR 018](https://github.com/linagora/cozy-stack/pull/5145)). This removes the repeated rounds, but the answers still use HTTP and still conflict on the owner. This ADR uses it for its own round.
 - **Store members in separate documents** ([PR #5146](https://github.com/linagora/cozy-stack/pull/5146)). This also removes conflicts from manual and external answers, at the cost of a storage migration. The batch can be tried first with the current sharing documents.
 
