@@ -13,6 +13,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/limits"
 	"github.com/cozy/cozy-stack/pkg/logger"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
 )
@@ -258,8 +259,8 @@ func (s *memScheduler) schedule(t Trigger) {
 				return
 			}
 			if d == 0 {
-				s.pushJob(t, req)
-				if _, once := t.(*AtTrigger); once {
+				err := s.pushJob(t, req)
+				if _, once := t.(*AtTrigger); once && (err == nil || refusedForGood(t, err)) {
 					s.forgetFired(t)
 				}
 			} else if debounced == nil {
@@ -305,17 +306,34 @@ func (s *memScheduler) forgetFired(t Trigger) {
 	}
 }
 
-func (s *memScheduler) pushJob(t Trigger, req *JobRequest) {
+// refusedForGood tells if a one-shot trigger whose job was refused is deleted
+// all the same: a limit reached, or a worker unknown for a day (a newer stack
+// may know the worker of a younger one). Any other refusal, as at a stop of
+// the stack, keeps it in CouchDB for the next start.
+func refusedForGood(t Trigger, err error) bool {
+	if limits.IsLimitReachedOrExceeded(err) {
+		return true
+	}
+	if errors.Is(err, ErrUnknownWorker) {
+		md := t.Infos().Metadata
+		return md == nil || time.Since(md.CreatedAt) >= maxPastTriggerTime
+	}
+	return false
+}
+
+func (s *memScheduler) pushJob(t Trigger, req *JobRequest) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	log := s.log.WithField("domain", t.DomainName())
 	log.Infof("trigger %s(%s): Pushing new job %s",
 		t.Type(), t.Infos().TID, req.WorkerType)
-	if _, err := s.broker.PushJob(t, req); err != nil {
+	_, err := s.broker.PushJob(t, req)
+	if err != nil {
 		log.Errorf("trigger %s(%s): Could not schedule a new job: %s",
 			t.Type(), t.Infos().TID, err.Error())
 	}
+	return err
 }
 
 func (s *memScheduler) PollScheduler(now int64) error {
