@@ -1,0 +1,10 @@
+## 2026-12-29, [Product] Keep the loss of a member of a drive until its event is sent
+
+- Decision: with `pointers.member_events` set, a revocation of a ready member of a drive, and a read-only flag added to her, first write a trace in `io.cozy.pointers.syncs`. The operation fails when the trace cannot be written. The event of the trace is sent again until RabbitMQ confirms it, then the trace goes. A removal whose member is ready again in the drive is not sent, nor a lowered right while she still writes there (the operation failed after its trace). Without RabbitMQ for the context, the trace goes.
+- Decided by: the trace written before the revocation, failing it, and the event sent again until confirmed: Crash-- (CTO), 2026-12-28, on the review of [#5754](https://github.com/linagora/cozy-stack/pull/5754). The checks (10 min after the trace, then twice as long each time, up to 4 h between two, with no end) and the daily pass that sends every trace again and logs those older than a day: agent (cozy-stack pointer session), to confirm by Crash-- (CTO).
+- Why: a removal that is lost leaves the member her access in the side services, and nothing else tells them once the drive is gone. The trace is written before the sharing changes, so no crash between the two loses it.
+- Privacy: the trace holds the e-mail and the instance of the member. The doctype has no permission for any client, is not replicated, is out of the export of the instance, and goes with it. The logs name the drive only.
+- Limits:
+  - The daily pass is one `@cron` trigger per instance, stored with a trace and deleted by a pass that leaves no trace. A trace whose check cannot be stored, or whose chain of checks broke, waits for it; the operation fails only when neither can be stored.
+  - Each sending carries the same ID and time: a side service may get an event twice, and applies it once by its time.
+- Scope: `model/sharing` (the trace before the operation) and `model/pointer` (the trace, its checks and the `pointer-member-loss` worker).

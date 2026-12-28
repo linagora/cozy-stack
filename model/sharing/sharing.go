@@ -803,6 +803,15 @@ func (s *Sharing) RevokeRecipientByNotification(inst *instance.Instance, m *Memb
 		return ErrInvalidSharing
 	}
 	c := s.FindCredentials(m)
+	// Read and traced while the drive is there: the last recipient gone, it
+	// is deleted.
+	var loss *driveMemberLoss
+	if index := slices.IndexFunc(s.Members, func(o Member) bool { return o.Instance == m.Instance && o.Email == m.Email }); index > 0 {
+		var err error
+		if loss, err = s.traceDriveMemberLoss(inst, index, true); err != nil {
+			return err
+		}
+	}
 	if err := DeleteOAuthClient(inst, m, c); err != nil {
 		return err
 	}
@@ -814,16 +823,13 @@ func (s *Sharing) RevokeRecipientByNotification(inst *instance.Instance, m *Memb
 			return err
 		}
 	}
-	wasReady := m.Status == MemberStatusReady
 	m.Status = MemberStatusRevoked
 	*c = Credentials{}
 
-	// Read while the drive is there: the last recipient gone, it is deleted.
-	s.publishesMemberChanges(inst, true)
 	err := s.NoMoreRecipient(inst)
 	// Told even when the cleanup failed after the revocation was saved: a
 	// lost removal would leave the member her access.
-	s.driveMemberRemoved(inst, m, wasReady)
+	s.tellDriveMemberLoss(inst, loss)
 	return err
 }
 
