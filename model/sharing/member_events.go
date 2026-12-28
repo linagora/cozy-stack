@@ -1,6 +1,9 @@
 package sharing
 
 import (
+	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
@@ -38,12 +41,32 @@ func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChang
 }
 
 // driveMemberRemoved tells the revocation of a member who had accepted: her
-// status is revoked by then, so the caller reads it before.
+// status is revoked by then, so the caller reads it before. Another ready
+// entry of the same person keeps her access: nothing is told.
 func (s *Sharing) driveMemberRemoved(inst *instance.Instance, m *Member, wasReady bool) {
 	at := time.Now().UTC()
-	if wasReady && s.publishesMemberChanges(inst) {
+	if wasReady && !s.HasReadyMember(DriveMemberKey(m)) && s.publishesMemberChanges(inst) {
 		OnDriveMemberChange(inst, s, MemberRemoved, *m, at)
 	}
+}
+
+// DriveMemberKey names the person of a member for the side services: her
+// instance, or her e-mail while she has none.
+func DriveMemberKey(m *Member) string {
+	if m.Instance == "" {
+		return strings.ToLower(m.Email)
+	}
+	if u, err := url.Parse(m.Instance); err == nil && u.Host != "" {
+		return strings.ToLower(u.Host)
+	}
+	return strings.ToLower(m.Instance)
+}
+
+// HasReadyMember tells if a ready member of the sharing has the key.
+func (s *Sharing) HasReadyMember(key string) bool {
+	return slices.ContainsFunc(s.Members, func(m Member) bool {
+		return m.Status == MemberStatusReady && DriveMemberKey(&m) == key
+	})
 }
 
 // publishesMemberChanges tells if the changes of the members of the drive are
