@@ -688,13 +688,17 @@ func (s *Sharing) saveAnswer(inst *instance.Instance, i int, loaded Credentials,
 	}
 	refused := false
 	reconcile := func(latest *Sharing) bool {
-		// Another answer, or a revocation, has been saved meanwhile
+		// Another answer, or a revocation, has been saved meanwhile, or the
+		// member has a token for rights they no longer have.
 		refused = latest.Credentials[i].State != loaded.State ||
-			latest.Credentials[i].InboundClientID != loaded.InboundClientID
+			latest.Credentials[i].InboundClientID != loaded.InboundClientID ||
+			latest.Members[i+1].ReadOnly != s.Members[i+1].ReadOnly
 		if refused {
 			return true
 		}
-		latest.Members[i+1] = s.Members[i+1]
+		// Only what the answer changes: the rest may have changed meanwhile
+		latest.Members[i+1].Status = s.Members[i+1].Status
+		latest.Members[i+1].PublicName = s.Members[i+1].PublicName
 		latest.Credentials[i] = s.Credentials[i]
 		latest.Active = s.Active
 		return false
