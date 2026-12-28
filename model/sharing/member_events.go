@@ -37,18 +37,41 @@ var DriveHoldsPointers func(inst *instance.Instance, s *Sharing, removal bool) (
 func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChange, m *Member) {
 	at := time.Now().UTC()
 	if m.Status == MemberStatusReady && s.publishesMemberChanges(inst, false) {
-		OnDriveMemberChange(inst, s, change, *m, at)
+		OnDriveMemberChange(inst, s, change, s.driveMemberRight(*m), at)
 	}
 }
 
 // driveMemberRemoved tells the revocation of a member who had accepted: her
 // status is revoked by then, so the caller reads it before. Another ready
-// entry of the same person keeps her access: nothing is told.
+// entry of the same person keeps her access: she is told updated, with the
+// right left.
 func (s *Sharing) driveMemberRemoved(inst *instance.Instance, m *Member, wasReady bool) {
 	at := time.Now().UTC()
-	if wasReady && !s.HasReadyMember(DriveMemberKey(m)) && s.publishesMemberChanges(inst, true) {
-		OnDriveMemberChange(inst, s, MemberRemoved, *m, at)
+	if !wasReady || !s.publishesMemberChanges(inst, true) {
+		return
 	}
+	if s.HasReadyMember(DriveMemberKey(m)) {
+		told := s.driveMemberRight(*m)
+		told.Status = MemberStatusReady
+		OnDriveMemberChange(inst, s, MemberUpdated, told, at)
+		return
+	}
+	OnDriveMemberChange(inst, s, MemberRemoved, *m, at)
+}
+
+// driveMemberRight is m with the right the side services give her person:
+// writing if one of her ready entries may write.
+func (s *Sharing) driveMemberRight(m Member) Member {
+	key := DriveMemberKey(&m)
+	for _, o := range s.Members {
+		if o.Status == MemberStatusReady && DriveMemberKey(&o) == key {
+			m.ReadOnly = o.ReadOnly
+			if !o.ReadOnly {
+				return m
+			}
+		}
+	}
+	return m
 }
 
 // DriveMemberKey names the person of a member for the side services: her

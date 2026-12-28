@@ -99,29 +99,82 @@ func TestAnAdditionAndARemovalReadThePointersApart(t *testing.T) {
 	require.Equal(t, []MemberChange{MemberRemoved}, changes)
 }
 
+type toldChange struct {
+	change   MemberChange
+	email    string
+	readOnly bool
+	status   string
+}
+
+func recordTold(t *testing.T) *[]toldChange {
+	t.Helper()
+	var told []toldChange
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _ time.Time) {
+		told = append(told, toldChange{change, m.Email, m.ReadOnly, m.Status})
+	}
+	t.Cleanup(func() { OnDriveMemberChange = nil })
+	return &told
+}
+
+// bobTwice is a drive where bob has two entries under two e-mails, the
+// first one writing, and an invitation of his instance not accepted yet.
+func bobTwice() *Sharing {
+	return &Sharing{Owner: true, Drive: true, Members: []Member{
+		{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+		{Status: MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@example.com"},
+		{Status: MemberStatusReady, Instance: "https://BOB.example.net/", Email: "bob@work.example.com", ReadOnly: true},
+		{Status: MemberStatusPendingInvitation, Instance: "https://bob.example.net", Email: "bob@home.example.com"},
+	}}
+}
+
+func revokeEntry(s *Sharing, index int) {
+	s.Members[index].Status = MemberStatusRevoked
+	s.driveMemberRemoved(nil, &s.Members[index], true)
+}
+
 // A person in the drive under two entries keeps her access when one is
-// revoked: no removal is told. Her entries are found by her instance, or by
-// her e-mail while she has none.
+// revoked: no removal is told, but the right her other entries give. Her
+// entries are found by her instance, or by her e-mail while she has none.
 func TestARemovalIsNotToldWhileAnotherEntryHasTheSameInstance(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
-	var changes []MemberChange
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) {
-		changes = append(changes, change)
-	}
-	t.Cleanup(func() { OnDriveMemberChange = nil })
-	s := &Sharing{Owner: true, Drive: true, Members: []Member{
-		{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
-		{Status: MemberStatusRevoked, Instance: "https://bob.example.net", Email: "bob@example.com"},
-		{Status: MemberStatusReady, Instance: "https://BOB.example.net/", Email: "bob@work.example.com"},
-	}}
-	s.driveMemberRemoved(nil, &s.Members[1], true)
-	require.Empty(t, changes, "bob is still in the drive")
 
-	s.Members[2].Status = MemberStatusRevoked
-	s.driveMemberRemoved(nil, &s.Members[2], true)
-	require.Equal(t, []MemberChange{MemberRemoved}, changes)
+	// The writing entry goes first: the read-only one is left.
+	told := recordTold(t)
+	s := bobTwice()
+	revokeEntry(s, 1)
+	revokeEntry(s, 2)
+	require.Equal(t, []toldChange{
+		{MemberUpdated, "bob@example.com", true, MemberStatusReady},
+		{MemberRemoved, "bob@work.example.com", true, MemberStatusRevoked},
+	}, *told, "the invitation not accepted gives no right")
+
+	// The other order: the writing entry is left, so is the writing.
+	told = recordTold(t)
+	s = bobTwice()
+	revokeEntry(s, 2)
+	revokeEntry(s, 1)
+	require.Equal(t, []toldChange{
+		{MemberUpdated, "bob@work.example.com", false, MemberStatusReady},
+		{MemberRemoved, "bob@example.com", false, MemberStatusRevoked},
+	}, *told)
 
 	require.Equal(t, "bob.example.net", DriveMemberKey(&Member{Instance: "https://Bob.example.net"}))
 	require.Equal(t, "carol@example.com", DriveMemberKey(&Member{Email: "Carol@example.com"}))
+}
+
+// An entry that accepts, or whose read-only flag changes, is told with the
+// widest right of the ready entries of her person.
+func TestAMemberIsToldTheWidestRightOfHerEntries(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	told := recordTold(t)
+	s := bobTwice()
+	s.driveMemberChanged(nil, MemberAdded, &s.Members[2])
+	s.Members[1].ReadOnly = true
+	s.driveMemberChanged(nil, MemberUpdated, &s.Members[1])
+	require.Equal(t, []toldChange{
+		{MemberAdded, "bob@work.example.com", false, MemberStatusReady},
+		{MemberUpdated, "bob@example.com", true, MemberStatusReady},
+	}, *told)
 }

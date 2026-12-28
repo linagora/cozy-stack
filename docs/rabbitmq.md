@@ -499,8 +499,10 @@ request reads whether the drive holds such a pointer once per operation,
 before a revocation deletes the drive, and the `pointer-events` job
 publishes what was pushed. The service gives the members of the drive the
 documents of the drive. It knows a member by the host of `member`, and by
-`email` only while she has no instance. No `.removed.v1` is published for an
-entry revoked while another ready entry of the drive has the same instance.
+`email` only while she has no instance. Each event tells the widest right of
+the ready entries of that instance. An entry revoked while another ready entry
+of the drive has the same instance is published as `.updated.v1`, with the
+status `ready` and the right left, not as `.removed.v1`.
 The logs name the drive only.
 
 The publisher selects the instance context's RabbitMQ node, falling back
