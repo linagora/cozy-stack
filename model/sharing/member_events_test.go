@@ -1,6 +1,7 @@
 package sharing
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -46,14 +47,16 @@ func TestDriveMemberChangedOnlyForAMemberWhoAccepted(t *testing.T) {
 		changes = append(changes, change)
 	}
 	t.Cleanup(func() { OnDriveMemberChange = nil })
-	s := &Sharing{Owner: true, Drive: true}
-	invitee := &Member{Email: "carol@example.com", Status: MemberStatusPendingInvitation}
-	revoked := &Member{Instance: "https://bob.example.net", Email: "bob@example.com", Status: MemberStatusRevoked}
+	s := &Sharing{Owner: true, Drive: true, Members: []Member{
+		{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+		{Email: "carol@example.com", Status: MemberStatusPendingInvitation},
+		{Instance: "https://bob.example.net", Email: "bob@example.com", Status: MemberStatusReady},
+	}}
 
-	s.driveMemberChanged(nil, MemberUpdated, invitee)
-	s.driveMemberRemoved(nil, invitee, false)
+	s.driveMemberChanged(nil, MemberUpdated, &s.Members[1])
+	revokeEntry(s, 1)
 	require.Empty(t, changes)
-	s.driveMemberRemoved(nil, revoked, true)
+	revokeEntry(s, 2)
 	require.Equal(t, []MemberChange{MemberRemoved}, changes)
 }
 
@@ -88,14 +91,15 @@ func TestAnAdditionAndARemovalReadThePointersApart(t *testing.T) {
 	}
 	DriveHoldsPointers = func(_ *instance.Instance, _ *Sharing, removal bool) (bool, error) { return removal, nil }
 	t.Cleanup(func() { OnDriveMemberChange, DriveHoldsPointers = nil, nil })
-	s := &Sharing{Owner: true, Drive: true}
-	m := &Member{Instance: "https://bob.example.net", Email: "bob@example.com", Status: MemberStatusReady}
+	s := &Sharing{Owner: true, Drive: true, Members: []Member{
+		{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+		{Instance: "https://bob.example.net", Email: "bob@example.com", Status: MemberStatusReady},
+	}}
 
-	s.driveMemberChanged(nil, MemberAdded, m)
-	m.Status = MemberStatusRevoked
-	s.driveMemberRemoved(nil, m, true)
-	m.Status = MemberStatusReady
-	s.driveMemberChanged(nil, MemberUpdated, m)
+	s.driveMemberChanged(nil, MemberAdded, &s.Members[1])
+	revokeEntry(s, 1)
+	s.Members[1].Status = MemberStatusReady
+	s.driveMemberChanged(nil, MemberUpdated, &s.Members[1])
 	require.Equal(t, []MemberChange{MemberRemoved}, changes)
 }
 
@@ -127,9 +131,38 @@ func bobTwice() *Sharing {
 	}}
 }
 
+// revokeEntry traces the loss, revokes the entry, then tells it, as
+// revokeMember does.
 func revokeEntry(s *Sharing, index int) {
+	loss, err := s.traceDriveMemberLoss(nil, index, true)
+	if err != nil {
+		panic(err)
+	}
 	s.Members[index].Status = MemberStatusRevoked
-	s.driveMemberRemoved(nil, &s.Members[index], true)
+	s.tellDriveMemberLoss(nil, loss)
+}
+
+// A trace that cannot be written fails the operation, before anything is
+// changed, and nothing is told.
+func TestALossIsNeverDoneUntraced(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	told := recordTold(t)
+	down := errors.New("couchdb is down")
+	var traced []MemberChange
+	TraceDriveMemberLoss = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) error {
+		traced = append(traced, change)
+		return down
+	}
+	t.Cleanup(func() { TraceDriveMemberLoss = nil })
+	s := bobTwice()
+	_, err := s.traceDriveMemberLoss(nil, 2, false)
+	require.ErrorIs(t, err, down)
+	_, err = s.traceDriveMemberLoss(nil, 1, true)
+	require.ErrorIs(t, err, down)
+	require.Equal(t, []MemberChange{MemberUpdated, MemberUpdated}, traced, "a right lowered and an entry revoked are traced")
+	require.Empty(t, *told)
+	require.Equal(t, MemberStatusReady, s.Members[1].Status)
 }
 
 // A person in the drive under two entries keeps her access when one is
@@ -161,6 +194,46 @@ func TestARemovalIsNotToldWhileAnotherEntryHasTheSameInstance(t *testing.T) {
 
 	require.Equal(t, "bob.example.net", DriveMemberKey(&Member{Instance: "https://Bob.example.net"}))
 	require.Equal(t, "carol@example.com", DriveMemberKey(&Member{Email: "Carol@example.com"}))
+}
+
+// The side services apply each event to the e-mail of the entry: two entries
+// under the same e-mail and instance are told as one person, or the change of
+// one would take the right of the other away.
+func TestTwoEntriesUnderOneEmailAreToldAsOnePerson(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	twice := func() *Sharing {
+		return &Sharing{Owner: true, Drive: true, Members: []Member{
+			{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+			{Status: MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@example.com"},
+			{Status: MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@example.com", ReadOnly: true},
+		}}
+	}
+
+	told := recordTold(t)
+	s := twice()
+	revokeEntry(s, 2)
+	require.Equal(t, []toldChange{{MemberUpdated, "bob@example.com", false, MemberStatusReady}}, *told,
+		"the read-only entry goes, the writing stays")
+
+	told = recordTold(t)
+	s = twice()
+	revokeEntry(s, 1)
+	revokeEntry(s, 2)
+	require.Equal(t, []toldChange{
+		{MemberUpdated, "bob@example.com", true, MemberStatusReady},
+		{MemberRemoved, "bob@example.com", true, MemberStatusRevoked},
+	}, *told)
+
+	told = recordTold(t)
+	s = twice()
+	s.Members[2].ReadOnly = false
+	loss, err := s.traceDriveMemberLoss(nil, 1, false)
+	require.NoError(t, err)
+	s.Members[1].ReadOnly = true
+	s.tellDriveMemberLoss(nil, loss)
+	require.Equal(t, []toldChange{{MemberUpdated, "bob@example.com", false, MemberStatusReady}}, *told,
+		"the other entry still writes")
 }
 
 // An entry that accepts, or whose read-only flag changes, is told with the
