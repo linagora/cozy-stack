@@ -1,9 +1,13 @@
 package pointer
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/cozy/cozy-stack/client/auth"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -56,7 +60,7 @@ func TestARevocationLeavesATraceUntilItsEventIsSent(t *testing.T) {
 	pushed := events()
 	require.Len(t, pushed, 1)
 	require.Equal(t, losses[0].EventID, pushed[0].ID)
-	require.Equal(t, losses[0].DocID, pushed[0].Trace)
+	require.Equal(t, losses[0].DocID, lossTraceID(pushed[0].ID))
 
 	pub := &fakePublisher{}
 	require.NoError(t, runJob(t, inst, WorkerEvents, &pushed[0], pub, workEvent))
@@ -86,6 +90,19 @@ func TestALostRemovalIsSentAgainByItsCheck(t *testing.T) {
 	require.True(t, pushed[0].Time.Equal(event.Time))
 	require.Equal(t, rabbitmq.RoutingKeyDriveMemberRemoved, event.Type)
 	require.Empty(t, memberLosses(t, inst))
+}
+
+// A removal told under two e-mails gets a trace and an ID for each.
+func TestARemovalUnderTwoEmailsIsTracedTwice(t *testing.T) {
+	inst, s, events := drivePointerSharing(t)
+	s.Members = append(s.Members, sharing.Member{Status: sharing.MemberStatusRevoked, Instance: "https://bob.example.net", Email: "bob@work.example.com"})
+	require.NoError(t, couchdb.UpdateDoc(inst, s))
+	require.NoError(t, s.RevokeMember(inst, 1))
+	pushed := events()
+	require.Len(t, pushed, 2)
+	require.NotEqual(t, pushed[0].ID, pushed[1].ID)
+	require.ElementsMatch(t, []string{"bob@example.com", "bob@work.example.com"}, []string{pushed[0].Member.Email, pushed[1].Member.Email})
+	require.Len(t, memberLosses(t, inst), 2)
 }
 
 // Invited again and ready since, the member is not removed by a stale trace.
@@ -163,6 +180,97 @@ func runDailyPass(t *testing.T, inst *instance.Instance, pub *fakePublisher) err
 	defer cancel()
 	ctx.Publisher = pub
 	return checkMemberLoss(ctx)
+}
+
+// lossChecksIn are the delays of the checks stored for the trace.
+func lossChecksIn(t *testing.T, inst *instance.Instance, trace string) []time.Duration {
+	t.Helper()
+	triggers, err := job.System().GetAllTriggers(inst)
+	require.NoError(t, err)
+	var delays []time.Duration
+	for _, tr := range triggers {
+		infos := tr.Infos()
+		var check lossCheck
+		if infos.Type != "@in" || infos.WorkerType != WorkerMemberLoss || json.Unmarshal(infos.Message, &check) != nil || check.Trace != trace {
+			continue
+		}
+		delays = append(delays, check.Delay)
+	}
+	return delays
+}
+
+// A check that cannot send stores the next one, twice as late, up to 4 h.
+func TestAFailedCheckStoresTheNextOne(t *testing.T) {
+	inst, s, _ := drivePointerSharing(t)
+	require.NoError(t, s.RevokeMember(inst, 1))
+	loss := memberLosses(t, inst)[0]
+	require.Equal(t, []time.Duration{firstLossCheck}, lossChecksIn(t, inst, loss.DocID))
+
+	for _, delays := range [][2]time.Duration{{firstLossCheck, 2 * firstLossCheck}, {3 * time.Hour, lastLossCheck}, {lastLossCheck, lastLossCheck}} {
+		down := &fakePublisher{errs: []error{rabbitmq.ErrPublishReturned}}
+		require.NoError(t, runJob(t, inst, WorkerMemberLoss, &lossCheck{Trace: loss.DocID, Delay: delays[0]}, down, checkMemberLoss))
+		require.Contains(t, lossChecksIn(t, inst, loss.DocID), delays[1], "after %s", delays[0])
+	}
+}
+
+// A trace that cannot be written fails each caller, and the sharing in
+// CouchDB keeps the member.
+func TestEachCallerFailsWhenTheTraceCannotBeWritten(t *testing.T) {
+	down := errors.New("couchdb is down")
+	for name, call := range map[string]func(*instance.Instance, *sharing.Sharing) error{
+		"RevokeMember":    func(inst *instance.Instance, s *sharing.Sharing) error { return s.RevokeMember(inst, 1) },
+		"AddReadOnlyFlag": func(inst *instance.Instance, s *sharing.Sharing) error { return s.AddReadOnlyFlag(inst, 3) },
+		"RevokeRecipientByNotification": func(inst *instance.Instance, s *sharing.Sharing) error {
+			return s.RevokeRecipientByNotification(inst, &s.Members[1])
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst, s, events := drivePointerSharing(t)
+			write := sharing.WriteDriveMemberTrace
+			sharing.WriteDriveMemberTrace = func(*instance.Instance, *sharing.Sharing, sharing.MemberChange, sharing.Member, time.Time) error {
+				return down
+			}
+			t.Cleanup(func() { sharing.WriteDriveMemberTrace = write })
+
+			require.ErrorIs(t, call(inst, s), down)
+			saved, err := sharing.FindSharing(inst, s.SID)
+			require.NoError(t, err)
+			require.Equal(t, sharing.MemberStatusReady, saved.Members[1].Status)
+			require.False(t, saved.Members[3].ReadOnly)
+			require.Empty(t, events())
+		})
+	}
+}
+
+// Two revocations at the same time of the two entries of one person: the
+// one that saves second reads the sharing again, and tells the removals.
+func TestOverlappingRevocationsTellTheRemovals(t *testing.T) {
+	inst, s, events := drivePointerSharing(t)
+	s.Members = append(s.Members, sharing.Member{Status: sharing.MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@work.example.com", ReadOnly: true})
+	s.Credentials = append(s.Credentials, sharing.Credentials{AccessToken: &auth.AccessToken{}})
+	require.NoError(t, couchdb.UpdateDoc(inst, s))
+	first, err := sharing.FindSharing(inst, s.SID)
+	require.NoError(t, err)
+	second, err := sharing.FindSharing(inst, s.SID)
+	require.NoError(t, err)
+
+	require.NoError(t, first.RevokeMember(inst, 1))
+	require.NoError(t, second.RevokeMember(inst, 4))
+
+	var removed []string
+	for _, e := range events() {
+		if e.Type == rabbitmq.RoutingKeyDriveMemberRemoved {
+			removed = append(removed, e.Member.Email)
+		}
+	}
+	require.ElementsMatch(t, []string{"bob@example.com", "bob@work.example.com"}, removed)
+
+	// The update traced by the first, read before the second, is stale.
+	pub := &fakePublisher{}
+	for _, loss := range memberLosses(t, inst) {
+		require.NoError(t, runJob(t, inst, WorkerMemberLoss, &lossCheck{Trace: loss.DocID, Delay: firstLossCheck}, pub, checkMemberLoss))
+	}
+	require.ElementsMatch(t, []string{rabbitmq.RoutingKeyDriveMemberRemoved, rabbitmq.RoutingKeyDriveMemberRemoved}, sentTypes(pub))
 }
 
 // Without RabbitMQ for the context, nobody reads the events: the trace goes.

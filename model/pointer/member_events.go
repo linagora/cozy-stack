@@ -51,9 +51,9 @@ func memberChanged(inst *instance.Instance, s *sharing.Sharing, change sharing.M
 	}
 	// The ID a trace of the change would send it again under, if the change
 	// took a right away.
-	id := memberEventID(s.SID, sharing.DriveMemberKey(&m), string(change), at)
+	id := memberEventID(s.SID, &m, change, at)
 	data := memberDataOf(inst, s, m)
-	msg := &eventMessage{ID: id, Type: memberEventTypes[change], Time: at, Member: &data, Trace: lossTraceID(id)}
+	msg := &eventMessage{ID: id, Type: memberEventTypes[change], Time: at, Member: &data}
 	raw, err := job.NewMessage(msg)
 	if err == nil {
 		_, err = job.System().PushJob(inst, &job.JobRequest{WorkerType: WorkerEvents, Message: raw})

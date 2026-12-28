@@ -489,8 +489,9 @@ With `pointers.member_events: true` (off by default), the owner of a shared
 drive that holds a pointer of a mime type of a configured sender publishes `com.twake.drive.sharing.member.added.v1` when
 a member accepts, `.updated.v1` when she gets or loses the read-only flag,
 and `.removed.v1` when she is revoked or leaves, also when the drive is
-being removed. A removal is published whether or not an app of the
-instance still declares the mime type.
+being removed. What a revocation tells is published whether or not an app
+of the instance still declares the mime type; an acceptance and a read-only
+flag keep that check.
 Only a member who has accepted is published: an invitation, and its
 revocation, are not. `time` is when the change is saved; `data` has
 `sharing_id`, `instance` (the owner), `owner: true`, `drive: true`,
@@ -498,17 +499,31 @@ revocation, are not. `time` is when the change is saved; `data` has
 request reads whether the drive holds such a pointer once per operation,
 before a revocation deletes the drive, and the `pointer-events` job
 publishes what was pushed. The service gives the members of the drive the
-documents of the drive. It knows a member by the host of `member`, and by
-`email` only while she has no instance. Each event tells the widest right of
-the ready entries of that instance. An entry revoked while another ready entry
-of the drive has the same instance is published as `.updated.v1`, with the
-status `ready` and the right left, not as `.removed.v1`.
-A revocation and a read-only flag added first write a trace in
-`io.cozy.pointers.syncs`, and fail if it cannot be written. The
+documents of the drive, and keeps one member per `email`.
+
+The events are the changes of the table of the members the service should
+keep, read before and after each operation:
+
+- Two entries with the same instance (the host of `member`) or the same
+  `email` are one person.
+- A row is the `email` of a ready entry, or of a revoked entry whose person
+  still has a ready entry.
+- A row tells the right and the `member` of one ready entry of the person
+  of an entry with its e-mail, a ready one while there is one: a writing
+  one if any, else one with that e-mail.
+- A row that goes is published as `.removed.v1`, one event ID per e-mail.
+  A row whose right or `member` changes is published as `.updated.v1`, with
+  the status `ready`. A row that comes, or gets the writing, is published
+  only when a ready entry has its e-mail.
+
+A revocation and a read-only flag added first write a trace of each event
+in `io.cozy.pointers.syncs`, and fail if one cannot be written. On a
+conflict, the table is read again on the saved sharing. The
 `pointer-member-loss` worker sends its event again, under the same ID and
 time, until RabbitMQ confirms it: 10 minutes after the trace, then twice as
-long each time up to 4 hours, and in a daily pass. A removal whose member is
-ready again, or a lowered right while she still writes, is not sent.
+long each time up to 4 hours, and in a daily pass. An event is sent only
+while the table still tells it: a removal whose row came back, or an update
+whose row changed since, is not sent. A drive gone keeps its removals only.
 The logs name the drive only.
 
 The publisher selects the instance context's RabbitMQ node, falling back

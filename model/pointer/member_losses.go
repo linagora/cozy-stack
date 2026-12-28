@@ -41,7 +41,6 @@ type memberLoss struct {
 	DocRev  string     `json:"_rev,omitempty"`
 	EventID string     `json:"event_id"`
 	Type    string     `json:"type"`
-	Key     string     `json:"key"`
 	At      time.Time  `json:"at"`
 	Member  memberData `json:"member"`
 }
@@ -53,7 +52,7 @@ func (l *memberLoss) SetID(id string)    { l.DocID = id }
 func (l *memberLoss) SetRev(rev string)  { l.DocRev = rev }
 func (l *memberLoss) Clone() couchdb.Doc { c := *l; return &c }
 func (l *memberLoss) message() *eventMessage {
-	return &eventMessage{ID: l.EventID, Type: l.Type, Time: l.At, Member: &l.Member, Trace: l.DocID}
+	return &eventMessage{ID: l.EventID, Type: l.Type, Time: l.At, Member: &l.Member}
 }
 
 type lossCheck struct {
@@ -63,7 +62,7 @@ type lossCheck struct {
 }
 
 func init() {
-	sharing.TraceDriveMemberLoss = traceMemberLoss
+	sharing.WriteDriveMemberTrace = traceMemberLoss
 	job.AddWorker(&job.WorkerConfig{
 		WorkerType:  WorkerMemberLoss,
 		Concurrency: runtime.NumCPU(),
@@ -77,9 +76,11 @@ func init() {
 }
 
 // memberEventID is the stable ID of the event of a change of a member: a
-// trace sends it again under the same ID.
-func memberEventID(sid, key, change string, at time.Time) string {
-	return uuid.NewV5(pointerNamespace, "member\x00"+sid+"\x00"+key+"\x00"+change+"\x00"+at.Format(time.RFC3339Nano)).String()
+// trace sends it again under the same ID. A removal told under several
+// e-mails gets one ID per e-mail.
+func memberEventID(sid string, m *sharing.Member, change sharing.MemberChange, at time.Time) string {
+	name := strings.Join([]string{"member", sid, sharing.DriveMemberKey(m), strings.ToLower(m.Email), string(change), at.Format(time.RFC3339Nano)}, "\x00")
+	return uuid.NewV5(pointerNamespace, name).String()
 }
 
 func lossTraceID(eventID string) string { return lossPrefix + eventID }
@@ -91,9 +92,8 @@ func traceMemberLoss(inst *instance.Instance, s *sharing.Sharing, change sharing
 	if err != nil {
 		return err
 	}
-	key := sharing.DriveMemberKey(&m)
-	id := memberEventID(s.SID, key, string(change), at)
-	loss := &memberLoss{DocID: lossTraceID(id), EventID: id, Type: memberEventTypes[change], Key: key, At: at,
+	id := memberEventID(s.SID, &m, change, at)
+	loss := &memberLoss{DocID: lossTraceID(id), EventID: id, Type: memberEventTypes[change], At: at,
 		Member: memberDataOf(full, s, m)}
 	if err := couchdb.CreateNamedDocWithDB(full, loss); err != nil && !couchdb.IsConflictError(err) {
 		return err
@@ -235,7 +235,10 @@ func sendMemberLoss(ctx *job.TaskContext, id string) (bool, error) {
 	if err != nil && !couchdb.IsNotFoundError(err) {
 		return false, err
 	}
-	if err == nil && loss.staleIn(s) {
+	if err != nil {
+		s = nil
+	}
+	if loss.staleIn(s) {
 		return true, dropMemberLoss(inst, id)
 	}
 	// Sent, or no RabbitMQ for the context: nobody would read it.
@@ -245,13 +248,21 @@ func sendMemberLoss(ctx *job.TaskContext, id string) (bool, error) {
 	return true, dropMemberLoss(inst, id)
 }
 
-// staleIn tells if the sharing no longer has the loss: the member is back,
-// or still writes because the operation failed after its trace.
+// staleIn tells if the table of the drive no longer says what the trace
+// says: the e-mail is back for a removal, or its row differs for an update,
+// as when the operation failed after its trace. A drive gone (s is nil)
+// keeps the removals only.
 func (l *memberLoss) staleIn(s *sharing.Sharing) bool {
-	if l.Type == rabbitmq.RoutingKeyDriveMemberRemoved {
-		return s.HasReadyMember(l.Key)
+	removed := l.Type == rabbitmq.RoutingKeyDriveMemberRemoved
+	if s == nil {
+		return !removed
 	}
-	return l.Member.ReadOnly && s.HasWritingMember(l.Key)
+	row, ok := s.DriveMemberRow(&sharing.Member{Instance: l.Member.Member, Email: l.Member.Email})
+	if removed {
+		return ok
+	}
+	return !ok || row.ReadOnly != l.Member.ReadOnly ||
+		sharing.DriveMemberKey(&sharing.Member{Instance: row.Instance}) != sharing.DriveMemberKey(&sharing.Member{Instance: l.Member.Member})
 }
 
 // dropMemberLoss deletes a trace whose event is sent.
