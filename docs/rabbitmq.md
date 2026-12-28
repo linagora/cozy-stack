@@ -630,7 +630,10 @@ requires it.
 - `trash` and `restore` move the pointer to the trash and back, and write
   their `asOf` even when it is already there. `remove` destroys every empty
   personal pointer of the document, the trash included; a pointer given a
-  content keeps it and only loses its identity.
+  content keeps it and only loses its identity. The move route does not
+  date the file: a `remove` read before a pointer is moved out of a drive,
+  and delivered after, destroys the moved pointer. The document is not
+  touched.
 - The same command delivered again writes nothing.
 - A `remove` leaves a tombstone with its `asOf`: an `ensure` read before it
   and delivered after it creates nothing.
