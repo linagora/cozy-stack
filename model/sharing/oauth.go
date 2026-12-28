@@ -2,6 +2,7 @@ package sharing
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -310,12 +311,61 @@ func CreateOAuthClient(inst *instance.Instance, m *Member) (*oauth.Client, error
 	return &cli, nil
 }
 
-// DeleteOAuthClient removes the client associated to the given member
+// DeleteOAuthClient removes the client associated to the given member, and the
+// previous ones that could not be deleted before. All are tried: those that
+// remain stay on the credentials, and the first error is returned.
 func DeleteOAuthClient(inst *instance.Instance, m *Member, cred *Credentials) error {
 	if m.Instance == "" {
 		return ErrInvalidURL
 	}
-	clientID := cred.InboundClientID
+	// The current client first: it is the one that gives the member access.
+	firstErr := deleteClient(inst, cred.InboundClientID)
+	var remaining []string
+	for _, clientID := range cred.PreviousInboundClientIDs {
+		if err := deleteClient(inst, clientID); err != nil {
+			remaining = append(remaining, clientID)
+			firstErr = cmp.Or(firstErr, err)
+		}
+	}
+	cred.PreviousInboundClientIDs = remaining
+	return firstErr
+}
+
+// deletePreviousClients deletes the clients that the answers of the member i+1
+// replaced. An ID stays on the credentials until its client is gone, so that
+// the next answer or a revocation deletes it.
+func (s *Sharing) deletePreviousClients(inst *instance.Instance, i int) {
+	log := inst.Logger().WithNamespace("sharing")
+	var gone []string
+	for _, clientID := range s.Credentials[i].PreviousInboundClientIDs {
+		if err := deleteClient(inst, clientID); err != nil {
+			log.Warnf("Cannot delete the previous client of the member: %s", err)
+			continue
+		}
+		gone = append(gone, clientID)
+	}
+	if len(gone) == 0 {
+		return
+	}
+	forget := func(latest *Sharing) bool {
+		if i >= len(latest.Credentials) {
+			return true
+		}
+		latest.Credentials[i].PreviousInboundClientIDs = slices.DeleteFunc(
+			slices.Clone(latest.Credentials[i].PreviousInboundClientIDs),
+			func(id string) bool { return slices.Contains(gone, id) })
+		return false
+	}
+	forget(s)
+	if err := updateSharingWithConflictRetry(inst, s, 3, forget); err != nil {
+		log.Warnf("Cannot forget the previous clients of the member: %s", err)
+	}
+}
+
+// deleteClient is replaced by the tests.
+var deleteClient = deleteClientByID
+
+func deleteClientByID(inst *instance.Instance, clientID string) error {
 	if clientID == "" {
 		return nil
 	}
@@ -768,15 +818,15 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 			}
 			ac.Credentials.AccessToken = token
 
-			// A revocation deletes only the last client of the member
-			if err := DeleteOAuthClient(inst, &member, &c); err != nil {
-				return nil, err
-			}
-
 			s.Members[i+1] = member
 			s.Credentials[i].Client = creds.Client
 			s.Credentials[i].AccessToken = creds.AccessToken
 			s.Credentials[i].InboundClientID = cli.ClientID
+			// Saved with the answer: the member syncs with the previous client
+			// until then, and a revocation must find it after.
+			if c.InboundClientID != "" {
+				s.Credentials[i].PreviousInboundClientIDs = append(slices.Clone(c.PreviousInboundClientIDs), c.InboundClientID)
+			}
 
 			// Update the contact to fill the name if missing
 			if email := s.Members[i+1].Email; email != "" {
@@ -797,6 +847,7 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 				}
 				return nil, err
 			}
+			s.deletePreviousClients(inst, i)
 			if creds.Bitwarden != nil {
 				if err := s.SaveBitwarden(inst, &s.Members[i+1], creds.Bitwarden); err != nil {
 					// The answer is saved: a CouchDB conflict sent as it is would

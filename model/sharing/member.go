@@ -150,6 +150,10 @@ type Credentials struct {
 	// InboundClientID is the OAuth ClientID used for authentifying incoming
 	// requests from the member
 	InboundClientID string `json:"inbound_client_id,omitempty"`
+
+	// PreviousInboundClientIDs are the clients of older answers that are
+	// still to delete
+	PreviousInboundClientIDs []string `json:"previous_inbound_client_ids,omitempty"`
 }
 
 // AddGroupsAndContacts adds a list of contacts on the sharer cozy

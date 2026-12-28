@@ -577,6 +577,32 @@ func TestProcessAnswerTwice(t *testing.T) {
 		require.Equal(t, before, countClients(), "the client of the refused answer is deleted")
 	})
 
+	t.Run("a second answer that is not saved", func(t *testing.T) {
+		deadline := answerDeadline
+		answerDeadline = 200 * time.Millisecond
+		t.Cleanup(func() { answerDeadline = deadline })
+		s := newSharing()
+		ac, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+		old := find(s).Credentials[0].InboundClientID
+		mu := s.ownerAnswersLock(inst)
+		require.NoError(t, mu.Lock())
+		defer mu.Unlock()
+
+		scopes["retry"] = consts.Sharings + ":ALL:" + s.SID
+		before := countClients()
+		_, err = find(s).ProcessAnswer(inst, answer("retry"))
+		require.ErrorIs(t, err, lock.ErrTooManyRetries)
+
+		require.Equal(t, before, countClients())
+		require.Equal(t, old, find(s).Credentials[0].InboundClientID)
+		cli, err := oauth.FindClient(inst, old)
+		require.NoError(t, err, "the member still syncs with the client of the first answer")
+		cli.CouchID = cli.ClientID
+		_, valid := cli.ValidToken(inst, consts.AccessTokenAudience, ac.AccessToken.AccessToken)
+		require.True(t, valid)
+	})
+
 	t.Run("set read-only meanwhile", func(t *testing.T) {
 		s := newSharing()
 		stale := find(s)
@@ -608,6 +634,81 @@ func TestProcessAnswerTwice(t *testing.T) {
 		checkKept(s, "first")
 		require.Equal(t, "Bob", find(s).Members[1].Name)
 		require.Equal(t, []int{0}, find(s).Members[1].Groups)
+	})
+
+	// A second answer whose previous client cannot be deleted.
+	answerTwice := func(t *testing.T) (*Sharing, string) {
+		s := newSharing()
+		_, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+		old := find(s).Credentials[0].InboundClientID
+
+		deleteClient = func(inst *instance.Instance, clientID string) error {
+			if clientID == old {
+				return errors.New("couchdb is down")
+			}
+			return deleteClientByID(inst, clientID)
+		}
+		defer func() { deleteClient = deleteClientByID }()
+		scopes["retry"] = consts.Sharings + ":ALL:" + s.SID
+		_, err = find(s).ProcessAnswer(inst, answer("retry"))
+		require.NoError(t, err, "the answer is saved")
+		return s, old
+	}
+
+	t.Run("previous client not deleted, then revoked", func(t *testing.T) {
+		before := countClients()
+		s, _ := answerTwice(t)
+		require.Equal(t, before+2, countClients())
+
+		require.NoError(t, find(s).RevokeMember(inst, 1))
+		require.Equal(t, before, countClients())
+	})
+
+	t.Run("revoked while the previous client cannot be deleted", func(t *testing.T) {
+		before := countClients()
+		s, old := answerTwice(t)
+		current := find(s).Credentials[0].InboundClientID
+
+		deleteClient = func(inst *instance.Instance, clientID string) error {
+			if clientID == old {
+				return errors.New("couchdb is down")
+			}
+			return deleteClientByID(inst, clientID)
+		}
+		defer func() { deleteClient = deleteClientByID }()
+		require.Error(t, find(s).RevokeMember(inst, 1))
+		_, err := oauth.FindClient(inst, current)
+		require.True(t, couchdb.IsNotFoundError(err), "the access of the member is cut, got %v", err)
+
+		deleteClient = deleteClientByID
+		require.NoError(t, find(s).RevokeMember(inst, 1))
+		require.Equal(t, before, countClients())
+	})
+
+	t.Run("previous client not deleted, then answered again", func(t *testing.T) {
+		s, old := answerTwice(t)
+
+		scopes["again"] = consts.Sharings + ":ALL:" + s.SID
+		_, err := find(s).ProcessAnswer(inst, answer("again"))
+		require.NoError(t, err)
+
+		_, err = oauth.FindClient(inst, old)
+		require.True(t, couchdb.IsNotFoundError(err), "got %v", err)
+		require.Empty(t, find(s).Credentials[0].PreviousInboundClientIDs)
+	})
+
+	t.Run("credentials saved without previous clients", func(t *testing.T) {
+		before := countClients()
+		s := newSharing()
+		_, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+		var doc couchdb.JSONDoc
+		require.NoError(t, couchdb.GetDoc(inst, consts.Sharings, s.SID, &doc))
+		require.NotContains(t, doc.M["credentials"].([]interface{})[0], "previous_inbound_client_ids")
+
+		require.NoError(t, find(s).RevokeMember(inst, 1))
+		require.Equal(t, before, countClients())
 	})
 
 	t.Run("revoked meanwhile", func(t *testing.T) {
