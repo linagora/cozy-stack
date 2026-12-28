@@ -497,7 +497,10 @@ revocation, are not. `time` is when the change is saved; `data` has
 request reads whether the drive holds such a pointer once per operation,
 before a revocation deletes the drive, and the `pointer-events` job
 publishes what was pushed. The service gives the members of the drive the
-documents of the drive. The logs name the drive only.
+documents of the drive. It knows a member by the host of `member`, and by
+`email` only while she has no instance. No `.removed.v1` is published for an
+entry revoked while another ready entry of the drive has the same instance.
+The logs name the drive only.
 
 The publisher selects the instance context's RabbitMQ node, falling back
 to `default` if no exact match exists. Restrict who can publish and consume
