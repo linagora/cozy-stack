@@ -577,6 +577,39 @@ func TestProcessAnswerTwice(t *testing.T) {
 		require.Equal(t, before, countClients(), "the client of the refused answer is deleted")
 	})
 
+	t.Run("set read-only meanwhile", func(t *testing.T) {
+		s := newSharing()
+		stale := find(s)
+		require.NoError(t, find(s).AddReadOnlyFlag(inst, 1))
+
+		before := countClients()
+		ac, err := stale.ProcessAnswer(inst, answer("first"))
+		require.ErrorIs(t, err, ErrAlreadyAccepted, "the token was made for a member who can write")
+		require.Nil(t, ac)
+		require.True(t, find(s).Members[1].ReadOnly)
+		require.Equal(t, before, countClients())
+
+		ac, err = find(s).ProcessAnswer(inst, answer("second"))
+		require.NoError(t, err)
+		require.Equal(t, consts.Sharings+":GET:"+s.SID, ac.AccessToken.Scope)
+		require.True(t, find(s).Members[1].ReadOnly)
+	})
+
+	t.Run("member changed meanwhile", func(t *testing.T) {
+		s := newSharing()
+		stale := find(s)
+		changed := find(s)
+		changed.Members[1].Name = "Bob"
+		changed.Members[1].Groups = []int{0}
+		require.NoError(t, couchdb.UpdateDoc(inst, changed))
+
+		_, err := stale.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+		checkKept(s, "first")
+		require.Equal(t, "Bob", find(s).Members[1].Name)
+		require.Equal(t, []int{0}, find(s).Members[1].Groups)
+	})
+
 	t.Run("revoked meanwhile", func(t *testing.T) {
 		s := newSharing()
 		stale := find(s)
