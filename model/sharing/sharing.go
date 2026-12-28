@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -155,6 +156,7 @@ func (s *Sharing) Clone() couchdb.Doc {
 		}
 		cloned.Credentials[i].XorKey = make([]byte, len(s.Credentials[i].XorKey))
 		copy(cloned.Credentials[i].XorKey, s.Credentials[i].XorKey)
+		cloned.Credentials[i].PreviousInboundClientIDs = slices.Clone(s.Credentials[i].PreviousInboundClientIDs)
 	}
 	return &cloned
 }
