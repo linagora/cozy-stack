@@ -1522,6 +1522,10 @@ func (s *Sharing) revokeMember(inst *instance.Instance, index int) error {
 		}
 		m = &s.Members[index]
 		c = &s.Credentials[index-1]
+		// The other entries may have changed too: the loss is read again.
+		if loss, err = s.traceDriveMemberLoss(inst, index, true); err != nil {
+			return err
+		}
 		leftRetries--
 	}
 }

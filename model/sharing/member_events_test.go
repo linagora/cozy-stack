@@ -2,6 +2,8 @@ package sharing
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -18,6 +20,14 @@ func withMemberEvents(t *testing.T) {
 	t.Cleanup(func() { conf.PointerMemberEvents = events })
 }
 
+// bobAlone is a drive of alice with bob as its only member, ready.
+func bobAlone(owner, drive bool) *Sharing {
+	return &Sharing{Owner: owner, Drive: drive, Members: []Member{
+		{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+		{Instance: "https://bob.example.net", Email: "bob@example.com", Status: MemberStatusReady},
+	}}
+}
+
 func TestDriveMemberChangedOnTheOwnerOfADrive(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
@@ -26,16 +36,16 @@ func TestDriveMemberChangedOnTheOwnerOfADrive(t *testing.T) {
 		changes = append(changes, change)
 	}
 	t.Cleanup(func() { OnDriveMemberChange = nil })
-	m := &Member{Instance: "https://bob.example.net", Email: "bob@example.com", Status: MemberStatusReady}
 
-	(&Sharing{Owner: true, Drive: true}).driveMemberChanged(nil, MemberAdded, m)
-	(&Sharing{Owner: false, Drive: true}).driveMemberChanged(nil, MemberUpdated, m)
-	(&Sharing{Owner: true, Drive: false}).driveMemberChanged(nil, MemberRemoved, m)
+	for _, s := range []*Sharing{bobAlone(true, true), bobAlone(false, true), bobAlone(true, false)} {
+		s.driveMemberChanged(nil, MemberAdded, &s.Members[1])
+	}
 	require.Equal(t, []MemberChange{MemberAdded}, changes, "only the owner of a drive tells")
 
 	// Off by default.
 	config.GetConfig().PointerMemberEvents = false
-	(&Sharing{Owner: true, Drive: true}).driveMemberChanged(nil, MemberAdded, m)
+	s := bobAlone(true, true)
+	s.driveMemberChanged(nil, MemberAdded, &s.Members[1])
 	require.Len(t, changes, 1)
 }
 
@@ -74,14 +84,15 @@ func TestAMemberChangeIsDatedBeforeTheReadOfThePointers(t *testing.T) {
 		return true, nil
 	}
 	t.Cleanup(func() { OnDriveMemberChange, DriveHoldsPointers = nil, nil })
-	m := &Member{Instance: "https://bob.example.net", Email: "bob@example.com", Status: MemberStatusReady}
+	s := bobAlone(true, true)
 
-	(&Sharing{Owner: true, Drive: true}).driveMemberChanged(nil, MemberUpdated, m)
+	s.driveMemberChanged(nil, MemberAdded, &s.Members[1])
 	require.True(t, at.Before(readEnd.Add(-50*time.Millisecond)), "dated %s, read ended %s", at, readEnd)
 }
 
 // The same sharing reads the pointers of the drive once for its additions
-// and once for its removals: a removal counts them without their app.
+// and its changes of right, and once for its revocations: a revocation
+// counts them without their app.
 func TestAnAdditionAndARemovalReadThePointersApart(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
@@ -91,16 +102,12 @@ func TestAnAdditionAndARemovalReadThePointersApart(t *testing.T) {
 	}
 	DriveHoldsPointers = func(_ *instance.Instance, _ *Sharing, removal bool) (bool, error) { return removal, nil }
 	t.Cleanup(func() { OnDriveMemberChange, DriveHoldsPointers = nil, nil })
-	s := &Sharing{Owner: true, Drive: true, Members: []Member{
-		{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
-		{Instance: "https://bob.example.net", Email: "bob@example.com", Status: MemberStatusReady},
-	}}
 
+	s := bobAlone(true, true)
 	s.driveMemberChanged(nil, MemberAdded, &s.Members[1])
+	lowerEntry(s, 1)
 	revokeEntry(s, 1)
-	s.Members[1].Status = MemberStatusReady
-	s.driveMemberChanged(nil, MemberUpdated, &s.Members[1])
-	require.Equal(t, []MemberChange{MemberRemoved}, changes)
+	require.Equal(t, []MemberChange{MemberRemoved}, changes, "a lowered right keeps the check of the apps")
 }
 
 type toldChange struct {
@@ -108,13 +115,15 @@ type toldChange struct {
 	email    string
 	readOnly bool
 	status   string
+	// instance is the host of the instance told.
+	instance string
 }
 
 func recordTold(t *testing.T) *[]toldChange {
 	t.Helper()
 	var told []toldChange
 	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _ time.Time) {
-		told = append(told, toldChange{change, m.Email, m.ReadOnly, m.Status})
+		told = append(told, toldChange{change, m.Email, m.ReadOnly, m.Status, DriveMemberKey(&Member{Instance: m.Instance})})
 	}
 	t.Cleanup(func() { OnDriveMemberChange = nil })
 	return &told
@@ -142,6 +151,22 @@ func revokeEntry(s *Sharing, index int) {
 	s.tellDriveMemberLoss(nil, loss)
 }
 
+// lowerEntry makes the entry read-only, as AddReadOnlyFlag does.
+func lowerEntry(s *Sharing, index int) {
+	loss, err := s.traceDriveMemberLoss(nil, index, false)
+	if err != nil {
+		panic(err)
+	}
+	s.Members[index].ReadOnly = true
+	s.tellDriveMemberLoss(nil, loss)
+}
+
+// acceptEntry makes the entry ready, as an answer to the invitation does.
+func acceptEntry(s *Sharing, index int) {
+	s.Members[index].Status = MemberStatusReady
+	s.driveMemberChanged(nil, MemberAdded, &s.Members[index])
+}
+
 // A trace that cannot be written fails the operation, before anything is
 // changed, and nothing is told.
 func TestALossIsNeverDoneUntraced(t *testing.T) {
@@ -150,13 +175,13 @@ func TestALossIsNeverDoneUntraced(t *testing.T) {
 	told := recordTold(t)
 	down := errors.New("couchdb is down")
 	var traced []MemberChange
-	TraceDriveMemberLoss = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) error {
+	WriteDriveMemberTrace = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) error {
 		traced = append(traced, change)
 		return down
 	}
-	t.Cleanup(func() { TraceDriveMemberLoss = nil })
+	t.Cleanup(func() { WriteDriveMemberTrace = nil })
 	s := bobTwice()
-	_, err := s.traceDriveMemberLoss(nil, 2, false)
+	_, err := s.traceDriveMemberLoss(nil, 1, false)
 	require.ErrorIs(t, err, down)
 	_, err = s.traceDriveMemberLoss(nil, 1, true)
 	require.ErrorIs(t, err, down)
@@ -165,9 +190,9 @@ func TestALossIsNeverDoneUntraced(t *testing.T) {
 	require.Equal(t, MemberStatusReady, s.Members[1].Status)
 }
 
-// A person in the drive under two entries keeps her access when one is
-// revoked: no removal is told, but the right her other entries give. Her
-// entries are found by her instance, or by her e-mail while she has none.
+// A person in the drive under two entries keeps her e-mails while one entry
+// is ready: no removal is told before her last entry goes, then one under
+// each of her e-mails. The invitation not accepted is never told.
 func TestARemovalIsNotToldWhileAnotherEntryHasTheSameInstance(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
@@ -178,27 +203,48 @@ func TestARemovalIsNotToldWhileAnotherEntryHasTheSameInstance(t *testing.T) {
 	revokeEntry(s, 1)
 	revokeEntry(s, 2)
 	require.Equal(t, []toldChange{
-		{MemberUpdated, "bob@example.com", true, MemberStatusReady},
-		{MemberRemoved, "bob@work.example.com", true, MemberStatusRevoked},
-	}, *told, "the invitation not accepted gives no right")
+		{MemberUpdated, "bob@example.com", true, MemberStatusReady, bobHost},
+		{MemberUpdated, "bob@work.example.com", true, MemberStatusReady, bobHost},
+		{MemberRemoved, "bob@example.com", true, MemberStatusRevoked, bobHost},
+		{MemberRemoved, "bob@work.example.com", true, MemberStatusRevoked, bobHost},
+	}, *told)
 
-	// The other order: the writing entry is left, so is the writing.
+	// The other order: the writing entry is left, so nothing changes first.
 	told = recordTold(t)
 	s = bobTwice()
 	revokeEntry(s, 2)
+	require.Empty(t, *told)
 	revokeEntry(s, 1)
 	require.Equal(t, []toldChange{
-		{MemberUpdated, "bob@work.example.com", false, MemberStatusReady},
-		{MemberRemoved, "bob@example.com", false, MemberStatusRevoked},
+		{MemberRemoved, "bob@example.com", false, MemberStatusRevoked, bobHost},
+		{MemberRemoved, "bob@work.example.com", false, MemberStatusRevoked, bobHost},
 	}, *told)
 
 	require.Equal(t, "bob.example.net", DriveMemberKey(&Member{Instance: "https://Bob.example.net"}))
 	require.Equal(t, "carol@example.com", DriveMemberKey(&Member{Email: "Carol@example.com"}))
 }
 
-// The side services apply each event to the e-mail of the entry: two entries
-// under the same e-mail and instance are told as one person, or the change of
-// one would take the right of the other away.
+// The side services keep one row per e-mail: a lowered right is told under
+// each e-mail of the person, an addition under its own.
+func TestARightIsToldUnderEachEmailOfThePerson(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	told := recordTold(t)
+	s := bobTwice()
+	acceptEntry(s, 3)
+	require.Equal(t, []toldChange{{MemberAdded, "bob@home.example.com", false, MemberStatusReady, bobHost}}, *told,
+		"the entry that accepts gets the writing of the person")
+
+	told = recordTold(t)
+	s = bobTwice()
+	lowerEntry(s, 1)
+	require.Equal(t, []toldChange{
+		{MemberUpdated, "bob@example.com", true, MemberStatusReady, bobHost},
+		{MemberUpdated, "bob@work.example.com", true, MemberStatusReady, bobHost},
+	}, *told)
+}
+
+// Two entries under the same e-mail and instance are one row.
 func TestTwoEntriesUnderOneEmailAreToldAsOnePerson(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
@@ -213,41 +259,293 @@ func TestTwoEntriesUnderOneEmailAreToldAsOnePerson(t *testing.T) {
 	told := recordTold(t)
 	s := twice()
 	revokeEntry(s, 2)
-	require.Equal(t, []toldChange{{MemberUpdated, "bob@example.com", false, MemberStatusReady}}, *told,
-		"the read-only entry goes, the writing stays")
+	require.Empty(t, *told, "the read-only entry goes, the writing stays")
 
 	told = recordTold(t)
 	s = twice()
 	revokeEntry(s, 1)
 	revokeEntry(s, 2)
 	require.Equal(t, []toldChange{
-		{MemberUpdated, "bob@example.com", true, MemberStatusReady},
-		{MemberRemoved, "bob@example.com", true, MemberStatusRevoked},
+		{MemberUpdated, "bob@example.com", true, MemberStatusReady, bobHost},
+		{MemberRemoved, "bob@example.com", true, MemberStatusRevoked, bobHost},
 	}, *told)
 
 	told = recordTold(t)
 	s = twice()
 	s.Members[2].ReadOnly = false
-	loss, err := s.traceDriveMemberLoss(nil, 1, false)
-	require.NoError(t, err)
-	s.Members[1].ReadOnly = true
-	s.tellDriveMemberLoss(nil, loss)
-	require.Equal(t, []toldChange{{MemberUpdated, "bob@example.com", false, MemberStatusReady}}, *told,
-		"the other entry still writes")
+	lowerEntry(s, 1)
+	require.Empty(t, *told, "the other entry still writes")
 }
 
-// An entry that accepts, or whose read-only flag changes, is told with the
-// widest right of the ready entries of her person.
-func TestAMemberIsToldTheWidestRightOfHerEntries(t *testing.T) {
+// The last entry of a person to go tells the removal under every e-mail she
+// had in the drive, whatever the order of the revocations, and a reinvitation
+// accepted in between keeps her in until it goes too.
+func TestTheLastRemovalIsToldUnderEveryEmail(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	thrice := func() *Sharing {
+		return &Sharing{Owner: true, Drive: true, Members: []Member{
+			{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+			{Status: MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@a.example.com"},
+			{Status: MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@b.example.com", ReadOnly: true},
+			{Status: MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@c.example.com", ReadOnly: true},
+		}}
+	}
+	removals := func(told []toldChange) []string {
+		var emails []string
+		for _, c := range told {
+			if c.change == MemberRemoved {
+				emails = append(emails, c.email)
+			}
+		}
+		return emails
+	}
+	all := []string{"bob@a.example.com", "bob@b.example.com", "bob@c.example.com"}
+	for _, order := range [][]int{{1, 2, 3}, {1, 3, 2}, {2, 1, 3}, {2, 3, 1}, {3, 1, 2}, {3, 2, 1}} {
+		told := recordTold(t)
+		s := thrice()
+		revokeEntry(s, order[0])
+		revokeEntry(s, order[1])
+		require.Empty(t, removals(*told), "order %v: an entry is left", order)
+		revokeEntry(s, order[2])
+		require.ElementsMatch(t, all, removals(*told), "order %v", order)
+	}
+
+	told := recordTold(t)
+	s := thrice()
+	revokeEntry(s, 1)
+	revokeEntry(s, 2)
+	s.Members = append(s.Members, Member{Status: MemberStatusPendingInvitation, Instance: "https://bob.example.net", Email: "bob@d.example.com"})
+	acceptEntry(s, 4)
+	revokeEntry(s, 3)
+	require.Empty(t, removals(*told), "the reinvitation keeps bob in")
+	revokeEntry(s, 4)
+	require.ElementsMatch(t, append(all, "bob@d.example.com"), removals(*told))
+}
+
+// Two entries under one e-mail on two instances are one row, read from one
+// ready entry: the writing one, else the first with the e-mail.
+func TestOneEmailOnTwoInstancesIsOnePerson(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	const other = "bob.other.example"
+	twice := func(otherStatus string, otherReadOnly bool) *Sharing {
+		return &Sharing{Owner: true, Drive: true, Members: []Member{
+			{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+			{Status: MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@example.com"},
+			{Status: otherStatus, Instance: "https://bob.other.example", Email: "Bob@example.com", ReadOnly: otherReadOnly},
+		}}
+	}
+
+	told := recordTold(t)
+	s := twice(MemberStatusReady, true)
+	revokeEntry(s, 2)
+	revokeEntry(s, 1)
+	require.Equal(t, []toldChange{{MemberRemoved, "bob@example.com", false, MemberStatusRevoked, bobHost}}, *told,
+		"the revoked instance is never told; one removal for the e-mail")
+
+	told = recordTold(t)
+	s = twice(MemberStatusPendingInvitation, true)
+	acceptEntry(s, 2)
+	s.Members[2].ReadOnly = false
+	lowerEntry(s, 2)
+	require.Empty(t, *told, "the row stays read from the entry that writes")
+
+	told = recordTold(t)
+	s = twice(MemberStatusReady, true)
+	revokeEntry(s, 1)
+	require.Equal(t, []toldChange{{MemberUpdated, "Bob@example.com", true, MemberStatusReady, other}}, *told,
+		"the writing entry goes: the row is read from the one left, its instance with its right")
+
+	told = recordTold(t)
+	s = twice(MemberStatusPendingInvitation, true)
+	s.Members[1].ReadOnly = true
+	acceptEntry(s, 2)
+	require.Empty(t, *told, "on equal rights, the first entry with the e-mail")
+}
+
+// The person of a row is the entries with its e-mail, and the entries with
+// the instance of one of them: a row may be read from an entry another row
+// does not count.
+func TestARowIsReadFromTheEntriesOfItsEmail(t *testing.T) {
+	s := &Sharing{Members: []Member{
+		{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+		{Status: MemberStatusReady, Instance: "https://a.example.net", Email: "one@example.com", ReadOnly: true},
+		{Status: MemberStatusReady, Instance: "https://a.example.net", Email: "two@example.com", ReadOnly: true},
+		{Status: MemberStatusReady, Instance: "https://b.example.net", Email: "two@example.com"},
+	}}
+	one, ok := s.DriveMemberRow(&Member{Email: "one@example.com"})
+	require.True(t, ok)
+	require.Equal(t, []any{"a.example.net", true}, []any{DriveMemberKey(&Member{Instance: one.Instance}), one.ReadOnly})
+	two, ok := s.DriveMemberRow(&Member{Email: "two@example.com"})
+	require.True(t, ok)
+	require.Equal(t, []any{"b.example.net", false}, []any{DriveMemberKey(&Member{Instance: two.Instance}), two.ReadOnly})
+}
+
+// An invitation revoked before it was accepted, for an instance with a ready
+// entry, is given nothing: neither an addition nor the writing.
+func TestARevokedInvitationIsGivenNothing(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 	told := recordTold(t)
-	s := bobTwice()
-	s.driveMemberChanged(nil, MemberAdded, &s.Members[2])
-	s.Members[1].ReadOnly = true
+	s := &Sharing{Owner: true, Drive: true, Members: []Member{
+		{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+		{Status: MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@example.com", ReadOnly: true},
+		{Status: MemberStatusPendingInvitation, Instance: "https://bob.example.net", Email: "carol@example.com"},
+	}}
+	revokeEntry(s, 2)
+	s.Members[1].ReadOnly = false
 	s.driveMemberChanged(nil, MemberUpdated, &s.Members[1])
-	require.Equal(t, []toldChange{
-		{MemberAdded, "bob@work.example.com", false, MemberStatusReady},
-		{MemberUpdated, "bob@example.com", true, MemberStatusReady},
-	}, *told)
+	require.Equal(t, []toldChange{{MemberUpdated, "bob@example.com", false, MemberStatusReady, bobHost}}, *told)
 }
+
+// An invitation of bob accepted from the instance of mallory, then revoked,
+// does not make mallory bob: once bob accepts from his own instance, his row
+// is read from his entry only. The row was already there, so it is updated.
+func TestARevokedEntryDoesNotLinkARowWithAReadyEntry(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	told := recordTold(t)
+	s := &Sharing{Owner: true, Drive: true, Members: []Member{
+		{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+		{Status: MemberStatusRevoked, Instance: "https://mallory.example.org", Email: "bob@example.com"},
+		{Status: MemberStatusReady, Instance: "https://mallory.example.org", Email: "mallory@example.org"},
+		{Status: MemberStatusPendingInvitation, Instance: "https://bob.example.net", Email: "bob@example.com", ReadOnly: true},
+	}}
+	acceptEntry(s, 3)
+	require.Equal(t, []toldChange{{MemberUpdated, "bob@example.com", true, MemberStatusReady, bobHost}}, *told)
+	row, ok := s.DriveMemberRow(&Member{Email: "bob@example.com"})
+	require.True(t, ok)
+	require.Equal(t, []any{bobHost, true}, []any{DriveMemberKey(&Member{Instance: row.Instance}), row.ReadOnly})
+}
+
+// Every drive of three entries, under one to three e-mails and instances,
+// ready, revoked or pending, reading or writing, and every change of one
+// entry: a row with a ready entry under its e-mail is read from a ready
+// entry of the person of one of them; an e-mail without a ready entry is
+// never added nor given the writing; the side services, applying the events
+// to the table before, keep the table after.
+func TestEveryDriveOfThreeEntriesKeepsTheRulesOfTheTable(t *testing.T) {
+	type view struct {
+		instance string
+		readOnly bool
+	}
+	viewOf := func(rows []driveMemberRow) map[string]view {
+		v := map[string]view{}
+		for _, r := range rows {
+			v[r.key] = view{DriveMemberKey(&Member{Instance: r.told.Instance}), r.told.ReadOnly}
+		}
+		return v
+	}
+	hasReady := func(s *Sharing, key string) bool {
+		return slices.ContainsFunc(s.Members, func(x Member) bool { return x.Status == MemberStatusReady && driveRowKey(&x) == key })
+	}
+	checkRows := func(s *Sharing) {
+		for _, r := range s.driveMemberRows() {
+			if !hasReady(s, r.key) {
+				continue
+			}
+			ok := slices.ContainsFunc(s.Members, func(o Member) bool {
+				return o.Status == MemberStatusReady && o.Instance == r.told.Instance && o.ReadOnly == r.told.ReadOnly &&
+					slices.ContainsFunc(s.Members, func(x Member) bool {
+						return x.Status == MemberStatusReady && driveRowKey(&x) == r.key && sameDrivePerson(&o, &x)
+					})
+			})
+			require.True(t, ok, "row %s read from no ready entry of its person: %+v", r.key, s.Members)
+		}
+	}
+	checkChange := func(before, after *Sharing) {
+		b, a := before.driveMemberRows(), after.driveMemberRows()
+		applied := viewOf(b)
+		for _, c := range driveMemberDiff(b, a) {
+			key := driveRowKey(&c.told)
+			if !hasReady(before, key) && !hasReady(after, key) {
+				require.False(t, c.change == MemberAdded || (c.change == MemberUpdated && !c.told.ReadOnly), "%s given %s %v: %+v -> %+v", key, c.change, c.told.ReadOnly, before.Members, after.Members)
+			}
+			if c.change == MemberRemoved {
+				delete(applied, key)
+			} else {
+				applied[key] = view{DriveMemberKey(&Member{Instance: c.told.Instance}), c.told.ReadOnly}
+			}
+		}
+		was, want := viewOf(b), viewOf(a)
+		for key := range applied {
+			if _, ok := want[key]; !ok {
+				require.Fail(t, "row kept", "%s: %+v -> %+v", key, before.Members, after.Members)
+			}
+		}
+		for _, r := range a {
+			got, kept := applied[r.key]
+			old, had := was[r.key]
+			if r.ready {
+				require.Equal(t, want[r.key], got, "%s: %+v -> %+v", r.key, before.Members, after.Members)
+			} else {
+				require.True(t, (kept && got == want[r.key]) || (kept == had && got == old), "%s: %+v -> %+v", r.key, before.Members, after.Members)
+			}
+		}
+	}
+
+	emails := []string{"a@example.com", "b@example.com", "c@example.com"}
+	instances := []string{"https://a.example.net", "https://b.example.net", "https://c.example.net"}
+	statuses := []string{MemberStatusReady, MemberStatusRevoked, MemberStatusPendingInvitation}
+	var entries []Member
+	for _, e := range emails {
+		for _, i := range instances {
+			for _, st := range statuses {
+				for _, ro := range []bool{false, true} {
+					entries = append(entries, Member{Email: e, Instance: i, Status: st, ReadOnly: ro})
+				}
+			}
+		}
+	}
+	for _, x := range entries {
+		for _, y := range entries {
+			for _, z := range entries {
+				s := &Sharing{Members: []Member{{Status: MemberStatusOwner, Instance: "https://alice.example.net"}, x, y, z}}
+				checkRows(s)
+				for i := 1; i < len(s.Members); i++ {
+					m := s.Members[i]
+					var changes []func(*Member)
+					switch {
+					case m.Status == MemberStatusPendingInvitation:
+						changes = append(changes, func(m *Member) { m.Status = MemberStatusReady })
+					case m.Status == MemberStatusReady:
+						changes = append(changes, func(m *Member) { m.Status = MemberStatusRevoked })
+						if m.ReadOnly {
+							changes = append(changes, func(m *Member) { m.ReadOnly = false })
+						} else {
+							changes = append(changes, func(m *Member) { m.ReadOnly = true })
+						}
+					}
+					for _, change := range changes {
+						after := &Sharing{Members: slices.Clone(s.Members)}
+						change(&after.Members[i])
+						checkChange(s, after)
+					}
+				}
+			}
+		}
+	}
+}
+
+// The tables and the diff of a revocation, on a drive of n members, two per
+// instance.
+func BenchmarkDriveMemberRevocation(b *testing.B) {
+	for _, n := range []int{90, 300} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			s := &Sharing{Members: []Member{{Status: MemberStatusOwner, Instance: "https://alice.example.net"}}}
+			for i := 0; i < n; i++ {
+				s.Members = append(s.Members, Member{Status: MemberStatusReady, ReadOnly: i%2 == 0,
+					Email: fmt.Sprintf("m%d@example.com", i), Instance: fmt.Sprintf("https://m%d.example.net", i/2)})
+			}
+			after := &Sharing{Members: slices.Clone(s.Members)}
+			after.Members[n/2].Status = MemberStatusRevoked
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				driveMemberDiff(s.driveMemberRows(), after.driveMemberRows())
+			}
+		})
+	}
+}
+
+const bobHost = "bob.example.net"
