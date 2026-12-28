@@ -41,22 +41,55 @@ func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChang
 	}
 }
 
-// driveMemberRemoved tells the revocation of a member who had accepted: her
-// status is revoked by then, so the caller reads it before. Another ready
-// entry of the same person keeps her access: she is told updated, with the
-// right left.
-func (s *Sharing) driveMemberRemoved(inst *instance.Instance, m *Member, wasReady bool) {
-	at := time.Now().UTC()
-	if !wasReady || !s.publishesMemberChanges(inst, true) {
-		return
+// TraceDriveMemberLoss writes, before an operation takes an access or a right
+// away from a member of a drive, the durable trace of the change that will be
+// told: it is told again until RabbitMQ confirms it. The operation fails when
+// it fails, so a loss is never done untraced. The package of the pointers
+// sets it.
+var TraceDriveMemberLoss func(inst *instance.Instance, s *Sharing, change MemberChange, m Member, at time.Time) error
+
+// driveMemberLoss is the change told when an entry of a drive loses its access
+// or its writing: none when nothing is told.
+type driveMemberLoss struct {
+	change MemberChange
+	told   Member
+	at     time.Time
+}
+
+// traceDriveMemberLoss reads, before the entry at index is revoked or made
+// read-only, what will be told, and traces it. Another ready entry of the same
+// person keeps her access: she is told updated, with the right left.
+func (s *Sharing) traceDriveMemberLoss(inst *instance.Instance, index int, revoked bool) (*driveMemberLoss, error) {
+	if s.Members[index].Status != MemberStatusReady || !s.publishesMemberChanges(inst, true) {
+		return nil, nil
 	}
-	if s.HasReadyMember(DriveMemberKey(m)) {
-		told := s.driveMemberRight(*m)
-		told.Status = MemberStatusReady
-		OnDriveMemberChange(inst, s, MemberUpdated, told, at)
-		return
+	after := &Sharing{Members: slices.Clone(s.Members)}
+	m := &after.Members[index]
+	loss := &driveMemberLoss{change: MemberUpdated, at: time.Now().UTC()}
+	if revoked {
+		m.Status = MemberStatusRevoked
+	} else {
+		m.ReadOnly = true
 	}
-	OnDriveMemberChange(inst, s, MemberRemoved, *m, at)
+	if revoked && !after.HasReadyMember(DriveMemberKey(m)) {
+		loss.change, loss.told = MemberRemoved, *m
+	} else {
+		loss.told = after.driveMemberRight(*m)
+		loss.told.Status = MemberStatusReady
+	}
+	if TraceDriveMemberLoss != nil {
+		if err := TraceDriveMemberLoss(inst, s, loss.change, loss.told, loss.at); err != nil {
+			return nil, err
+		}
+	}
+	return loss, nil
+}
+
+// tellDriveMemberLoss tells a loss once the sharing is saved.
+func (s *Sharing) tellDriveMemberLoss(inst *instance.Instance, loss *driveMemberLoss) {
+	if loss != nil {
+		OnDriveMemberChange(inst, s, loss.change, loss.told, loss.at)
+	}
 }
 
 // driveMemberRight is m with the right the side services give her person:
@@ -90,6 +123,13 @@ func DriveMemberKey(m *Member) string {
 func (s *Sharing) HasReadyMember(key string) bool {
 	return slices.ContainsFunc(s.Members, func(m Member) bool {
 		return m.Status == MemberStatusReady && DriveMemberKey(&m) == key
+	})
+}
+
+// HasWritingMember tells if a ready member of the sharing with the key writes.
+func (s *Sharing) HasWritingMember(key string) bool {
+	return slices.ContainsFunc(s.Members, func(m Member) bool {
+		return m.Status == MemberStatusReady && !m.ReadOnly && DriveMemberKey(&m) == key
 	})
 }
 

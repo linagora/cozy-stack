@@ -12,7 +12,6 @@ import (
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
-	"github.com/gofrs/uuid/v5"
 )
 
 var memberEventTypes = map[sharing.MemberChange]string{
@@ -50,15 +49,11 @@ func memberChanged(inst *instance.Instance, s *sharing.Sharing, change sharing.M
 	if m.Instance == "" && m.Email == "" {
 		return
 	}
-	id, err := uuid.NewV7()
-	if err != nil {
-		log.Errorf("Cannot push the %s event of drive %s: %s", change, s.SID, err)
-		return
-	}
-	msg := &eventMessage{ID: id.String(), Type: memberEventTypes[change], Time: at, Member: &memberData{
-		SharingID: s.SID, Instance: inst.Domain, Owner: s.Owner, Drive: s.Drive,
-		Member: m.Instance, Email: m.Email, ReadOnly: m.ReadOnly, Status: m.Status,
-	}}
+	// The ID a trace of the change would send it again under, if the change
+	// took a right away.
+	id := memberEventID(s.SID, sharing.DriveMemberKey(&m), string(change), at)
+	data := memberDataOf(inst, s, m)
+	msg := &eventMessage{ID: id, Type: memberEventTypes[change], Time: at, Member: &data, Trace: lossTraceID(id)}
 	raw, err := job.NewMessage(msg)
 	if err == nil {
 		_, err = job.System().PushJob(inst, &job.JobRequest{WorkerType: WorkerEvents, Message: raw})
@@ -66,6 +61,13 @@ func memberChanged(inst *instance.Instance, s *sharing.Sharing, change sharing.M
 	if err != nil {
 		// The member stays out of the logs: only the drive is named.
 		log.Errorf("Cannot push the %s event of drive %s: %s", change, s.SID, err)
+	}
+}
+
+func memberDataOf(inst *instance.Instance, s *sharing.Sharing, m sharing.Member) memberData {
+	return memberData{
+		SharingID: s.SID, Instance: inst.Domain, Owner: s.Owner, Drive: s.Drive,
+		Member: m.Instance, Email: m.Email, ReadOnly: m.ReadOnly, Status: m.Status,
 	}
 }
 

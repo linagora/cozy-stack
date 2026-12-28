@@ -503,6 +503,12 @@ documents of the drive. It knows a member by the host of `member`, and by
 the ready entries of that instance. An entry revoked while another ready entry
 of the drive has the same instance is published as `.updated.v1`, with the
 status `ready` and the right left, not as `.removed.v1`.
+A revocation and a read-only flag added first write a trace in
+`io.cozy.pointers.syncs`, and fail if it cannot be written. The
+`pointer-member-loss` worker sends its event again, under the same ID and
+time, until RabbitMQ confirms it: 10 minutes after the trace, then twice as
+long each time up to 4 hours, and in a daily pass. A removal whose member is
+ready again, or a lowered right while she still writes, is not sent.
 The logs name the drive only.
 
 The publisher selects the instance context's RabbitMQ node, falling back

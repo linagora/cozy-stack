@@ -1,0 +1,176 @@
+package pointer
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/cozy/cozy-stack/model/instance"
+	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/sharing"
+	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/rabbitmq"
+	"github.com/stretchr/testify/require"
+)
+
+func memberLosses(t *testing.T, inst *instance.Instance) []*memberLoss {
+	t.Helper()
+	var docs []*memberLoss
+	req := &couchdb.AllDocsRequest{StartKey: lossPrefix, EndKey: lossPrefix + "\uffff"}
+	require.NoError(t, couchdb.GetAllDocs(inst, consts.PointerSyncs, req, &docs))
+	var losses []*memberLoss
+	for _, d := range docs {
+		if strings.HasPrefix(d.DocID, lossPrefix) {
+			losses = append(losses, d)
+		}
+	}
+	return losses
+}
+
+// runJob runs a job of the worker on the instance, publishing to pub.
+func runJob(t *testing.T, inst *instance.Instance, worker string, msg interface{}, pub *fakePublisher, fn job.WorkerFunc) error {
+	t.Helper()
+	raw, err := job.NewMessage(msg)
+	require.NoError(t, err)
+	ctx, cancel := job.NewTaskContext(worker+"/0", &job.Job{JobID: "job", Domain: inst.Domain, Message: raw}, inst)
+	defer cancel()
+	ctx.Publisher = pub
+	return fn(ctx)
+}
+
+func sentTypes(pub *fakePublisher) []string {
+	var types []string
+	for _, r := range pub.requests {
+		types = append(types, r.Payload.(rabbitmq.CloudEvent).Type)
+	}
+	return types
+}
+
+// A revocation leaves its trace first; the job that sends the event drops it.
+func TestARevocationLeavesATraceUntilItsEventIsSent(t *testing.T) {
+	inst, s, events := drivePointerSharing(t)
+	require.NoError(t, s.RevokeMember(inst, 1))
+	losses := memberLosses(t, inst)
+	require.Len(t, losses, 1)
+	require.Equal(t, rabbitmq.RoutingKeyDriveMemberRemoved, losses[0].Type)
+	pushed := events()
+	require.Len(t, pushed, 1)
+	require.Equal(t, losses[0].EventID, pushed[0].ID)
+	require.Equal(t, losses[0].DocID, pushed[0].Trace)
+
+	pub := &fakePublisher{}
+	require.NoError(t, runJob(t, inst, WorkerEvents, &pushed[0], pub, workEvent))
+	require.Len(t, pub.requests, 1)
+	require.Empty(t, memberLosses(t, inst), "sent: the trace goes")
+	require.True(t, job.System().HasTrigger(inst, job.TriggerInfos{Type: "@cron", WorkerType: WorkerMemberLoss}), "the daily pass is stored")
+}
+
+// The job of the event is lost: its check sends it again, with the same ID
+// and time, and drops the trace.
+func TestALostRemovalIsSentAgainByItsCheck(t *testing.T) {
+	inst, s, events := drivePointerSharing(t)
+	require.NoError(t, s.RevokeMember(inst, 1))
+	pushed := events()
+	require.Len(t, pushed, 1)
+	loss := memberLosses(t, inst)[0]
+
+	down := &fakePublisher{errs: []error{rabbitmq.ErrPublishReturned}}
+	require.NoError(t, runJob(t, inst, WorkerMemberLoss, &lossCheck{Trace: loss.DocID, Delay: firstLossCheck}, down, checkMemberLoss))
+	require.Len(t, memberLosses(t, inst), 1, "not sent: kept, and checked again")
+
+	pub := &fakePublisher{}
+	require.NoError(t, runJob(t, inst, WorkerMemberLoss, &lossCheck{Trace: loss.DocID, Delay: lastLossCheck}, pub, checkMemberLoss))
+	require.Len(t, pub.requests, 1)
+	event := pub.requests[0].Payload.(rabbitmq.CloudEvent)
+	require.Equal(t, pushed[0].ID, event.ID)
+	require.True(t, pushed[0].Time.Equal(event.Time))
+	require.Equal(t, rabbitmq.RoutingKeyDriveMemberRemoved, event.Type)
+	require.Empty(t, memberLosses(t, inst))
+}
+
+// Invited again and ready since, the member is not removed by a stale trace.
+func TestAStaleRemovalIsNotSent(t *testing.T) {
+	inst, s, _ := drivePointerSharing(t)
+	require.NoError(t, s.RevokeMember(inst, 1))
+	loss := memberLosses(t, inst)[0]
+	again, err := sharing.FindSharing(inst, s.SID)
+	require.NoError(t, err)
+	again.Members = append(again.Members, sharing.Member{Status: sharing.MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@example.com"})
+	require.NoError(t, couchdb.UpdateDoc(inst, again))
+
+	pub := &fakePublisher{}
+	require.NoError(t, runJob(t, inst, WorkerMemberLoss, &lossCheck{Trace: loss.DocID, Delay: firstLossCheck}, pub, checkMemberLoss))
+	require.Empty(t, pub.requests, "bob is back")
+	require.Empty(t, memberLosses(t, inst))
+}
+
+// A right lowered is traced before the recipient is told; when that fails,
+// the member still writes and the trace is not sent.
+func TestALoweredRightThatFailedIsNotSent(t *testing.T) {
+	inst, s, events := drivePointerSharing(t)
+	require.Error(t, s.AddReadOnlyFlag(inst, 3), "dave has no instance to tell")
+	require.Empty(t, events())
+	losses := memberLosses(t, inst)
+	require.Len(t, losses, 1)
+	require.Equal(t, rabbitmq.RoutingKeyDriveMemberUpdated, losses[0].Type)
+
+	pub := &fakePublisher{}
+	require.NoError(t, runJob(t, inst, WorkerMemberLoss, &lossCheck{Trace: losses[0].DocID, Delay: firstLossCheck}, pub, checkMemberLoss))
+	require.Empty(t, pub.requests, "dave still writes")
+	require.Empty(t, memberLosses(t, inst))
+}
+
+// The daily pass sends every trace again, the one of a drive gone too.
+func TestTheDailyPassSendsEveryTraceAgain(t *testing.T) {
+	inst, s, _ := drivePointerSharing(t)
+	require.NoError(t, s.RevokeMember(inst, 1))
+	gone, err := sharing.FindSharing(inst, s.SID)
+	require.NoError(t, err)
+	require.NoError(t, couchdb.DeleteDoc(inst, gone))
+
+	down := &fakePublisher{errs: []error{rabbitmq.ErrPublishReturned}}
+	require.NoError(t, runDailyPass(t, inst, down))
+	require.Len(t, memberLosses(t, inst), 1)
+	require.True(t, hasDailyPass(inst), "a trace is left: the pass stays")
+
+	pub := &fakePublisher{}
+	require.NoError(t, runDailyPass(t, inst, pub))
+	require.Equal(t, []string{rabbitmq.RoutingKeyDriveMemberRemoved}, sentTypes(pub))
+	require.Empty(t, memberLosses(t, inst))
+	require.False(t, hasDailyPass(inst), "no trace left: the pass goes")
+}
+
+func hasDailyPass(inst *instance.Instance) bool {
+	return job.System().HasTrigger(inst, job.TriggerInfos{Type: "@cron", WorkerType: WorkerMemberLoss})
+}
+
+// runDailyPass runs the job of the daily pass of the instance, from its
+// trigger.
+func runDailyPass(t *testing.T, inst *instance.Instance, pub *fakePublisher) error {
+	t.Helper()
+	triggers, err := job.System().GetAllTriggers(inst)
+	require.NoError(t, err)
+	var id string
+	for _, tr := range triggers {
+		if infos := tr.Infos(); infos.Type == "@cron" && infos.WorkerType == WorkerMemberLoss {
+			id = tr.ID()
+		}
+	}
+	require.NotEmpty(t, id)
+	raw, err := job.NewMessage(&lossCheck{})
+	require.NoError(t, err)
+	ctx, cancel := job.NewTaskContext(WorkerMemberLoss+"/0", &job.Job{JobID: "job", Domain: inst.Domain, Message: raw, TriggerID: id}, inst)
+	defer cancel()
+	ctx.Publisher = pub
+	return checkMemberLoss(ctx)
+}
+
+// Without RabbitMQ for the context, nobody reads the events: the trace goes.
+func TestATraceWithoutRabbitMQGoes(t *testing.T) {
+	inst, s, _ := drivePointerSharing(t)
+	require.NoError(t, s.RevokeMember(inst, 1))
+	loss := memberLosses(t, inst)[0]
+	none := &fakePublisher{errs: []error{rabbitmq.ErrManagerNotFound}}
+	require.NoError(t, runJob(t, inst, WorkerMemberLoss, &lossCheck{Trace: loss.DocID, Delay: firstLossCheck}, none, checkMemberLoss))
+	require.Empty(t, memberLosses(t, inst))
+}

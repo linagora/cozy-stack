@@ -203,6 +203,9 @@ func workEvent(ctx *job.TaskContext) error {
 	if sent && msg.Type == rabbitmq.RoutingKeyDriveFileCreated {
 		return sentPending(ctx.Instance, msg.Data.ID)
 	}
+	if sent && msg.Trace != "" {
+		return dropMemberLoss(ctx.Instance, msg.Trace)
+	}
 	return err
 }
 
@@ -300,6 +303,9 @@ type eventMessage struct {
 	// instead of Data.
 	Time   time.Time   `json:"time,omitzero"`
 	Member *memberData `json:"member,omitempty"`
+	// Trace names the trace of a member change that took a right away,
+	// dropped once the event is sent.
+	Trace string `json:"trace,omitempty"`
 	// Decided is set when the drives of a move are already told: the folder
 	// of the pointer moved with it, so it cannot tell the drive it left.
 	Decided bool `json:"decided,omitempty"`
