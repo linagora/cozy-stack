@@ -103,8 +103,10 @@ type Sharing struct {
 	Credentials []Credentials `json:"credentials,omitempty"`
 
 	// holdsPointers is read once per operation on the drive: a revocation of
-	// every member, or of the last one, deletes the drive just after.
-	holdsPointers *bool
+	// every member, or of the last one, deletes the drive just after. A
+	// removal counts the pointers whose app is gone too.
+	holdsPointers            *bool
+	holdsPointersForRemovals *bool
 
 	driveRootPath   string
 	driveRootLoaded bool
@@ -817,7 +819,7 @@ func (s *Sharing) RevokeRecipientByNotification(inst *instance.Instance, m *Memb
 	*c = Credentials{}
 
 	// Read while the drive is there: the last recipient gone, it is deleted.
-	s.publishesMemberChanges(inst)
+	s.publishesMemberChanges(inst, true)
 	err := s.NoMoreRecipient(inst)
 	// Told even when the cleanup failed after the revocation was saved: a
 	// lost removal would leave the member her access.

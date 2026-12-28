@@ -27,15 +27,16 @@ const (
 // service orders the changes of a member by it.
 var OnDriveMemberChange func(inst *instance.Instance, s *Sharing, change MemberChange, m Member, at time.Time)
 
-// DriveHoldsPointers tells if a drive holds a pointer of a side service. The
-// package of the pointers sets it.
-var DriveHoldsPointers func(inst *instance.Instance, s *Sharing) (bool, error)
+// DriveHoldsPointers tells if a drive holds a pointer of a side service. For
+// a removal, the app of the pointers may be gone from the instance: the
+// pointers count all the same. The package of the pointers sets it.
+var DriveHoldsPointers func(inst *instance.Instance, s *Sharing, removal bool) (bool, error)
 
 // driveMemberChanged tells the change of a member who has accepted. An
 // invitee has been given nothing yet: her e-mail stays off the bus.
 func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChange, m *Member) {
 	at := time.Now().UTC()
-	if m.Status == MemberStatusReady && s.publishesMemberChanges(inst) {
+	if m.Status == MemberStatusReady && s.publishesMemberChanges(inst, false) {
 		OnDriveMemberChange(inst, s, change, *m, at)
 	}
 }
@@ -45,7 +46,7 @@ func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChang
 // entry of the same person keeps her access: nothing is told.
 func (s *Sharing) driveMemberRemoved(inst *instance.Instance, m *Member, wasReady bool) {
 	at := time.Now().UTC()
-	if wasReady && !s.HasReadyMember(DriveMemberKey(m)) && s.publishesMemberChanges(inst) {
+	if wasReady && !s.HasReadyMember(DriveMemberKey(m)) && s.publishesMemberChanges(inst, true) {
 		OnDriveMemberChange(inst, s, MemberRemoved, *m, at)
 	}
 }
@@ -74,21 +75,25 @@ func (s *Sharing) HasReadyMember(key string) bool {
 // a side service. That is read once for the sharing in memory, before the
 // operation deletes the drive. When it cannot be read, the change is
 // published: a lost removal would leave the member her access.
-func (s *Sharing) publishesMemberChanges(inst *instance.Instance) bool {
+func (s *Sharing) publishesMemberChanges(inst *instance.Instance, removal bool) bool {
 	if !s.Owner || !s.Drive || OnDriveMemberChange == nil || !config.GetConfig().PointerMemberEvents {
 		return false
 	}
-	if s.holdsPointers == nil {
+	cached := &s.holdsPointers
+	if removal {
+		cached = &s.holdsPointersForRemovals
+	}
+	if *cached == nil {
 		holds := true
 		if DriveHoldsPointers != nil {
-			if h, err := DriveHoldsPointers(inst, s); err != nil {
+			if h, err := DriveHoldsPointers(inst, s, removal); err != nil {
 				inst.Logger().WithNamespace("sharing").
 					Warnf("Cannot tell if drive %s holds pointers: %s", s.SID, err)
 			} else {
 				holds = h
 			}
 		}
-		s.holdsPointers = &holds
+		*cached = &holds
 	}
-	return *s.holdsPointers
+	return **cached
 }
