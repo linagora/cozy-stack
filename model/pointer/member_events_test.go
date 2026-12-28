@@ -42,12 +42,12 @@ func TestDriveMemberEvents(t *testing.T) {
 	}
 
 	// A drive without a pointer of a side service tells nothing.
-	holds, err := driveHoldsPointers(inst, s)
+	holds, err := driveHoldsPointers(inst, s, false)
 	require.NoError(t, err)
 	require.False(t, holds)
 
 	pointerFile(t, inst, root.ID(), "Plan.docs-note", "doc")
-	holds, err = driveHoldsPointers(inst, s)
+	holds, err = driveHoldsPointers(inst, s, false)
 	require.NoError(t, err)
 	require.True(t, holds)
 	sharing.OnDriveMemberChange(inst, s, sharing.MemberRemoved, bob, time.Now().UTC())

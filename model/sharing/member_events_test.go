@@ -65,7 +65,7 @@ func TestAMemberChangeIsDatedBeforeTheReadOfThePointers(t *testing.T) {
 	withMemberEvents(t)
 	var at, readEnd time.Time
 	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, _ MemberChange, _ Member, when time.Time) { at = when }
-	DriveHoldsPointers = func(*instance.Instance, *Sharing) (bool, error) {
+	DriveHoldsPointers = func(*instance.Instance, *Sharing, bool) (bool, error) {
 		time.Sleep(100 * time.Millisecond)
 		readEnd = time.Now()
 		return true, nil
@@ -75,6 +75,28 @@ func TestAMemberChangeIsDatedBeforeTheReadOfThePointers(t *testing.T) {
 
 	(&Sharing{Owner: true, Drive: true}).driveMemberChanged(nil, MemberUpdated, m)
 	require.True(t, at.Before(readEnd.Add(-50*time.Millisecond)), "dated %s, read ended %s", at, readEnd)
+}
+
+// The same sharing reads the pointers of the drive once for its additions
+// and once for its removals: a removal counts them without their app.
+func TestAnAdditionAndARemovalReadThePointersApart(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	var changes []MemberChange
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) {
+		changes = append(changes, change)
+	}
+	DriveHoldsPointers = func(_ *instance.Instance, _ *Sharing, removal bool) (bool, error) { return removal, nil }
+	t.Cleanup(func() { OnDriveMemberChange, DriveHoldsPointers = nil, nil })
+	s := &Sharing{Owner: true, Drive: true}
+	m := &Member{Instance: "https://bob.example.net", Email: "bob@example.com", Status: MemberStatusReady}
+
+	s.driveMemberChanged(nil, MemberAdded, m)
+	m.Status = MemberStatusRevoked
+	s.driveMemberRemoved(nil, m, true)
+	m.Status = MemberStatusReady
+	s.driveMemberChanged(nil, MemberUpdated, m)
+	require.Equal(t, []MemberChange{MemberRemoved}, changes)
 }
 
 // A person in the drive under two entries keeps her access when one is
