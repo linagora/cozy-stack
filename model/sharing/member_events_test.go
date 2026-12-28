@@ -76,3 +76,30 @@ func TestAMemberChangeIsDatedBeforeTheReadOfThePointers(t *testing.T) {
 	(&Sharing{Owner: true, Drive: true}).driveMemberChanged(nil, MemberUpdated, m)
 	require.True(t, at.Before(readEnd.Add(-50*time.Millisecond)), "dated %s, read ended %s", at, readEnd)
 }
+
+// A person in the drive under two entries keeps her access when one is
+// revoked: no removal is told. Her entries are found by her instance, or by
+// her e-mail while she has none.
+func TestARemovalIsNotToldWhileAnotherEntryHasTheSameInstance(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	var changes []MemberChange
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) {
+		changes = append(changes, change)
+	}
+	t.Cleanup(func() { OnDriveMemberChange = nil })
+	s := &Sharing{Owner: true, Drive: true, Members: []Member{
+		{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+		{Status: MemberStatusRevoked, Instance: "https://bob.example.net", Email: "bob@example.com"},
+		{Status: MemberStatusReady, Instance: "https://BOB.example.net/", Email: "bob@work.example.com"},
+	}}
+	s.driveMemberRemoved(nil, &s.Members[1], true)
+	require.Empty(t, changes, "bob is still in the drive")
+
+	s.Members[2].Status = MemberStatusRevoked
+	s.driveMemberRemoved(nil, &s.Members[2], true)
+	require.Equal(t, []MemberChange{MemberRemoved}, changes)
+
+	require.Equal(t, "bob.example.net", DriveMemberKey(&Member{Instance: "https://Bob.example.net"}))
+	require.Equal(t, "carol@example.com", DriveMemberKey(&Member{Email: "Carol@example.com"}))
+}
