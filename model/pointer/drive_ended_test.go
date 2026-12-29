@@ -49,6 +49,15 @@ func TestTheStateOfAnEndedDrive(t *testing.T) {
 		require.True(t, states[0].Ended)
 		require.Empty(t, states[0].Members)
 		require.False(t, states[0].At.Before(before))
+		require.False(t, states[0].OrgDrive)
+
+		slug, _ := inst.SlugAndDomain()
+		inst.OrgID = slug
+		require.NoError(t, instance.Update(inst))
+		states, err = describeOf(t, inst, s.SID)
+		require.NoError(t, err)
+		require.True(t, states[0].Ended)
+		require.True(t, states[0].OrgDrive, "the drive of an organization says so when it ends")
 	})
 
 	// The member limit bounds the list of a live drive only: an ended drive
