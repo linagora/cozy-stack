@@ -102,11 +102,8 @@ type Sharing struct {
 	// On a recipient, there is only credentials[0] (for the owner)
 	Credentials []Credentials `json:"credentials,omitempty"`
 
-	// holdsPointers is read once per operation on the drive: a revocation of
-	// every member, or of the last one, deletes the drive just after. A
-	// removal counts the pointers whose app is gone too.
-	holdsPointers            *bool
-	holdsPointersForRemovals *bool
+	// holdsPointers is read once per operation on the drive.
+	holdsPointers *bool
 
 	driveRootPath   string
 	driveRootLoaded bool
