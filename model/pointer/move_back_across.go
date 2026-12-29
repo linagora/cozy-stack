@@ -49,8 +49,14 @@ func RecordMovedOut(inst *instance.Instance, file *vfs.FileDoc) error {
 // one of them goes with the move, and nothing is kept. The move route writes
 // it before it destroys the file, and fails without it.
 func RecordMovedOutWithFolder(inst *instance.Instance, file *vfs.FileDoc, drive string, moved map[string]string) error {
-	if !config.GetConfig().PointerCommands || !isRenamePointer(file.Pointer) || drive == "" {
+	if !config.GetConfig().PointerCommands || !isRenamePointer(file.Pointer) {
 		return nil
+	}
+	id := movedOutID(file.Mime, file.DirID, file.Pointer.ExternalID)
+	if drive == "" {
+		// An older record would let a refusal write into the folder the move
+		// destroys.
+		return forgetMovedOut(inst, id)
 	}
 	s, err := sharing.FindSharing(inst, drive)
 	if err != nil {
@@ -61,29 +67,32 @@ func RecordMovedOutWithFolder(inst *instance.Instance, file *vfs.FileDoc, drive 
 		return err
 	}
 	if _, gone := moved[root]; gone {
-		return nil
+		return forgetMovedOut(inst, id)
 	}
-	return writeMovedOut(inst, movedOutID(file.Mime, file.DirID, file.Pointer.ExternalID), drive)
+	return writeMovedOut(inst, id, drive)
 }
 
 // writeMovedOut keeps the folder left now, with the drive left with its
 // folder, if any.
 func writeMovedOut(inst *instance.Instance, id, drive string) error {
-	doc := couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{}}
-	if err := couchdb.GetDoc(inst, consts.PointerSyncs, id, &doc); err != nil && !couchdb.IsNotFoundError(err) {
+	doc, err := readSyncDoc(inst, id)
+	if err != nil {
 		return err
+	}
+	if doc == nil {
+		doc = &couchdb.JSONDoc{M: map[string]interface{}{"_id": id}}
 	}
 	doc.Type = consts.PointerSyncs
 	doc.M["asOf"] = time.Now().UTC().Format(time.RFC3339Nano)
 	delete(doc.M, "drive")
+	delete(doc.M, "taken")
 	if drive != "" {
 		doc.M["drive"] = drive
 	}
 	if doc.Rev() != "" {
-		return couchdb.UpdateDoc(inst, &doc)
+		return couchdb.UpdateDoc(inst, doc)
 	}
-	doc.M["_id"] = id
-	return couchdb.CreateNamedDocWithDB(inst, &doc)
+	return couchdb.CreateNamedDocWithDB(inst, doc)
 }
 
 // PurgeMovedOut drops the folders kept for more than a day: the move of a
@@ -95,24 +104,28 @@ func PurgeMovedOut(inst *instance.Instance) error {
 	return purgeMovedOut(inst)
 }
 
-// readMovedOut reads what the move kept for the document: when it left,
-// and the drive it left with its folder, if so.
-func readMovedOut(inst *instance.Instance, id string) (time.Time, string, error) {
-	var doc couchdb.JSONDoc
-	err := couchdb.GetDoc(inst, consts.PointerSyncs, id, &doc)
-	if couchdb.IsNotFoundError(err) {
-		return time.Time{}, "", nil
+// movedOut is what the move kept for the document: when it left, the drive
+// it left with its folder, if so, and the asOf of the move back that used it.
+type movedOut struct {
+	left  time.Time
+	drive string
+	taken string
+}
+
+// readMovedOut reads what the move kept for the document. An unreadable date
+// counts as no record.
+func readMovedOut(inst *instance.Instance, id string) (movedOut, error) {
+	doc, err := readSyncDoc(inst, id)
+	if err != nil || doc == nil {
+		return movedOut{}, err
 	}
-	if err != nil {
-		return time.Time{}, "", err
-	}
-	raw, _ := doc.M["asOf"].(string)
-	left, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		return time.Time{}, "", nil
+	left := asOfOf(doc)
+	if left.IsZero() {
+		return movedOut{}, nil
 	}
 	drive, _ := doc.M["drive"].(string)
-	return left, drive, nil
+	taken, _ := doc.M["taken"].(string)
+	return movedOut{left: left, drive: drive, taken: taken}, nil
 }
 
 // ownedDriveRoot is the root folder of an active drive the instance owns.
@@ -152,9 +165,8 @@ func purgeMovedOut(inst *instance.Instance) error {
 		}
 		for i := range docs {
 			doc := &docs[i]
-			raw, _ := doc.M["asOf"].(string)
-			left, err := time.Parse(time.RFC3339Nano, raw)
-			if strings.HasPrefix(doc.ID(), movedOutPrefix) && (err != nil || time.Since(left) > movedOutFor) {
+			left := asOfOf(doc)
+			if strings.HasPrefix(doc.ID(), movedOutPrefix) && (left.IsZero() || time.Since(left) > movedOutFor) {
 				if err := dropMovedOut(inst, doc); err != nil {
 					return err
 				}
@@ -175,18 +187,26 @@ func dropMovedOut(inst *instance.Instance, doc *couchdb.JSONDoc) error {
 	return nil
 }
 
-// takeMovedOut drops the folder kept for the document: a move back is done
-// once.
-func takeMovedOut(inst *instance.Instance, id string) error {
-	var doc couchdb.JSONDoc
-	err := couchdb.GetDoc(inst, consts.PointerSyncs, id, &doc)
-	if couchdb.IsNotFoundError(err) {
-		return nil
-	}
-	if err != nil {
+// forgetMovedOut drops the folder kept for the document.
+func forgetMovedOut(inst *instance.Instance, id string) error {
+	doc, err := readSyncDoc(inst, id)
+	if err != nil || doc == nil {
 		return err
 	}
-	return dropMovedOut(inst, &doc)
+	return dropMovedOut(inst, doc)
+}
+
+// takeMovedOut marks the folder kept as used by the move back of that asOf:
+// a move back is done once, and the same command again finds it done. The
+// purge drops it with the others.
+func takeMovedOut(inst *instance.Instance, id, asOf string) error {
+	doc, err := readSyncDoc(inst, id)
+	if err != nil || doc == nil {
+		return err
+	}
+	doc.Type = consts.PointerSyncs
+	doc.M["taken"] = asOf
+	return couchdb.UpdateDoc(inst, doc)
 }
 
 // isMoveBackAcross matches the ensure a side service sends to the instance
@@ -223,15 +243,25 @@ func (r *batchRun) applyMoveBackAcross(inst *instance.Instance, b *Batch, it *Ba
 	if err != nil {
 		return err
 	}
-	left, drive, err := readMovedOut(inst, kept)
+	rec, err := readMovedOut(inst, kept)
 	if err != nil {
 		return err
 	}
+	asOf := it.AsOf.UTC().Format(time.RFC3339Nano)
+	if rec.taken == asOf {
+		// The batch came again: this command is done.
+		return nil
+	}
+	if rec.taken != "" {
+		// Used by another move back, whose replay must still find its mark.
+		return fmt.Errorf("%w: the folder kept was used by another move back", errDefinitive)
+	}
+	left := rec.left
 	dirID := it.DirID
-	if drive != "" {
+	if rec.drive != "" {
 		// Moved with its folder, which the move destroys: it comes back at
 		// the root of the drive it left.
-		if dirID, err = ownedDriveRoot(inst, drive); err != nil {
+		if dirID, err = ownedDriveRoot(inst, rec.drive); err != nil {
 			return err
 		}
 	}
@@ -251,7 +281,7 @@ func (r *batchRun) applyMoveBackAcross(inst *instance.Instance, b *Batch, it *Ba
 	if there, err := livePointerFor(inst, resolver, place, mime, it.DocExternalID, dirID); err != nil {
 		return err
 	} else if there {
-		return takeMovedOut(inst, kept)
+		return takeMovedOut(inst, kept, asOf)
 	}
 	if left.IsZero() || time.Since(left) > movedOutFor {
 		return fmt.Errorf("%w: no pointer of the document left this folder", errDefinitive)
@@ -270,7 +300,7 @@ func (r *batchRun) applyMoveBackAcross(inst *instance.Instance, b *Batch, it *Ba
 	} else if err != nil {
 		return err
 	}
-	return takeMovedOut(inst, kept)
+	return takeMovedOut(inst, kept, asOf)
 }
 
 // livePointerFor tells if the person already has a pointer of the document

@@ -428,7 +428,9 @@ move destroys the folders it left, Stack keeps for such a pointer the
 closest drive it left, before it leaves: when Docs refuses the move, the
 move back (the `dirId` of the event) puts it at the root of that drive,
 under a free name, with the same checks as a pointer moved alone (a day,
-once, read after the move). A pointer whose folder was not in a drive, or
+once, read after the move). The same move back again, in a batch sent
+again, is done and writes nothing, whatever the person did with the
+pointer since. A pointer whose folder was not in a drive, or
 whose closest drive is revoked, has its root in the trash, or went with the
 move, comes back nowhere: Stack refuses the move back and the `remove` that comes with it in
 the batch, and the pointer stays where it arrived. A `remove` of that

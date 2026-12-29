@@ -85,8 +85,13 @@ func TestAMoveToAnotherInstanceRefusedByTheAppPutsThePointerBack(t *testing.T) {
 
 	// The folder kept went with the move back: once the person removed the
 	// pointer, a redelivery does not make it again.
-	require.NoError(t, inst.VFS().DestroyFile(back))
+	// Another move back is refused, with the pointer there as without it.
 	require.ErrorIs(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0.Add(time.Second)))), rabbitmq.ErrMalformed)
+	require.NoError(t, inst.VFS().DestroyFile(back))
+	require.ErrorIs(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0.Add(2*time.Second)))), rabbitmq.ErrMalformed)
+	require.Empty(t, pointersOf(t, inst, "doc"))
+	// The same command again is done: it writes nothing.
+	require.NoError(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0))))
 	require.Empty(t, pointersOf(t, inst, "doc"))
 }
 
@@ -103,9 +108,9 @@ func TestAMoveBackAcrossKeepsTheLivePointerThere(t *testing.T) {
 
 	require.NoError(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0))))
 	require.Equal(t, there.ID(), livePointer(t, inst, "doc").ID())
-	kept, err := readAsOf(inst, movedOutID(docsMime, root.ID(), "doc"))
+	kept, err := readMovedOut(inst, movedOutID(docsMime, root.ID(), "doc"))
 	require.NoError(t, err)
-	require.True(t, kept.IsZero(), "the folder kept is dropped")
+	require.Equal(t, t0.Format(time.RFC3339Nano), kept.taken, "the folder kept is used")
 
 	// In a drive, a pointer in another folder of the same drive is enough.
 	sub, err := vfs.Mkdir(inst.VFS(), root.Fullpath+"/Sub", nil)
