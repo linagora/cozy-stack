@@ -692,15 +692,24 @@ requires it.
   the instance owns that holds a pointer of a mime type of that sender:
   `sharing_id`, `instance`, `name`, `file_ids`, `members` (`member`,
   `read_only`, `status`, and `email` for the owner and the ready members
-  only) and `at`, taken before the read. Another instance, a blocked one, an
-  unknown sharing, a drive the instance does not own or without a pointer of
+  only) and `at`, taken before the read. A drive the instance owns and
+  revoked gets that event with `ended: true`, no member and no file: `at` is
+  the time of the read for a drive kept revoked, and the time it ended for a
+  drive deleted since. Before it deletes a drive it revoked, the owner keeps
+  that time in `io.cozy.pointers.syncs`, and the deletion fails without it.
+  A service that applies the empty list at `at` takes the documents of the
+  drive from its members, and a state read later, of a drive given again,
+  is newer. Another instance, a blocked, moved or deleted one, an unknown
+  sharing (a drive deleted before the owner kept that time included), a
+  drive the instance does not own or an active drive without a pointer of
   the sender goes to the dead letters, and publishes nothing.
   The member list is always complete. Only entries included in the event
   count toward the owner's `max_members_per_sharing` (default 90). Set
   overrides as a decimal in the owner's context, e.g. `max_members_per_sharing: 100.0`.
   If the limit is nonpositive or the list would exceed it, Stack sends the
   request to the dead-letter queue without publishing a state. Send the
-  request again after correcting the limit or membership.
+  request again after correcting the limit or membership. An ended drive
+  lists no member: the limit never stops its state.
 - A batch with another command or form goes to the dead letter queue
   before any write. So does a batch with an unknown instance, a mime type
   that no installed webapp (or more than one) declares, or a manifest

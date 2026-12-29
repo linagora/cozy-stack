@@ -40,7 +40,7 @@ func revokeTrashed(db prefixer.Prefixer, sharingID string) {
 	if s.Owner {
 		err = s.revoke(inst, revokeOptions{removeRootReference: false})
 		if err == nil && s.Drive && s.Reference == nil {
-			err = couchdb.DeleteDoc(inst, s)
+			err = s.deleteDriveDoc(inst)
 			if couchdb.IsNotFoundError(err) {
 				err = nil
 			}
