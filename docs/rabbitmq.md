@@ -706,7 +706,10 @@ requires it.
   the instance owns that holds a pointer of a mime type of that sender:
   `sharing_id`, `instance`, `name`, `file_ids`, `members` (`member`,
   `read_only`, `status`, and `email` for the owner and the ready members
-  only) and `at`, taken before the read. A drive the instance owns and
+  only), `org_drive` and `at`, taken before the read. `org_drive` is true
+  when the owner is the instance of an organization (its slug is its
+  organization ID), whose drive has no owner among its members, and false
+  for the drive of a person. A drive the instance owns and
   revoked gets that event with `ended: true`, no member and no file: `at` is
   the time of the read for a drive kept revoked, and the time it ended for a
   drive deleted since. Before it deletes a drive it revoked, the owner keeps

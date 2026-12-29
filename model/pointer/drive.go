@@ -147,8 +147,10 @@ type driveState struct {
 	FileIDs   []string      `json:"file_ids"`
 	Members   []driveMember `json:"members"`
 	// Ended is set for a drive its owner revoked: it has no member left.
-	Ended bool      `json:"ended,omitempty"`
-	At    time.Time `json:"at"`
+	Ended bool `json:"ended,omitempty"`
+	// OrgDrive is set for a drive an organization owns, not a person.
+	OrgDrive bool      `json:"org_drive"`
+	At       time.Time `json:"at"`
 }
 
 type driveMember struct {
@@ -230,7 +232,8 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 		// Docs and Grist would revoke access for everyone missing from a v1 state.
 		return describeMalformed("drive %s exceeds the member limit of %d", s.SID, limit)
 	}
-	state := driveState{SharingID: s.SID, Instance: inst.Domain, Name: s.Description, FileIDs: []string{}, Members: members, At: at}
+	state := driveState{SharingID: s.SID, Instance: inst.Domain, Name: s.Description, FileIDs: []string{}, Members: members,
+		OrgDrive: inst.IsOrganizationInstance(), At: at}
 	if rule := s.FirstFilesRule(); rule != nil {
 		state.FileIDs = rule.Values
 	}
@@ -271,7 +274,8 @@ func driveStateMembers(inst *instance.Instance, members []sharing.Member, limit 
 // publishDriveEnded tells the side services that a drive its owner revoked
 // has no member left, as of the time it ended: a state read before is older.
 func publishDriveEnded(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, sid string, at time.Time) error {
-	state := driveState{SharingID: sid, Instance: inst.Domain, FileIDs: []string{}, Members: []driveMember{}, Ended: true, At: at}
+	state := driveState{SharingID: sid, Instance: inst.Domain, FileIDs: []string{}, Members: []driveMember{}, Ended: true,
+		OrgDrive: inst.IsOrganizationInstance(), At: at}
 	event, err := rabbitmq.NewActivityRequest(inst.ContextName, RoutingKeyDriveState, inst.OrgID, state)
 	if err != nil {
 		return err
