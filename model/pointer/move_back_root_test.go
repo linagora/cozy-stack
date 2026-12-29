@@ -74,8 +74,9 @@ func TestPointersMovedWithTheirFolderComeBackAtTheRootOfTheDrive(t *testing.T) {
 	for _, doc := range []string{"first", "second", "third"} {
 		require.Len(t, pointersOf(t, inst, doc), 1)
 	}
-	// Another move back, read later, finds the record used: refused.
-	require.ErrorIs(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "first", "Plan.docs-note", folder.ID(), t0.Add(time.Second)))), rabbitmq.ErrMalformed)
+	// Another answer to the same move, read later, finds the pointer back:
+	// done, and writes nothing.
+	require.NoError(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "first", "Plan.docs-note", folder.ID(), t0.Add(time.Second)))))
 	require.Len(t, pointersOf(t, inst, "first"), 1)
 
 	// The person moves one pointer off the root and deletes another: the same
