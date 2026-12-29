@@ -23,6 +23,7 @@ var memberEventTypes = map[sharing.MemberChange]string{
 func init() {
 	sharing.OnDriveMemberChange = memberChanged
 	sharing.DriveHoldsPointers = driveHoldsPointers
+	sharing.WriteDriveEnded = writeDriveEnded
 }
 
 // memberData is the data of a com.twake.drive.sharing.member event, as the

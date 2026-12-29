@@ -146,7 +146,9 @@ type driveState struct {
 	Name      string        `json:"name"`
 	FileIDs   []string      `json:"file_ids"`
 	Members   []driveMember `json:"members"`
-	At        time.Time     `json:"at"`
+	// Ended is set for a drive its owner revoked: it has no member left.
+	Ended bool      `json:"ended,omitempty"`
+	At    time.Time `json:"at"`
 }
 
 type driveMember struct {
@@ -178,20 +180,31 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 	if err != nil {
 		return err
 	}
-	if inst.Blocked || inst.Deleting {
-		return describeMalformed("blocked or deleted instance")
+	if inst.Blocked || inst.Deleting || inst.Moved {
+		return describeMalformed("blocked, moved or deleted instance")
 	}
 	// Taken before the read: a change made meanwhile is newer than the state.
 	at := time.Now().UTC()
 	s, err := sharing.FindSharing(inst, req.SharingID)
 	if couchdb.IsNotFoundError(err) {
-		return describeMalformed("no sharing %s", req.SharingID)
+		// Only the owner keeps when a drive it deleted ended.
+		ended, err := readAsOf(inst, driveEndedID(req.SharingID))
+		if err != nil {
+			return err
+		}
+		if ended.IsZero() {
+			return describeMalformed("no sharing %s", req.SharingID)
+		}
+		return publishDriveEnded(ctx, pub, inst, req.SharingID, ended)
 	}
 	if err != nil {
 		return err
 	}
-	if !s.Drive || !s.Owner || !s.Active {
-		return describeMalformed("%s is no active drive the instance owns", req.SharingID)
+	if !s.Drive || !s.Owner {
+		return describeMalformed("%s is no drive the instance owns", req.SharingID)
+	}
+	if !s.Active {
+		return publishDriveEnded(ctx, pub, inst, s.SID, at)
 	}
 	resolver, err := NewScopeResolver(inst)
 	if err != nil {
@@ -253,6 +266,29 @@ func driveStateMembers(inst *instance.Instance, members []sharing.Member, limit 
 		list = append(list, member)
 	}
 	return list, false
+}
+
+// publishDriveEnded tells the side services that a drive its owner revoked
+// has no member left, as of the time it ended: a state read before is older.
+func publishDriveEnded(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, sid string, at time.Time) error {
+	state := driveState{SharingID: sid, Instance: inst.Domain, FileIDs: []string{}, Members: []driveMember{}, Ended: true, At: at}
+	event, err := rabbitmq.NewActivityRequest(inst.ContextName, RoutingKeyDriveState, inst.OrgID, state)
+	if err != nil {
+		return err
+	}
+	return pub.Publish(ctx, event)
+}
+
+func driveEndedID(sid string) string { return "drive-ended:" + sid }
+
+// writeDriveEnded keeps, before the owner deletes a drive it revoked, when
+// it ended: a side service that asks for its state later learns it ended.
+func writeDriveEnded(inst *instance.Instance, s *sharing.Sharing, at time.Time) error {
+	if len(config.GetConfig().PointerSenders) == 0 {
+		return nil
+	}
+	_, err := writeAsOf(inst, driveEndedID(s.SID), at)
+	return err
 }
 
 func describeMalformed(format string, args ...any) error {

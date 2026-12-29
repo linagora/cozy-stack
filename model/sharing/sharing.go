@@ -873,11 +873,26 @@ func (s *Sharing) hasRemainingRecipients() bool {
 	return false
 }
 
+// WriteDriveEnded keeps on the owner when a drive it deletes ended, before
+// the deletion, which fails without it. The package of the pointers sets it.
+var WriteDriveEnded func(inst *instance.Instance, s *Sharing, at time.Time) error
+
+// deleteDriveDoc deletes the document of a revoked drive; the owner keeps
+// when it ended first.
+func (s *Sharing) deleteDriveDoc(inst *instance.Instance) error {
+	if s.Owner && WriteDriveEnded != nil {
+		if err := WriteDriveEnded(inst, s, time.Now().UTC()); err != nil {
+			return err
+		}
+	}
+	return couchdb.DeleteDoc(inst, s)
+}
+
 func (s *Sharing) deleteRevokedDriveSharing(inst *instance.Instance) error {
 	if !s.Drive || s.OrgDrive || (s.Owner && s.Reference != nil) {
 		return nil
 	}
-	err := couchdb.DeleteDoc(inst, s)
+	err := s.deleteDriveDoc(inst)
 	if couchdb.IsNotFoundError(err) {
 		return nil
 	}
