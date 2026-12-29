@@ -803,10 +803,11 @@ func (s *Sharing) RevokeRecipientByNotification(inst *instance.Instance, m *Memb
 		return ErrInvalidSharing
 	}
 	c := s.FindCredentials(m)
+	same := func(o Member) bool { return o.Instance == m.Instance && o.Email == m.Email }
 	// Read and traced while the drive is there: the last recipient gone, it
 	// is deleted.
 	var loss *driveMemberLoss
-	if index := slices.IndexFunc(s.Members, func(o Member) bool { return o.Instance == m.Instance && o.Email == m.Email }); index > 0 {
+	if index := slices.IndexFunc(s.Members, same); index > 0 {
 		var err error
 		if loss, err = s.traceDriveMemberLoss(inst, index, true); err != nil {
 			return err
@@ -823,14 +824,37 @@ func (s *Sharing) RevokeRecipientByNotification(inst *instance.Instance, m *Memb
 			return err
 		}
 	}
-	m.Status = MemberStatusRevoked
-	*c = Credentials{}
-
-	err := s.NoMoreRecipient(inst)
-	// Told even when the cleanup failed after the revocation was saved: a
-	// lost removal would leave the member her access.
+	// Saved before the cleanup, retried on a fresh copy when another member
+	// left at the same time, and told only once saved.
+	for leftRetries := 3; ; leftRetries-- {
+		m.Status = MemberStatusRevoked
+		*c = Credentials{}
+		err := couchdb.UpdateDoc(inst, s)
+		if err == nil {
+			break
+		}
+		if !couchdb.IsConflictError(err) || leftRetries == 0 {
+			return err
+		}
+		fresh, errg := FindSharing(inst, s.SID)
+		if errg != nil {
+			return err
+		}
+		*s = *fresh
+		index := slices.IndexFunc(s.Members, same)
+		if index <= 0 {
+			return ErrMemberNotFound
+		}
+		m, c = &s.Members[index], s.FindCredentials(&s.Members[index])
+		if m.Status == MemberStatusRevoked {
+			return nil
+		}
+		if loss, err = s.traceDriveMemberLoss(inst, index, true); err != nil {
+			return err
+		}
+	}
 	s.tellDriveMemberLoss(inst, loss)
-	return err
+	return s.NoMoreRecipient(inst)
 }
 
 // NoMoreRecipient keeps empty org drives active and cleans up other sharings.
