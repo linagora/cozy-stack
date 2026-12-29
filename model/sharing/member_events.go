@@ -24,8 +24,10 @@ const (
 // pointers, once a change of a ready member is saved. The package of the
 // pointers sets it: it publishes the change for the side services. A failure
 // there never fails the sharing. at is when the change was saved: the side
-// service orders the changes of a member by it.
-var OnDriveMemberChange func(inst *instance.Instance, s *Sharing, change MemberChange, m Member, at time.Time)
+// service orders the changes of a member by it, and a list of the drive read
+// before the save is older. traced names the event: the time of its trace,
+// or at when it has none.
+var OnDriveMemberChange func(inst *instance.Instance, s *Sharing, change MemberChange, m Member, traced, at time.Time)
 
 // DriveHoldsPointers tells if a drive holds a pointer of a side service. For
 // a removal, the app of the pointers may be gone from the instance: the
@@ -51,7 +53,7 @@ func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChang
 		}
 	}
 	for _, c := range driveMemberDiff(before.driveMemberRows(), s.driveMemberRows()) {
-		OnDriveMemberChange(inst, s, c.change, c.told, at)
+		OnDriveMemberChange(inst, s, c.change, c.told, at, at)
 	}
 }
 
@@ -98,13 +100,14 @@ func (s *Sharing) traceDriveMemberLoss(inst *instance.Instance, index int, revok
 	return loss, nil
 }
 
-// tellDriveMemberLoss tells a loss once the sharing is saved.
+// tellDriveMemberLoss tells a loss once the sharing is saved, dated then.
 func (s *Sharing) tellDriveMemberLoss(inst *instance.Instance, loss *driveMemberLoss) {
 	if loss == nil {
 		return
 	}
+	at := time.Now().UTC()
 	for _, c := range loss.changes {
-		OnDriveMemberChange(inst, s, c.change, c.told, loss.at)
+		OnDriveMemberChange(inst, s, c.change, c.told, loss.at, at)
 	}
 }
 
