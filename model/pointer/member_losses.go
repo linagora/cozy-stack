@@ -19,7 +19,7 @@ import (
 
 // A member of a drive who loses her access, or her writing, leaves a trace in
 // the doctype only the stack reads, before the sharing changes: the event is
-// sent again until RabbitMQ confirms it, unless she is back in the drive. The
+// sent again until RabbitMQ confirms it; back in the drive, her row is. The
 // trace outlives the drive, which the revocation of its last member deletes.
 const lossPrefix = "member-loss:"
 
@@ -238,11 +238,23 @@ func sendMemberLoss(ctx *job.TaskContext, id string) (bool, error) {
 	if err != nil {
 		s = nil
 	}
+	msg := loss.message()
 	if loss.staleIn(s) {
-		return true, dropMemberLoss(inst, id)
+		row, back := sharing.Member{}, false
+		if s != nil && loss.Type == rabbitmq.RoutingKeyDriveMemberRemoved {
+			row, back = s.DriveMemberRow(&sharing.Member{Instance: loss.Member.Member, Email: loss.Member.Email})
+		}
+		if !back {
+			return true, dropMemberLoss(inst, id)
+		}
+		// The invitation that brought her back may be lost too: her row is
+		// sent instead, under its own ID and the time of the trace.
+		data := memberDataOf(inst, s, row)
+		msg = &eventMessage{ID: memberEventID(s.SID, &row, sharing.MemberUpdated, loss.At),
+			Type: rabbitmq.RoutingKeyDriveMemberUpdated, Time: loss.At, Member: &data}
 	}
 	// Sent, or no RabbitMQ for the context: nobody would read it.
-	if _, err := publishEvent(ctx, ctx.Publisher, inst, loss.message()); err != nil && !errors.Is(err, rabbitmq.ErrManagerNotFound) {
+	if _, err := publishEvent(ctx, ctx.Publisher, inst, msg); err != nil && !errors.Is(err, rabbitmq.ErrManagerNotFound) {
 		return false, err
 	}
 	return true, dropMemberLoss(inst, id)

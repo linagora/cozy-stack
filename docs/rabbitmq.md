@@ -520,8 +520,10 @@ conflict, the table is read again on the saved sharing. The
 `pointer-member-loss` worker sends its event again, under the same ID and
 time, until RabbitMQ confirms it: 10 minutes after the trace, then twice as
 long each time up to 4 hours, and in a daily pass. An event is sent only
-while the table still tells it: a removal whose row came back, or an update
-whose row changed since, is not sent. A drive gone keeps its removals only.
+while the table still tells it: an update whose row changed since is not
+sent, and a removal whose row came back sends that row as `.updated.v1`
+instead, under its own ID and the time of the trace. A drive gone keeps its
+removals only.
 The logs name the drive only.
 
 The publisher selects the instance context's RabbitMQ node, falling back

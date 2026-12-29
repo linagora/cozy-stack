@@ -106,19 +106,30 @@ func TestARemovalUnderTwoEmailsIsTracedTwice(t *testing.T) {
 	require.Len(t, memberLosses(t, inst), 2)
 }
 
-// Invited again and ready since, the member is not removed by a stale trace.
-func TestAStaleRemovalIsNotSent(t *testing.T) {
+// A writer removed, then invited back read-only: the services may have
+// missed both, so the stale removal sends her current row instead.
+func TestARemovalWhoseMemberIsBackSendsHerRow(t *testing.T) {
 	inst, s, _ := drivePointerSharing(t)
+	s.Members[1].ReadOnly = false
+	require.NoError(t, couchdb.UpdateDoc(inst, s))
 	require.NoError(t, s.RevokeMember(inst, 1))
 	loss := memberLosses(t, inst)[0]
 	again, err := sharing.FindSharing(inst, s.SID)
 	require.NoError(t, err)
-	again.Members = append(again.Members, sharing.Member{Status: sharing.MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@example.com"})
+	again.Members = append(again.Members, sharing.Member{Status: sharing.MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@example.com", ReadOnly: true})
 	require.NoError(t, couchdb.UpdateDoc(inst, again))
 
 	pub := &fakePublisher{}
 	require.NoError(t, runJob(t, inst, WorkerMemberLoss, &lossCheck{Trace: loss.DocID, Delay: firstLossCheck}, pub, checkMemberLoss))
-	require.Empty(t, pub.requests, "bob is back")
+	require.Len(t, pub.requests, 1, "bob is back")
+	event := pub.requests[0].Payload.(rabbitmq.CloudEvent)
+	require.Equal(t, rabbitmq.RoutingKeyDriveMemberUpdated, event.Type)
+	require.NotEqual(t, loss.EventID, event.ID)
+	require.True(t, loss.At.Equal(event.Time))
+	row := event.Data.(*memberData)
+	require.Equal(t, "bob@example.com", row.Email)
+	require.True(t, row.ReadOnly)
+	require.Equal(t, sharing.MemberStatusReady, row.Status)
 	require.Empty(t, memberLosses(t, inst))
 }
 
