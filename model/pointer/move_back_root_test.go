@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -67,11 +68,28 @@ func TestPointersMovedWithTheirFolderComeBackAtTheRootOfTheDrive(t *testing.T) {
 	require.NotEqual(t, names[0], names[1], "two documents of the same name")
 	require.NotContains(t, names[:2], "Plan.docs-note", "the name of the pointer already at the root")
 
-	// A replay finds no record left: refused, and nothing more is written.
-	require.ErrorIs(t, deliver(batchOf(backs...)), rabbitmq.ErrMalformed)
+	// The batch comes again, as when its remove failed on the other instance:
+	// its commands are done, and write nothing more.
+	require.NoError(t, deliver(batchOf(backs...)))
 	for _, doc := range []string{"first", "second", "third"} {
 		require.Len(t, pointersOf(t, inst, doc), 1)
 	}
+	// Another move back, read later, finds the record used: refused.
+	require.ErrorIs(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "first", "Plan.docs-note", folder.ID(), t0.Add(time.Second)))), rabbitmq.ErrMalformed)
+	require.Len(t, pointersOf(t, inst, "first"), 1)
+
+	// The person moves one pointer off the root and deletes another: the same
+	// commands again write nothing.
+	elsewhere, err := vfs.Mkdir(fs, "/Team/Elsewhere", nil)
+	require.NoError(t, err)
+	second = livePointer(t, inst, "second")
+	elsewhereID := elsewhere.ID()
+	_, err = vfs.ModifyFileMetadata(fs, second, &vfs.DocPatch{DirID: &elsewhereID})
+	require.NoError(t, err)
+	require.NoError(t, fs.DestroyFile(livePointer(t, inst, "third")))
+	require.NoError(t, deliver(batchOf(backs...)))
+	require.Equal(t, elsewhere.ID(), livePointer(t, inst, "second").DirID)
+	require.Empty(t, pointersOf(t, inst, "third"))
 }
 
 // The refusal can arrive while the move still runs, the folders it left
@@ -167,6 +185,19 @@ func TestAPointerOfANestedDriveComesBackAtItsRoot(t *testing.T) {
 	}
 }
 
+// refusedWhileItMoves checks that a folder move that keeps nothing for the
+// pointer of "doc" leaves no older record either: a refusal read while the
+// move runs is refused, and writes nothing in the folder about to go.
+func refusedWhileItMoves(t *testing.T, inst *instance.Instance, folder *vfs.DirDoc) {
+	t.Helper()
+	kept, err := readMovedOut(inst, movedOutID(docsMime, folder.ID(), "doc"))
+	require.NoError(t, err)
+	require.Equal(t, movedOut{}, kept, "nothing kept, not even an older record")
+	require.NoError(t, inst.VFS().DestroyFile(livePointer(t, inst, "doc")))
+	require.ErrorIs(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", folder.ID(), time.Now().Add(time.Second).UTC()))), rabbitmq.ErrMalformed)
+	require.Empty(t, pointersOf(t, inst, "doc"))
+}
+
 // No root to come back to: the drive is revoked, its root went with the
 // move, or is gone since. The move back is refused, as before.
 func TestAPointerMovedWithItsFolderStaysWhereItArrivedWithoutItsRoot(t *testing.T) {
@@ -185,6 +216,20 @@ func TestAPointerMovedWithItsFolderStaysWhereItArrivedWithoutItsRoot(t *testing.
 		require.Empty(t, pointersOf(t, inst, "doc"))
 	})
 
+	t.Run("the drive is deleted", func(t *testing.T) {
+		inst := pointerInstance(t)
+		s, _ := ownedDrive(t, inst)
+		folder, err := vfs.Mkdir(inst.VFS(), "/Team/Folder", nil)
+		require.NoError(t, err)
+		left := pointerFile(t, inst, folder.ID(), "Plan.docs-note", "doc")
+		require.NoError(t, RecordMovedOutWithFolder(inst, left, s.SID, movedTree(folder)))
+		require.NoError(t, inst.VFS().DestroyDirAndContent(folder, inst.VFS().EnsureErased))
+		require.NoError(t, couchdb.DeleteDoc(inst, s))
+
+		require.ErrorIs(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", folder.ID(), time.Now().Add(time.Second).UTC()))), rabbitmq.ErrMalformed)
+		require.Empty(t, pointersOf(t, inst, "doc"))
+	})
+
 	t.Run("the root went with the move", func(t *testing.T) {
 		inst := pointerInstance(t)
 		fs := inst.VFS()
@@ -195,16 +240,21 @@ func TestAPointerMovedWithItsFolderStaysWhereItArrivedWithoutItsRoot(t *testing.
 			Rules: []sharing.Rule{{DocType: consts.Files, Values: []string{innerRoot.ID()}}}}
 		require.NoError(t, couchdb.CreateDoc(inst, inner))
 		left := pointerFile(t, inst, innerRoot.ID(), "Plan.docs-note", "doc")
+		// A move of the pointer alone, less than a day ago, kept this folder.
+		require.NoError(t, RecordMovedOut(inst, left))
 		// The editor moves /Team/Inner itself: the nested drive goes with it.
 		require.NoError(t, RecordMovedOutWithFolder(inst, left, inner.SID, movedTree(innerRoot)))
-		at, drive, err := readMovedOut(inst, movedOutID(docsMime, innerRoot.ID(), "doc"))
-		require.NoError(t, err)
-		require.True(t, at.IsZero(), "nothing kept for a drive that goes with the move")
-		require.Empty(t, drive)
-		require.NoError(t, fs.DestroyDirAndContent(innerRoot, fs.EnsureErased))
+		refusedWhileItMoves(t, inst, innerRoot)
+	})
 
-		require.ErrorIs(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", innerRoot.ID(), time.Now().Add(time.Second).UTC()))), rabbitmq.ErrMalformed)
-		require.Empty(t, pointersOf(t, inst, "doc"))
+	t.Run("the folder is in no drive", func(t *testing.T) {
+		inst := pointerInstance(t)
+		plans, err := vfs.Mkdir(inst.VFS(), "/Plans", nil)
+		require.NoError(t, err)
+		left := pointerFile(t, inst, plans.ID(), "Plan.docs-note", "doc")
+		require.NoError(t, RecordMovedOut(inst, left))
+		require.NoError(t, RecordMovedOutWithFolder(inst, left, "", movedTree(plans)))
+		refusedWhileItMoves(t, inst, plans)
 	})
 
 	t.Run("the root is in the trash", func(t *testing.T) {
