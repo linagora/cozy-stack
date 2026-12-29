@@ -92,10 +92,11 @@ func TestALostRemovalIsSentAgainByItsCheck(t *testing.T) {
 	require.Empty(t, memberLosses(t, inst))
 }
 
-// A removal told under two e-mails gets a trace and an ID for each.
+// A revocation that changes two e-mails gets a trace and an ID for each.
 func TestARemovalUnderTwoEmailsIsTracedTwice(t *testing.T) {
 	inst, s, events := drivePointerSharing(t)
-	s.Members = append(s.Members, sharing.Member{Status: sharing.MemberStatusRevoked, Instance: "https://bob.example.net", Email: "bob@work.example.com"})
+	s.Members[1].ReadOnly = false
+	s.Members = append(s.Members, sharing.Member{Status: sharing.MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@work.example.com", ReadOnly: true})
 	require.NoError(t, couchdb.UpdateDoc(inst, s))
 	require.NoError(t, s.RevokeMember(inst, 1))
 	pushed := events()
@@ -265,12 +266,13 @@ func TestOverlappingRevocationsTellTheRemovals(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"bob@example.com", "bob@work.example.com"}, removed)
 
-	// The update traced by the first, read before the second, is stale.
+	// The update traced by the first, read before the second, is stale; the
+	// removal traced on the old copy of the second is sent too, once more.
 	pub := &fakePublisher{}
 	for _, loss := range memberLosses(t, inst) {
 		require.NoError(t, runJob(t, inst, WorkerMemberLoss, &lossCheck{Trace: loss.DocID, Delay: firstLossCheck}, pub, checkMemberLoss))
 	}
-	require.ElementsMatch(t, []string{rabbitmq.RoutingKeyDriveMemberRemoved, rabbitmq.RoutingKeyDriveMemberRemoved}, sentTypes(pub))
+	require.ElementsMatch(t, []string{rabbitmq.RoutingKeyDriveMemberRemoved, rabbitmq.RoutingKeyDriveMemberRemoved, rabbitmq.RoutingKeyDriveMemberRemoved}, sentTypes(pub))
 }
 
 // Without RabbitMQ for the context, nobody reads the events: the trace goes.

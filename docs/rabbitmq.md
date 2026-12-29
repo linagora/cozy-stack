@@ -506,15 +506,13 @@ keep, read before and after each operation:
 
 - Two entries with the same instance (the host of `member`) or the same
   `email` are one person.
-- A row is the `email` of a ready entry, or of a revoked entry whose person
-  still has a ready entry.
+- A row is the `email` of a ready entry, as in `sharing.drive.state`.
 - A row tells the right and the `member` of one ready entry of the person
-  of an entry with its e-mail, a ready one while there is one: a writing
-  one if any, else one with that e-mail.
-- A row that goes is published as `.removed.v1`, one event ID per e-mail.
-  A row whose right or `member` changes is published as `.updated.v1`, with
-  the status `ready`. A row that comes, or gets the writing, is published
-  only when a ready entry has its e-mail.
+  of a ready entry with its e-mail: a writing one if any, else one with
+  that e-mail.
+- A row that goes is published as `.removed.v1`, one event ID per e-mail,
+  a row that comes as `.added.v1`. A row whose right or `member` changes is
+  published as `.updated.v1`, with the status `ready`.
 
 A revocation and a read-only flag added first write a trace of each event
 in `io.cozy.pointers.syncs`, and fail if one cannot be written. On a
