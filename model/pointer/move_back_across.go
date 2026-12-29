@@ -252,10 +252,6 @@ func (r *batchRun) applyMoveBackAcross(inst *instance.Instance, b *Batch, it *Ba
 		// The batch came again: this command is done.
 		return nil
 	}
-	if rec.taken != "" {
-		// Used by another move back, whose replay must still find its mark.
-		return fmt.Errorf("%w: the folder kept was used by another move back", errDefinitive)
-	}
 	left := rec.left
 	dirID := it.DirID
 	if rec.drive != "" {
@@ -281,7 +277,15 @@ func (r *batchRun) applyMoveBackAcross(inst *instance.Instance, b *Batch, it *Ba
 	if there, err := livePointerFor(inst, resolver, place, mime, it.DocExternalID, dirID); err != nil {
 		return err
 	} else if there {
+		if rec.taken != "" {
+			// Another answer to the same move: the pointer is back, and the
+			// first answer keeps its mark for its replay.
+			return nil
+		}
 		return takeMovedOut(inst, kept, asOf)
+	}
+	if rec.taken != "" {
+		return fmt.Errorf("%w: the folder kept was used by another move back", errDefinitive)
 	}
 	if left.IsZero() || time.Since(left) > movedOutFor {
 		return fmt.Errorf("%w: no pointer of the document left this folder", errDefinitive)
