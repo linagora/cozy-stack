@@ -513,7 +513,9 @@ keep, read before and after each operation:
 
 - Two entries with the same instance (the host of `member`) or the same
   `email` are one person.
-- A row is the `email` of a ready entry, as in `sharing.drive.state`.
+- A row is the `email` of a ready entry with an instance, as in
+  `sharing.drive.state`. A ready entry without an instance (an e-mail
+  delegated to an open sharing) makes no row and gives none its right.
 - A row tells the right and the `member` of one ready entry of the person
   of a ready entry with its e-mail: a writing one if any, else one with
   that e-mail.

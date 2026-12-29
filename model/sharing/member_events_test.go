@@ -223,6 +223,35 @@ func TestARevokedEntryIsRemovedUnderItsEmailAtOnce(t *testing.T) {
 	require.Equal(t, "carol@example.com", DriveMemberKey(&Member{Email: "Carol@example.com"}))
 }
 
+// An entry made ready without an instance (by an e-mail delegated to an open
+// sharing) is out of the full list of the drive, so out of the table too: it
+// makes no row, and the row of its e-mail is read from the entry with an
+// instance.
+func TestAReadyEntryWithoutInstanceMakesNoRow(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	noInstance := func() *Sharing {
+		return &Sharing{Owner: true, Drive: true, Members: []Member{
+			{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+			{Status: MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@example.com", ReadOnly: true},
+			{Status: MemberStatusReady, Email: "bob@example.com"},
+		}}
+	}
+
+	told := recordTold(t)
+	s := noInstance()
+	revokeEntry(s, 1)
+	require.Equal(t, []toldChange{{MemberRemoved, "bob@example.com", true, MemberStatusRevoked, bobHost}}, *told)
+
+	told = recordTold(t)
+	s = noInstance()
+	revokeEntry(s, 2)
+	require.Empty(t, *told, "never in the list, never removed")
+	alone := &Sharing{Members: []Member{noInstance().Members[0], noInstance().Members[2]}}
+	_, ok := alone.DriveMemberRow(&Member{Email: "bob@example.com"})
+	require.False(t, ok, "no row for an entry without instance")
+}
+
 // The side services keep one row per e-mail: a lowered right is told under
 // each e-mail of the person, an addition under its own.
 func TestARightIsToldUnderEachEmailOfThePerson(t *testing.T) {

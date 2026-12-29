@@ -129,33 +129,37 @@ func driveRowKey(m *Member) string {
 // driveMemberRows is the table of the side services for the drive: a row for
 // the e-mail of each ready entry, read from a ready entry of the person of a
 // ready entry with that e-mail: a writing one, else one with the e-mail, else
-// the first.
+// the first. A ready entry without an instance is out of the full list of the
+// drive, so out of the table: it makes no row and gives none its right.
 func (s *Sharing) driveMemberRows() []driveMemberRow {
 	// The keys are read once per entry: a drive may have hundreds of members.
 	keys := make([]string, len(s.Members))
 	persons := make([]string, len(s.Members))
+	listed := make([]bool, len(s.Members))
 	for i := range s.Members {
-		keys[i], persons[i] = driveRowKey(&s.Members[i]), DriveMemberKey(&s.Members[i])
+		m := &s.Members[i]
+		keys[i], persons[i] = driveRowKey(m), DriveMemberKey(m)
+		listed[i] = m.Status == MemberStatusReady && m.Instance != ""
 	}
 	var rows []driveMemberRow
 	var links []int
 	for i := range s.Members {
 		x := &s.Members[i]
 		key := keys[i]
-		if x.Status != MemberStatusReady || slices.ContainsFunc(rows, func(r driveMemberRow) bool { return r.key == key }) {
+		if !listed[i] || slices.ContainsFunc(rows, func(r driveMemberRow) bool { return r.key == key }) {
 			continue
 		}
 		// The ready entries with the e-mail, that link the person of the row.
 		links = links[:0]
 		for j := range s.Members {
-			if keys[j] == key && s.Members[j].Status == MemberStatusReady {
+			if keys[j] == key && listed[j] {
 				links = append(links, j)
 			}
 		}
 		from, fromScore := x, -1
 		for j := range s.Members {
 			o := &s.Members[j]
-			if o.Status != MemberStatusReady || !slices.ContainsFunc(links, func(l int) bool {
+			if !listed[j] || !slices.ContainsFunc(links, func(l int) bool {
 				return persons[j] == persons[l] || (o.Email != "" && strings.EqualFold(o.Email, s.Members[l].Email))
 			}) {
 				continue
