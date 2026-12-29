@@ -134,11 +134,20 @@ func TestARemovalWhoseMemberIsBackSendsHerRow(t *testing.T) {
 	require.Empty(t, memberLosses(t, inst))
 }
 
+// daveAt gives Dave, ready and writing, an instance: without one, he is out
+// of the list of the drive and his right is never told.
+func daveAt(t *testing.T, inst *instance.Instance, s *sharing.Sharing) {
+	t.Helper()
+	s.Members[3].Instance = "https://dave.example.net"
+	require.NoError(t, couchdb.UpdateDoc(inst, s))
+}
+
 // A right lowered is traced before the recipient is told; when that fails,
 // the member still writes and the trace is not sent.
 func TestALoweredRightThatFailedIsNotSent(t *testing.T) {
 	inst, s, events := drivePointerSharing(t)
-	require.Error(t, s.AddReadOnlyFlag(inst, 3), "dave has no instance to tell")
+	daveAt(t, inst, s)
+	require.Error(t, s.AddReadOnlyFlag(inst, 3), "dave's instance cannot be told")
 	require.Empty(t, events())
 	losses := memberLosses(t, inst)
 	require.Len(t, losses, 1)
@@ -239,6 +248,7 @@ func TestEachCallerFailsWhenTheTraceCannotBeWritten(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			inst, s, events := drivePointerSharing(t)
+			daveAt(t, inst, s)
 			write := sharing.WriteDriveMemberTrace
 			sharing.WriteDriveMemberTrace = func(*instance.Instance, *sharing.Sharing, sharing.MemberChange, sharing.Member, time.Time) error {
 				return down
