@@ -72,23 +72,19 @@ func memberDataOf(inst *instance.Instance, s *sharing.Sharing, m sharing.Member)
 }
 
 // holdsPointersOfSenders tells if the drive holds a pointer of a mime type a
-// side service may write, and a ready app of the instance declares. A drive
-// being removed, no longer active, is counted too. For a removal, the app may
-// be gone: the side service still gave the member the documents.
-func holdsPointersOfSenders(inst *instance.Instance, s *sharing.Sharing, removal bool) (bool, error) {
+// side service may write, and a ready app of the instance declares.
+func holdsPointersOfSenders(inst *instance.Instance, s *sharing.Sharing) (bool, error) {
 	var resolver *ScopeResolver
 	for _, sender := range config.GetConfig().PointerSenders {
 		for _, mime := range sender.Mimes {
 			mime, _ = vfs.ExtractMimeAndClass(mime)
 			// The cheap gate first: no app of the type, no pointer to look for.
-			if !removal {
-				declared, err := anAppDeclares(inst, mime)
-				if err != nil {
-					return false, err
-				}
-				if !declared {
-					continue
-				}
+			declared, err := anAppDeclares(inst, mime)
+			if err != nil {
+				return false, err
+			}
+			if !declared {
+				continue
 			}
 			if resolver == nil {
 				var err error
@@ -117,7 +113,7 @@ func anAppDeclares(inst *instance.Instance, mime string) (bool, error) {
 
 // driveHoldsPointers is read by the sharing in the request, once per
 // operation, while the drive is still there.
-func driveHoldsPointers(inst *instance.Instance, s *sharing.Sharing, removal bool) (bool, error) {
+func driveHoldsPointers(inst *instance.Instance, s *sharing.Sharing) (bool, error) {
 	if len(config.GetConfig().PointerSenders) == 0 {
 		return false, nil
 	}
@@ -127,7 +123,7 @@ func driveHoldsPointers(inst *instance.Instance, s *sharing.Sharing, removal boo
 	if err != nil {
 		return false, err
 	}
-	return holdsPointersOfSenders(full, s, removal)
+	return holdsPointersOfSenders(full, s)
 }
 
 func memberRequest(inst *instance.Instance, msg *eventMessage) rabbitmq.PublishRequest {

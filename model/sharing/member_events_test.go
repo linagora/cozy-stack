@@ -78,7 +78,7 @@ func TestAMemberChangeIsDatedBeforeTheReadOfThePointers(t *testing.T) {
 	withMemberEvents(t)
 	var at, readEnd time.Time
 	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, _ MemberChange, _ Member, _, when time.Time) { at = when }
-	DriveHoldsPointers = func(*instance.Instance, *Sharing, bool) (bool, error) {
+	DriveHoldsPointers = func(*instance.Instance, *Sharing) (bool, error) {
 		time.Sleep(100 * time.Millisecond)
 		readEnd = time.Now()
 		return true, nil
@@ -90,24 +90,25 @@ func TestAMemberChangeIsDatedBeforeTheReadOfThePointers(t *testing.T) {
 	require.True(t, at.Before(readEnd.Add(-50*time.Millisecond)), "dated %s, read ended %s", at, readEnd)
 }
 
-// The same sharing reads the pointers of the drive once for its additions
-// and its changes of right, and once for its revocations: a revocation
-// counts them without their app.
-func TestAnAdditionAndARemovalReadThePointersApart(t *testing.T) {
+// A drive without pointers tells no addition, and every loss: the pointers
+// may have left it after the side service gave the documents.
+func TestALossIsToldWithoutThePointers(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 	var changes []MemberChange
 	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _, _ time.Time) {
 		changes = append(changes, change)
 	}
-	DriveHoldsPointers = func(_ *instance.Instance, _ *Sharing, removal bool) (bool, error) { return removal, nil }
+	read := 0
+	DriveHoldsPointers = func(*instance.Instance, *Sharing) (bool, error) { read++; return false, nil }
 	t.Cleanup(func() { OnDriveMemberChange, DriveHoldsPointers = nil, nil })
 
 	s := bobAlone(true, true)
 	s.driveMemberChanged(nil, MemberAdded, &s.Members[1])
 	lowerEntry(s, 1)
 	revokeEntry(s, 1)
-	require.Equal(t, []MemberChange{MemberRemoved}, changes, "a lowered right keeps the check of the apps")
+	require.Equal(t, []MemberChange{MemberUpdated, MemberRemoved}, changes)
+	require.Equal(t, 1, read, "a loss reads no pointer")
 }
 
 type toldChange struct {

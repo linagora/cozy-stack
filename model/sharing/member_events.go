@@ -29,17 +29,16 @@ const (
 // or at when it has none.
 var OnDriveMemberChange func(inst *instance.Instance, s *Sharing, change MemberChange, m Member, traced, at time.Time)
 
-// DriveHoldsPointers tells if a drive holds a pointer of a side service. For
-// a removal, the app of the pointers may be gone from the instance: the
-// pointers count all the same. The package of the pointers sets it.
-var DriveHoldsPointers func(inst *instance.Instance, s *Sharing, removal bool) (bool, error)
+// DriveHoldsPointers tells if a drive holds a pointer of a side service that
+// an app of the instance declares. The package of the pointers sets it.
+var DriveHoldsPointers func(inst *instance.Instance, s *Sharing) (bool, error)
 
 // driveMemberChanged tells what changes for the side services once the entry
 // m has accepted, or got the writing. An invitee has been given nothing yet:
 // her e-mail stays off the bus.
 func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChange, m *Member) {
 	at := time.Now().UTC()
-	if m.Status != MemberStatusReady || !s.publishesMemberChanges(inst, false) {
+	if m.Status != MemberStatusReady || !s.publishesMemberChanges(inst) {
 		return
 	}
 	before := &Sharing{Members: slices.Clone(s.Members)}
@@ -77,10 +76,11 @@ type driveMemberChange struct {
 }
 
 // traceDriveMemberLoss reads, before the entry at index is revoked or made
-// read-only, what the side services lose, and traces it. A revocation is told
-// whatever the apps of the drive, a lowered right with the check of the apps.
+// read-only, what the side services lose, and traces it. A loss is told for
+// every drive, whatever its pointers and apps: the pointers that made the
+// side service give the documents may have left the drive since.
 func (s *Sharing) traceDriveMemberLoss(inst *instance.Instance, index int, revoked bool) (*driveMemberLoss, error) {
-	if s.Members[index].Status != MemberStatusReady || !s.publishesMemberChanges(inst, revoked) {
+	if s.Members[index].Status != MemberStatusReady || !s.publishesMemberLosses() {
 		return nil, nil
 	}
 	after := &Sharing{Members: slices.Clone(s.Members)}
@@ -232,30 +232,31 @@ func DriveMemberKey(m *Member) string {
 	return strings.ToLower(m.Instance)
 }
 
-// publishesMemberChanges tells if the changes of the members of the drive are
-// published: pointers.member_events is on, and the drive holds a pointer of
-// a side service. That is read once for the sharing in memory, before the
-// operation deletes the drive. When it cannot be read, the change is
-// published: a lost removal would leave the member her access.
-func (s *Sharing) publishesMemberChanges(inst *instance.Instance, removal bool) bool {
-	if !s.Owner || !s.Drive || OnDriveMemberChange == nil || !config.GetConfig().PointerMemberEvents {
+// publishesMemberLosses tells if the losses of the members of the drive are
+// published: pointers.member_events is on, for a drive the instance owns.
+func (s *Sharing) publishesMemberLosses() bool {
+	return s.Owner && s.Drive && OnDriveMemberChange != nil && config.GetConfig().PointerMemberEvents
+}
+
+// publishesMemberChanges tells if the additions and the rights given to the
+// members of the drive are published: as its losses, and only when the drive
+// holds a pointer of a side service. That is read once for the sharing in
+// memory. When it cannot be read, the change is published.
+func (s *Sharing) publishesMemberChanges(inst *instance.Instance) bool {
+	if !s.publishesMemberLosses() {
 		return false
 	}
-	cached := &s.holdsPointers
-	if removal {
-		cached = &s.holdsPointersForRemovals
-	}
-	if *cached == nil {
+	if s.holdsPointers == nil {
 		holds := true
 		if DriveHoldsPointers != nil {
-			if h, err := DriveHoldsPointers(inst, s, removal); err != nil {
+			if h, err := DriveHoldsPointers(inst, s); err != nil {
 				inst.Logger().WithNamespace("sharing").
 					Warnf("Cannot tell if drive %s holds pointers: %s", s.SID, err)
 			} else {
 				holds = h
 			}
 		}
-		*cached = &holds
+		s.holdsPointers = &holds
 	}
-	return **cached
+	return *s.holdsPointers
 }

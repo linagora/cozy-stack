@@ -492,19 +492,20 @@ credentials of the side service at Docs.
 #### Member events published by Stack
 
 With `pointers.member_events: true` (off by default), the owner of a shared
-drive that holds a pointer of a mime type of a configured sender publishes `com.twake.drive.sharing.member.added.v1` when
-a member accepts, `.updated.v1` when she gets or loses the read-only flag,
-and `.removed.v1` when she is revoked or leaves, also when the drive is
-being removed. What a revocation tells is published whether or not an app
-of the instance still declares the mime type; an acceptance and a read-only
-flag keep that check.
+drive publishes `com.twake.drive.sharing.member.removed.v1` when a member
+is revoked or leaves, also when the drive is being removed, and
+`.updated.v1` when she gets the read-only flag. These are published for
+every drive, whatever its pointers and the apps of the instance: the
+pointers that made the service give the documents may have left the drive
+since. `.added.v1` when a member accepts, and `.updated.v1` when she loses
+the read-only flag, are published only when the drive holds a pointer of a
+mime type of a configured sender that an app of the instance declares.
 Only a member who has accepted is published: an invitation, and its
 revocation, are not. `time` is when the change is saved; `data` has
 `sharing_id`, `instance` (the owner), `owner: true`, `drive: true`,
 `member` (the URL of her instance), `email`, `read_only` and `status`. The
 request reads whether the drive holds such a pointer once per operation,
-before a revocation deletes the drive, and the `pointer-events` job
-publishes what was pushed. The service gives the members of the drive the
+and the `pointer-events` job publishes what was pushed. The service gives the members of the drive the
 documents of the drive, and keeps one member per `email`.
 
 The events are the changes of the table of the members the service should

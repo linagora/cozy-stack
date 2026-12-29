@@ -141,7 +141,7 @@ func TestThePointersOfADriveAreNotReadOnAPartialInstance(t *testing.T) {
 	s, _ := ownedDrive(t, inst)
 	partial := &instance.Instance{Domain: "gone.example.net", Prefix: inst.Prefix}
 	require.NotPanics(t, func() {
-		_, err := driveHoldsPointers(partial, s, false)
+		_, err := driveHoldsPointers(partial, s)
 		require.Error(t, err)
 	})
 }
@@ -150,21 +150,17 @@ func TestThePointersOfADriveAreNotReadOnAPartialInstance(t *testing.T) {
 // added is not told, a member removed is, as the side service gave her the
 // documents.
 func TestARemovalIsToldWithoutTheAppOfThePointers(t *testing.T) {
-	inst := pointerInstance(t)
-	withPointerSenders(t)
-	s, root := ownedDrive(t, inst)
-	pointerFile(t, inst, root.ID(), "Plan.docs-note", "doc")
+	inst, s, events := drivePointerSharing(t)
 	app := couchdb.JSONDoc{Type: consts.Apps}
 	require.NoError(t, couchdb.GetDoc(inst, consts.Apps, consts.Apps+"/docsng", &app))
 	app.Type = consts.Apps
 	require.NoError(t, couchdb.DeleteDoc(inst, &app))
 
-	holds, err := driveHoldsPointers(inst, s, false)
+	holds, err := driveHoldsPointers(inst, s)
 	require.NoError(t, err)
 	require.False(t, holds, "an addition needs the app")
-	holds, err = driveHoldsPointers(inst, s, true)
-	require.NoError(t, err)
-	require.True(t, holds, "a removal does not")
+	require.NoError(t, s.RevokeMember(inst, 1))
+	require.Len(t, events(), 1, "a removal does not")
 }
 
 // The trash of a drive root revokes the drive under the lock of the VFS:
