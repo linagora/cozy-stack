@@ -516,14 +516,16 @@ keep, read before and after each operation:
 
 A revocation and a read-only flag added first write a trace of each event
 in `io.cozy.pointers.syncs`, and fail if one cannot be written. On a
-conflict, the table is read again on the saved sharing. The
-`pointer-member-loss` worker sends its event again, under the same ID and
-time, until RabbitMQ confirms it: 10 minutes after the trace, then twice as
-long each time up to 4 hours, and in a daily pass. An event is sent only
-while the table still tells it: an update whose row changed since is not
-sent, and a removal whose row came back sends that row as `.updated.v1`
-instead, under its own ID and the time of the trace. A drive gone keeps its
-removals only.
+conflict, the table is read again on the saved sharing. The event is dated
+once the sharing is saved, so a `sharing.drive.state` read before the save
+is older. The `pointer-member-loss` worker sends it again, under the same
+ID, until RabbitMQ confirms it: 10 minutes after the trace, then twice as
+long each time up to 4 hours, and in a daily pass. Each sending is dated
+anew, right before the worker reads the drive, as `at` of a drive state. An
+event is sent only while the table still tells it: an update whose row
+changed since is not sent, and a removal whose row came back sends that row
+as `.updated.v1` instead, under its own ID. A drive gone keeps its removals
+only.
 The logs name the drive only.
 
 The publisher selects the instance context's RabbitMQ node, falling back
