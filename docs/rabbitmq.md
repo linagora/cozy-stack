@@ -423,12 +423,16 @@ time of the gesture. A job reads the tree of the folder by folder ID, never
 by path, one page at a time, so a folder renamed meanwhile is read on;
 a retry sends the same events under the same IDs. A folder moved to another instance of the stack moves its pointers
 one by one, each with the identity of its document, and each is told as a
-pointer moved alone across instances, from the folder it was in. Stack
-keeps no folder for such a pointer, as the move destroys the folders it
-left: when Docs refuses the move, Stack refuses the move back and the
-`remove` that comes with it in the batch, and the pointer stays where it
-arrived. A `remove` of that `fileId` sent alone, without its move back,
-takes it out of both instances. A pointer of a folder moved within one
+pointer moved alone across instances, from the folder it was in. As the
+move destroys the folders it left, Stack keeps for such a pointer the
+closest drive it left, before it leaves: when Docs refuses the move, the
+move back (the `dirId` of the event) puts it at the root of that drive,
+under a free name, with the same checks as a pointer moved alone (a day,
+once, read after the move). A pointer whose folder was not in a drive, or
+whose closest drive is revoked, has its root in the trash, or went with the
+move, comes back nowhere: Stack refuses the move back and the `remove` that comes with it in
+the batch, and the pointer stays where it arrived. A `remove` of that
+`fileId` sent alone, without its move back, takes it out of both instances. A pointer of a folder moved within one
 instance keeps its own folder (`from.dir_id` is its `dir_id`): there is no
 folder to put it back in, and the service leaves it there.
 
