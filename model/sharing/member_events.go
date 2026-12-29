@@ -112,9 +112,8 @@ func (s *Sharing) tellDriveMemberLoss(inst *instance.Instance, loss *driveMember
 // per e-mail: told has the e-mail, and the instance and the right of the
 // ready entry the row is read from.
 type driveMemberRow struct {
-	key   string
-	told  Member
-	ready bool // a ready entry has the e-mail
+	key  string
+	told Member
 }
 
 func driveRowKey(m *Member) string {
@@ -125,11 +124,9 @@ func driveRowKey(m *Member) string {
 }
 
 // driveMemberRows is the table of the side services for the drive: a row for
-// the e-mail of each ready entry, and of each revoked entry whose person
-// still has a ready one, so that no removal is told while she is in the
-// drive. A row is read from a ready entry of the person of an entry with its
-// e-mail, a ready one while there is one: a writing one, else one with the
-// e-mail, else the first.
+// the e-mail of each ready entry, read from a ready entry of the person of a
+// ready entry with that e-mail: a writing one, else one with the e-mail, else
+// the first.
 func (s *Sharing) driveMemberRows() []driveMemberRow {
 	// The keys are read once per entry: a drive may have hundreds of members.
 	keys := make([]string, len(s.Members))
@@ -142,30 +139,17 @@ func (s *Sharing) driveMemberRows() []driveMemberRow {
 	for i := range s.Members {
 		x := &s.Members[i]
 		key := keys[i]
-		if (x.Status != MemberStatusReady && x.Status != MemberStatusRevoked) ||
-			slices.ContainsFunc(rows, func(r driveMemberRow) bool { return r.key == key }) {
+		if x.Status != MemberStatusReady || slices.ContainsFunc(rows, func(r driveMemberRow) bool { return r.key == key }) {
 			continue
 		}
-		// The entry the row is named after: one with its e-mail, ready if any.
-		named := x
-		for j := i + 1; j < len(s.Members) && named.Status != MemberStatusReady; j++ {
-			if o := &s.Members[j]; o.Status == MemberStatusReady && keys[j] == key {
-				named = o
-			}
-		}
-		ready := named.Status == MemberStatusReady
-		// The entries with the e-mail that link the person of the row. While a
-		// ready entry has the e-mail, only ready entries link: a revoked one may
-		// have been accepted from the instance of someone else.
+		// The ready entries with the e-mail, that link the person of the row.
 		links = links[:0]
 		for j := range s.Members {
-			st := s.Members[j].Status
-			if keys[j] == key && (st == MemberStatusReady || (!ready && st == MemberStatusRevoked)) {
+			if keys[j] == key && s.Members[j].Status == MemberStatusReady {
 				links = append(links, j)
 			}
 		}
-		var from *Member
-		fromScore := -1
+		from, fromScore := x, -1
 		for j := range s.Members {
 			o := &s.Members[j]
 			if o.Status != MemberStatusReady || !slices.ContainsFunc(links, func(l int) bool {
@@ -184,20 +168,16 @@ func (s *Sharing) driveMemberRows() []driveMemberRow {
 				from, fromScore = o, score
 			}
 		}
-		if from == nil {
-			continue
-		}
-		told := *named
-		told.Instance, told.ReadOnly, told.Status = from.Instance, from.ReadOnly, MemberStatusReady
-		rows = append(rows, driveMemberRow{key: key, told: told, ready: ready})
+		told := *x
+		told.Instance, told.ReadOnly = from.Instance, from.ReadOnly
+		rows = append(rows, driveMemberRow{key: key, told: told})
 	}
 	return rows
 }
 
 // driveMemberDiff is what is told between two tables: a row that goes is
-// removed, a row whose instance or right changes is updated. A row that comes,
-// or gets the writing, is told only when a ready entry has its e-mail: the
-// e-mail of a revoked entry, maybe never accepted, gets nothing new.
+// removed, a row that comes is added, a row whose instance or right changes
+// is updated.
 func driveMemberDiff(before, after []driveMemberRow) []driveMemberChange {
 	var changes []driveMemberChange
 	for _, b := range before {
@@ -211,13 +191,9 @@ func driveMemberDiff(before, after []driveMemberRow) []driveMemberChange {
 		i := slices.IndexFunc(before, func(b driveMemberRow) bool { return b.key == a.key })
 		switch {
 		case i < 0:
-			if a.ready {
-				changes = append(changes, driveMemberChange{MemberAdded, a.told})
-			}
+			changes = append(changes, driveMemberChange{MemberAdded, a.told})
 		case before[i].told.ReadOnly != a.told.ReadOnly || DriveMemberKey(&Member{Instance: before[i].told.Instance}) != DriveMemberKey(&Member{Instance: a.told.Instance}):
-			if a.ready || a.told.ReadOnly {
-				changes = append(changes, driveMemberChange{MemberUpdated, a.told})
-			}
+			changes = append(changes, driveMemberChange{MemberUpdated, a.told})
 		}
 	}
 	return changes

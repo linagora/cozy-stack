@@ -185,15 +185,15 @@ func TestALossIsNeverDoneUntraced(t *testing.T) {
 	require.ErrorIs(t, err, down)
 	_, err = s.traceDriveMemberLoss(nil, 1, true)
 	require.ErrorIs(t, err, down)
-	require.Equal(t, []MemberChange{MemberUpdated, MemberUpdated}, traced, "a right lowered and an entry revoked are traced")
+	require.Equal(t, []MemberChange{MemberUpdated, MemberRemoved}, traced, "a right lowered and an entry revoked are traced")
 	require.Empty(t, *told)
 	require.Equal(t, MemberStatusReady, s.Members[1].Status)
 }
 
-// A person in the drive under two entries keeps her e-mails while one entry
-// is ready: no removal is told before her last entry goes, then one under
-// each of her e-mails. The invitation not accepted is never told.
-func TestARemovalIsNotToldWhileAnotherEntryHasTheSameInstance(t *testing.T) {
+// A person in the drive under two entries loses the e-mail of the entry
+// revoked at once, and keeps the right left under the other one. The
+// invitation not accepted is never told.
+func TestARevokedEntryIsRemovedUnderItsEmailAtOnce(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 
@@ -203,21 +203,19 @@ func TestARemovalIsNotToldWhileAnotherEntryHasTheSameInstance(t *testing.T) {
 	revokeEntry(s, 1)
 	revokeEntry(s, 2)
 	require.Equal(t, []toldChange{
-		{MemberUpdated, "bob@example.com", true, MemberStatusReady, bobHost},
+		{MemberRemoved, "bob@example.com", false, MemberStatusRevoked, bobHost},
 		{MemberUpdated, "bob@work.example.com", true, MemberStatusReady, bobHost},
-		{MemberRemoved, "bob@example.com", true, MemberStatusRevoked, bobHost},
 		{MemberRemoved, "bob@work.example.com", true, MemberStatusRevoked, bobHost},
 	}, *told)
 
-	// The other order: the writing entry is left, so nothing changes first.
+	// The other order: the writing entry is left.
 	told = recordTold(t)
 	s = bobTwice()
 	revokeEntry(s, 2)
-	require.Empty(t, *told)
 	revokeEntry(s, 1)
 	require.Equal(t, []toldChange{
-		{MemberRemoved, "bob@example.com", false, MemberStatusRevoked, bobHost},
 		{MemberRemoved, "bob@work.example.com", false, MemberStatusRevoked, bobHost},
+		{MemberRemoved, "bob@example.com", false, MemberStatusRevoked, bobHost},
 	}, *told)
 
 	require.Equal(t, "bob.example.net", DriveMemberKey(&Member{Instance: "https://Bob.example.net"}))
@@ -277,10 +275,9 @@ func TestTwoEntriesUnderOneEmailAreToldAsOnePerson(t *testing.T) {
 	require.Empty(t, *told, "the other entry still writes")
 }
 
-// The last entry of a person to go tells the removal under every e-mail she
-// had in the drive, whatever the order of the revocations, and a reinvitation
-// accepted in between keeps her in until it goes too.
-func TestTheLastRemovalIsToldUnderEveryEmail(t *testing.T) {
+// Each revocation removes the e-mail of its entry, whatever the order, and a
+// reinvitation accepted in between is added under its own.
+func TestEachRevocationRemovesItsEmail(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 	thrice := func() *Sharing {
@@ -304,11 +301,11 @@ func TestTheLastRemovalIsToldUnderEveryEmail(t *testing.T) {
 	for _, order := range [][]int{{1, 2, 3}, {1, 3, 2}, {2, 1, 3}, {2, 3, 1}, {3, 1, 2}, {3, 2, 1}} {
 		told := recordTold(t)
 		s := thrice()
-		revokeEntry(s, order[0])
-		revokeEntry(s, order[1])
-		require.Empty(t, removals(*told), "order %v: an entry is left", order)
-		revokeEntry(s, order[2])
-		require.ElementsMatch(t, all, removals(*told), "order %v", order)
+		for n, i := range order {
+			revokeEntry(s, i)
+			require.Equal(t, n+1, len(removals(*told)), "order %v", order)
+			require.Equal(t, all[i-1], removals(*told)[n], "order %v", order)
+		}
 	}
 
 	told := recordTold(t)
@@ -317,10 +314,10 @@ func TestTheLastRemovalIsToldUnderEveryEmail(t *testing.T) {
 	revokeEntry(s, 2)
 	s.Members = append(s.Members, Member{Status: MemberStatusPendingInvitation, Instance: "https://bob.example.net", Email: "bob@d.example.com"})
 	acceptEntry(s, 4)
+	require.Contains(t, *told, toldChange{MemberAdded, "bob@d.example.com", false, MemberStatusReady, bobHost})
 	revokeEntry(s, 3)
-	require.Empty(t, removals(*told), "the reinvitation keeps bob in")
 	revokeEntry(s, 4)
-	require.ElementsMatch(t, append(all, "bob@d.example.com"), removals(*told))
+	require.Equal(t, append(all, "bob@d.example.com"), removals(*told))
 }
 
 // Two entries under one e-mail on two instances are one row, read from one
@@ -401,7 +398,7 @@ func TestARevokedInvitationIsGivenNothing(t *testing.T) {
 
 // An invitation of bob accepted from the instance of mallory, then revoked,
 // does not make mallory bob: once bob accepts from his own instance, his row
-// is read from his entry only. The row was already there, so it is updated.
+// is read from his entry only.
 func TestARevokedEntryDoesNotLinkARowWithAReadyEntry(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
@@ -413,7 +410,7 @@ func TestARevokedEntryDoesNotLinkARowWithAReadyEntry(t *testing.T) {
 		{Status: MemberStatusPendingInvitation, Instance: "https://bob.example.net", Email: "bob@example.com", ReadOnly: true},
 	}}
 	acceptEntry(s, 3)
-	require.Equal(t, []toldChange{{MemberUpdated, "bob@example.com", true, MemberStatusReady, bobHost}}, *told)
+	require.Equal(t, []toldChange{{MemberAdded, "bob@example.com", true, MemberStatusReady, bobHost}}, *told)
 	row, ok := s.DriveMemberRow(&Member{Email: "bob@example.com"})
 	require.True(t, ok)
 	require.Equal(t, []any{bobHost, true}, []any{DriveMemberKey(&Member{Instance: row.Instance}), row.ReadOnly})
@@ -468,21 +465,7 @@ func TestEveryDriveOfThreeEntriesKeepsTheRulesOfTheTable(t *testing.T) {
 				applied[key] = view{DriveMemberKey(&Member{Instance: c.told.Instance}), c.told.ReadOnly}
 			}
 		}
-		was, want := viewOf(b), viewOf(a)
-		for key := range applied {
-			if _, ok := want[key]; !ok {
-				require.Fail(t, "row kept", "%s: %+v -> %+v", key, before.Members, after.Members)
-			}
-		}
-		for _, r := range a {
-			got, kept := applied[r.key]
-			old, had := was[r.key]
-			if r.ready {
-				require.Equal(t, want[r.key], got, "%s: %+v -> %+v", r.key, before.Members, after.Members)
-			} else {
-				require.True(t, (kept && got == want[r.key]) || (kept == had && got == old), "%s: %+v -> %+v", r.key, before.Members, after.Members)
-			}
-		}
+		require.Equal(t, viewOf(a), applied, "%+v -> %+v", before.Members, after.Members)
 	}
 
 	emails := []string{"a@example.com", "b@example.com", "c@example.com"}
