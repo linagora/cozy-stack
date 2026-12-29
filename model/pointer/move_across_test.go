@@ -85,14 +85,59 @@ func TestAMoveToAnotherInstanceRefusedByTheAppPutsThePointerBack(t *testing.T) {
 
 	// The folder kept went with the move back: once the person removed the
 	// pointer, a redelivery does not make it again.
-	// Another move back is refused, with the pointer there as without it.
-	require.ErrorIs(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0.Add(time.Second)))), rabbitmq.ErrMalformed)
+	// Another answer to the same move (its event read twice) finds the
+	// pointer back: done, and the first answer keeps its mark.
+	require.NoError(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0.Add(time.Second)))))
+	require.Len(t, pointersOf(t, inst, "doc"), 1)
+	kept, err := readMovedOut(inst, movedOutID(docsMime, root.ID(), "doc"))
+	require.NoError(t, err)
+	require.Equal(t, t0.Format(time.RFC3339Nano), kept.taken)
+	// Without the pointer, another move back is refused.
 	require.NoError(t, inst.VFS().DestroyFile(back))
 	require.ErrorIs(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0.Add(2*time.Second)))), rabbitmq.ErrMalformed)
 	require.Empty(t, pointersOf(t, inst, "doc"))
 	// The same command again is done: it writes nothing.
 	require.NoError(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0))))
 	require.Empty(t, pointersOf(t, inst, "doc"))
+}
+
+// Two pointers of one document leave the same folder, and the app refuses
+// both moves: the first answer puts one back, the second finds it there.
+func TestTwoPointersOfOneDocumentRefusedBringOneBack(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	s, root := ownedDrive(t, inst)
+	t0 := time.Now().Add(time.Second).UTC()
+
+	for _, p := range []*vfs.FileDoc{
+		pointerFile(t, inst, root.ID(), "Plan.docs-note", "alone"),
+		pointerFile(t, inst, root.ID(), "Plan bis.docs-note", "alone"),
+	} {
+		require.NoError(t, RecordMovedOut(inst, p))
+		require.NoError(t, fs.DestroyFile(p))
+	}
+	first := moveBackAcrossOf(inst.Domain, "alone", "Plan.docs-note", root.ID(), t0)
+	second := moveBackAcrossOf(inst.Domain, "alone", "Plan bis.docs-note", root.ID(), t0.Add(time.Second))
+	for _, b := range []string{first, second, first, second} {
+		require.NoError(t, deliver(batchOf(b)))
+		require.Len(t, pointersOf(t, inst, "alone"), 1)
+	}
+	require.Equal(t, root.ID(), livePointer(t, inst, "alone").DirID)
+
+	folder, err := vfs.Mkdir(fs, "/Team/Folder", nil)
+	require.NoError(t, err)
+	moved := movedTree(folder)
+	for _, name := range []string{"Plan.docs-note", "Plan bis.docs-note"} {
+		require.NoError(t, RecordMovedOutWithFolder(inst, pointerFile(t, inst, folder.ID(), name, "with-folder"), s.SID, moved))
+	}
+	require.NoError(t, fs.DestroyDirAndContent(folder, fs.EnsureErased))
+	first = moveBackAcrossOf(inst.Domain, "with-folder", "Plan.docs-note", folder.ID(), t0)
+	second = moveBackAcrossOf(inst.Domain, "with-folder", "Plan bis.docs-note", folder.ID(), t0.Add(time.Second))
+	for _, b := range []string{first, second, first, second} {
+		require.NoError(t, deliver(batchOf(b)))
+		require.Len(t, pointersOf(t, inst, "with-folder"), 1)
+	}
+	require.Equal(t, root.ID(), livePointer(t, inst, "with-folder").DirID)
 }
 
 // A pointer of the document already in the folder (moved back by a person,
