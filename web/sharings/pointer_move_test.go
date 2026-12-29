@@ -437,11 +437,9 @@ func TestAFolderMovedFromAnotherInstanceTellsItsPointers(t *testing.T) {
 	require.True(t, (err == nil) != (errSrc == nil), "the first pointer is on one instance only")
 }
 
-// The pointers of a folder moved to another instance are told one by one,
-// while the folders they left still stand. A refusal read then would put a
-// pointer back in a folder the move destroys right after, and lose it on
-// both instances: no folder is kept for them, so the move back is refused
-// and the pointer stays where it arrived.
+// A folder of the personal space moved to another instance leaves no drive
+// to come back to: nothing is kept, so the move back is refused and the
+// pointer stays where it arrived.
 func TestAPointerMovedWithItsFolderAcrossKeepsNoFolder(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires CouchDB")
@@ -472,6 +470,43 @@ func TestAPointerMovedWithItsFolderAcrossKeepsNoFolder(t *testing.T) {
 	postDriveMove(t, eB, desktopToken(t, env.betty), map[string]string{"dir_id": folderID},
 		map[string]string{"instance": "https://" + env.acme.Domain, "sharing_id": env.firstSharingID, "dir_id": env.productDirID})
 	require.Equal(t, 2, destroyed)
+}
+
+// An editor moves a folder out of the drive to her instance: before each
+// pointer leaves, the drive it left is kept for it, under the folder its
+// event names, so that a refusal read while the move runs, or after, puts it
+// back at the root of that drive.
+func TestAPointerMovedWithItsFolderOutOfADriveKeepsTheDrive(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires CouchDB")
+	}
+	env := setupSharedDrivesEnv(t)
+	withPointerCommands(t, true)
+	eA, eB, _ := env.createClients(t)
+	const mime = "application/vnd.twake.docs"
+	folderID := createDirectory(t, eA, env.productDirID, "Out", env.acmeToken)
+	first := createFileWithMime(t, eA, folderID, "A.docs-note", env.acmeToken, mime)
+	makePointer(t, env.acme, first, "first-doc")
+	second := createFileWithMime(t, eA, folderID, "B.docs-note", env.acmeToken, mime)
+	makePointer(t, env.acme, second, "second-doc")
+	mineID := createRootDirectory(t, eB, "Mine", env.bettyToken)
+
+	kept := map[string]string{}
+	prev := sharings.DestroySource
+	sharings.DestroySource = func(fs vfs.VFS, file *vfs.FileDoc) error {
+		if file.Pointer != nil {
+			var doc couchdb.JSONDoc
+			id := "moved-out:" + mime + ":" + folderID + ":" + file.Pointer.ExternalID
+			require.NoError(t, couchdb.GetDoc(env.acme, consts.PointerSyncs, id, &doc), "kept before it leaves")
+			kept[file.Pointer.ExternalID], _ = doc.M["drive"].(string)
+		}
+		return prev(fs, file)
+	}
+	t.Cleanup(func() { sharings.DestroySource = prev })
+	postDriveMove(t, eB, desktopToken(t, env.betty),
+		map[string]string{"instance": "https://" + env.acme.Domain, "sharing_id": env.firstSharingID, "dir_id": folderID},
+		map[string]string{"dir_id": mineID})
+	require.Equal(t, map[string]string{"first-doc": env.firstSharingID, "second-doc": env.firstSharingID}, kept)
 }
 
 // A member moves a pointer between two drives of the same owner, from her

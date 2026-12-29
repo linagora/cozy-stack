@@ -513,6 +513,9 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 		if !known {
 			by = nil
 		}
+		if err := pointer.PurgeMovedOut(srcInst); err != nil {
+			return err
+		}
 	}
 	for _, f := range pointers {
 		destParentID, ok := srcToDstDirID[f.DirID]
@@ -529,6 +532,13 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 				left = &drive
 			}
 			leftDrives[f.DirID] = left
+		}
+		// Without the drive kept, a move refused by the app would lose the
+		// pointer on both instances.
+		if left != nil {
+			if err := pointer.RecordMovedOutWithFolder(srcInst, f, *left, srcToDstDirID); err != nil {
+				return err
+			}
 		}
 		newFileDoc, err := moveFileSameStackCore(srcInst, destInst, f, destParentID, true, origin, nil)
 		if err != nil {
@@ -791,8 +801,8 @@ func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *ins
 		return jsonapi.InternalServerError(err)
 	}
 	// Without the folder kept, a move refused by the app would lose the
-	// pointer on both instances. A pointer moved with its folder keeps none:
-	// the move destroys that folder, and would destroy a pointer put back.
+	// pointer on both instances. A pointer moved with its folder keeps the
+	// drive it left instead (moveDirSameStack).
 	if deleteSource {
 		if err := pointer.RecordMovedOut(srcInst, srcFile); err != nil {
 			return err
