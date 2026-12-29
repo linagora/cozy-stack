@@ -35,25 +35,35 @@ func isCreationFromDrive(it *BatchItem) bool {
 // of the app when no member is named; otherwise the item is refused, as for a
 // member the drive refuses. A pointer already
 // written by this command, in any of its destinations, is not written again:
-// its event is published again while it is pending.
+// its event is published again while it is pending. A personal pointer an
+// ensure or a sync wrote before, that nobody touched since, is the one of
+// the creation: see adoptPointer and dropUntouched.
 func (r *batchRun) applyCreationFromDrive(inst *instance.Instance, b *Batch, it *BatchItem) error {
-	if done, err := createdBefore(inst, b, it); err != nil || done {
+	done, untouched, err := createdBefore(inst, b, it)
+	if err == nil && !done {
+		err = r.create(inst, b, it, untouched)
+	}
+	if err != nil {
 		return err
 	}
-	refused, err := r.createInFolder(inst, b, it)
+	return finishDrop(inst, b, it)
+}
+
+func (r *batchRun) create(inst *instance.Instance, b *Batch, it *BatchItem, untouched *candidate) error {
+	refused, err := r.createInFolder(inst, b, it, untouched)
 	if err != nil || !refused {
 		return err
 	}
 	if it.FallbackDestination == nil {
 		return fmt.Errorf("%w: no folder the member may write to (gone, or in a drive that refuses her)", errDefinitive)
 	}
-	return r.createInFallback(inst, b, it)
+	return r.createInFallback(inst, b, it, untouched)
 }
 
 // createInFolder creates the pointer in the folder of the creation, or in the
 // folder of the app when it is gone. It tells when the folder refuses the
 // member, or is gone and a fallback is given.
-func (r *batchRun) createInFolder(inst *instance.Instance, b *Batch, it *BatchItem) (bool, error) {
+func (r *batchRun) createInFolder(inst *instance.Instance, b *Batch, it *BatchItem, untouched *candidate) (bool, error) {
 	slug, err := r.pointerApp(inst, b.Mime)
 	if err != nil {
 		return false, err
@@ -88,6 +98,13 @@ func (r *batchRun) createInFolder(inst *instance.Instance, b *Batch, it *BatchIt
 			}
 			return false, err
 		}
+		// Recorded before the pointer of the drive, dropped after it. Only on
+		// the instance of the person: the fallback is not proof of it.
+		if untouched != nil && (untouched.inst.Domain == inst.Domain || strings.EqualFold(untouched.inst.Domain, it.MemberHost)) {
+			if err := updateRecord(inst, mime, it.DocExternalID, map[string]interface{}{"drop": untouched.inst.Domain}); err != nil {
+				return false, err
+			}
+		}
 		if err := writePending(inst, inst, mime, it.DocExternalID, id, b.App, it.Proof, drive.SID); err != nil {
 			return false, err
 		}
@@ -97,18 +114,28 @@ func (r *batchRun) createInFolder(inst *instance.Instance, b *Batch, it *BatchIt
 		_, err := publishPending(inst, id)
 		return false, err
 	}
-	return false, createPersonalFromDrive(inst, inst, resolver, b, it, slug, dir)
+	return false, createPersonalFromDrive(inst, inst, resolver, b, it, slug, dir, untouched)
+}
+
+type candidate struct {
+	inst *instance.Instance
+	id   string
+}
+
+func personalID(mime, docExternalID string) string {
+	return uuid.NewV5(pointerNamespace, mime+"\x00"+docExternalID).String()
 }
 
 // createdBefore tells if a delivery before wrote the pointer of the
 // creation, in the drive of its folder, in the personal space of the
 // instance, or on the fallback instance, whatever the rights are now. Its
-// event is published again if it is still pending.
-func createdBefore(inst *instance.Instance, b *Batch, it *BatchItem) (bool, error) {
+// event is published again if it is still pending. A personal pointer no
+// creation recorded, that nobody touched, is not done: it is returned.
+func createdBefore(inst *instance.Instance, b *Batch, it *BatchItem) (bool, *candidate, error) {
 	mime, _ := vfs.ExtractMimeAndClass(b.Mime)
 	// Where a delivery before wrote it, as it recorded it.
 	if domain, fileID, err := createdWhere(inst, mime, it.DocExternalID); err != nil {
-		return false, err
+		return false, nil, err
 	} else if domain != "" {
 		dest, err := lifecycle.GetInstance(domain)
 		if err == nil {
@@ -116,16 +143,12 @@ func createdBefore(inst *instance.Instance, b *Batch, it *BatchItem) (bool, erro
 			err = couchdb.GetDoc(dest, consts.Files, fileID, &file)
 			if err == nil && matchesTrustedDocument(&file, mime, it.DocExternalID) {
 				_, err = publishPending(dest, fileID)
-				return true, err
+				return true, nil, err
 			}
 		}
 		if err != nil && !couchdb.IsNotFoundError(err) && !errors.Is(err, instance.ErrNotFound) {
-			return false, err
+			return false, nil, err
 		}
-	}
-	type candidate struct {
-		inst *instance.Instance
-		id   string
 	}
 	// A transient error is returned, not taken as a miss: the creation would
 	// run again in another destination. Only a gone folder, a folder of no
@@ -133,34 +156,34 @@ func createdBefore(inst *instance.Instance, b *Batch, it *BatchItem) (bool, erro
 	var candidates []candidate
 	dir, err := inst.VFS().DirByID(it.DirID)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
+		return false, nil, err
 	}
 	if err == nil {
 		roots, err := sharing.LoadOwnedDriveRoots(inst)
 		if err != nil && !couchdb.IsNoDatabaseError(err) {
-			return false, err
+			return false, nil, err
 		}
 		if err == nil {
 			drives, err := roots.DriveIDsContaining(dir.ID())
 			if err != nil && !inNoKnownPlace(err) {
-				return false, err
+				return false, nil, err
 			}
 			for _, d := range drives {
 				candidates = append(candidates, candidate{inst, uuid.NewV5(pointerNamespace, mime+"\x00"+it.DocExternalID+"\x00"+d).String()})
 			}
 		}
 	}
-	personalID := uuid.NewV5(pointerNamespace, mime+"\x00"+it.DocExternalID).String()
+	personal := personalID(mime, it.DocExternalID)
 	if it.MemberHost == "" {
-		candidates = append(candidates, candidate{inst, personalID})
+		candidates = append(candidates, candidate{inst, personal})
 	}
 	if it.FallbackDestination != nil {
 		fallback, err := lifecycle.GetInstance(it.FallbackDestination.Instance)
 		if err != nil && !errors.Is(err, instance.ErrNotFound) && !errors.Is(err, instance.ErrIllegalDomain) {
-			return false, err
+			return false, nil, err
 		}
 		if err == nil {
-			candidates = append(candidates, candidate{fallback, personalID})
+			candidates = append(candidates, candidate{fallback, personal})
 		}
 	}
 	for _, c := range candidates {
@@ -170,20 +193,52 @@ func createdBefore(inst *instance.Instance, b *Batch, it *BatchItem) (bool, erro
 			continue
 		}
 		if err != nil {
-			return false, err
+			return false, nil, err
 		}
 		if !matchesTrustedDocument(&file, mime, it.DocExternalID) {
 			continue
 		}
+		// A blocked or deleted instance is not written: its pointer is not
+		// this creation, which goes on elsewhere.
+		if c.id == personal && (c.inst.Blocked || c.inst.Deleting) {
+			continue
+		}
+		if c.id == personal {
+			ok, err := takeable(c.inst, &file)
+			if err != nil {
+				return false, nil, err
+			}
+			if ok {
+				return false, &c, nil
+			}
+		}
 		_, err = publishPending(c.inst, c.id)
-		return true, err
+		return true, nil, err
 	}
-	return false, nil
+	return false, nil, nil
+}
+
+// takeable tells if a creation may take the personal pointer over: untouched,
+// still in the personal space (not in a drive its folder entered, nor the
+// root of a drive of one file), on an instance neither blocked nor deleted.
+func takeable(inst *instance.Instance, file *vfs.FileDoc) (bool, error) {
+	if inst.Blocked || inst.Deleting {
+		return false, nil
+	}
+	if untouched, err := untouchedPointer(inst, file); err != nil || !untouched {
+		return false, err
+	}
+	r, err := NewScopeResolver(inst)
+	if err != nil {
+		return false, err
+	}
+	place, err := r.placementOf(file)
+	return place == placePersonal, err
 }
 
 // createInFallback creates the pointer on the fallback instance, the one of
 // the person, in the folder of the app.
-func (r *batchRun) createInFallback(cmd *instance.Instance, b *Batch, it *BatchItem) error {
+func (r *batchRun) createInFallback(cmd *instance.Instance, b *Batch, it *BatchItem, untouched *candidate) error {
 	inst, err := lifecycle.GetInstance(it.FallbackDestination.Instance)
 	if errors.Is(err, instance.ErrNotFound) || errors.Is(err, instance.ErrIllegalDomain) {
 		return fmt.Errorf("%w: unknown fallback instance", errDefinitive)
@@ -207,13 +262,16 @@ func (r *batchRun) createInFallback(cmd *instance.Instance, b *Batch, it *BatchI
 	if err != nil {
 		return err
 	}
-	return createPersonalFromDrive(cmd, inst, resolver, b, it, slug, nil)
+	return createPersonalFromDrive(cmd, inst, resolver, b, it, slug, nil, untouched)
 }
 
 // createPersonalFromDrive creates the personal pointer of a creation in the
 // folder, or in the folder of the app without one, unless the instance holds
 // it already.
-func createPersonalFromDrive(cmd, inst *instance.Instance, resolver *ScopeResolver, b *Batch, it *BatchItem, slug string, dir *vfs.DirDoc) error {
+func createPersonalFromDrive(cmd, inst *instance.Instance, resolver *ScopeResolver, b *Batch, it *BatchItem, slug string, dir *vfs.DirDoc, untouched *candidate) error {
+	if untouched != nil && untouched.inst.Domain == inst.Domain {
+		return adoptPointer(cmd, inst, b, it, dir, untouched.id)
+	}
 	// A newer sync of this instance, which may have dropped the tombstone of
 	// the document, wins over a creation read before it.
 	if mark, err := readSyncMark(inst, b.Mime); err != nil || it.AsOf.Before(mark) {
@@ -257,6 +315,100 @@ func createPersonalFromDrive(cmd, inst *instance.Instance, resolver *ScopeResolv
 	}
 	_, err = publishPending(inst, id)
 	return err
+}
+
+// adoptPointer makes the personal pointer an ensure or a sync wrote, that
+// nobody touched since, the one of the creation, even after a newer sync: it
+// goes to the folder, or stays without one, and is told with the proof. The
+// move comes before the record, for the event to name the folder: after a
+// stop between the two, the next delivery finds it untouched in the folder.
+func adoptPointer(cmd, inst *instance.Instance, b *Batch, it *BatchItem, dir *vfs.DirDoc, id string) error {
+	fs := inst.VFS()
+	file, err := fs.FileByID(id)
+	if err != nil {
+		return err
+	}
+	mime, _ := vfs.ExtractMimeAndClass(b.Mime)
+	if !matchesTrustedDocument(file, mime, it.DocExternalID) {
+		return nil
+	}
+	if ok, err := takeable(inst, file); err != nil || !ok {
+		return err
+	}
+	if dir != nil && file.DirID != dir.ID() {
+		dirID, name := dir.ID(), file.DocName
+		if taken, err := fs.GetIndexer().DirChildExists(dirID, name); err != nil {
+			return err
+		} else if taken {
+			name = vfs.ConflictName(fs, dirID, name, true)
+		}
+		markWrite(inst, b, file, *file.Pointer)
+		if _, err := vfs.ModifyFileMetadata(fs, file, &vfs.DocPatch{DirID: &dirID, Name: &name}); err != nil {
+			return err
+		}
+	}
+	if err := writePending(cmd, inst, mime, it.DocExternalID, id, b.App, it.Proof, ""); err != nil {
+		return err
+	}
+	_, err = publishPending(inst, id)
+	return err
+}
+
+// finishDrop removes the personal pointer an ensure or a sync wrote, that
+// nobody touched, once the creation is in a drive: recorded before the
+// pointer of the drive, dropped after it, a stop between the two leaves both
+// and the next delivery ends it.
+func finishDrop(cmd *instance.Instance, b *Batch, it *BatchItem) error {
+	mime, _ := vfs.ExtractMimeAndClass(b.Mime)
+	var marker couchdb.JSONDoc
+	err := couchdb.GetDoc(cmd, consts.PointerSyncs, creationID(mime, it.DocExternalID), &marker)
+	if couchdb.IsNotFoundError(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	domain, _ := marker.M["drop"].(string)
+	if domain == "" {
+		return nil
+	}
+	// A drop left by a delivery that stopped before the pointer of the drive:
+	// a next one that took the pointer over kept it as the creation's.
+	if marker.M["instance"] == domain && marker.M["file_id"] == personalID(mime, it.DocExternalID) {
+		return updateRecord(cmd, mime, it.DocExternalID, map[string]interface{}{"drop": nil})
+	}
+	inst, err := lifecycle.GetInstance(domain)
+	if err == nil {
+		err = dropUntouched(inst, mime, it.DocExternalID)
+	}
+	if err != nil && !errors.Is(err, instance.ErrNotFound) {
+		return err
+	}
+	return updateRecord(cmd, mime, it.DocExternalID, map[string]interface{}{"drop": nil})
+}
+
+// dropUntouched removes the personal pointer of the document if nobody
+// touched it.
+func dropUntouched(inst *instance.Instance, mime, docExternalID string) error {
+	mu := config.Lock().LongOperation(inst, "pointers")
+	if err := mu.Lock(); err != nil {
+		return err
+	}
+	defer mu.Unlock()
+	file, err := inst.VFS().FileByID(personalID(mime, docExternalID))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !matchesTrustedDocument(file, mime, docExternalID) {
+		return nil
+	}
+	if ok, err := takeable(inst, file); err != nil || !ok {
+		return err
+	}
+	return removePointer(inst, file)
 }
 
 // creationFolder is the folder of the creation and its shared drive, or nil

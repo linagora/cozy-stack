@@ -200,7 +200,7 @@ func reconciled(f *vfs.FileDoc) bool {
 // it, empty: the routes date cozyMetadata.updatedAt at their write, the
 // stack keeps the asOf it made it with, which can be ahead of its clock.
 func untouchedPointer(inst *instance.Instance, f *vfs.FileDoc) (bool, error) {
-	if f.Trashed || f.ByteSize != 0 || !f.CozyMetadata.UpdatedAt.Equal(f.CozyMetadata.CreatedAt) {
+	if f.CozyMetadata == nil || f.Trashed || f.ByteSize != 0 || !f.CozyMetadata.UpdatedAt.Equal(f.CozyMetadata.CreatedAt) {
 		return false, nil
 	}
 	versions, err := vfs.VersionsFor(inst, f.ID())

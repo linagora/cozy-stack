@@ -687,7 +687,19 @@ requires it.
   pointer this command wrote before, in the drive, the personal space or
   on the fallback instance, is not written again, whatever the rights are
   now. A personal pointer is not created by a command read before the last
-  sync of its instance.
+  sync of its instance. A personal pointer an `ensure` or a sync wrote,
+  that nobody touched since (empty, no versions, out of the trash, still in
+  the personal space, `cozyMetadata.updatedAt` equal to `createdAt`), is
+  taken over, even after a newer sync: in a personal folder it is moved
+  there and told with the proof; for a drive, the pointer is created in
+  the drive, then the untouched one is removed, on the instance itself or
+  on the instance of the `member`, with no `destroyed` event. A pointer a
+  person touched stays, and the creation writes nothing, unless that
+  pointer is on a blocked or deleted instance: it stays there, and the
+  creation goes on in the drive. The folder is
+  read once: moved into a drive at the same instant, or between a delivery
+  that stopped after the move and the next one, it takes the pointer with
+  it, and that pointer may then not be told.
 - `drive.sharing.describe` from a sender publishes
   `com.twake.drive.sharing.drive.state.v1` on `activity` for a shared drive
   the instance owns that holds a pointer of a mime type of that sender:

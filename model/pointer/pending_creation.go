@@ -132,16 +132,28 @@ func checkPending(ctx *job.TaskContext) error {
 // by a delivery that stopped before its file is written is replaced: the
 // caller found no file there, and the record must name the one it writes.
 func recordWhere(cmd *instance.Instance, mime, docExternalID, domain, fileID string) error {
+	return updateRecord(cmd, mime, docExternalID, map[string]interface{}{"instance": domain, "file_id": fileID})
+}
+
+// updateRecord sets fields of the record of the creation of the document,
+// and keeps the others.
+func updateRecord(cmd *instance.Instance, mime, docExternalID string, fields map[string]interface{}) error {
 	marker := couchdb.JSONDoc{Type: consts.PointerSyncs, M: map[string]interface{}{}}
 	err := couchdb.GetDoc(cmd, consts.PointerSyncs, creationID(mime, docExternalID), &marker)
 	if err != nil && !couchdb.IsNotFoundError(err) {
 		return err
 	}
-	if marker.M["instance"] == domain && marker.M["file_id"] == fileID {
+	same := true
+	for k, v := range fields {
+		same = same && marker.M[k] == v
+	}
+	if same {
 		return nil
 	}
 	marker.Type = consts.PointerSyncs
-	marker.M["instance"], marker.M["file_id"] = domain, fileID
+	for k, v := range fields {
+		marker.M[k] = v
+	}
 	if marker.Rev() != "" {
 		return couchdb.UpdateDoc(cmd, &marker)
 	}
