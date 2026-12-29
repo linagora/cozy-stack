@@ -171,6 +171,10 @@ The service retries transient failures. If retries run out, RabbitMQ keeps the f
 
 Stack periodically looks for stale pending actions in both personal and shared drives and resends them to the service with the same attempt ID. This also covers a discarded correction. The scan includes the trash. Neither manual nor automatic cleanup may discard an unresolved attempt or the data needed to restore the pointer. The service checks the outcome with Docs before confirming, correcting or retrying the same attempt. If the outcome remains unknown, the entry stays pending. Stack only accepts a confirmation or correction for the current attempt. This check is separate from nightly personal reconciliation and does not require a separate rollback service.
 
+**A member removed or made read-only.** Revoking the last member can delete the drive, and `drive.sharing.describe` then finds nothing to report. So before Stack revokes an accepted member of a drive that holds pointers, or makes them read-only, it writes a private record of each event it will send. If it cannot write the record, it refuses the change. The record outlives the drive. Stack resends the event until RabbitMQ confirms it, and drops it when the drive says otherwise by then, for example because the member is back. That confirmation does not prove that Docs applied the change: from there, the retries and the DLQ above apply.
+
+**Candidate implementation ([#5768](https://github.com/linagora/cozy-stack/pull/5768)):** With `pointers.member_events` on, Stack keeps the record in `io.cozy.pointers.syncs`. It checks the record after 10 minutes, then at intervals that double up to 4 hours, and once a day. It reports a revocation even if the owner no longer has the app. Trashing the shared folder is not refused when the record cannot be written: Stack only logs the failure, and the member keeps their access in Docs.
+
 When automatic recovery fails, the operations team investigates using existing logs and replays queued messages where appropriate. The first rollout adds no dedicated administration interface.
 
 ### Applying a correction safely
