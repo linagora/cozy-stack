@@ -43,7 +43,7 @@ type memberData struct {
 // memberChanged pushes the job that publishes the change of a member of a
 // shared drive that holds a pointer of a side service: the service gives its
 // members the documents of the drive.
-func memberChanged(inst *instance.Instance, s *sharing.Sharing, change sharing.MemberChange, m sharing.Member, at time.Time) {
+func memberChanged(inst *instance.Instance, s *sharing.Sharing, change sharing.MemberChange, m sharing.Member, traced, at time.Time) {
 	log := inst.Logger().WithNamespace("pointer")
 	// Named by neither, nobody could tell whose event it is.
 	if m.Instance == "" && m.Email == "" {
@@ -51,7 +51,7 @@ func memberChanged(inst *instance.Instance, s *sharing.Sharing, change sharing.M
 	}
 	// The ID a trace of the change would send it again under, if the change
 	// took a right away.
-	id := memberEventID(s.SID, &m, change, at)
+	id := memberEventID(s.SID, &m, change, traced)
 	data := memberDataOf(inst, s, m)
 	msg := &eventMessage{ID: id, Type: memberEventTypes[change], Time: at, Member: &data}
 	raw, err := job.NewMessage(msg)

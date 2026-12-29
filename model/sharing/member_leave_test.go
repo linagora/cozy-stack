@@ -29,7 +29,7 @@ func TestTwoMembersWhoLeaveTogetherAreBothRevoked(t *testing.T) {
 	s.Credentials = []Credentials{{}, {}, {}}
 	require.NoError(t, couchdb.UpdateDoc(inst, s))
 	var told []string
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _ time.Time) {
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _, _ time.Time) {
 		stored, err := FindSharing(inst, s.SID)
 		require.NoError(t, err)
 		i := slices.IndexFunc(stored.Members, func(o Member) bool { return o.Email == m.Email })

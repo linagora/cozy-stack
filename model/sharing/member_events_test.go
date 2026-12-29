@@ -32,7 +32,7 @@ func TestDriveMemberChangedOnTheOwnerOfADrive(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 	var changes []MemberChange
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) {
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _, _ time.Time) {
 		changes = append(changes, change)
 	}
 	t.Cleanup(func() { OnDriveMemberChange = nil })
@@ -53,7 +53,7 @@ func TestDriveMemberChangedOnlyForAMemberWhoAccepted(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 	var changes []MemberChange
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) {
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _, _ time.Time) {
 		changes = append(changes, change)
 	}
 	t.Cleanup(func() { OnDriveMemberChange = nil })
@@ -77,7 +77,7 @@ func TestAMemberChangeIsDatedBeforeTheReadOfThePointers(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 	var at, readEnd time.Time
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, _ MemberChange, _ Member, when time.Time) { at = when }
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, _ MemberChange, _ Member, _, when time.Time) { at = when }
 	DriveHoldsPointers = func(*instance.Instance, *Sharing, bool) (bool, error) {
 		time.Sleep(100 * time.Millisecond)
 		readEnd = time.Now()
@@ -97,7 +97,7 @@ func TestAnAdditionAndARemovalReadThePointersApart(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 	var changes []MemberChange
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) {
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _, _ time.Time) {
 		changes = append(changes, change)
 	}
 	DriveHoldsPointers = func(_ *instance.Instance, _ *Sharing, removal bool) (bool, error) { return removal, nil }
@@ -122,7 +122,7 @@ type toldChange struct {
 func recordTold(t *testing.T) *[]toldChange {
 	t.Helper()
 	var told []toldChange
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _ time.Time) {
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _, _ time.Time) {
 		told = append(told, toldChange{change, m.Email, m.ReadOnly, m.Status, DriveMemberKey(&Member{Instance: m.Instance})})
 	}
 	t.Cleanup(func() { OnDriveMemberChange = nil })

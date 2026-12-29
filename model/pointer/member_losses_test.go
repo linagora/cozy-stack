@@ -70,7 +70,7 @@ func TestARevocationLeavesATraceUntilItsEventIsSent(t *testing.T) {
 }
 
 // The job of the event is lost: its check sends it again, with the same ID
-// and time, and drops the trace.
+// and dated anew, and drops the trace.
 func TestALostRemovalIsSentAgainByItsCheck(t *testing.T) {
 	inst, s, events := drivePointerSharing(t)
 	require.NoError(t, s.RevokeMember(inst, 1))
@@ -87,7 +87,7 @@ func TestALostRemovalIsSentAgainByItsCheck(t *testing.T) {
 	require.Len(t, pub.requests, 1)
 	event := pub.requests[0].Payload.(rabbitmq.CloudEvent)
 	require.Equal(t, pushed[0].ID, event.ID)
-	require.True(t, pushed[0].Time.Equal(event.Time))
+	require.True(t, event.Time.After(pushed[0].Time))
 	require.Equal(t, rabbitmq.RoutingKeyDriveMemberRemoved, event.Type)
 	require.Empty(t, memberLosses(t, inst))
 }
@@ -120,12 +120,13 @@ func TestARemovalWhoseMemberIsBackSendsHerRow(t *testing.T) {
 	require.NoError(t, couchdb.UpdateDoc(inst, again))
 
 	pub := &fakePublisher{}
+	before := time.Now().UTC()
 	require.NoError(t, runJob(t, inst, WorkerMemberLoss, &lossCheck{Trace: loss.DocID, Delay: firstLossCheck}, pub, checkMemberLoss))
 	require.Len(t, pub.requests, 1, "bob is back")
 	event := pub.requests[0].Payload.(rabbitmq.CloudEvent)
 	require.Equal(t, rabbitmq.RoutingKeyDriveMemberUpdated, event.Type)
 	require.NotEqual(t, loss.EventID, event.ID)
-	require.True(t, loss.At.Equal(event.Time))
+	require.False(t, event.Time.Before(before), "dated before the read of the drive, after the invitation")
 	row := event.Data.(*memberData)
 	require.Equal(t, "bob@example.com", row.Email)
 	require.True(t, row.ReadOnly)

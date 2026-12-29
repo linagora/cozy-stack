@@ -450,7 +450,7 @@ func TestTheReadOnlyFlagOfAReadyDriveMemberIsTold(t *testing.T) {
 	t.Cleanup(func() { build.BuildMode = oldBuildMode })
 	withMemberEvents(t)
 	var told []Member
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _ time.Time) {
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _, _ time.Time) {
 		require.Equal(t, MemberUpdated, change)
 		told = append(told, m)
 	}
@@ -604,7 +604,7 @@ func TestProcessAnswerTwice(t *testing.T) {
 	t.Run("by the member, in a drive, is told once", func(t *testing.T) {
 		withMemberEvents(t)
 		var changes []MemberChange
-		OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) {
+		OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _, _ time.Time) {
 			changes = append(changes, change)
 		}
 		t.Cleanup(func() { OnDriveMemberChange = nil })

@@ -51,8 +51,8 @@ func (l *memberLoss) DocType() string    { return consts.PointerSyncs }
 func (l *memberLoss) SetID(id string)    { l.DocID = id }
 func (l *memberLoss) SetRev(rev string)  { l.DocRev = rev }
 func (l *memberLoss) Clone() couchdb.Doc { c := *l; return &c }
-func (l *memberLoss) message() *eventMessage {
-	return &eventMessage{ID: l.EventID, Type: l.Type, Time: l.At, Member: &l.Member}
+func (l *memberLoss) message(at time.Time) *eventMessage {
+	return &eventMessage{ID: l.EventID, Type: l.Type, Time: at, Member: &l.Member}
 }
 
 type lossCheck struct {
@@ -231,6 +231,9 @@ func sendMemberLoss(ctx *job.TaskContext, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// Dated before the read of the drive, as a list of the drive is: a list
+	// read before is older, a change saved after is newer.
+	at := time.Now().UTC()
 	s, err := sharing.FindSharing(inst, loss.Member.SharingID)
 	if err != nil && !couchdb.IsNotFoundError(err) {
 		return false, err
@@ -238,7 +241,7 @@ func sendMemberLoss(ctx *job.TaskContext, id string) (bool, error) {
 	if err != nil {
 		s = nil
 	}
-	msg := loss.message()
+	msg := loss.message(at)
 	if loss.staleIn(s) {
 		row, back := sharing.Member{}, false
 		if s != nil && loss.Type == rabbitmq.RoutingKeyDriveMemberRemoved {
@@ -248,10 +251,10 @@ func sendMemberLoss(ctx *job.TaskContext, id string) (bool, error) {
 			return true, dropMemberLoss(inst, id)
 		}
 		// The invitation that brought her back may be lost too: her row is
-		// sent instead, under its own ID and the time of the trace.
+		// sent instead, under its own ID.
 		data := memberDataOf(inst, s, row)
 		msg = &eventMessage{ID: memberEventID(s.SID, &row, sharing.MemberUpdated, loss.At),
-			Type: rabbitmq.RoutingKeyDriveMemberUpdated, Time: loss.At, Member: &data}
+			Type: rabbitmq.RoutingKeyDriveMemberUpdated, Time: at, Member: &data}
 	}
 	// Sent, or no RabbitMQ for the context: nobody would read it.
 	if _, err := publishEvent(ctx, ctx.Publisher, inst, msg); err != nil && !errors.Is(err, rabbitmq.ErrManagerNotFound) {
