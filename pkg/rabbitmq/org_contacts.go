@@ -9,7 +9,9 @@ import (
 	"github.com/cozy/cozy-stack/model/contact"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/orgdirectory"
+	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
 	"github.com/cozy/cozy-stack/pkg/utils"
 )
 
@@ -115,38 +117,95 @@ func SyncDeletedOrgContact(ctx context.Context, msg UserDeletedMessage) error {
 			continue
 		}
 
+		var cards []*contact.Contact
 		existing, err := findExternalOrgContactByEmail(inst, email)
 		if err != nil {
 			wrappedErr := fmt.Errorf("user.deleted: find external contact for %s in %s: %w", email, inst.Domain, err)
 			log.Errorf("%v", wrappedErr)
 			lastErr = wrappedErr
-			continue
 		}
-		if existing == nil {
+		switch {
+		case existing != nil:
+			cards = append(cards, existing)
+		case inst.HasCentralizedOrgDirectory() && !inst.IsOrganizationInstance():
+			// A centralized directory writes the cards in the organization
+			// instance only.
+		default:
+			// After a change of email, the card keeps the former one.
+			cards, err = findExternalOrgContactsByInstance(inst, msg.WorkplaceFqdn)
+			if err != nil {
+				wrappedErr := fmt.Errorf("user.deleted: find external contact of %s in %s: %w", msg.WorkplaceFqdn, inst.Domain, err)
+				log.Errorf("%v", wrappedErr)
+				lastErr = wrappedErr
+				continue
+			}
+		}
+		if len(cards) == 0 {
 			log.Infof("user.deleted: no external contact for %s in %s, skipping", email, inst.Domain)
 			continue
 		}
-		// A card holds no date: a card of another instance is kept. A card of
-		// none, such as a member of a group only, goes. Without workplaceFqdn,
-		// every card that points to an instance is kept.
-		if host := utils.ExtractInstanceHost(existing.PrimaryCozyURL()); host != "" && host != utils.ExtractInstanceHost(msg.WorkplaceFqdn) {
-			log.Infof("user.deleted: the contact for %s in %s is not of %s, kept", email, inst.Domain, msg.WorkplaceFqdn)
-			continue
+		for _, card := range cards {
+			if err := deleteOrgContactOf(inst, card, msg.WorkplaceFqdn); err != nil {
+				wrappedErr := fmt.Errorf("user.deleted: delete contact %s for %s in %s: %w", card.ID(), email, inst.Domain, err)
+				log.Errorf("%v", wrappedErr)
+				lastErr = wrappedErr
+			}
 		}
-		// The feed deletes the contacts it wrote.
-		if _, ok := existing.M[contact.CardDAVPathKey]; ok && inst.HasCommonContacts() {
-			continue
-		}
-		if err := couchdb.DeleteDoc(inst, existing); err != nil {
-			wrappedErr := fmt.Errorf("user.deleted: delete contact %s for %s in %s: %w", existing.ID(), email, inst.Domain, err)
-			log.Errorf("%v", wrappedErr)
-			lastErr = wrappedErr
-			continue
-		}
-		log.Infof("user.deleted: deleted organization contact for %s in %s", email, inst.Domain)
 	}
 
 	return lastErr
+}
+
+func deleteOrgContactOf(inst *instance.Instance, card *contact.Contact, workplaceFqdn string) error {
+	// A card holds no date: a card of another instance is kept. A card of
+	// none, such as a member of a group only, goes. Without workplaceFqdn,
+	// every card that points to an instance is kept.
+	if host := utils.ExtractInstanceHost(card.PrimaryCozyURL()); host != "" && host != utils.ExtractInstanceHost(workplaceFqdn) {
+		log.Infof("user.deleted: the contact %s in %s is not of %s, kept", card.ID(), inst.Domain, workplaceFqdn)
+		return nil
+	}
+	// The feed deletes the contacts it wrote.
+	if _, ok := card.M[contact.CardDAVPathKey]; ok && inst.HasCommonContacts() {
+		return nil
+	}
+	if err := couchdb.DeleteDoc(inst, card); err != nil {
+		return err
+	}
+	log.Infof("user.deleted: deleted organization contact %s in %s", card.ID(), inst.Domain)
+	return nil
+}
+
+// findExternalOrgContactsByInstance returns the external cards whose Cozy
+// URL is the instance, as user.created and the groups write it.
+func findExternalOrgContactsByInstance(inst *instance.Instance, workplaceFqdn string) ([]*contact.Contact, error) {
+	host := utils.ExtractInstanceHost(workplaceFqdn)
+	if host == "" {
+		return nil, nil
+	}
+	// shortcut: a URL with a port or a path is not matched, and only the first
+	// 100 cards of the host are read; compare by host if such cards show up.
+	// No index covers cozy.url: it is read only when the email finds no card.
+	var docs []*contact.Contact
+	req := &couchdb.FindRequest{
+		Selector: mango.Map{"cozy": mango.Map{"$elemMatch": mango.Map{
+			"url": mango.Map{"$in": []string{"https://" + host, "http://" + host}},
+		}}},
+		Limit: 100,
+	}
+	err := couchdb.FindDocsUnoptimized(inst, consts.Contacts, req, &docs)
+	if couchdb.IsNoDatabaseError(err) || couchdb.IsNotFoundError(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var external []*contact.Contact
+	for _, doc := range docs {
+		if doc.IsExternal() {
+			external = append(external, doc)
+		}
+	}
+	return external, nil
 }
 
 func syncExistingOrgContactsToCreatedUser(ctx context.Context, target *instance.Instance, instances []*instance.Instance, workplaceFqdn, organizationID string) error {
