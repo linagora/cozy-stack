@@ -5,6 +5,9 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/vfs"
+	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/rabbitmq"
+	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +25,7 @@ func TestAPointerMovedWithAPersonalFolderComesBackToTheAppFolder(t *testing.T) {
 		pointerFile(t, inst, folder.ID(), "Plan.docs-note", "doc"),
 		pointerFile(t, inst, sub.ID(), "Notes.docs-note", "other"),
 	} {
-		require.NoError(t, RecordMovedOutOfPersonalFolder(inst, f))
+		require.NoError(t, RecordMovedOutOfPersonalFolder(inst, f, movedTree(folder, sub)))
 	}
 	require.NoError(t, fs.DestroyDirAndContent(folder, fs.EnsureErased))
 	appFolder, err := EnsureFolder(inst, "docsng")
@@ -49,9 +52,39 @@ func TestAPointerMovedWithAPersonalFolderComesBackToTheAppFolder(t *testing.T) {
 	gone, err := vfs.Mkdir(fs, "/Gone", nil)
 	require.NoError(t, err)
 	left := pointerFile(t, inst, gone.ID(), "Third.docs-note", "third")
-	require.NoError(t, RecordMovedOutOfPersonalFolder(inst, left))
+	require.NoError(t, RecordMovedOutOfPersonalFolder(inst, left, movedTree(gone)))
 	require.NoError(t, fs.DestroyDirAndContent(gone, fs.EnsureErased))
 	there := pointerFile(t, inst, appFolder.ID(), "Third.docs-note", "third")
 	require.NoError(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "third", "Third.docs-note", gone.ID(), t0))))
 	require.Equal(t, there.ID(), livePointer(t, inst, "third").ID())
+}
+
+// The person moves the folder of the app itself to another instance. A
+// refusal read while the move still runs would write the pointer into that
+// folder, which the move destroys right after: nothing is kept, and the
+// pointer stays where it arrived.
+func TestAPointerMovedWithTheAppFolderStaysWhereItArrived(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	appFolder, err := EnsureFolder(inst, "docsng")
+	require.NoError(t, err)
+	sub, err := vfs.Mkdir(fs, appFolder.Fullpath+"/Sub", nil)
+	require.NoError(t, err)
+	member := testutils.NewSetup(t, t.Name()+"member").GetTestInstance()
+	installPointerApp(t, member, "docsng", docsMime)
+	t0 := time.Now().Add(time.Second).UTC()
+
+	for _, dir := range []*vfs.DirDoc{appFolder, sub} {
+		doc := "in-" + dir.DocName
+		name := doc + ".docs-note"
+		left := pointerFile(t, inst, dir.ID(), name, doc)
+		require.NoError(t, RecordMovedOutOfPersonalFolder(inst, left, movedTree(appFolder, sub)))
+		require.NoError(t, fs.DestroyFile(left))
+		arrived := pointerFile(t, member, consts.RootDirID, name, doc)
+
+		remove := fileGestureOf(member, OpRemove, doc, arrived.ID(), t0)
+		require.ErrorIs(t, deliver(batchOf(remove, moveBackAcrossOf(inst.Domain, doc, name, dir.ID(), t0))), rabbitmq.ErrMalformed)
+		require.Empty(t, pointersOf(t, inst, doc), doc)
+		require.Equal(t, arrived.ID(), livePointer(t, member, doc).ID(), doc)
+	}
 }
