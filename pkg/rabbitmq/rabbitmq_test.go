@@ -1111,8 +1111,13 @@ func TestUserDeletedHandlerValidation(t *testing.T) {
 			RoutingKey: rabbitmq.RoutingKeyB2BUserDeleted,
 			Body:       body,
 		})
-		require.Error(t, err)
+		require.ErrorIs(t, err, rabbitmq.ErrMalformed)
 		require.Contains(t, err.Error(), "missing internalEmail")
+	})
+
+	t.Run("NotJSON", func(t *testing.T) {
+		err := rabbitmq.NewUserDeletedHandler().Handle(testCtx(t), amqp.Delivery{Body: []byte("{")})
+		require.ErrorIs(t, err, rabbitmq.ErrMalformed)
 	})
 
 	t.Run("MissingOrganizationDomain", func(t *testing.T) {
@@ -1126,7 +1131,7 @@ func TestUserDeletedHandlerValidation(t *testing.T) {
 			RoutingKey: rabbitmq.RoutingKeyB2BUserDeleted,
 			Body:       body,
 		})
-		require.Error(t, err)
+		require.ErrorIs(t, err, rabbitmq.ErrMalformed)
 		require.Contains(t, err.Error(), "missing organizationId or organization domain")
 	})
 }
