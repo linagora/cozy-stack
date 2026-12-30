@@ -1096,8 +1096,7 @@ func TestUserDeletedHandlerValidation(t *testing.T) {
 			RoutingKey: rabbitmq.RoutingKeyB2BUserDeleted,
 			Body:       body,
 		})
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "missing workplaceFqdn")
+		require.NotErrorIs(t, err, rabbitmq.ErrMalformed, "a user who never got an instance can have a card")
 	})
 
 	t.Run("MissingInternalEmail", func(t *testing.T) {
