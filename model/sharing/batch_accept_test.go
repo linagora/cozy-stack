@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/permission"
+	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/crypto"
@@ -359,6 +362,23 @@ func TestSendInvitationsLeavesTheMarkedMembersToTheBatch(t *testing.T) {
 	assert.Equal(t, MemberStatusMailNotSent, s.Members[1].Status)
 	_, err := FindSharing(recipients[0], s.SID)
 	assert.True(t, couchdb.IsNotFoundError(err), "no invitation on the recipient: %v", err)
+}
+
+func TestInteractiveRegistrationRemovesTheMark(t *testing.T) {
+	owner, s, _ := batchDrive(t, 1)
+	require.NoError(t, s.SendInvitations(owner, nil))
+	require.True(t, s.Credentials[0].BatchPending)
+	// safehttp blocks loopback addresses outside dev mode
+	mode := build.BuildMode
+	build.BuildMode = build.ModeDev
+	t.Cleanup(func() { build.BuildMode = mode })
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+
+	require.NoError(t, s.RegisterCozyURLInteractive(owner, &s.Members[1], srv.URL))
+	latest, err := FindSharing(owner, s.SID)
+	require.NoError(t, err)
+	assert.False(t, latest.Credentials[0].BatchPending, "the member accepts by hand")
 }
 
 func TestBatchSkipsARevokedMember(t *testing.T) {
