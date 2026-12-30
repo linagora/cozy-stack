@@ -10,6 +10,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/orgdirectory"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/utils"
 )
 
 // SyncCreatedOrgContact syncs a newly created B2B user as an external contact
@@ -125,9 +126,11 @@ func SyncDeletedOrgContact(ctx context.Context, msg UserDeletedMessage) error {
 			log.Infof("user.deleted: no external contact for %s in %s, skipping", email, inst.Domain)
 			continue
 		}
-		// A user without instance owns only a card of none, given by a group.
-		if strings.TrimSpace(msg.WorkplaceFqdn) == "" && existing.PrimaryCozyURL() != "" {
-			log.Infof("user.deleted: the contact for %s in %s points to an instance, kept", email, inst.Domain)
+		// A card holds no date: a card of another instance is kept. A card of
+		// none, such as a member of a group only, goes. Without workplaceFqdn,
+		// every card that points to an instance is kept.
+		if host := utils.ExtractInstanceHost(existing.PrimaryCozyURL()); host != "" && host != utils.ExtractInstanceHost(msg.WorkplaceFqdn) {
+			log.Infof("user.deleted: the contact for %s in %s is not of %s, kept", email, inst.Domain, msg.WorkplaceFqdn)
 			continue
 		}
 		// The feed deletes the contacts it wrote.
