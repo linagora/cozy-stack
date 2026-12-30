@@ -2,8 +2,8 @@ package pointer
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"runtime"
 	"time"
 
@@ -12,6 +12,7 @@ import (
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/gofrs/uuid/v5"
@@ -121,7 +122,7 @@ func workEvent(ctx *job.TaskContext) error {
 		}
 	case ctx.ExecCount() > 0 && (err == nil || (!retryEvent(err) && !stopping)):
 		// Sent, or no retry helps: the trigger of the first failure goes.
-		if errd := dropLaterRetry(ctx.Instance, msg.ID); errd != nil {
+		if errd := dropLaterRetry(ctx.Instance, msg); errd != nil {
 			ctx.Logger().Errorf("Cannot drop the later retry of the event %s: %s", msg.ID, errd)
 		}
 	}
@@ -157,12 +158,22 @@ func retryLater(inst *instance.Instance, msg eventMessage, now time.Time) error 
 	}
 	// One try per fired retry: it stores the next one itself, and holds no
 	// worker for the minutes of the retries in memory.
-	t, err := job.NewTrigger(inst, job.TriggerInfos{Type: "@in", WorkerType: WorkerEvents, Arguments: delay.String(),
-		Options: &job.JobOptions{MaxExecCount: 1}}, raw)
+	t, err := job.NewTrigger(inst, job.TriggerInfos{TID: laterRetryID(msg.ID, msg.Retries), Type: "@in",
+		WorkerType: WorkerEvents, Arguments: delay.String(), Options: &job.JobOptions{MaxExecCount: 1}}, raw)
 	if err != nil {
 		return err
 	}
-	return job.System().AddTrigger(t)
+	if err := job.System().AddTrigger(t); err != nil && !couchdb.IsConflictError(err) {
+		return err
+	}
+	// A conflict: a job run twice already stored this retry.
+	return nil
+}
+
+// laterRetryID names the trigger of a retry, so that it can be deleted
+// without reading the other triggers of the instance.
+func laterRetryID(eventID string, retries int) string {
+	return fmt.Sprintf("%s-%s-%d", WorkerEvents, eventID, retries)
 }
 
 // laterRetryDelay is the delay before the later retry that follows the ones
@@ -171,25 +182,14 @@ func laterRetryDelay(retries int) time.Duration {
 	return min(firstLaterRetry<<min(retries, 8), lastLaterRetry)
 }
 
-// dropLaterRetry deletes the triggers that would push the event again.
-func dropLaterRetry(inst *instance.Instance, eventID string) error {
-	triggers, err := job.System().GetAllTriggers(inst)
-	if err != nil {
-		return err
+// dropLaterRetry deletes the trigger that would push the event again: the
+// one stored at the failure of this try.
+func dropLaterRetry(inst *instance.Instance, msg eventMessage) error {
+	err := job.System().DeleteTrigger(inst, laterRetryID(msg.ID, msg.Retries+1))
+	if errors.Is(err, job.ErrNotFoundTrigger) {
+		return nil
 	}
-	for _, t := range triggers {
-		infos := t.Infos()
-		if infos.Type != "@in" || infos.WorkerType != WorkerEvents {
-			continue
-		}
-		var msg eventMessage
-		if json.Unmarshal(infos.Message, &msg) == nil && msg.ID == eventID {
-			if err := job.System().DeleteTrigger(inst, infos.TID); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return err
 }
 
 func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) error {
