@@ -36,7 +36,7 @@ The batch finds local members with `LocalInstanceFromHost` ([lookup](../../model
 ### Pending members
 
 - The owner marks each member that the batch handles, in the member's credentials on the owner, which are never sent to the recipients.
-- `SendInvitations` marks, in one write, the local members with a known Cozy URL who trust the owner, before it sends the other invitations. A Cozy URL found later, when the member types it on the invitation page (`registerCozyURL`), never goes through it, so a drive shared interactively is never accepted by the batch.
+- `SendInvitations` marks, in one write, the local members with a known Cozy URL who trust the owner, before it sends the other invitations. A Cozy URL found later, when the member types it on the invitation page (`registerCozyURL`), never goes through it and clears a mark set before, so a drive shared interactively is never accepted by the batch.
 - `SendInvitations` skips the marked members. Its callers run it again to repair failed invitations, and these repairs must not send the marked members an HTTP invitation while the batch works on them.
 - A run handles the marked members only. A member loses its mark once both sides are saved, or when it falls back to the ordinary invitation or to its auto-accept job (see Recovery).
 
@@ -103,7 +103,7 @@ Go tests in `model/sharing` and `web/sharings`. The split answer steps let a tes
 - Owner step done, recipient step skipped, then the batch runs again. Invitation still valid: working credentials, one shortcut, and no client left from the first answer. Invitation revoked: no access. Pair complete: skipped.
 - Members are added while a run works: the next run accepts them.
 - A repair call of `SendInvitations` sends no HTTP invitation to a marked member.
-- A member who types their Cozy URL on the invitation page gets no mark, and the batch does not accept for them.
+- A member who types their Cozy URL on the invitation page gets no mark or loses it, and the batch does not accept for them.
 - A manual answer is saved between the batch's load and its save: the batch keeps it, and the member has one OAuth client.
 - A member is revoked between the batch's load and its save: the batch skips it, and the member has no credentials.
 - The user accepts while the batch holds the acceptance lock: one acceptance, the same credentials on both sides.

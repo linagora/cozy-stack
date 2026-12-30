@@ -271,6 +271,7 @@ func (s *Sharing) registerCozyURL(inst *instance.Instance, m *Member, cozyURL st
 		}
 		return ErrRequestFailed
 	}
+	creds.BatchPending = false // the member accepts by hand, not the batch
 	return couchdb.UpdateDoc(inst, s)
 }
 
