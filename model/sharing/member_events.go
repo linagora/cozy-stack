@@ -139,51 +139,53 @@ func driveRowKey(m *Member) string {
 // the first. A ready entry without an instance is out of the full list of the
 // drive, so out of the table: it makes no row and gives none its right.
 func (s *Sharing) driveMemberRows() []driveMemberRow {
-	// The keys are read once per entry: a drive may have hundreds of members.
+	// Indexed by e-mail and by person, as the revocation of a whole drive
+	// builds the table twice per member: a drive may have thousands.
 	keys := make([]string, len(s.Members))
 	persons := make([]string, len(s.Members))
 	listed := make([]bool, len(s.Members))
+	byKey := make(map[string][]int)
+	byPerson := make(map[string][]int)
 	for i := range s.Members {
 		m := &s.Members[i]
 		keys[i], persons[i] = driveRowKey(m), DriveMemberKey(m)
 		listed[i] = m.Status == MemberStatusReady && !m.OutOfDriveLists()
+		if listed[i] {
+			byKey[keys[i]] = append(byKey[keys[i]], i)
+			byPerson[persons[i]] = append(byPerson[persons[i]], i)
+		}
 	}
 	var rows []driveMemberRow
-	var links []int
+	made := make(map[string]bool)
 	for i := range s.Members {
-		x := &s.Members[i]
 		key := keys[i]
-		if !listed[i] || slices.ContainsFunc(rows, func(r driveMemberRow) bool { return r.key == key }) {
+		if !listed[i] || made[key] {
 			continue
 		}
-		// The ready entries with the e-mail, that link the person of the row.
-		links = links[:0]
-		for j := range s.Members {
-			if keys[j] == key && listed[j] {
-				links = append(links, j)
-			}
-		}
-		from, fromScore := x, -1
-		for j := range s.Members {
-			o := &s.Members[j]
-			if !listed[j] || !slices.ContainsFunc(links, func(l int) bool {
-				return persons[j] == persons[l] || (o.Email != "" && strings.EqualFold(o.Email, s.Members[l].Email))
-			}) {
-				continue
-			}
+		made[key] = true
+		// The ready entries with the e-mail link the person of the row; the
+		// entries with the same e-mail are among them.
+		from, fromScore := i, -1
+		consider := func(j int) {
 			score := 0
-			if !o.ReadOnly {
+			if !s.Members[j].ReadOnly {
 				score += 2
 			}
 			if keys[j] == key {
 				score++
 			}
-			if score > fromScore {
-				from, fromScore = o, score
+			if score > fromScore || (score == fromScore && j < from) {
+				from, fromScore = j, score
 			}
 		}
-		told := *x
-		told.Instance, told.ReadOnly = from.Instance, from.ReadOnly
+		for _, l := range byKey[key] {
+			for _, j := range byPerson[persons[l]] {
+				consider(j)
+			}
+			consider(l)
+		}
+		told := s.Members[i]
+		told.Instance, told.ReadOnly = s.Members[from].Instance, s.Members[from].ReadOnly
 		rows = append(rows, driveMemberRow{key: key, told: told})
 	}
 	return rows
