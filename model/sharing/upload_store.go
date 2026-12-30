@@ -109,6 +109,8 @@ func (s *memStore) Save(db prefixer.Prefixer, doc *FileDocWithRevisions) (string
 	return key, nil
 }
 
+// redisStore shares its database with the vfs store: its keys carry their own
+// kind, so that a secret of the vfs store is never read as an upload.
 type redisStore struct {
 	c   redis.UniversalClient
 	ctx context.Context
@@ -119,7 +121,7 @@ func (s *redisStore) IsShared() bool {
 }
 
 func (s *redisStore) Get(db prefixer.Prefixer, key string) (*FileDocWithRevisions, error) {
-	b, err := s.c.Get(s.ctx, db.DBPrefix()+":"+key).Bytes()
+	b, err := s.c.Get(s.ctx, db.DBPrefix()+":upload:"+key).Bytes()
 	if errors.Is(err, redis.Nil) {
 		return nil, nil
 	}
@@ -139,7 +141,7 @@ func (s *redisStore) Save(db prefixer.Prefixer, doc *FileDocWithRevisions) (stri
 		return "", err
 	}
 	key := makeSecret()
-	if err = s.c.Set(s.ctx, db.DBPrefix()+":"+key, v, uploadStoreTTL).Err(); err != nil {
+	if err = s.c.Set(s.ctx, db.DBPrefix()+":upload:"+key, v, uploadStoreTTL).Err(); err != nil {
 		return "", err
 	}
 	return key, nil

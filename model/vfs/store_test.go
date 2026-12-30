@@ -32,8 +32,53 @@ func TestMemStoreCleanRace(t *testing.T) {
 	wg.Wait()
 }
 
+// A secret of one kind must not be accepted as a secret of another kind.
+func assertKindsApart(t *testing.T, store Store, db prefixer.Prefixer) {
+	add := map[string]func() (string, error){
+		"file":    func() (string, error) { return store.AddFile(db, FileIDPrefix+"some-id") },
+		"thumb":   func() (string, error) { return store.AddThumb(db, "some-id") },
+		"version": func() (string, error) { return store.AddVersion(db, "some-id/1-abc") },
+		"archive": func() (string, error) { return store.AddArchive(db, &Archive{Name: "x", Files: []string{"/"}}) },
+		"meta": func() (string, error) {
+			return store.AddMetadata(db, &Metadata{"name": "x", "files": []interface{}{"/"}})
+		},
+	}
+	get := map[string]func(string) error{
+		"file":    func(k string) error { _, err := store.GetFile(db, k); return err },
+		"thumb":   func(k string) error { _, err := store.GetThumb(db, k); return err },
+		"version": func(k string) error { _, err := store.GetVersion(db, k); return err },
+		"archive": func(k string) error { _, err := store.GetArchive(db, k); return err },
+		"meta":    func(k string) error { _, err := store.GetMetadata(db, k); return err },
+	}
+	for added, addFn := range add {
+		key, err := addFn()
+		assert.NoError(t, err)
+		for kind, getFn := range get {
+			wantErr := ErrWrongToken
+			if kind == "meta" {
+				wantErr = ErrInvalidMetadataID
+			}
+			if kind == added {
+				wantErr = nil
+			}
+			assert.Equal(t, wantErr, getFn(key), "%s secret read as %s", added, kind)
+		}
+	}
+}
+
 func TestStore(t *testing.T) {
 	config.UseTestFile(t)
+
+	t.Run("KindsApart", func(t *testing.T) {
+		db := prefixer.NewPrefixer(0, "alice.cozycloud.local", "alice.cozycloud.local")
+		assertKindsApart(t, newMemStore(), db)
+		if testing.Short() {
+			return
+		}
+		opt, err := redis.ParseURL("redis://localhost:6379/15")
+		assert.NoError(t, err)
+		assertKindsApart(t, newRedisStore(redis.NewClient(opt)), db)
+	})
 
 	t.Run("StoreInMemory", func(t *testing.T) {
 		wasStoreTTL := storeTTL

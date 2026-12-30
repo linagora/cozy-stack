@@ -97,7 +97,7 @@ func (s *memStore) AddFile(db prefixer.Prefixer, fileRef string) (string, error)
 	key := makeSecret()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.vals[db.DBPrefix()+":"+key] = &memRef{
+	s.vals[storeKey(db, "file", key)] = &memRef{
 		val: fileRef,
 		exp: time.Now().Add(storeTTL),
 	}
@@ -108,7 +108,7 @@ func (s *memStore) AddThumb(db prefixer.Prefixer, fileID string) (string, error)
 	key := makeSecret()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.vals[db.DBPrefix()+":"+key] = &memRef{
+	s.vals[storeKey(db, "thumb", key)] = &memRef{
 		val: fileID,
 		exp: time.Now().Add(storeTTL),
 	}
@@ -131,7 +131,7 @@ func (s *memStore) AddVersion(db prefixer.Prefixer, versionID string) (string, e
 	key := makeSecret()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.vals[db.DBPrefix()+":"+key] = &memRef{
+	s.vals[storeKey(db, "version", key)] = &memRef{
 		val: versionID,
 		exp: time.Now().Add(storeTTL),
 	}
@@ -142,7 +142,7 @@ func (s *memStore) AddArchive(db prefixer.Prefixer, archive *Archive) (string, e
 	key := makeSecret()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.vals[db.DBPrefix()+":"+key] = &memRef{
+	s.vals[storeKey(db, "archive", key)] = &memRef{
 		val: archive,
 		exp: time.Now().Add(storeTTL),
 	}
@@ -153,7 +153,7 @@ func (s *memStore) AddMetadata(db prefixer.Prefixer, metadata *Metadata) (string
 	key := makeSecret()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.vals[db.DBPrefix()+":"+key] = &memRef{
+	s.vals[storeKey(db, "meta", key)] = &memRef{
 		val: metadata,
 		exp: time.Now().Add(storeTTL),
 	}
@@ -163,7 +163,7 @@ func (s *memStore) AddMetadata(db prefixer.Prefixer, metadata *Metadata) (string
 func (s *memStore) GetFile(db prefixer.Prefixer, key string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key = db.DBPrefix() + ":" + key
+	key = storeKey(db, "file", key)
 	ref, ok := s.vals[key]
 	if !ok {
 		return "", ErrWrongToken
@@ -182,7 +182,7 @@ func (s *memStore) GetFile(db prefixer.Prefixer, key string) (string, error) {
 func (s *memStore) GetThumb(db prefixer.Prefixer, key string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key = db.DBPrefix() + ":" + key
+	key = storeKey(db, "thumb", key)
 	ref, ok := s.vals[key]
 	if !ok {
 		return "", ErrWrongToken
@@ -201,7 +201,7 @@ func (s *memStore) GetThumb(db prefixer.Prefixer, key string) (string, error) {
 func (s *memStore) GetVersion(db prefixer.Prefixer, key string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key = db.DBPrefix() + ":" + key
+	key = storeKey(db, "version", key)
 	ref, ok := s.vals[key]
 	if !ok {
 		return "", ErrWrongToken
@@ -220,7 +220,7 @@ func (s *memStore) GetVersion(db prefixer.Prefixer, key string) (string, error) 
 func (s *memStore) GetArchive(db prefixer.Prefixer, key string) (*Archive, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key = db.DBPrefix() + ":" + key
+	key = storeKey(db, "archive", key)
 	ref, ok := s.vals[key]
 	if !ok {
 		return nil, ErrWrongToken
@@ -239,7 +239,7 @@ func (s *memStore) GetArchive(db prefixer.Prefixer, key string) (*Archive, error
 func (s *memStore) GetMetadata(db prefixer.Prefixer, key string) (*Metadata, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key = db.DBPrefix() + ":" + key
+	key = storeKey(db, "meta", key)
 	ref, ok := s.vals[key]
 	if !ok {
 		return nil, ErrInvalidMetadataID
@@ -267,7 +267,7 @@ func newRedisStore(cli redis.UniversalClient) Store {
 
 func (s *redisStore) AddFile(db prefixer.Prefixer, fileRef string) (string, error) {
 	key := makeSecret()
-	if err := s.c.Set(s.ctx, db.DBPrefix()+":"+key, fileRef, storeTTL).Err(); err != nil {
+	if err := s.c.Set(s.ctx, storeKey(db, "file", key), fileRef, storeTTL).Err(); err != nil {
 		return "", err
 	}
 	return key, nil
@@ -275,7 +275,7 @@ func (s *redisStore) AddFile(db prefixer.Prefixer, fileRef string) (string, erro
 
 func (s *redisStore) AddThumb(db prefixer.Prefixer, fileID string) (string, error) {
 	key := makeSecret()
-	if err := s.c.Set(s.ctx, db.DBPrefix()+":"+key, fileID, storeTTL).Err(); err != nil {
+	if err := s.c.Set(s.ctx, storeKey(db, "thumb", key), fileID, storeTTL).Err(); err != nil {
 		return "", err
 	}
 	return key, nil
@@ -287,7 +287,7 @@ func (s *redisStore) AddThumbs(db prefixer.Prefixer, fileIDs []string) (map[stri
 	for _, fileID := range fileIDs {
 		key := makeSecret()
 		secrets[fileID] = key
-		pipe.Set(s.ctx, db.DBPrefix()+":"+key, fileID, storeTTL)
+		pipe.Set(s.ctx, storeKey(db, "thumb", key), fileID, storeTTL)
 	}
 	if _, err := pipe.Exec(s.ctx); err != nil {
 		return nil, err
@@ -297,7 +297,7 @@ func (s *redisStore) AddThumbs(db prefixer.Prefixer, fileIDs []string) (map[stri
 
 func (s *redisStore) AddVersion(db prefixer.Prefixer, versionID string) (string, error) {
 	key := makeSecret()
-	if err := s.c.Set(s.ctx, db.DBPrefix()+":"+key, versionID, storeTTL).Err(); err != nil {
+	if err := s.c.Set(s.ctx, storeKey(db, "version", key), versionID, storeTTL).Err(); err != nil {
 		return "", err
 	}
 	return key, nil
@@ -309,7 +309,7 @@ func (s *redisStore) AddArchive(db prefixer.Prefixer, archive *Archive) (string,
 		return "", err
 	}
 	key := makeSecret()
-	if err = s.c.Set(s.ctx, db.DBPrefix()+":"+key, v, storeTTL).Err(); err != nil {
+	if err = s.c.Set(s.ctx, storeKey(db, "archive", key), v, storeTTL).Err(); err != nil {
 		return "", err
 	}
 	return key, nil
@@ -321,14 +321,14 @@ func (s *redisStore) AddMetadata(db prefixer.Prefixer, metadata *Metadata) (stri
 		return "", err
 	}
 	key := makeSecret()
-	if err = s.c.Set(s.ctx, db.DBPrefix()+":"+key, v, storeTTL).Err(); err != nil {
+	if err = s.c.Set(s.ctx, storeKey(db, "meta", key), v, storeTTL).Err(); err != nil {
 		return "", err
 	}
 	return key, nil
 }
 
 func (s *redisStore) GetFile(db prefixer.Prefixer, key string) (string, error) {
-	f, err := s.c.Get(s.ctx, db.DBPrefix()+":"+key).Result()
+	f, err := s.c.Get(s.ctx, storeKey(db, "file", key)).Result()
 	if errors.Is(err, redis.Nil) {
 		return "", ErrWrongToken
 	}
@@ -339,7 +339,7 @@ func (s *redisStore) GetFile(db prefixer.Prefixer, key string) (string, error) {
 }
 
 func (s *redisStore) GetThumb(db prefixer.Prefixer, key string) (string, error) {
-	f, err := s.c.Get(s.ctx, db.DBPrefix()+":"+key).Result()
+	f, err := s.c.Get(s.ctx, storeKey(db, "thumb", key)).Result()
 	if errors.Is(err, redis.Nil) {
 		return "", ErrWrongToken
 	}
@@ -350,7 +350,7 @@ func (s *redisStore) GetThumb(db prefixer.Prefixer, key string) (string, error) 
 }
 
 func (s *redisStore) GetVersion(db prefixer.Prefixer, key string) (string, error) {
-	f, err := s.c.Get(s.ctx, db.DBPrefix()+":"+key).Result()
+	f, err := s.c.Get(s.ctx, storeKey(db, "version", key)).Result()
 	if errors.Is(err, redis.Nil) {
 		return "", ErrWrongToken
 	}
@@ -361,7 +361,7 @@ func (s *redisStore) GetVersion(db prefixer.Prefixer, key string) (string, error
 }
 
 func (s *redisStore) GetArchive(db prefixer.Prefixer, key string) (*Archive, error) {
-	b, err := s.c.Get(s.ctx, db.DBPrefix()+":"+key).Bytes()
+	b, err := s.c.Get(s.ctx, storeKey(db, "archive", key)).Bytes()
 	if errors.Is(err, redis.Nil) {
 		return nil, ErrWrongToken
 	}
@@ -376,7 +376,7 @@ func (s *redisStore) GetArchive(db prefixer.Prefixer, key string) (*Archive, err
 }
 
 func (s *redisStore) GetMetadata(db prefixer.Prefixer, key string) (*Metadata, error) {
-	b, err := s.c.Get(s.ctx, db.DBPrefix()+":"+key).Bytes()
+	b, err := s.c.Get(s.ctx, storeKey(db, "meta", key)).Bytes()
 	if errors.Is(err, redis.Nil) {
 		return nil, ErrInvalidMetadataID
 	}
@@ -388,6 +388,12 @@ func (s *redisStore) GetMetadata(db prefixer.Prefixer, key string) (*Metadata, e
 		return nil, err
 	}
 	return meta, nil
+}
+
+// storeKey puts the kind of the secret in the key, so that a secret of one kind
+// is never accepted as a secret of another kind.
+func storeKey(db prefixer.Prefixer, kind, key string) string {
+	return db.DBPrefix() + ":" + kind + ":" + key
 }
 
 func makeSecret() string {
