@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 )
 
 const (
@@ -139,7 +140,9 @@ func getGradientByHash(gradientHash int) *linearGradient {
 	return cozyUIAvatarColorSchemes[gradientHash%len(cozyUIAvatarColorSchemes)]
 }
 
-var fontMap = make(map[fontDescriptor]string)
+// fontCache keeps the base64 of the only embedded font (fontKey), for the
+// avatar requests of all the instances.
+var fontCache atomic.Pointer[string]
 
 //	 <style>
 //			@font-face{
@@ -151,14 +154,17 @@ var fontMap = make(map[fontDescriptor]string)
 //
 // }
 func encodeStyleElement(encoder *xml.Encoder, avatar *avatarInfo) error {
-	fontBase64 := fontMap[fontKey]
+	var fontBase64 string
+	if cached := fontCache.Load(); cached != nil {
+		fontBase64 = *cached
+	}
 	if fontBase64 == "" && avatar.fontLoader != nil {
 		fontData, err := avatar.fontLoader(fontKey.name, fontKey.style, fontKey.weight)
 		if err != nil {
 			return err
 		}
 		fontBase64 = base64.StdEncoding.EncodeToString(fontData)
-		fontMap[fontKey] = fontBase64
+		fontCache.Store(&fontBase64)
 	}
 	removeTabs := func(s string) string {
 		return strings.ReplaceAll(s, "\t", "")
