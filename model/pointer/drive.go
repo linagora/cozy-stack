@@ -17,6 +17,7 @@ import (
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
@@ -303,14 +304,96 @@ func publishDriveEnded(ctx context.Context, pub messaging.Publisher, inst *insta
 
 func driveEndedID(sid string) string { return "drive-ended:" + sid }
 
-// writeDriveEnded keeps, before the owner deletes a drive it revoked, when
-// it ended: a side service that asks for its state later learns it ended.
+// writeDriveEnded keeps, as a drive of the owner becomes inactive and before
+// she deletes it, when it ended and its root: a side service that asks for
+// its state later learns it ended, and a sync read before leaves the pointers
+// of the root. A zero time keeps the time kept, or now when there is none.
 func writeDriveEnded(inst *instance.Instance, s *sharing.Sharing, at time.Time) error {
 	if len(config.GetConfig().PointerSenders) == 0 {
 		return nil
 	}
-	_, err := writeAsOf(inst, driveEndedID(s.SID), at)
-	return err
+	if at.IsZero() {
+		kept, err := readAsOf(inst, driveEndedID(s.SID))
+		if err != nil {
+			return err
+		}
+		at = cmp.Or(kept, time.Now().UTC())
+	}
+	if _, err := writeAsOf(inst, driveEndedID(s.SID), at); err != nil {
+		return err
+	}
+	rule := s.FirstFilesRule()
+	if rule == nil || len(rule.Values) == 0 {
+		return nil
+	}
+	doc, err := readSyncDoc(inst, driveEndedID(s.SID))
+	if err != nil || doc == nil || doc.M["root"] == rule.Values[0] {
+		return err
+	}
+	doc.Type = consts.PointerSyncs
+	doc.M["root"] = rule.Values[0]
+	return couchdb.UpdateDoc(inst, doc)
+}
+
+// endedGrace is how long the pointers under the root of a drive that ended
+// stay out of the removals of a sync. The side service learns the end at its
+// night pass, about a day after it for a drive ended just after the pass, and
+// the sync of that pass can come just after one day, or a pass be missed. A
+// pointer kept a day more costs nothing; removed too early, its file moves.
+const endedGrace = 48 * time.Hour
+
+// endedRoots returns the paths of the roots of the drives of the instance
+// that ended less than endedGrace before asOf, or after it. A mark kept
+// without its root covers nothing.
+func endedRoots(inst *instance.Instance, asOf time.Time) ([]string, error) {
+	prefix := driveEndedID("")
+	var roots []string
+	for start := prefix; ; {
+		var docs []couchdb.JSONDoc
+		req := &couchdb.AllDocsRequest{StartKey: start, EndKey: prefix + "\uffff", Limit: tombstonePage}
+		err := couchdb.GetAllDocs(inst, consts.PointerSyncs, req, &docs)
+		if couchdb.IsNoDatabaseError(err) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		for i := range docs {
+			root, _ := docs[i].M["root"].(string)
+			if !strings.HasPrefix(docs[i].ID(), prefix) || root == "" || asOfOf(&docs[i]).Before(asOf.Add(-endedGrace)) {
+				continue
+			}
+			dir, err := inst.VFS().DirByID(root)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			roots = append(roots, dir.Fullpath)
+		}
+		if len(docs) < tombstonePage {
+			return roots, nil
+		}
+		start = docs[len(docs)-1].ID() + "\x00"
+	}
+}
+
+// underEndedRoot tells if the file is under one of the roots.
+func underEndedRoot(inst *instance.Instance, f *vfs.FileDoc, roots []string) (bool, error) {
+	if len(roots) == 0 {
+		return false, nil
+	}
+	dir, err := inst.VFS().DirByID(f.DirID)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(roots, func(root string) bool {
+		return dir.Fullpath == root || strings.HasPrefix(dir.Fullpath, root+"/")
+	}), nil
 }
 
 func describeMalformed(format string, args ...any) error {

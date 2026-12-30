@@ -129,8 +129,20 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 			step(r.createIfNone(inst, resolver, b, item, slug))
 		}
 	}
+	// The documents of a drive that ended are not in a sync read before the
+	// side service learned it: their pointers stay for a while.
+	var roots []string
+	if len(current) > 0 && !stopped {
+		if roots, err = endedRoots(inst, it.AsOf); err != nil {
+			return err
+		}
+	}
 	for _, files := range current {
 		for _, f := range files {
+			if kept, err := underEndedRoot(inst, f, roots); err != nil || kept {
+				step(err)
+				continue
+			}
 			remove(f)
 		}
 	}
