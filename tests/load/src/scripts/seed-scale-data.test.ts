@@ -146,7 +146,8 @@ test('file-only seed uses dedicated APIs, Basic auth and exact public Host inclu
   equal(creation.get('SwiftLayout'), '-1')
   equal(creation.get('AutoUpdate'), 'false')
   match(creation.get('Email')!, /^[^@]+@spam\.cozycloud\.cc$/)
-  ok(creation.get('PublicName'))
+  // Its own name: the owner looks up its clients by a prefix of the member's name
+  equal(creation.get('PublicName'), domain.split('.')[0])
   const credentials = f.requests[3]!.url.searchParams
   equal(credentials.get('Domain'), domain)
   equal(credentials.get('Audience'), 'cli')
