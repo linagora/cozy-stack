@@ -276,21 +276,18 @@ func (s *Sharing) registerCozyURL(inst *instance.Instance, m *Member, cozyURL st
 	// Another member's setup can save triggers mid-request. Don't send the invitation twice.
 	var invitationChanged bool
 	err = updateSharingWithConflictRetry(inst, s, 3, func(latest *Sharing) bool {
-		i := slices.IndexFunc(latest.Credentials, func(c Credentials) bool { return c.State == creds.State })
-		if !latest.Owner || creds.State == "" || i < 0 || len(latest.Members) != len(latest.Credentials)+1 {
-			invitationChanged = true
+		current, currentCreds, lookupErr := latest.memberAndCredentialsByState(creds.State)
+		invitationChanged = lookupErr != nil || creds.State == "" ||
+			len(latest.Members) != len(latest.Credentials)+1 ||
+			!current.Same(before) || current.Status != before.Status || current.ReadOnly != before.ReadOnly
+		if invitationChanged {
 			return true
 		}
-		current := &latest.Members[i+1]
-		if !current.Same(before) || current.Status != before.Status || current.ReadOnly != before.ReadOnly {
-			invitationChanged = true
-			return true
-		}
-		if current.Instance == m.Instance && !latest.Credentials[i].BatchPending {
+		if current.Instance == m.Instance && !currentCreds.BatchPending {
 			return true
 		}
 		current.Instance = m.Instance
-		latest.Credentials[i].BatchPending = false
+		currentCreds.BatchPending = false
 		return false
 	})
 	if invitationChanged {

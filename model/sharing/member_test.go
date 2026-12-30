@@ -1038,6 +1038,26 @@ func requireCheck(t *testing.T, checks []map[string]interface{}, typ string, own
 	require.Failf(t, "missing check", "expected type=%q owner=%t in %#v", typ, owner, checks)
 }
 
+func TestFindMemberByState(t *testing.T) {
+	s := &Sharing{
+		Owner:       true,
+		Members:     []Member{{Status: MemberStatusOwner}, {Name: "Bob"}, {Name: "Charlie"}},
+		Credentials: []Credentials{{State: "bob"}, {State: "charlie"}},
+	}
+	member, err := s.FindMemberByState("charlie")
+	require.NoError(t, err)
+	require.Same(t, &s.Members[2], member)
+
+	_, err = s.FindMemberByState("unknown")
+	require.ErrorIs(t, err, ErrMemberNotFound)
+	s.Members = s.Members[:2]
+	_, err = s.FindMemberByState("charlie")
+	require.ErrorIs(t, err, ErrInvalidSharing)
+	s.Owner = false
+	_, err = s.FindMemberByState("bob")
+	require.ErrorIs(t, err, ErrInvalidSharing)
+}
+
 func TestFindMemberByInteractCodeWithDuplicatePermissions(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")

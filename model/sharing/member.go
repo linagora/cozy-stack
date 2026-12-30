@@ -861,21 +861,25 @@ func PersistInstanceURL(inst *instance.Instance, email, cozyURL string) {
 	}
 }
 
-// FindMemberByState returns the member that is linked to the sharing by
-// the given state
+// FindMemberByState returns the member linked to the given OAuth state.
 func (s *Sharing) FindMemberByState(state string) (*Member, error) {
+	member, _, err := s.memberAndCredentialsByState(state)
+	return member, err
+}
+
+func (s *Sharing) memberAndCredentialsByState(state string) (*Member, *Credentials, error) {
 	if !s.Owner {
-		return nil, ErrInvalidSharing
+		return nil, nil, ErrInvalidSharing
 	}
-	for i, c := range s.Credentials {
-		if c.State == state {
+	for i := range s.Credentials {
+		if s.Credentials[i].State == state {
 			if len(s.Members) <= i+1 {
-				return nil, ErrInvalidSharing
+				return nil, nil, ErrInvalidSharing
 			}
-			return &s.Members[i+1], nil
+			return &s.Members[i+1], &s.Credentials[i], nil
 		}
 	}
-	return nil, ErrMemberNotFound
+	return nil, nil, ErrMemberNotFound
 }
 
 // MemberFor returns the member of the sharing that corresponds to the given
