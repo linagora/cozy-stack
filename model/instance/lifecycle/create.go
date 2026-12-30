@@ -65,6 +65,10 @@ type Options struct {
 	PlanOverridden     *bool // Only read by Patch
 	FromOrgPlan        bool  // Fail with ErrPlanOverridden if the instance has its own plan
 	FromCloudery       bool  // Do not call the cloudery when the changes come from it
+
+	// EmailChangedAt, only read by Patch, is the date of the change of Email
+	// in the directory.
+	EmailChangedAt time.Time
 }
 
 func (opts *Options) trace(name string, do func()) {

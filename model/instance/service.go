@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -104,9 +105,23 @@ func (s *InstanceService) listByOrgField(indexName, fieldName, value string) ([]
 // keep no email. The lock on the email keeps two instances from taking it at
 // the same time.
 func (s *InstanceService) SetEmail(inst *Instance, email string) error {
+	return s.SetEmailAt(inst, email, time.Time{})
+}
+
+// SetEmailAt stores the email with the date of its change in the directory,
+// in the same save: a change stopped before it is done again on a replay.
+// An email already there gets the date alone.
+func (s *InstanceService) SetEmailAt(inst *Instance, email string, at time.Time) error {
 	email = utils.NormalizeEmail(email)
-	if inst.IsOrganizationInstance() || email == "" || email == inst.Email {
+	if inst.IsOrganizationInstance() || email == "" {
 		return nil
+	}
+	if email == inst.Email {
+		if at.IsZero() || inst.EmailChangedAt != nil && !at.After(*inst.EmailChangedAt) {
+			return nil
+		}
+		inst.EmailChangedAt = &at
+		return s.Update(inst)
 	}
 	mu := config.Lock().ReadWrite(prefixer.GlobalPrefixer, "instance-email/"+email)
 	if err := mu.Lock(); err != nil {
@@ -124,6 +139,10 @@ func (s *InstanceService) SetEmail(inst *Instance, email string) error {
 		}
 	}
 	inst.Email = email
+	// Never back: an older date would let an older change apply again.
+	if !at.IsZero() && (inst.EmailChangedAt == nil || at.After(*inst.EmailChangedAt)) {
+		inst.EmailChangedAt = &at
+	}
 	return s.Update(inst)
 }
 

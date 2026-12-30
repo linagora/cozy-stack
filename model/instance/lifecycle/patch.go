@@ -258,7 +258,7 @@ func Patch(i *instance.Instance, opts *Options) error {
 	// moves it.
 	if opts.Email != "" || opts.FromCloudery || !config.HasAppAccounts(i.ContextName) {
 		email, _ := settings.M["email"].(string)
-		if err := instance.SetEmail(i, email); errors.Is(err, instance.ErrEmailTaken) {
+		if err := instance.SetEmailAt(i, email, opts.EmailChangedAt); errors.Is(err, instance.ErrEmailTaken) {
 			i.Logger().WithNamespace("instance").Warnf("Email not synced: %s", err)
 		} else if err != nil {
 			return err

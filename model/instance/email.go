@@ -2,6 +2,7 @@ package instance
 
 import (
 	"errors"
+	"time"
 
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -19,6 +20,11 @@ var ErrEmailTaken = errors.New("email is already on another instance")
 // Deprecated: Use [InstanceService.SetEmail] instead.
 func SetEmail(inst *Instance, email string) error {
 	return service.SetEmail(inst, email)
+}
+
+// SetEmailAt stores the email with the date of its change in the directory.
+func SetEmailAt(inst *Instance, email string, at time.Time) error {
+	return service.SetEmailAt(inst, email, at)
 }
 
 // FindByEmail returns at most two instances, enough to spot a duplicate.
