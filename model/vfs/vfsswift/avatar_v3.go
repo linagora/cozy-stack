@@ -2,6 +2,7 @@ package vfsswift
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,11 +32,24 @@ type avatarV3 struct {
 	ctx       context.Context
 }
 
-func (a *avatarV3) CreateAvatar(contentType string) (io.WriteCloser, error) {
+func (a *avatarV3) CreateAvatar(contentType string) (vfs.AvatarUpload, error) {
 	headers := swift.Metadata{
 		"created-at": time.Now().UTC().Format(time.RFC3339),
 	}.ObjectHeaders()
-	return a.c.ObjectCreate(a.ctx, a.container, "avatar", true, "", contentType, headers)
+	f, err := a.c.ObjectCreate(a.ctx, a.container, "avatar", true, "", contentType, headers)
+	if err != nil {
+		return nil, err
+	}
+	return avatarUploadV3{f}, nil
+}
+
+type avatarUploadV3 struct {
+	*swift.ObjectCreateFile
+}
+
+// Abort cancels the PUT before its end, so Swift keeps the current avatar.
+func (u avatarUploadV3) Abort() error {
+	return u.CloseWithError(errors.New("avatar upload aborted"))
 }
 
 func (a *avatarV3) DeleteAvatar() error {

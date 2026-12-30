@@ -2,6 +2,7 @@ package vfss3
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,7 +35,7 @@ func (a *avatarS3) avatarKey() string {
 	return a.keyPrefix + "avatar"
 }
 
-func (a *avatarS3) CreateAvatar(contentType string) (io.WriteCloser, error) {
+func (a *avatarS3) CreateAvatar(contentType string) (vfs.AvatarUpload, error) {
 	key := a.avatarKey()
 	pr, pw := io.Pipe()
 
@@ -68,6 +69,14 @@ func (w *avatarWriter) Close() error {
 		return err
 	}
 	return <-w.errCh
+}
+
+// Abort makes PutObject fail, so S3 keeps the current avatar. The error must
+// not be io.EOF or io.ErrUnexpectedEOF, which minio reads as the end of data.
+func (w *avatarWriter) Abort() error {
+	_ = w.pw.CloseWithError(errors.New("avatar upload aborted"))
+	<-w.errCh
+	return nil
 }
 
 func (a *avatarS3) DeleteAvatar() error {

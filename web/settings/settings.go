@@ -281,14 +281,16 @@ func isMovedError(err error) bool {
 	return ok && j.Code == "moved"
 }
 
+// maxAvatarSize is the largest avatar accepted, in bytes.
+const maxAvatarSize = 20_000_000
+
 func (h *HTTPHandler) UploadAvatar(c echo.Context) error {
 	inst := middlewares.GetInstance(c)
 	if err := middlewares.AllowWholeType(c, http.MethodPut, consts.Settings); err != nil {
 		return err
 	}
 	header := c.Request().Header
-	size := c.Request().ContentLength
-	if size > 20_000_000 {
+	if c.Request().ContentLength > maxAvatarSize {
 		return jsonapi.Errorf(http.StatusRequestEntityTooLarge, "Avatar is too big")
 	}
 	contentType := header.Get(echo.HeaderContentType)
@@ -296,11 +298,19 @@ func (h *HTTPHandler) UploadAvatar(c echo.Context) error {
 	if err != nil {
 		return jsonapi.InternalServerError(err)
 	}
-	_, err = io.Copy(f, c.Request().Body)
-	if cerr := f.Close(); cerr != nil && err == nil {
-		err = cerr
+	// A chunked body has no Content-Length: cap the bytes read too.
+	body := http.MaxBytesReader(c.Response(), c.Request().Body, maxAvatarSize)
+	if _, err := io.Copy(f, body); err != nil {
+		if aerr := f.Abort(); aerr != nil {
+			inst.Logger().Warnf("Cannot abort the avatar upload: %s", aerr)
+		}
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return jsonapi.Errorf(http.StatusRequestEntityTooLarge, "Avatar is too big")
+		}
+		return jsonapi.InternalServerError(err)
 	}
-	if err != nil {
+	if err := f.Close(); err != nil {
 		return jsonapi.InternalServerError(err)
 	}
 

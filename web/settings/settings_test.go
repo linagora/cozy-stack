@@ -1,9 +1,11 @@
 package settings_test
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -2003,6 +2005,24 @@ func TestSettings(t *testing.T) {
 			reloaded, err := instance.Get(testInstance.Domain)
 			require.NoError(t, err)
 			assert.Greater(t, reloaded.CommonSettingsVersion, 0)
+		})
+
+		t.Run("PutTooBigWithoutContentLength", func(t *testing.T) {
+			e := testutils.CreateTestClient(t, ts.URL)
+			e.PUT("/settings/avatar").
+				WithCookie(sessCookie, "connected").
+				WithHeader("Authorization", "Bearer "+token).
+				WithHeader("Content-Type", "image/png").
+				WithChunked(bytes.NewReader(make([]byte, 20_000_001))).
+				Expect().Status(413)
+
+			// The avatar of the Put test is kept, not replaced by a truncated one.
+			f, _, err := testInstance.AvatarFS().OpenAvatar()
+			require.NoError(t, err)
+			defer f.Close()
+			content, err := io.ReadAll(io.LimitReader(f, 64))
+			require.NoError(t, err)
+			assert.Equal(t, "fake image content", string(content))
 		})
 
 		t.Run("Delete", func(t *testing.T) {

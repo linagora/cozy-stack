@@ -293,9 +293,16 @@ type DiskThresholder interface {
 	WritesRefused() bool
 }
 
+// AvatarUpload is an avatar being written. Finish it with either Close to
+// replace the current avatar or Abort to discard it, never both.
+type AvatarUpload interface {
+	io.WriteCloser
+	Abort() error
+}
+
 // Avatarer defines an interface to define an avatar filesystem.
 type Avatarer interface {
-	CreateAvatar(contentType string) (io.WriteCloser, error)
+	CreateAvatar(contentType string) (AvatarUpload, error)
 	// DeleteAvatar deletes the avatar file if it exists.
 	// It does not return an error if the file does not exist,
 	// but does if there was a problem deleting it.

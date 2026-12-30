@@ -34,7 +34,13 @@ func (u *avatarUpload) Close() error {
 	return u.fs.Rename(u.tmpname, AvatarFilename)
 }
 
-func (a *avatarFS) CreateAvatar(contentType string) (io.WriteCloser, error) {
+// Abort removes the temporary file and keeps the current avatar.
+func (u *avatarUpload) Abort() error {
+	_ = u.File.Close()
+	return u.fs.Remove(u.tmpname)
+}
+
+func (a *avatarFS) CreateAvatar(contentType string) (vfs.AvatarUpload, error) {
 	if err := a.fs.MkdirAll("/", 0755); err != nil {
 		return nil, err
 	}
