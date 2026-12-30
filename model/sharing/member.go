@@ -71,7 +71,8 @@ func statusRank(status string) int {
 
 const maximalNumberOfMembers = 90
 
-func maxNumberOfMembers(inst *instance.Instance) int {
+// MaxMembersPerSharing returns the member limit for the owner's context.
+func MaxMembersPerSharing(inst *instance.Instance) int {
 	if settings, ok := inst.SettingsContext(); ok {
 		if max, ok := settings["max_members_per_sharing"].(float64); ok {
 			return int(max)
@@ -431,7 +432,7 @@ func (s *Sharing) addMember(inst *instance.Instance, m Member) (string, int, err
 		break
 	}
 	if idx < 1 {
-		if len(s.Members) >= maxNumberOfMembers(inst) {
+		if len(s.Members) >= MaxMembersPerSharing(inst) {
 			return "", -1, ErrTooManyMembers
 		}
 		s.Members = append(s.Members, m)

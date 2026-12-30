@@ -146,6 +146,50 @@ func TestDescribeDrive(t *testing.T) {
 	require.ErrorIs(t, describe("unknown.cozy.local", s.SID), rabbitmq.ErrMalformed)
 	require.ErrorIs(t, describeAs("someone", inst.Domain, s.SID), rabbitmq.ErrMalformed, "only a sender may ask")
 	require.Len(t, published, 1)
+
+	t.Run("OnlyCompleteMembershipIsPublished", func(t *testing.T) {
+		conf := config.GetConfig()
+		original := conf.Contexts
+		t.Cleanup(func() { conf.Contexts = original })
+		settings := map[string]interface{}{}
+		conf.Contexts = map[string]interface{}{config.DefaultInstanceContext: settings}
+
+		for _, limit := range []float64{0, 2} {
+			settings["max_members_per_sharing"] = limit
+			err := describe(inst.Domain, s.SID)
+			require.ErrorIs(t, err, rabbitmq.ErrMalformed)
+			require.ErrorContains(t, err, "member limit")
+			require.Len(t, published, 1, "no partial state on the activity exchange")
+		}
+
+		// The fourth entry is ready without an instance and is skipped.
+		settings["max_members_per_sharing"] = 3.0
+		require.NoError(t, describe(inst.Domain, s.SID))
+		require.Len(t, published, 2)
+		replayed := published[1].Payload.(rabbitmq.CloudEvent).Data.(driveState)
+		require.Equal(t, state.Members, replayed.Members)
+	})
+}
+
+func TestDriveStateMembers(t *testing.T) {
+	org := &instance.Instance{Domain: "team.example", OrgID: "team"}
+	members := []sharing.Member{
+		{Status: sharing.MemberStatusOwner, Instance: "https://team.example"},
+		{Status: sharing.MemberStatusReady, Instance: "https://alice.example"},
+		{Status: sharing.MemberStatusReady, Email: "missing-instance@example.com"},
+		{Status: sharing.MemberStatusReady, Instance: "https://bob.example"},
+	}
+	empty, truncated := driveStateMembers(org, members[:1], 1)
+	require.False(t, truncated)
+	require.Equal(t, []driveMember{}, empty)
+
+	exact, truncated := driveStateMembers(org, members[:3], 1)
+	require.False(t, truncated)
+	require.Equal(t, []driveMember{{Member: "https://alice.example", Status: sharing.MemberStatusReady}}, exact)
+
+	partial, truncated := driveStateMembers(org, members, 1)
+	require.True(t, truncated)
+	require.Equal(t, exact, partial)
 }
 
 func TestDriveCommandsOnTheTrashAndAFileRoot(t *testing.T) {

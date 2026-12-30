@@ -206,11 +206,29 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 	if !holds {
 		return describeMalformed("%s holds no pointer of the sender", req.SharingID)
 	}
-	state := driveState{SharingID: s.SID, Instance: inst.Domain, Name: s.Description, FileIDs: []string{}, Members: []driveMember{}, At: at}
+	limit := sharing.MaxMembersPerSharing(inst)
+	if limit <= 0 {
+		return describeMalformed("invalid member limit %d", limit)
+	}
+	members, truncated := driveStateMembers(inst, s.Members, limit)
+	if truncated {
+		// Docs and Grist would revoke access for everyone missing from a v1 state.
+		return describeMalformed("drive %s exceeds the member limit of %d", s.SID, limit)
+	}
+	state := driveState{SharingID: s.SID, Instance: inst.Domain, Name: s.Description, FileIDs: []string{}, Members: members, At: at}
 	if rule := s.FirstFilesRule(); rule != nil {
 		state.FileIDs = rule.Values
 	}
-	for i, m := range s.Members {
+	event, err := rabbitmq.NewActivityRequest(inst.ContextName, RoutingKeyDriveState, inst.OrgID, state)
+	if err != nil {
+		return err
+	}
+	return pub.Publish(ctx, event)
+}
+
+func driveStateMembers(inst *instance.Instance, members []sharing.Member, limit int) (list []driveMember, truncated bool) {
+	list = make([]driveMember, 0, min(limit, len(members)))
+	for i, m := range members {
 		// The owner of a drive of an organization is the organization, not a person.
 		if i == 0 && inst.IsOrganizationInstance() {
 			continue
@@ -227,13 +245,12 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 				member.Email, _ = inst.SettingsEMail()
 			}
 		}
-		state.Members = append(state.Members, member)
+		if len(list) == limit {
+			return list, true
+		}
+		list = append(list, member)
 	}
-	event, err := rabbitmq.NewActivityRequest(inst.ContextName, RoutingKeyDriveState, inst.OrgID, state)
-	if err != nil {
-		return err
-	}
-	return pub.Publish(ctx, event)
+	return list, false
 }
 
 func describeMalformed(format string, args ...any) error {
