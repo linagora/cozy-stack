@@ -8,6 +8,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/require"
@@ -89,6 +90,48 @@ func TestAPointerMovedWithTheAppFolderStaysWhereItArrived(t *testing.T) {
 		require.Empty(t, pointersOf(t, inst, doc), doc)
 		require.Equal(t, arrived.ID(), livePointer(t, member, doc).ID(), doc)
 	}
+}
+
+// Without a folder of the app yet, the move back makes it.
+func TestAPointerMovedWithAPersonalFolderMakesTheAppFolder(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	folder, err := vfs.Mkdir(fs, "/Mine", nil)
+	require.NoError(t, err)
+	left := pointerFile(t, inst, folder.ID(), "Plan.docs-note", "doc")
+	require.NoError(t, RecordMovedOutOfPersonalFolder(inst, left, movedTree(folder)))
+	require.NoError(t, fs.DestroyDirAndContent(folder, fs.EnsureErased))
+
+	require.NoError(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", folder.ID(), time.Now().Add(time.Second).UTC()))))
+	appFolder, err := EnsureFolder(inst, "docsng")
+	require.NoError(t, err)
+	require.Equal(t, appFolder.ID(), livePointer(t, inst, "doc").DirID)
+}
+
+// No folder of the app can be made: the move back is refused, and the remove
+// of the arrival in the same batch waits, so the pointer stays where it
+// arrived.
+func TestAPointerMovedWithAPersonalFolderWithoutAnAppFolderStaysWhereItArrived(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	binding := &couchdb.JSONDoc{Type: consts.PointerFolders, M: map[string]interface{}{
+		"_id": "docsng", "directory_id": consts.RootDirID,
+	}}
+	require.NoError(t, couchdb.CreateNamedDocWithDB(inst, binding))
+	folder, err := vfs.Mkdir(fs, "/Mine", nil)
+	require.NoError(t, err)
+	left := pointerFile(t, inst, folder.ID(), "Plan.docs-note", "doc")
+	require.NoError(t, RecordMovedOutOfPersonalFolder(inst, left, movedTree(folder)))
+	require.NoError(t, fs.DestroyDirAndContent(folder, fs.EnsureErased))
+	member := testutils.NewSetup(t, t.Name()+"member").GetTestInstance()
+	installPointerApp(t, member, "docsng", docsMime)
+	arrived := pointerFile(t, member, consts.RootDirID, "Plan.docs-note", "doc")
+	t0 := time.Now().Add(time.Second).UTC()
+
+	remove := fileGestureOf(member, OpRemove, "doc", arrived.ID(), t0)
+	require.ErrorIs(t, deliver(batchOf(remove, moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", folder.ID(), t0))), rabbitmq.ErrMalformed)
+	require.Empty(t, pointersOf(t, inst, "doc"))
+	require.Equal(t, arrived.ID(), livePointer(t, member, "doc").ID())
 }
 
 // The person lost the document after the move: a move back read before her
