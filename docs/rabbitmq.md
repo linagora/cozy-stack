@@ -809,10 +809,12 @@ member changes, and sets `previousEmail` when her mail changes:
   the instance of the member is provisioned, with a log line.
 - The instance is the host of `workspaceUrl`. When it is not on this stack,
   the message goes back to the queue, until its delivery limit, with the
-  wait below: an instance that will never exist holds the queue about
-  fifteen seconds. An
-  organization instance keeps no email: the message is acknowledged with no
-  effect.
+  wait below. The queue, as the stack declares it, has a single active
+  consumer, so the message comes back to the same stack, not to another
+  one: an instance that will never exist holds the message 47 s over its
+  six tries with a delivery limit of 5 (1 + 2 + 4 + 8 + 16 + 16 s), then
+  it goes to the dead letter queue. An organization instance keeps no
+  email: the message is acknowledged with no effect.
 - The instance keeps the `timestamp` of the change it last applied, saved
   with its email. An older change is dropped, so two changes received out
   of order end on the last one. `previousEmail` is not compared with the
