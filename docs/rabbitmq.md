@@ -123,6 +123,17 @@ rabbitmq:
           delivery_limit: 5
           bindings:
             - domain.user.deleted
+        - name: stack.b2b.member.updated
+          declare: true
+          declare_dlx: true
+          declare_dlq: true
+          dlx_name: stack.b2b.dlx
+          dlq_name: stack.dead.letter.b2b.member.updated
+          dl_routing_key: b2b.member.updated.dead
+          prefetch: 8
+          delivery_limit: 5
+          bindings:
+            - b2b.member.updated
         - name: stack.b2b.group.lifecycle
           declare: true
           declare_dlx: true
@@ -589,6 +600,7 @@ Queue names are mapped to handlers in the stack. For example:
 - `user.created` → validates and processes user creation events. Writes organization contacts only on the org instance and copies no directory to new members when `centralized_org_directory` is set.
 - `user.phone.updated` → updates the phone number stored in user settings.
 - `domain.user.deleted` on the `b2b` exchange → removes externally managed organization contacts, except feed-owned contacts while `common_contacts` is enabled.
+- `b2b.member.updated` on the `b2b` exchange → changes the email of the instance of a member when the directory changes her mail, see below.
 - `banner.materialize` and `banner.clear` on the `platform` exchange → materializes or clears a platform banner, see [Banners](banners.md).
 - every message of the `twake:contacts:common` fanout exchange → writes a contact, see below.
 - `drive.org_drive.ensure` on the `drive` exchange → creates or updates a shared drive on an organization instance, see below.
@@ -774,6 +786,62 @@ that already exists locally is not backfilled.
   ]
 }
 ```
+
+#### Email of a member
+
+The directory publishes `b2b.member.updated` on the `b2b` exchange when a
+member changes, and sets `previousEmail` when her mail changes:
+
+```json
+{
+  "uuid": "string",
+  "email": "new@example.com",
+  "previousEmail": "old@example.com",
+  "workspaceUrl": "https://alice.example.com",
+  "timestamp": "2026-12-30T10:00:00.000Z"
+}
+```
+
+- A message without `previousEmail`, without `email`, or with the same
+  address in both (case ignored) is acknowledged with no effect, before any
+  instance is looked for: an ordinary update of a member never waits. So is
+  a new email without `workspaceUrl`, which the directory leaves out until
+  the instance of the member is provisioned, with a log line.
+- The instance is the host of `workspaceUrl`. When it is not on this stack,
+  the message goes back to the queue, until its delivery limit, with the
+  wait below: an instance that will never exist holds the queue about
+  fifteen seconds. An
+  organization instance keeps no email: the message is acknowledged with no
+  effect.
+- The instance keeps the `timestamp` of the change it last applied, saved
+  with its email. An older change is dropped, so two changes received out
+  of order end on the last one. `previousEmail` is not compared with the
+  email of the instance: the order comes from the dates alone.
+- The settings keep the email with its case, the instance email is
+  lowercased.
+- The new email goes to the cloudery, as a change made in the settings.
+  A failure there is logged and does not stop the change.
+- An email held by another instance is not written: the message goes back
+  to the queue, as that instance may be changing its own, and the log names
+  both domains.
+- A message that fails for a reason that may pass goes back to the queue
+  after 1, 2, 4, 8 then 16 s, after its delivery count: with a delivery
+  limit of 5, an email released about half a minute later is still given.
+  The other messages of the queue wait meanwhile. Two members who swap
+  their emails stay dead letters: each waits for the other, and the change
+  is made by hand from the dead letter queue.
+- A `timestamp` that does not read, or more than 5 minutes ahead of the
+  clock of the stack, is malformed and goes to the dead letter queue.
+  Saved, a date far ahead would drop every later change.
+- `user.created` sets the email too, from `internalEmail`. Its `timestamp`
+  (epoch milliseconds) goes through the same check: a `user.created` not
+  newer than the change the instance holds, or without a date, leaves the
+  email as it is. A `timestamp` more than 5 minutes ahead counts as no
+  date. The saved date never goes back.
+- An admin change through `PATCH /instances/:domain` has no date of the
+  directory. A directory message older than it, and newer than the last
+  change of the directory, still applies: the directory gives the email of
+  its members.
 
 #### Organization drives
 

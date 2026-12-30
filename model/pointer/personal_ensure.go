@@ -74,36 +74,13 @@ func (h commandHandler) Handle(ctx context.Context, d amqp.Delivery) error {
 	default:
 		return malformed("routing key %s is not handled", d.RoutingKey)
 	}
+	// A short outage of CouchDB does not use up the delivery limit at once.
+	// The queue has one active consumer: the wait holds the commands of every
+	// instance.
 	if err != nil && !errors.Is(err, rabbitmq.ErrMalformed) {
-		backOff(ctx, d)
+		rabbitmq.BackOff(ctx, d)
 	}
 	return err
-}
-
-// backOff waits before a failed batch goes back to the queue, longer at each
-// delivery, so that a short outage of CouchDB does not use up the delivery
-// limit at once: 1, 2, 4, 8 then 16 s. The queue has one active consumer:
-// the wait holds the commands of every instance.
-func backOff(ctx context.Context, d amqp.Delivery) {
-	select {
-	case <-ctx.Done():
-	case <-time.After(backOffDelay(d)):
-	}
-}
-
-// backOffDelay reads the count of the previous deliveries that a quorum queue
-// sets, whatever integer type the broker gives it.
-func backOffDelay(d amqp.Delivery) time.Duration {
-	var count int64
-	switch n := d.Headers["x-delivery-count"].(type) {
-	case int64:
-		count = n
-	case int32:
-		count = int64(n)
-	case int:
-		count = int64(n)
-	}
-	return time.Second << min(max(count, 0), 4)
 }
 
 // instanceKey is the domain of the instance an item names, aliases included.
