@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
@@ -239,11 +240,26 @@ func (h *UserCreatedHandler) Handle(ctx context.Context, d amqp.Delivery) error 
 		}
 	}
 
+	// A replay must not bring back an email the directory changed since: the
+	// email is applied only when it is newer than the change the instance
+	// holds, and without a date not over a dated change.
+	email := strings.TrimSpace(msg.InternalEmail)
+	var createdAt time.Time
+	// A date far ahead is not trusted, as for b2b.member.updated.
+	if msg.Timestamp > 0 && !time.UnixMilli(msg.Timestamp).After(time.Now().Add(maxClockSkew)) {
+		createdAt = time.UnixMilli(msg.Timestamp).UTC()
+	}
+	if done := inst.EmailChangedAt; done != nil && (createdAt.IsZero() || !createdAt.After(*done)) {
+		log.Infof("user.created: email of %s kept, changed on %s", inst.Domain, *done)
+		email = ""
+	}
+
 	// Publish the email and explicit Matrix ID together to common settings.
 	if err := lifecycle.Patch(inst, &lifecycle.Options{
-		Email:        strings.TrimSpace(msg.InternalEmail),
-		SettingsObj:  settings,
-		FromCloudery: true,
+		Email:          email,
+		SettingsObj:    settings,
+		FromCloudery:   true,
+		EmailChangedAt: createdAt,
 	}); err != nil {
 		return fmt.Errorf("user.created: update settings: %w", err)
 	}
