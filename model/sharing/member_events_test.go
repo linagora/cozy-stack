@@ -18,7 +18,10 @@ func withMemberEvents(t *testing.T) {
 	events, senders := conf.PointerMemberEvents, conf.PointerSenders
 	conf.PointerMemberEvents = true
 	conf.PointerSenders = []config.PointerSender{{User: "docs-side-service", App: "docs", Mimes: []string{"application/vnd.twake.docs"}}}
-	t.Cleanup(func() { conf.PointerMemberEvents, conf.PointerSenders = events, senders })
+	// The rows built in memory are the saved ones.
+	saved := savedSharing
+	savedSharing = func(_ *instance.Instance, s *Sharing) (*Sharing, error) { return s, nil }
+	t.Cleanup(func() { conf.PointerMemberEvents, conf.PointerSenders, savedSharing = events, senders, saved })
 }
 
 // bobAlone is a drive of alice with bob as its only member, ready.
