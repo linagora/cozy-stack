@@ -15,9 +15,10 @@ import (
 func withMemberEvents(t *testing.T) {
 	t.Helper()
 	conf := config.GetConfig()
-	events := conf.PointerMemberEvents
+	events, senders := conf.PointerMemberEvents, conf.PointerSenders
 	conf.PointerMemberEvents = true
-	t.Cleanup(func() { conf.PointerMemberEvents = events })
+	conf.PointerSenders = []config.PointerSender{{User: "docs-side-service", App: "docs", Mimes: []string{"application/vnd.twake.docs"}}}
+	t.Cleanup(func() { conf.PointerMemberEvents, conf.PointerSenders = events, senders })
 }
 
 // bobAlone is a drive of alice with bob as its only member, ready.
@@ -42,9 +43,16 @@ func TestDriveMemberChangedOnTheOwnerOfADrive(t *testing.T) {
 	}
 	require.Equal(t, []MemberChange{MemberAdded}, changes, "only the owner of a drive tells")
 
-	// Off by default.
-	config.GetConfig().PointerMemberEvents = false
+	// Without a side service among the senders, nobody reads them.
+	config.GetConfig().PointerSenders = nil
 	s := bobAlone(true, true)
+	revokeEntry(s, 1)
+	require.Len(t, changes, 1)
+
+	// Off by default.
+	withMemberEvents(t)
+	config.GetConfig().PointerMemberEvents = false
+	s = bobAlone(true, true)
 	s.driveMemberChanged(nil, MemberAdded, &s.Members[1])
 	require.Len(t, changes, 1)
 }

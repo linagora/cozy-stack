@@ -41,8 +41,8 @@ type memberData struct {
 }
 
 // memberChanged pushes the job that publishes the change of a member of a
-// shared drive that holds a pointer of a side service: the service gives its
-// members the documents of the drive.
+// shared drive: the side service gives its members the documents of the
+// drive.
 func memberChanged(inst *instance.Instance, s *sharing.Sharing, change sharing.MemberChange, m sharing.Member, traced, at time.Time) {
 	log := inst.Logger().WithNamespace("pointer")
 	// Named by neither, nobody could tell whose event it is.
