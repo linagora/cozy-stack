@@ -20,8 +20,8 @@ const (
 	MemberRemoved MemberChange = "removed"
 )
 
-// OnDriveMemberChange is called by the owner of a shared drive that holds
-// pointers, once a change of a ready member is saved. The package of the
+// OnDriveMemberChange is called by the owner of a shared drive once a change
+// of a ready member is saved. The package of the
 // pointers sets it: it publishes the change for the side services. A failure
 // there never fails the sharing. at is when the change was saved: the side
 // service orders the changes of a member by it, and a list of the drive read
@@ -250,9 +250,11 @@ func DriveMemberKey(m *Member) string {
 }
 
 // publishesMemberLosses tells if the losses of the members of the drive are
-// published: pointers.member_events is on, for a drive the instance owns.
+// published: pointers.member_events is on with a side service among the
+// senders, for a drive the instance owns.
 func (s *Sharing) publishesMemberLosses() bool {
-	return s.Owner && s.Drive && OnDriveMemberChange != nil && config.GetConfig().PointerMemberEvents
+	conf := config.GetConfig()
+	return s.Owner && s.Drive && OnDriveMemberChange != nil && conf.PointerMemberEvents && len(conf.PointerSenders) > 0
 }
 
 // publishesMemberChanges tells if the additions to the drive are published:

@@ -500,7 +500,7 @@ instance: the pointers that made the service give the documents may have
 left the drive since, and a writing given back changes only a row a loss
 may have told. `.added.v1` when a member accepts is published only when the
 drive holds a pointer of a mime type of a configured sender that an app of
-the instance declares.
+the instance declares. Without a configured sender, nothing is published.
 Only a member who has accepted is published: an invitation, and its
 revocation, are not. `time` is when the change is saved; `data` has
 `sharing_id`, `instance` (the owner), `owner: true`, `drive: true`,
