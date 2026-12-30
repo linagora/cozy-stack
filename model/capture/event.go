@@ -18,6 +18,8 @@ const (
 	Created Action = "created"
 	// Updated is for a file whose content changes.
 	Updated Action = "updated"
+	// Renamed is for a pointer file whose name changes within its folder.
+	Renamed Action = "renamed"
 	// Trashed is for a file or a folder moved to the trash.
 	Trashed Action = "trashed"
 	// Restored is for a file or a folder taken out of the trash.

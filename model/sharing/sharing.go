@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -155,6 +156,7 @@ func (s *Sharing) Clone() couchdb.Doc {
 		}
 		cloned.Credentials[i].XorKey = make([]byte, len(s.Credentials[i].XorKey))
 		copy(cloned.Credentials[i].XorKey, s.Credentials[i].XorKey)
+		cloned.Credentials[i].PreviousInboundClientIDs = slices.Clone(s.Credentials[i].PreviousInboundClientIDs)
 	}
 	return &cloned
 }
@@ -525,6 +527,11 @@ func (s *Sharing) CreateRequest(inst *instance.Instance) error {
 
 	s.Active = false
 	s.Owner = false
+	// These fields are the recipient's own, never the sender's
+	s.Reference = nil
+	s.ShortcutID = ""
+	s.MovedFrom = ""
+	s.MembersRevision = 0
 	s.UpdatedAt = time.Now()
 	if !s.Drive {
 		s.Credentials = make([]Credentials, 1)

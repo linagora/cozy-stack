@@ -305,7 +305,7 @@ func makeRequestWithContext(ctx context.Context, db prefixer.Prefixer, doctype, 
 	return makeRequestWithWriteOutcome(ctx, db, doctype, method, path, reqbody, resbody, false)
 }
 
-func makeRequestWithWriteOutcome(ctx context.Context, db prefixer.Prefixer, doctype, method, path string, reqbody interface{}, resbody interface{}, bulkDirCreate bool) error {
+func makeRequestWithWriteOutcome(ctx context.Context, db prefixer.Prefixer, doctype, method, path string, reqbody interface{}, resbody interface{}, trackCreate bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -337,7 +337,7 @@ func makeRequestWithWriteOutcome(ctx context.Context, db prefixer.Prefixer, doct
 	doc, isDoc := reqbody.(Doc)
 	createDir := doctype == consts.Files && isDoc && doc.Rev() == "" && isDirectoryDoc(doc) &&
 		(method == http.MethodPost || method == http.MethodPut)
-	trackWrite := createDir || bulkDirCreate
+	trackWrite := createDir || trackCreate
 	if trackWrite {
 		// A gateway can redirect after CouchDB has already committed.
 		singleRequest := *client
@@ -728,6 +728,16 @@ func UpdateDocWithOld(db prefixer.Prefixer, doc, oldDoc Doc) error {
 // The document ID should be fillled.
 // The doc SetRev function will be called with the new rev.
 func CreateNamedDoc(db prefixer.Prefixer, doc Doc) error {
+	return createNamedDoc(db, doc, false)
+}
+
+// CreateNamedDocWithWriteOutcome is CreateNamedDoc without redirects, recording
+// whether the original PUT was not sent or received a recognized rejection.
+func CreateNamedDocWithWriteOutcome(db prefixer.Prefixer, doc Doc) error {
+	return createNamedDoc(db, doc, true)
+}
+
+func createNamedDoc(db prefixer.Prefixer, doc Doc, trackCreate bool) error {
 	id, err := validateDocID(doc.ID())
 	if err != nil {
 		return err
@@ -744,9 +754,12 @@ func CreateNamedDoc(db prefixer.Prefixer, doc Doc) error {
 	}
 
 	var res UpdateResponse
-	err = makeRequest(db, doctype, http.MethodPut, url.PathEscape(id), doc, &res)
+	err = makeRequestWithWriteOutcome(context.Background(), db, doctype, http.MethodPut, url.PathEscape(id), doc, &res, trackCreate)
 	if err != nil {
 		return err
+	}
+	if trackCreate && (!res.Ok || res.ID != id || res.Rev == "") {
+		return errors.New("unconfirmed CouchDB create response")
 	}
 	doc.SetRev(res.Rev)
 	RTEvent(db, realtime.EventCreate, doc, nil)

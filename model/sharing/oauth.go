@@ -2,6 +2,7 @@ package sharing
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
+	"github.com/cozy/cozy-stack/pkg/lock"
 	"github.com/cozy/cozy-stack/pkg/safehttp"
 	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
@@ -35,8 +37,53 @@ const InteractiveSharingQueryParam = "interactive"
 // cozy. For a drive, driveToken is the recipient's share-interact code, or
 // empty to look it up.
 func (m *Member) CreateSharingRequest(inst *instance.Instance, s *Sharing, c *Credentials, u *url.URL, driveToken string) error {
+	invitation, err := s.invitation(inst, c, driveToken)
+	if err != nil {
+		return err
+	}
+	var creds *interface{}
+	if invitation.Credentials != nil {
+		var list interface{} = invitation.Credentials
+		creds = &list
+	}
+	sh := APISharing{invitation, creds, nil}
+	data, err := jsonapi.MarshalObject(&sh)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(jsonapi.Document{Data: &data})
+	if err != nil {
+		return err
+	}
+	opts := request.Options{
+		Method: http.MethodPut,
+		Scheme: u.Scheme,
+		Domain: u.Host,
+		Path:   "/sharings/" + s.SID,
+		Headers: request.Headers{
+			echo.HeaderAccept:      jsonapi.ContentType,
+			echo.HeaderContentType: jsonapi.ContentType,
+		},
+		Queries: u.Query(),
+		Body:    bytes.NewReader(body),
+	}
+	res, err := request.Req(&opts)
+	if res != nil && res.StatusCode == http.StatusConflict {
+		return ErrAlreadyAccepted
+	}
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	return nil
+}
+
+// invitation returns the sharing as the recipient with these credentials
+// receives it: the instances of the other members are private. For a drive,
+// driveToken is the recipient's share-interact code, or empty to look it up.
+func (s *Sharing) invitation(inst *instance.Instance, c *Credentials, driveToken string) (*Sharing, error) {
 	if len(c.XorKey) == 0 {
-		return ErrInvalidSharing
+		return nil, ErrInvalidSharing
 	}
 
 	rules := s.Rules
@@ -94,74 +141,41 @@ func (m *Member) CreateSharingRequest(inst *instance.Instance, s *Sharing, c *Cr
 		members[memberIndex].Status = MemberStatusPendingInvitation
 	}
 
-	var creds *interface{}
+	var creds []Credentials
 	if s.Drive {
 		token := driveToken
 		if token == "" {
 			var err error
 			if token, err = s.GetInteractCode(inst, &s.Members[memberIndex], memberIndex); err != nil {
-				return err
+				return nil, err
 			}
 		}
-		var list interface{} = []Credentials{{
+		creds = []Credentials{{
 			DriveToken: token,
 			State:      c.State,
 		}}
-		creds = &list
 	}
 
-	sh := APISharing{
-		&Sharing{
-			SID:           s.SID,
-			Drive:         s.Drive,
-			DriveRootType: s.DriveRootType,
-			OrgDrive:      s.OrgDrive,
-			Active:        false,
-			Owner:         false,
-			Open:          s.Open,
-			AccessMode:    s.AccessMode,
-			Description:   s.Description,
-			AppSlug:       s.AppSlug,
-			PreviewPath:   s.PreviewPath,
-			CreatedAt:     s.CreatedAt,
-			UpdatedAt:     s.UpdatedAt,
-			Rules:         rules,
-			Members:       members,
-			Groups:        s.Groups,
-			NbFiles:       s.countFiles(inst),
-		},
-		creds,
-		nil,
-	}
-	data, err := jsonapi.MarshalObject(&sh)
-	if err != nil {
-		return err
-	}
-	body, err := json.Marshal(jsonapi.Document{Data: &data})
-	if err != nil {
-		return err
-	}
-	opts := request.Options{
-		Method: http.MethodPut,
-		Scheme: u.Scheme,
-		Domain: u.Host,
-		Path:   "/sharings/" + s.SID,
-		Headers: request.Headers{
-			echo.HeaderAccept:      jsonapi.ContentType,
-			echo.HeaderContentType: jsonapi.ContentType,
-		},
-		Queries: u.Query(),
-		Body:    bytes.NewReader(body),
-	}
-	res, err := request.Req(&opts)
-	if res != nil && res.StatusCode == http.StatusConflict {
-		return ErrAlreadyAccepted
-	}
-	if err != nil {
-		return err
-	}
-	res.Body.Close()
-	return nil
+	return &Sharing{
+		SID:           s.SID,
+		Drive:         s.Drive,
+		DriveRootType: s.DriveRootType,
+		OrgDrive:      s.OrgDrive,
+		Active:        false,
+		Owner:         false,
+		Open:          s.Open,
+		AccessMode:    s.AccessMode,
+		Description:   s.Description,
+		AppSlug:       s.AppSlug,
+		PreviewPath:   s.PreviewPath,
+		CreatedAt:     s.CreatedAt,
+		UpdatedAt:     s.UpdatedAt,
+		Rules:         rules,
+		Members:       members,
+		Groups:        s.Groups,
+		NbFiles:       s.countFiles(inst),
+		Credentials:   creds,
+	}, nil
 }
 
 // countFiles returns the number of files that should be uploaded on the
@@ -309,12 +323,61 @@ func CreateOAuthClient(inst *instance.Instance, m *Member) (*oauth.Client, error
 	return &cli, nil
 }
 
-// DeleteOAuthClient removes the client associated to the given member
+// DeleteOAuthClient removes the client associated to the given member, and the
+// previous ones that could not be deleted before. All are tried: those that
+// remain stay on the credentials, and the first error is returned.
 func DeleteOAuthClient(inst *instance.Instance, m *Member, cred *Credentials) error {
 	if m.Instance == "" {
 		return ErrInvalidURL
 	}
-	clientID := cred.InboundClientID
+	// The current client first: it is the one that gives the member access.
+	firstErr := deleteClient(inst, cred.InboundClientID)
+	var remaining []string
+	for _, clientID := range cred.PreviousInboundClientIDs {
+		if err := deleteClient(inst, clientID); err != nil {
+			remaining = append(remaining, clientID)
+			firstErr = cmp.Or(firstErr, err)
+		}
+	}
+	cred.PreviousInboundClientIDs = remaining
+	return firstErr
+}
+
+// deletePreviousClients deletes the clients that the answers of the member i+1
+// replaced. An ID stays on the credentials until its client is gone, so that
+// the next answer or a revocation deletes it.
+func (s *Sharing) deletePreviousClients(inst *instance.Instance, i int) {
+	log := inst.Logger().WithNamespace("sharing")
+	var gone []string
+	for _, clientID := range s.Credentials[i].PreviousInboundClientIDs {
+		if err := deleteClient(inst, clientID); err != nil {
+			log.Warnf("Cannot delete the previous client of the member: %s", err)
+			continue
+		}
+		gone = append(gone, clientID)
+	}
+	if len(gone) == 0 {
+		return
+	}
+	forget := func(latest *Sharing) bool {
+		if i >= len(latest.Credentials) {
+			return true
+		}
+		latest.Credentials[i].PreviousInboundClientIDs = slices.DeleteFunc(
+			slices.Clone(latest.Credentials[i].PreviousInboundClientIDs),
+			func(id string) bool { return slices.Contains(gone, id) })
+		return false
+	}
+	forget(s)
+	if err := updateSharingWithConflictRetry(inst, s, 3, forget); err != nil {
+		log.Warnf("Cannot forget the previous clients of the member: %s", err)
+	}
+}
+
+// deleteClient is replaced by the tests.
+var deleteClient = deleteClientByID
+
+func deleteClientByID(inst *instance.Instance, clientID string) error {
 	if clientID == "" {
 		return nil
 	}
@@ -471,39 +534,11 @@ func (s *Sharing) sendAnswer(inst *instance.Instance, state string) error {
 	if s.Members[0].Instance == "" || err != nil {
 		return ErrInvalidSharing
 	}
-	cli, err := CreateOAuthClient(inst, &s.Members[0])
+	ac, err := s.prepareAnswer(inst, state)
 	if err != nil {
 		return err
 	}
-	token, err := CreateAccessToken(inst, cli, s.SID, permission.ALL)
-	if err != nil {
-		return err
-	}
-	name, err := csettings.PublicName(inst)
-	if err != nil {
-		inst.Logger().WithNamespace("sharing").
-			Infof("No name for instance %v", inst)
-	}
-	ac := APICredentials{
-		Credentials: &Credentials{
-			State:       state,
-			Client:      ConvertOAuthClient(cli),
-			AccessToken: token,
-		},
-		PublicName: name,
-		CID:        s.SID,
-	}
-	if s.FirstBitwardenOrganizationRule() != nil {
-		setting, err := settings.Get(inst)
-		if err != nil {
-			return err
-		}
-		ac.Bitwarden = &APIBitwarden{
-			UserID:    inst.ID(),
-			PublicKey: setting.PublicKey,
-		}
-	}
-	data, err := jsonapi.MarshalObject(&ac)
+	data, err := jsonapi.MarshalObject(ac)
 	if err != nil {
 		return err
 	}
@@ -523,10 +558,66 @@ func (s *Sharing) sendAnswer(inst *instance.Instance, state string) error {
 		Body: bytes.NewReader(body),
 	})
 	if err != nil {
+		// A refused answer is not saved by the owner, and the next try makes
+		// another client. Any other failure may follow a save.
+		if res != nil && res.StatusCode == http.StatusConflict {
+			refused := &Credentials{InboundClientID: ac.Client.ClientID}
+			if err := DeleteOAuthClient(inst, &s.Members[0], refused); err != nil {
+				inst.Logger().WithNamespace("sharing").
+					Warnf("Cannot delete the client of a refused answer: %s", err)
+			}
+		}
 		return fmt.Errorf("%w: %w", ErrRequestFailed, err)
 	}
 	defer res.Body.Close()
+	var creds Credentials
+	if _, err = jsonapi.BindResponse(res.Body, &creds); err != nil {
+		return ErrRequestFailed
+	}
+	return s.saveResponse(inst, ac.Client.ClientID, &creds)
+}
 
+// prepareAnswer creates on the recipient the client and the token that the
+// owner will use, and returns the answer that carries them.
+func (s *Sharing) prepareAnswer(inst *instance.Instance, state string) (*APICredentials, error) {
+	cli, err := CreateOAuthClient(inst, &s.Members[0])
+	if err != nil {
+		return nil, err
+	}
+	token, err := CreateAccessToken(inst, cli, s.SID, permission.ALL)
+	if err != nil {
+		return nil, err
+	}
+	name, err := csettings.PublicName(inst)
+	if err != nil {
+		inst.Logger().WithNamespace("sharing").
+			Infof("No name for instance %v", inst)
+	}
+	ac := APICredentials{
+		Credentials: &Credentials{
+			State:       state,
+			Client:      ConvertOAuthClient(cli),
+			AccessToken: token,
+		},
+		PublicName: name,
+		CID:        s.SID,
+	}
+	if s.FirstBitwardenOrganizationRule() != nil {
+		setting, err := settings.Get(inst)
+		if err != nil {
+			return nil, err
+		}
+		ac.Bitwarden = &APIBitwarden{
+			UserID:    inst.ID(),
+			PublicKey: setting.PublicKey,
+		}
+	}
+	return &ac, nil
+}
+
+// saveResponse saves on the recipient the credentials returned by the owner
+// for an answer made with the client inboundClientID.
+func (s *Sharing) saveResponse(inst *instance.Instance, inboundClientID string, creds *Credentials) error {
 	for i, m := range s.Members {
 		if i > 0 && m.Instance != "" {
 			if m.Status == MemberStatusMailNotSent ||
@@ -537,16 +628,12 @@ func (s *Sharing) sendAnswer(inst *instance.Instance, state string) error {
 		}
 	}
 
-	if err = s.SetupReceiver(inst); err != nil {
+	if err := s.SetupReceiver(inst); err != nil {
 		return err
 	}
 
-	var creds Credentials
-	if _, err = jsonapi.BindResponse(res.Body, &creds); err != nil {
-		return ErrRequestFailed
-	}
 	s.Credentials[0].XorKey = creds.XorKey
-	s.Credentials[0].InboundClientID = cli.ClientID
+	s.Credentials[0].InboundClientID = inboundClientID
 	s.Credentials[0].AccessToken = creds.AccessToken
 	s.Credentials[0].Client = creds.Client
 	s.Active = true
@@ -634,24 +721,108 @@ func (s *Sharing) checkIssuedByMember(m *Member, creds *APICredentials) error {
 	return nil
 }
 
-// ProcessAnswer takes somes credentials and update the sharing with those.
-func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) (*APICredentials, error) {
-	if !s.Owner || len(s.Members) != len(s.Credentials)+1 {
-		return nil, ErrInvalidSharing
+// answerDeadline is how long after the arrival of an answer the owner can still
+// start to save it: the member gives up after 10s (safehttp.DefaultClient), and
+// must get the 503 before that.
+var answerDeadline = 8 * time.Second
+
+// ownerAnswersLock serializes, on the owner's side of any sharing, the saves
+// made while the members accept all at once. With Redis, Lock waits 20s at
+// most, then returns lock.ErrTooManyRetries, a 503.
+func (s *Sharing) ownerAnswersLock(inst *instance.Instance) lock.ErrorLocker {
+	return config.Lock().ReadWrite(inst, "sharings/"+s.SID+"/answer")
+}
+
+// lockBefore takes the lock, unless the deadline comes first.
+func lockBefore(mu lock.ErrorLocker, deadline time.Time) error {
+	locked := make(chan error, 1)
+	go func() { locked <- mu.Lock() }()
+	select {
+	case err := <-locked:
+		return err
+	case <-time.After(time.Until(deadline)):
+		go func() {
+			if <-locked == nil {
+				mu.Unlock()
+			}
+		}()
+		return lock.ErrTooManyRetries
 	}
-	if err := requireOAuthCredentials(creds); err != nil {
+}
+
+// saveAnswer saves the member and the credentials of an answer, or returns
+// ErrAlreadyAccepted if the invitation has changed meanwhile. The other writers
+// of the sharing do not all take the lock, hence the retries.
+func (s *Sharing) saveAnswer(inst *instance.Instance, i int, loaded Credentials, deadline time.Time) error {
+	mu := s.ownerAnswersLock(inst)
+	if err := lockBefore(mu, deadline); err != nil {
+		return err
+	}
+	defer mu.Unlock()
+	latest, err := FindSharing(inst, s.SID)
+	if err != nil {
+		return err
+	}
+	refused := false
+	reconcile := func(latest *Sharing) bool {
+		// Another answer, or a revocation, has been saved meanwhile, or the
+		// member has a token for rights they no longer have.
+		refused = latest.Credentials[i].State != loaded.State ||
+			latest.Credentials[i].InboundClientID != loaded.InboundClientID ||
+			latest.Members[i+1].ReadOnly != s.Members[i+1].ReadOnly
+		if refused {
+			return true
+		}
+		// Only what the answer changes: the rest may have changed meanwhile
+		latest.Members[i+1].Status = s.Members[i+1].Status
+		latest.Members[i+1].PublicName = s.Members[i+1].PublicName
+		latest.Credentials[i] = s.Credentials[i]
+		latest.Active = s.Active
+		return false
+	}
+	if !reconcile(latest) {
+		if err := updateSharingWithConflictRetry(inst, latest, 3, reconcile); err != nil {
+			return err
+		}
+	}
+	if refused {
+		return ErrAlreadyAccepted
+	}
+	*s = *latest
+	return nil
+}
+
+// ProcessAnswer takes somes credentials and update the sharing with those,
+// then sets up the sharing for the member who answered.
+func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) (*APICredentials, error) {
+	ac, m, err := s.processAnswer(inst, creds)
+	if err != nil {
 		return nil, err
 	}
-	if creds.State == "" {
-		return nil, ErrInvalidSharing
+	go s.Setup(inst, m)
+	return ac, nil
+}
+
+// processAnswer saves an answer on the owner and returns the credentials for
+// the member who answered, and this member.
+func (s *Sharing) processAnswer(inst *instance.Instance, creds *APICredentials) (*APICredentials, *Member, error) {
+	if !s.Owner || len(s.Members) != len(s.Credentials)+1 {
+		return nil, nil, ErrInvalidSharing
 	}
+	if err := requireOAuthCredentials(creds); err != nil {
+		return nil, nil, err
+	}
+	if creds.State == "" {
+		return nil, nil, ErrInvalidSharing
+	}
+	deadline := time.Now().Add(answerDeadline)
 	for i, c := range s.Credentials {
 		if c.State == creds.State {
 			// The member can answer again if they have lost our response. But
 			// the state is sent by mail: someone else must not take their place.
 			if c.Client != nil {
 				if err := s.checkIssuedByMember(&s.Members[i+1], creds); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 			// Stage member changes on a local copy and only write them back
@@ -669,7 +840,7 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 			// Create the credentials for the recipient
 			cli, err := CreateOAuthClient(inst, &member)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			ac.Credentials.Client = ConvertOAuthClient(cli)
 			var verb permission.VerbSet
@@ -682,19 +853,19 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 			}
 			token, err := CreateAccessToken(inst, cli, s.SID, verb)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			ac.Credentials.AccessToken = token
-
-			// A revocation deletes only the last client of the member
-			if err := DeleteOAuthClient(inst, &member, &c); err != nil {
-				return nil, err
-			}
 
 			s.Members[i+1] = member
 			s.Credentials[i].Client = creds.Client
 			s.Credentials[i].AccessToken = creds.AccessToken
 			s.Credentials[i].InboundClientID = cli.ClientID
+			// Saved with the answer: the member syncs with the previous client
+			// until then, and a revocation must find it after.
+			if c.InboundClientID != "" {
+				s.Credentials[i].PreviousInboundClientIDs = append(slices.Clone(c.PreviousInboundClientIDs), c.InboundClientID)
+			}
 
 			// Update the contact to fill the name if missing
 			if email := s.Members[i+1].Email; email != "" {
@@ -707,37 +878,29 @@ func (s *Sharing) ProcessAnswer(inst *instance.Instance, creds *APICredentials) 
 			}
 
 			s.Active = true
-			if err := updateSharingWithConflictRetry(inst, s, 1, func(latest *Sharing) bool {
-				// Another answer, or a revocation, has been saved meanwhile
-				if latest.Credentials[i].State != c.State ||
-					latest.Credentials[i].InboundClientID != c.InboundClientID {
-					return true
-				}
-				latest.Members[i+1] = s.Members[i+1]
-				latest.Credentials[i] = s.Credentials[i]
-				latest.Active = s.Active
-				return false
-			}); err != nil {
-				return nil, err
-			}
-			if s.Credentials[i].InboundClientID != cli.ClientID {
+			if err := s.saveAnswer(inst, i, c, deadline); err != nil {
 				refused := &Credentials{InboundClientID: cli.ClientID}
 				if err := DeleteOAuthClient(inst, &member, refused); err != nil {
 					inst.Logger().WithNamespace("sharing").
 						Warnf("Cannot delete the client of a refused answer: %s", err)
 				}
-				return nil, ErrAlreadyAccepted
+				return nil, nil, err
 			}
+			s.deletePreviousClients(inst, i)
 			if creds.Bitwarden != nil {
 				if err := s.SaveBitwarden(inst, &s.Members[i+1], creds.Bitwarden); err != nil {
-					return nil, err
+					// The answer is saved: a CouchDB conflict sent as it is would
+					// make the recipient delete the client of this answer. The
+					// sentinel stays bare, as wrapErrors matches it by equality.
+					inst.Logger().WithNamespace("sharing").
+						Warnf("Cannot save the bitwarden member: %s", err)
+					return nil, nil, ErrInternalServerError
 				}
 			}
-			go s.Setup(inst, &s.Members[i+1])
-			return &ac, nil
+			return &ac, &s.Members[i+1], nil
 		}
 	}
-	return nil, ErrMemberNotFound
+	return nil, nil, ErrMemberNotFound
 }
 
 // ChangeOwnerAddress is used when the owner of the sharing has moved their

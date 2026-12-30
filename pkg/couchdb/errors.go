@@ -257,7 +257,15 @@ func IsDirectoryCreateRejected(err error) bool {
 	if couchErr.directoryCreateSetupFailed {
 		return true
 	}
-	if !couchErr.directResponse {
+	return IsCreateRejectionResponse(err)
+}
+
+// IsCreateRejectionResponse reports a recognized CouchDB rejection response
+// without a redirect followed by the client. This does not detect a replay by
+// an intermediary; the caller must establish that separately before rollback.
+func IsCreateRejectionResponse(err error) bool {
+	couchErr, ok := IsCouchError(err)
+	if !ok || !couchErr.directResponse {
 		return false
 	}
 	switch couchErr.StatusCode {
@@ -270,7 +278,7 @@ func IsDirectoryCreateRejected(err error) bool {
 	case http.StatusNotFound:
 		return IsNoDatabaseError(err)
 	case http.StatusConflict:
-		return IsDirectoryCreateConflict(err)
+		return couchErr.Name == "conflict"
 	case http.StatusRequestEntityTooLarge:
 		return couchErr.Name == "document_too_large"
 	default:

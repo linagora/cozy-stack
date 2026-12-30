@@ -31,6 +31,18 @@ func TestEventWants(t *testing.T) {
 	require.False(t, wantsEvent(capture.Event{Action: capture.Created, Item: pointer}))
 	require.False(t, wantsEvent(capture.Event{Action: capture.Trashed, Item: plain}))
 	require.False(t, wantsEvent(capture.Event{Action: capture.Trashed, Item: folder}))
+
+	pointer.Mime = "application/vnd.twake.grist"
+	require.False(t, wantsEvent(capture.Event{Action: capture.Renamed, Item: pointer}))
+	pointer.Mime = "application/vnd.twake.docs"
+	require.True(t, wantsEvent(capture.Event{Action: capture.Renamed, Item: pointer}))
+	require.False(t, wantsEvent(capture.Event{Action: capture.Updated, Item: pointer}))
+	require.False(t, wantsEvent(capture.Event{Action: capture.Renamed, Item: plain}))
+	pointer.Pointer.CopyOf = "source"
+	require.False(t, wantsEvent(capture.Event{Action: capture.Renamed, Item: pointer}))
+	pointer.Pointer.CopyOf = ""
+	pointer.Pointer.ExternalID = ""
+	require.False(t, wantsEvent(capture.Event{Action: capture.Renamed, Item: pointer}))
 }
 
 func TestEventRequest(t *testing.T) {

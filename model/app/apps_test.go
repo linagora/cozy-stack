@@ -195,6 +195,39 @@ func TestKonnManifestSourceSurvivesReload(t *testing.T) {
 	assert.Equal(t, "git://example.org/k.git", reloaded.Source())
 }
 
+func TestManifestLookAlikeKeysAreDropped(t *testing.T) {
+	// "ſ" (long s) and "K" (Kelvin sign) fold to "s" and "k" when Go decodes
+	// JSON into a struct, and these keys sort after the exact ones.
+	pkg := `{"permiſſions": {"all": {"type": "*"}},
+		"permissions": {"files": {"type": "io.cozy.files"}},
+		"ſlug": "drive", "ſtate": "installed", "verſion": "0.0.1",
+		"ſource": "file:///tmp/x", "chec\u212asum": "bad", "name": "Mine"}`
+	for _, old := range []Manifest{&WebappManifest{}, &KonnManifest{}} {
+		require.NoError(t, json.Unmarshal([]byte(`{}`), old))
+		man, err := old.ReadManifest(strings.NewReader(pkg), "mine", "registry://mine/stable")
+		require.NoError(t, err)
+		man.SetState(Ready)
+		man.SetVersion("1.0.0")
+		man.SetChecksum("abc")
+		b, err := json.Marshal(man)
+		require.NoError(t, err)
+
+		reloaded := old.Clone().(Manifest)
+		require.NoError(t, json.Unmarshal(b, reloaded))
+		assert.Equal(t, "mine", reloaded.Slug())
+		assert.Equal(t, State(Ready), reloaded.State())
+		assert.Equal(t, "1.0.0", reloaded.Version())
+		assert.Equal(t, "abc", reloaded.Checksum())
+		assert.Equal(t, "registry://mine/stable", reloaded.Source())
+		assert.Equal(t, "Mine", reloaded.Name())
+		require.Len(t, reloaded.Permissions(), 1)
+		assert.Equal(t, "io.cozy.files", reloaded.Permissions()[0].Type)
+		again, err := json.Marshal(reloaded)
+		require.NoError(t, err)
+		assert.NotContains(t, string(again), "ſ")
+	}
+}
+
 // failingCopier fails the test as soon as an installer starts to copy files.
 type failingCopier struct{ t *testing.T }
 

@@ -47,6 +47,8 @@ filename for this file: `manifest.webapp`.
 | services                        | a map of the services associated with the app (see below for more details)                                                            |
 | routes                          | a map of routes for the app (see below for more details)                                                                              |
 | entrypoints                     | a map of entrypoints for the app (see below for more details)                                                                   |
+| pointers                        | the pointer files whose documents the app owns (see below for more details)                                                           |
+| magic_folder                    | the folder at the root of Drive where the stack puts the pointers of the app (see below for more details)                            |
 | mobile                          | information about app's mobile version (see below for more details)                                                                   |
 | accept_from_flagship            | boolean stating if the app is compatible with the Flagship app's "OS Receive" feature                                                 |
 | accept_documents_from_flagship  | when `accept_from_flagship` is `true`, defines what can be uploaded to the app (see [here](accept-from-flagship.md) for more details) |
@@ -189,6 +191,25 @@ Entrypoints indicates front end routes to other apps. It contains a `name`, a `t
       "conditions": [{ "type": "flag", "name": "office.enabled", "value": true }] // optional, conditions to display or not the entrypoint
     }
   ]
+```
+
+### Pointers
+
+A pointer is an empty Drive file that stands for a document stored by an app.
+The app lists the mime types of its pointers in `pointers`, each entry with a
+`mime`. When a side service asks for the personal pointer of a document
+(`drive.pointer.batch`, see [RabbitMQ](rabbitmq.md)), the stack picks the one
+installed app that lists the mime type of the batch, and creates the pointer
+in its `magic_folder`: one folder name at the root of Drive, translatable in
+`locales`. The stack creates the folder on first use and keeps it by ID, so a
+rename or a move of the folder does not lose it.
+
+```json
+{
+  "magic_folder": "Docs",
+  "locales": { "fr": { "magic_folder": "Documents" } },
+  "pointers": [{ "mime": "application/vnd.twake.docs" }]
+}
 ```
 
 ### Notifications

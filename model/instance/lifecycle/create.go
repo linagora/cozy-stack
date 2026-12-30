@@ -43,6 +43,7 @@ type Options struct {
 	Sponsorships       []string
 	FeatureSets        []string
 	Email              string
+	MatrixID           string
 	PublicName         string
 	Phone              string
 	Settings           string
@@ -65,6 +66,9 @@ type Options struct {
 	PlanOverridden     *bool // Only read by Patch
 	FromOrgPlan        bool  // Fail with ErrPlanOverridden if the instance has its own plan
 	FromCloudery       bool  // Do not call the cloudery when the changes come from it
+
+	// Directory events only. A zero date means an undated user.created.
+	EmailChangedAt *time.Time
 }
 
 func (opts *Options) trace(name string, do func()) {
@@ -419,6 +423,9 @@ func buildSettings(inst *instance.Instance, opts *Options) (*couchdb.JSONDoc, er
 	}
 	if email := opts.Email; email != "" {
 		settings.M["email"] = email
+	}
+	if opts.MatrixID != "" {
+		settings.M["matrix_id"] = opts.MatrixID
 	}
 	if name := opts.PublicName; name != "" {
 		settings.M["public_name"] = name

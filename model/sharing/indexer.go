@@ -254,8 +254,12 @@ func (s *sharingIndexer) bulkForceUpdateDoc(olddoc, doc *vfs.FileDoc) error {
 		if current.Rev() != olddoc.Rev() {
 			return ErrInternalServerError
 		}
-		// Incoming shares cannot originate or change local pointer identity.
+		// Incoming shares cannot originate or change local pointer identity,
+		// nor the type of a local pointer.
 		doc.Pointer = olddoc.Pointer
+		if olddoc.Pointer != nil {
+			doc.Mime, doc.Class = olddoc.Mime, olddoc.Class
+		}
 	} else {
 		doc.Pointer = nil
 	}

@@ -1,0 +1,6 @@
+## 2026-12-23, [Architecture] Consume the personal pointer ensures of the side services
+
+- Decision: Stack consumes `stack.drive.pointers` when `pointers.commands` is true, off by default. It admits a batch only if every item is a personal `ensure` (no `fileId`, `dirId`, drive scope, `member`, `fallback`, `proof`, `onlyIfExists` or `trashed: true`) with a short lowercase `role`, on any number of instances. A refused item puts the batch in the dead letter queue once the others are applied. A failure that may pass sends the batch back to the queue ([Wait before a pointer batch goes back to the queue](2026-12-23-wait-before-a-pointer-batch-goes-back.md)).
+- Decided by: Crash-- (CTO), with Christophe Thiriot on Matrix (2026-12-23): first step of the split of [#5746](https://github.com/linagora/cozy-stack/pull/5746).
+- Why: the side services already send this form when a person gains a document, and a pointer must appear on a real Stack.
+- Scope: `model/pointer`. Who may send is [Check the sender of the pointer commands](2026-12-23-check-the-sender-of-pointer-commands.md). Updates, trash, restore and remove, `sync`, and the shared drives come in later steps; until then their batches wait in the dead letters. A dead letter holds the titles of the documents.

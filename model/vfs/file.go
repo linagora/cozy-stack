@@ -33,6 +33,9 @@ type FileDoc struct {
 	// Parent directory identifier
 	DirID       string `json:"dir_id,omitempty"`
 	RestorePath string `json:"restore_path,omitempty"`
+	// TrashedFrom is where the file was when the stack put it in the trash.
+	// See TrashOrigin.
+	TrashedFrom string `json:"trashed_from,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -64,6 +67,12 @@ type FileDoc struct {
 	// since we use FileDoc as immutable data-structures.
 	fullpath string
 
+	// newPointer is the identity the indexer gives the file on its creation.
+	newPointer *Pointer
+	// newTrashedFrom is the trace the indexer writes at the next update: only
+	// TrashFile and RestoreFile give one, any other write keeps the stored one.
+	newTrashedFrom *string
+
 	// NOTE: Do not forget to propagate changes made to this structure to the
 	// structure DirOrFileDoc in model/vfs/vfs.go and client/files.go.
 }
@@ -74,6 +83,15 @@ type Pointer struct {
 	Role       string    `json:"role,omitempty"`
 	AsOf       time.Time `json:"asOf,omitzero"`
 	CopyOf     string    `json:"copyOf,omitempty"`
+}
+
+// SetNewPointer gives its pointer identity to a file that is not created yet,
+// or to the stored file of its next update (a rename, a move, a trash or a
+// restore), for the code of the stack that writes pointers. An identity
+// without ExternalID takes it away. The indexer writes it on every storage
+// backend; neither JSON nor a clone carries it.
+func (f *FileDoc) SetNewPointer(p Pointer) {
+	f.newPointer = &p
 }
 
 // Antivirus scan status values
@@ -105,6 +123,8 @@ func (f *FileDoc) DocType() string { return consts.Files }
 // Clone implements couchdb.Doc
 func (f *FileDoc) Clone() couchdb.Doc {
 	cloned := *f
+	cloned.newPointer = nil
+	cloned.newTrashedFrom = nil
 	cloned.MD5Sum = make([]byte, len(f.MD5Sum))
 	copy(cloned.MD5Sum, f.MD5Sum)
 	cloned.Tags = make([]string, len(f.Tags))
@@ -429,10 +449,16 @@ func TrashFile(fs VFS, olddoc *FileDoc) (*FileDoc, error) {
 
 	var newdoc *FileDoc
 	restorePath := path.Dir(oldpath)
+	// Only a pointer needs the trace: a trash of any other file pays nothing.
+	var trashedFrom string
+	if olddoc.Pointer != nil {
+		trashedFrom = trashOrigin(fs, olddoc.DirID)
+	}
 	err = tryOrUseSuffix(olddoc.DocName, conflictFormat, func(name string) error {
 		newdoc = olddoc.Clone().(*FileDoc)
 		newdoc.DirID = consts.TrashDirID
 		newdoc.RestorePath = restorePath
+		newdoc.newTrashedFrom = &trashedFrom
 		newdoc.DocName = name
 		newdoc.Trashed = true
 		newdoc.fullpath = path.Join(TrashDirName, name)
@@ -462,6 +488,7 @@ func RestoreFile(fs VFS, olddoc *FileDoc) (*FileDoc, error) {
 		newdoc = olddoc.Clone().(*FileDoc)
 		newdoc.DirID = restoreDir.DocID
 		newdoc.RestorePath = ""
+		newdoc.newTrashedFrom = new(string)
 		newdoc.DocName = name
 		newdoc.Trashed = false
 		newdoc.fullpath = path.Join(restoreDir.Fullpath, name)

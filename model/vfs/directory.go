@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 )
@@ -28,6 +29,9 @@ type DirDoc struct {
 	// Parent directory identifier
 	DirID       string `json:"dir_id,omitempty"`
 	RestorePath string `json:"restore_path,omitempty"`
+	// TrashedFrom is where the directory was when the stack put it in the
+	// trash. See TrashOrigin.
+	TrashedFrom string `json:"trashed_from,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -43,6 +47,10 @@ type DirDoc struct {
 
 	Metadata     Metadata           `json:"metadata,omitempty"`
 	CozyMetadata *FilesCozyMetadata `json:"cozyMetadata,omitempty"`
+
+	// newTrashedFrom is the trace the indexer writes at the next update: only
+	// TrashDir and RestoreDir give one, any other write keeps the stored one.
+	newTrashedFrom *string
 }
 
 // ID returns the directory qualified identifier
@@ -57,6 +65,7 @@ func (d *DirDoc) DocType() string { return consts.Files }
 // Clone implements couchdb.Doc
 func (d *DirDoc) Clone() couchdb.Doc {
 	cloned := *d
+	cloned.newTrashedFrom = nil
 	cloned.Tags = make([]string, len(d.Tags))
 	copy(cloned.Tags, d.Tags)
 	cloned.ReferencedBy = make([]couchdb.DocReference, len(d.ReferencedBy))
@@ -317,12 +326,21 @@ func TrashDir(fs VFS, olddoc *DirDoc) (*DirDoc, error) {
 
 	trashDirID := consts.TrashDirID
 	restorePath := path.Dir(oldpath)
+	// A folder may hold pointers: it pays the trace only where the stack
+	// consumes the commands of the pointers.
+	var trashedFrom string
+	if config.GetConfig().PointerCommands {
+		// From the folder itself: the root of a drive names its drive, read
+		// before the trash revokes it.
+		trashedFrom = trashOrigin(fs, olddoc.ID())
+	}
 
 	var newdoc *DirDoc
 	err = tryOrUseSuffix(olddoc.DocName, conflictFormat, func(name string) error {
 		newdoc = olddoc.Clone().(*DirDoc)
 		newdoc.DirID = trashDirID
 		newdoc.RestorePath = restorePath
+		newdoc.newTrashedFrom = &trashedFrom
 		newdoc.DocName = name
 		newdoc.Fullpath = path.Join(TrashDirName, name)
 		newdoc.CozyMetadata = olddoc.CozyMetadata
@@ -353,6 +371,7 @@ func RestoreDir(fs VFS, olddoc *DirDoc) (*DirDoc, error) {
 		newdoc = olddoc.Clone().(*DirDoc)
 		newdoc.DirID = restoreDir.DocID
 		newdoc.RestorePath = ""
+		newdoc.newTrashedFrom = new(string)
 		newdoc.DocName = name
 		newdoc.Fullpath = path.Join(restoreDir.Fullpath, name)
 		newdoc.CozyMetadata = olddoc.CozyMetadata

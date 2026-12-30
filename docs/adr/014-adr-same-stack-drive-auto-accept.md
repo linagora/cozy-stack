@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Date
 
@@ -15,7 +15,7 @@ When a group is added to a drive, all its members are invited at once, and every
 1. The owner starts one goroutine per new member, with no limit ([invitation](../../model/sharing/invitation.go)).
 2. Each member who trusts the owner queues an auto-accept job ([auto-accept job](../../model/sharing/autoaccept_job.go)).
 3. The job sends the answer to the owner over HTTP, even when both instances run on the same stack ([answer](../../model/sharing/oauth.go)).
-4. The owner saves each answer in the sharing document. The answers can all start from the same revision, and `ProcessAnswer` retries a conflict only once.
+4. The owner saves each answer in the sharing document. The answers can all start from the same revision, and `ProcessAnswer` retries a conflict only once (since [PR #5767](https://github.com/linagora/cozy-stack/pull/5767), the owner saves the answers one at a time, under a lock per sharing).
 5. Each saved answer starts `Setup`, which takes the sharing lock and sends the member list to all the other members ([setup](../../model/sharing/setup.go)).
 
 For a group of 100 members, that is 100 answers competing for one document, and up to 100 rounds of almost the same member list, each sent to all the other members.
@@ -53,7 +53,7 @@ Calling the code directly skips the routes of the recipient, so the batch does t
 ### Code changes
 
 1. **Invitation.** The HTTP sender and the batch build the member's invitation with the same code. It holds that member's drive token and state, and shows instance URLs only for the owner and that member. The batch then creates the request and the usual drive shortcut on the recipient. The resets that `PutSharing` does before `CreateRequest` (`Reference`, `ShortcutID`, `MovedFrom`) move into `CreateRequest`, so both callers get them. Before its first member, the batch writes the drive tokens of all its members in one write, as `SendInvitations` does (`createInteractCodes`): written one by one, they wait for the lock of the share-interact permission, and in the fanout load run of 2026-12-17, 86 of 256 members gave up waiting.
-2. **Answer.** `sendAnswer` is split around its HTTP call: prepare the answer on the recipient, then save the returned credentials on the recipient. `ProcessAnswer` stays the owner step, and its caller starts `Setup`. The HTTP handler and the batch use the same owner step, so its checks stay: the invitation state, the credentials, and for a repeated answer the proof that it comes from the invited instance (`checkIssuedByMember`). This proof stays an HTTP token refresh. In the batch it runs only when a crashed batch is retried, and it is the one HTTP call left in the answer.
+2. **Answer.** `sendAnswer` is split around its HTTP call: prepare the answer on the recipient, then save the returned credentials on the recipient. The owner step is `processAnswer`: `ProcessAnswer` calls it then starts `Setup`, and the batch calls it alone. The HTTP handler and the batch use the same owner step, so its checks stay: the invitation state, the credentials, and for a repeated answer the proof that it comes from the invited instance (`checkIssuedByMember`). This proof stays an HTTP token refresh. In the batch it runs only when a crashed batch is retried, and it is the one HTTP call left in the answer.
 3. **One batch per sharing.** The batch takes a `LongOperation` lock with its own key, `sharings/<id>/batch`. It does not take `sharings/<id>`: `Setup` and the org-groups job take that lock, and they would wait for the whole batch. Batches of other sharings run in parallel. A batch starts after the caller that added the members releases its own lock.
 4. **The batch lock is best effort.** If its lease cannot be extended, the holder is not told and a second run can start. So each member step must be safe when two runs overlap: this is what the revision check on the owner and the acceptance lock on the recipient are for. With Redis, a run that finds the lock taken waits up to 20 seconds before it gives up. Without Redis, the in-memory lock waits with no limit: the second run starts once the first one ends, and handles only the members still marked.
 5. **Conflicts.** Each answer is saved on the current revision of the owner's sharing. On a conflict, the batch reloads the sharing and checks the member again. It keeps an answer that the user or another stack already gave, and skips a member whose invitation was revoked or replaced.
@@ -85,7 +85,7 @@ Calling the code directly skips the routes of the recipient, so the batch does t
 
 ## Alternatives
 
-- **Lock the owner step.** Take a lock around `ProcessAnswer` in the answer route. A small change that also removes the conflicts of manual and external answers. But each member still costs a job and HTTP calls, 100 answers queue on a lock that gives up after 20 seconds, and the member-list rounds stay. It can be added later for the answers that the batch does not cover.
+- **Lock the owner step.** Take a lock around `ProcessAnswer` in the answer route. A small change that also removes the conflicts of manual and external answers. But each member still costs a job and HTTP calls, 100 answers queue on a lock that gives up after 20 seconds, and the member-list rounds stay. It can be added later for the answers that the batch does not cover. [PR #5767](https://github.com/linagora/cozy-stack/pull/5767) adds a narrower form of it: the lock covers only the save, and an answer gives up 8 seconds after its arrival.
 - **Only batch the member-list rounds** ([ADR 018](https://github.com/linagora/cozy-stack/pull/5145)). This removes the repeated rounds, but the answers still use HTTP and still conflict on the owner. This ADR uses it for its own round.
 - **Store members in separate documents** ([PR #5146](https://github.com/linagora/cozy-stack/pull/5146)). This also removes conflicts from manual and external answers, at the cost of a storage migration. The batch can be tried first with the current sharing documents.
 

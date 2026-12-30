@@ -3,13 +3,16 @@ package pointer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/gofrs/uuid/v5"
@@ -19,8 +22,11 @@ import (
 // exchange, for the side services of Docs and Grist.
 const WorkerEvents = "pointer-events"
 
+const renameEventsFlag = "drive.pointer_rename_events.enabled"
+
 // eventTypes are the CloudEvent types of the actions on a pointer file.
 var eventTypes = map[capture.Action]string{
+	capture.Renamed:  rabbitmq.RoutingKeyDriveFileUpdated,
 	capture.Trashed:  rabbitmq.RoutingKeyDriveFileTrashed,
 	capture.Restored: rabbitmq.RoutingKeyDriveFileRestored,
 }
@@ -57,9 +63,27 @@ func retryEvent(err error) bool {
 		!errors.Is(err, context.Canceled)
 }
 
+// ShouldCaptureRename checks the explicit instance opt-in without I/O, before
+// the request validates the pointer's scope.
+func ShouldCaptureRename(inst *instance.Instance, file *vfs.FileDoc) bool {
+	enabled, _ := inst.FeatureFlags[renameEventsFlag].(bool)
+	return enabled && isDocsRenamePointer(file.Mime, file.Pointer)
+}
+
+func isDocsRenamePointer(mime string, identity *vfs.Pointer) bool {
+	return mime == "application/vnd.twake.docs" && identity != nil &&
+		identity.ExternalID != "" && identity.CopyOf == ""
+}
+
 func wantsEvent(e capture.Event) bool {
 	_, ok := eventTypes[e.Action]
-	return ok && e.Item.Type == consts.FileType && e.Item.Pointer != nil
+	if !ok || e.Item.Type != consts.FileType || e.Item.Pointer == nil {
+		return false
+	}
+	if e.Action == capture.Renamed {
+		return isDocsRenamePointer(e.Item.Mime, e.Item.Pointer)
+	}
+	return true
 }
 
 // consumeEvent pushes a job per event, so that an outage of the broker loses
@@ -84,21 +108,108 @@ func workEvent(ctx *job.TaskContext) error {
 	if err := ctx.UnmarshalMessage(&msg); err != nil {
 		return err
 	}
-	return publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+	sent, err := publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
+	// A stop of the stack cancels the job: no try in memory, but the event
+	// is kept for later.
+	stopping := errors.Is(err, context.Canceled)
+	switch {
+	case err != nil && (retryEvent(err) || stopping):
+		// The retries of the job run in memory, for minutes: a stop of the
+		// stack, or a longer outage of the broker, would lose the event. From
+		// the first failure, a trigger stored in CouchDB pushes it again; each
+		// try stores it, in case an earlier one could not.
+		if errr := retryLater(ctx.Instance, msg, time.Now()); errr != nil {
+			ctx.Logger().Errorf("Cannot retry the event %s later: %s", msg.ID, errr)
+		}
+	case ctx.ExecCount() > 0 && (err == nil || (!retryEvent(err) && !stopping)):
+		// Sent, or no retry helps: the trigger of the first failure goes.
+		if errd := dropLaterRetry(ctx.Instance, msg); errd != nil {
+			ctx.Logger().Errorf("Cannot drop the later retry of the event %s: %s", msg.ID, errd)
+		}
+	}
+	// Without RabbitMQ, nothing was sent: the creation stays pending.
+	if sent && msg.Type == rabbitmq.RoutingKeyDriveFileCreated {
+		return sentPending(ctx.Instance, msg.Data.ID)
+	}
+	return err
 }
 
-func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) error {
+// The delays of the retries after the ones of the job, replaced by the tests.
+var (
+	firstLaterRetry = 5 * time.Minute
+	lastLaterRetry  = 15 * time.Minute
+	retriesFor      = 24 * time.Hour
+)
+
+// retryLater pushes the job of the event again with an @in trigger, which
+// survives a restart of the stack: after 5 minutes, then twice longer each
+// time up to 15 minutes. A retry is stored for 24 hours from the first
+// failure, and the last one fires up to 15 minutes later. The event keeps its
+// ID.
+func retryLater(inst *instance.Instance, msg eventMessage, now time.Time) error {
+	if msg.FailingSince.IsZero() {
+		msg.FailingSince = now.UTC()
+	}
+	if now.Sub(msg.FailingSince) > retriesFor {
+		inst.Logger().WithNamespace("pointer").
+			Errorf("Event %s given up after %s of failures", msg.ID, retriesFor)
+		return nil
+	}
+	delay := laterRetryDelay(msg.Retries)
+	msg.Retries++
+	raw, err := job.NewMessage(&msg)
+	if err != nil {
+		return err
+	}
+	// One try per fired retry: it stores the next one itself, and holds no
+	// worker for the minutes of the retries in memory.
+	t, err := job.NewTrigger(inst, job.TriggerInfos{TID: laterRetryID(msg.ID, msg.Retries), Type: "@in",
+		WorkerType: WorkerEvents, Arguments: delay.String(), Options: &job.JobOptions{MaxExecCount: 1}}, raw)
+	if err != nil {
+		return err
+	}
+	if err := job.System().AddTrigger(t); err != nil && !couchdb.IsConflictError(err) {
+		return err
+	}
+	// A conflict: an earlier try already stored this retry.
+	return nil
+}
+
+// laterRetryID names the trigger of a retry, so that it can be deleted
+// without reading the other triggers of the instance.
+func laterRetryID(eventID string, retries int) string {
+	return fmt.Sprintf("%s-%s-%d", WorkerEvents, eventID, retries)
+}
+
+// laterRetryDelay is the delay before the later retry that follows the ones
+// already done.
+func laterRetryDelay(retries int) time.Duration {
+	return min(firstLaterRetry<<min(retries, 8), lastLaterRetry)
+}
+
+// dropLaterRetry deletes the trigger that would push the event again: the
+// one stored at the failure of this try.
+func dropLaterRetry(inst *instance.Instance, msg eventMessage) error {
+	err := job.System().DeleteTrigger(inst, laterRetryID(msg.ID, msg.Retries+1))
+	if errors.Is(err, job.ErrNotFoundTrigger) {
+		return nil
+	}
+	return err
+}
+
+// publishEvent publishes the event, and tells if it was sent: without
+// RabbitMQ for the context, no side service reads the events, and it is not.
+func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) (bool, error) {
 	var email string
 	if ownerSub(inst, msg.Data.By) != "" {
 		// The e-mail only helps the side service find the owner.
 		email, _ = inst.SettingsEMail()
 	}
 	err := pub.Publish(ctx, eventRequest(inst, email, msg))
-	// Without RabbitMQ, no side service reads the events.
 	if errors.Is(err, rabbitmq.ErrNotConfigured) {
-		return nil
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 // eventMessage is the message of a pointer-events job: the CloudEvent, made
@@ -107,6 +218,10 @@ type eventMessage struct {
 	ID   string   `json:"id"`
 	Type string   `json:"type"`
 	Data fileData `json:"data"`
+	// FailingSince and Retries count the retries pushed after the ones of
+	// the job.
+	FailingSince time.Time `json:"failing_since,omitzero"`
+	Retries      int       `json:"retries,omitempty"`
 }
 
 // fileData is the data of a com.twake.drive.file event, as the side services
@@ -118,8 +233,15 @@ type fileData struct {
 	Name     string            `json:"name"`
 	Mime     string            `json:"mime"`
 	Metadata map[string]string `json:"metadata"`
-	// By is who acts: owner, member, link or other.
-	By string `json:"by"`
+	// By is who acts: owner, member, link or other. It is absent when the
+	// stack writes for the side service.
+	By string `json:"by,omitempty"`
+	// WrittenBy is the app of the side service the stack wrote for.
+	WrittenBy string `json:"written_by,omitempty"`
+	// CreationProof is the proof of the command that asked for the creation.
+	CreationProof string `json:"creation_proof,omitempty"`
+	DriveID       string `json:"drive_id,omitempty"`
+	DriveName     string `json:"drive_name,omitempty"`
 	// Owner is the owner of the instance, for the actions of the owner and of
 	// the members of their drives. It is absent for link and other, and on an
 	// organization instance.

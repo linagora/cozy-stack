@@ -30,6 +30,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
 	"github.com/cozy/cozy-stack/pkg/limits"
+	"github.com/cozy/cozy-stack/pkg/lock"
 	"github.com/cozy/cozy-stack/pkg/mail"
 	"github.com/cozy/cozy-stack/pkg/messaging"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
@@ -576,6 +577,140 @@ func TestProcessAnswerTwice(t *testing.T) {
 		require.Equal(t, before, countClients(), "the client of the refused answer is deleted")
 	})
 
+	t.Run("a second answer that is not saved", func(t *testing.T) {
+		deadline := answerDeadline
+		answerDeadline = 200 * time.Millisecond
+		t.Cleanup(func() { answerDeadline = deadline })
+		s := newSharing()
+		ac, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+		old := find(s).Credentials[0].InboundClientID
+		mu := s.ownerAnswersLock(inst)
+		require.NoError(t, mu.Lock())
+		defer mu.Unlock()
+
+		scopes["retry"] = consts.Sharings + ":ALL:" + s.SID
+		before := countClients()
+		_, err = find(s).ProcessAnswer(inst, answer("retry"))
+		require.ErrorIs(t, err, lock.ErrTooManyRetries)
+
+		require.Equal(t, before, countClients())
+		require.Equal(t, old, find(s).Credentials[0].InboundClientID)
+		cli, err := oauth.FindClient(inst, old)
+		require.NoError(t, err, "the member still syncs with the client of the first answer")
+		cli.CouchID = cli.ClientID
+		_, valid := cli.ValidToken(inst, consts.AccessTokenAudience, ac.AccessToken.AccessToken)
+		require.True(t, valid)
+	})
+
+	t.Run("set read-only meanwhile", func(t *testing.T) {
+		s := newSharing()
+		stale := find(s)
+		require.NoError(t, find(s).AddReadOnlyFlag(inst, 1))
+
+		before := countClients()
+		ac, err := stale.ProcessAnswer(inst, answer("first"))
+		require.ErrorIs(t, err, ErrAlreadyAccepted, "the token was made for a member who can write")
+		require.Nil(t, ac)
+		require.True(t, find(s).Members[1].ReadOnly)
+		require.Equal(t, before, countClients())
+
+		ac, err = find(s).ProcessAnswer(inst, answer("second"))
+		require.NoError(t, err)
+		require.Equal(t, consts.Sharings+":GET:"+s.SID, ac.AccessToken.Scope)
+		require.True(t, find(s).Members[1].ReadOnly)
+	})
+
+	t.Run("member changed meanwhile", func(t *testing.T) {
+		s := newSharing()
+		stale := find(s)
+		changed := find(s)
+		changed.Members[1].Name = "Bob"
+		changed.Members[1].Groups = []int{0}
+		require.NoError(t, couchdb.UpdateDoc(inst, changed))
+
+		_, err := stale.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+		checkKept(s, "first")
+		require.Equal(t, "Bob", find(s).Members[1].Name)
+		require.Equal(t, []int{0}, find(s).Members[1].Groups)
+	})
+
+	// A second answer whose previous client cannot be deleted.
+	answerTwice := func(t *testing.T) (*Sharing, string) {
+		s := newSharing()
+		_, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+		old := find(s).Credentials[0].InboundClientID
+
+		deleteClient = func(inst *instance.Instance, clientID string) error {
+			if clientID == old {
+				return errors.New("couchdb is down")
+			}
+			return deleteClientByID(inst, clientID)
+		}
+		defer func() { deleteClient = deleteClientByID }()
+		scopes["retry"] = consts.Sharings + ":ALL:" + s.SID
+		_, err = find(s).ProcessAnswer(inst, answer("retry"))
+		require.NoError(t, err, "the answer is saved")
+		return s, old
+	}
+
+	t.Run("previous client not deleted, then revoked", func(t *testing.T) {
+		before := countClients()
+		s, _ := answerTwice(t)
+		require.Equal(t, before+2, countClients())
+
+		require.NoError(t, find(s).RevokeMember(inst, 1))
+		require.Equal(t, before, countClients())
+	})
+
+	t.Run("revoked while the previous client cannot be deleted", func(t *testing.T) {
+		before := countClients()
+		s, old := answerTwice(t)
+		current := find(s).Credentials[0].InboundClientID
+
+		deleteClient = func(inst *instance.Instance, clientID string) error {
+			if clientID == old {
+				return errors.New("couchdb is down")
+			}
+			return deleteClientByID(inst, clientID)
+		}
+		defer func() { deleteClient = deleteClientByID }()
+		require.Error(t, find(s).RevokeMember(inst, 1))
+		_, err := oauth.FindClient(inst, current)
+		require.True(t, couchdb.IsNotFoundError(err), "the access of the member is cut, got %v", err)
+
+		deleteClient = deleteClientByID
+		require.NoError(t, find(s).RevokeMember(inst, 1))
+		require.Equal(t, before, countClients())
+	})
+
+	t.Run("previous client not deleted, then answered again", func(t *testing.T) {
+		s, old := answerTwice(t)
+
+		scopes["again"] = consts.Sharings + ":ALL:" + s.SID
+		_, err := find(s).ProcessAnswer(inst, answer("again"))
+		require.NoError(t, err)
+
+		_, err = oauth.FindClient(inst, old)
+		require.True(t, couchdb.IsNotFoundError(err), "got %v", err)
+		require.Empty(t, find(s).Credentials[0].PreviousInboundClientIDs)
+	})
+
+	t.Run("credentials saved without previous clients", func(t *testing.T) {
+		before := countClients()
+		s := newSharing()
+		_, err := s.ProcessAnswer(inst, answer("first"))
+		require.NoError(t, err)
+		var doc couchdb.JSONDoc
+		require.NoError(t, couchdb.GetDoc(inst, consts.Sharings, s.SID, &doc))
+		require.NotContains(t, doc.M["credentials"].([]interface{})[0], "previous_inbound_client_ids")
+
+		require.NoError(t, find(s).RevokeMember(inst, 1))
+		require.Equal(t, before, countClients())
+	})
+
 	t.Run("revoked meanwhile", func(t *testing.T) {
 		s := newSharing()
 		stale := find(s)
@@ -603,6 +738,87 @@ func TestProcessAnswerTwice(t *testing.T) {
 		checkKept(s, "first")
 		require.Equal(t, MemberStatusReady, find(s).Members[2].Status)
 		require.Equal(t, "carol", find(s).Credentials[1].Client.ClientID)
+	})
+
+	t.Run("many members at once", func(t *testing.T) {
+		const n = 20
+		s := newSharing()
+		for k := 1; k < n; k++ {
+			s.Members = append(s.Members, Member{Status: MemberStatusPendingInvitation, Email: fmt.Sprintf("m%d@example.net", k), Instance: member.URL})
+			s.Credentials = append(s.Credentials, Credentials{State: fmt.Sprintf("state-%d", k), XorKey: MakeXorKey()})
+		}
+		require.NoError(t, couchdb.UpdateDoc(inst, s))
+
+		before := countClients()
+		acs := make([]*APICredentials, n)
+		errs := make([]error, n)
+		var wg sync.WaitGroup
+		for k := range errs {
+			loaded, creds := find(s), answer(fmt.Sprintf("m%d", k))
+			creds.State = loaded.Credentials[k].State
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				acs[k], errs[k] = loaded.ProcessAnswer(inst, creds)
+			}()
+		}
+		wg.Wait()
+
+		for k, err := range errs {
+			require.NoError(t, err, "member %d", k)
+		}
+		saved := find(s)
+		for k, ac := range acs {
+			require.Equal(t, MemberStatusReady, saved.Members[k+1].Status)
+			require.Equal(t, fmt.Sprintf("m%d", k), saved.Credentials[k].Client.ClientID)
+			require.Equal(t, ac.Client.ClientID, saved.Credentials[k].InboundClientID)
+		}
+		require.Equal(t, before+n, countClients())
+	})
+
+	t.Run("owner too busy to answer in time", func(t *testing.T) {
+		require.Less(t, answerDeadline, safehttp.DefaultClient.Timeout)
+		deadline := answerDeadline
+		answerDeadline = 200 * time.Millisecond
+		t.Cleanup(func() { answerDeadline = deadline })
+		s := newSharing()
+		mu := s.ownerAnswersLock(inst)
+		require.NoError(t, mu.Lock())
+		release := sync.OnceFunc(mu.Unlock)
+		defer release()
+
+		before := countClients()
+		loaded := find(s)
+		done := make(chan error, 1)
+		go func() {
+			_, err := loaded.ProcessAnswer(inst, answer("first"))
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, lock.ErrTooManyRetries)
+		case <-time.After(5 * time.Second):
+			require.Fail(t, "the answer waits for the lock past its deadline")
+		}
+		require.Equal(t, before, countClients(), "the client of the unsaved answer is deleted")
+
+		release()
+		require.Equal(t, MemberStatusPendingInvitation, find(s).Members[1].Status)
+	})
+
+	t.Run("bitwarden failure after the save", func(t *testing.T) {
+		s := newSharing()
+		s.Rules = []Rule{{Title: "org", DocType: consts.BitwardenOrganizations, Values: []string{"missing-org"}}}
+		require.NoError(t, couchdb.UpdateDoc(inst, s))
+		creds := answer("first")
+		creds.Bitwarden = &APIBitwarden{UserID: "bob"}
+
+		_, err := s.ProcessAnswer(inst, creds)
+
+		// The bare sentinel: a CouchDB error would be read as a refused answer,
+		// and its detail would reach the member.
+		require.Equal(t, ErrInternalServerError, err)
+		checkKept(s, "first")
 	})
 
 	t.Run("member out of reach", func(t *testing.T) {
@@ -646,6 +862,71 @@ func TestProcessAnswerTwice(t *testing.T) {
 		_, err := s.ProcessAnswer(inst, answer("first"))
 		require.NoError(t, err)
 		checkKept(s, "first")
+	})
+}
+
+func TestAcceptKeepsTheClientUnlessRefused(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	require.NoError(t, safehttp.SetTrustedPrivateNetworks([]string{"127.0.0.0/8"}))
+	t.Cleanup(func() { _ = safehttp.SetTrustedPrivateNetworks(nil) })
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+
+	countClients := func() int {
+		clients, _, err := oauth.GetAll(inst, 100, "")
+		require.NoError(t, err)
+		return len(clients)
+	}
+	// After any failure but a 409, the owner may have saved the answer.
+	for status, kept := range map[int]int{
+		http.StatusConflict:            0,
+		http.StatusInternalServerError: 1,
+		http.StatusServiceUnavailable:  1,
+	} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(owner.Close)
+			s := &Sharing{
+				Members:     []Member{{Status: MemberStatusOwner, Instance: owner.URL}, {Status: MemberStatusPendingInvitation, Instance: inst.PageURL("", nil)}},
+				Credentials: []Credentials{{State: "state"}},
+			}
+			require.NoError(t, couchdb.CreateDoc(inst, s))
+
+			before := countClients()
+			require.ErrorIs(t, s.Accept(inst, "state"), ErrRequestFailed)
+			require.Equal(t, before+kept, countClients())
+		})
+	}
+
+	// The response is read before the recipient is set up.
+	t.Run("UnreadableResponse", func(t *testing.T) {
+		owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", jsonapi.ContentType)
+			_, _ = w.Write([]byte(`{"data":`))
+		}))
+		t.Cleanup(owner.Close)
+		s := &Sharing{
+			Members:     []Member{{Status: MemberStatusOwner, Instance: owner.URL}, {Status: MemberStatusPendingInvitation, Instance: inst.PageURL("", nil)}},
+			Credentials: []Credentials{{State: "state"}},
+			Rules:       []Rule{{Title: "folder", DocType: consts.Files, Values: []string{"unreadable-folder"}}},
+		}
+		require.NoError(t, couchdb.CreateDoc(inst, s))
+		triggers, err := job.System().GetAllTriggers(inst)
+		require.NoError(t, err)
+
+		require.ErrorIs(t, s.Accept(inst, "state"), ErrRequestFailed)
+		stored, err := FindSharing(inst, s.SID)
+		require.NoError(t, err)
+		assert.False(t, stored.Active)
+		assert.Equal(t, MemberStatusPendingInvitation, stored.Members[1].Status)
+		after, err := job.System().GetAllTriggers(inst)
+		require.NoError(t, err)
+		assert.Len(t, after, len(triggers))
 	})
 }
 
@@ -1528,6 +1809,54 @@ func TestUpdateMemberStatusesKeepsAChangeMadeMeanwhile(t *testing.T) {
 			assert.Equal(t, tc.want, stored.Members[1].Status)
 		})
 	}
+}
+
+func TestUpdateMemberStatusesWaitsForTheAnswers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	inst := testutils.NewSetup(t, t.Name()).GetTestInstance()
+	s := &Sharing{
+		Owner:       true,
+		Members:     []Member{{Status: MemberStatusOwner}, {Status: MemberStatusMailNotSent, Email: "bob@example.net"}},
+		Credentials: []Credentials{{State: "state"}},
+	}
+	require.NoError(t, couchdb.CreateDoc(inst, s))
+	invited, err := FindSharing(inst, s.SID)
+	require.NoError(t, err)
+
+	mu := s.ownerAnswersLock(inst)
+	require.NoError(t, mu.Lock())
+	release := sync.OnceFunc(mu.Unlock)
+	defer release()
+	done := make(chan error, 1)
+	go func() {
+		done <- invited.updateMemberStatusesWithRetry(inst, []string{"", MemberStatusPendingInvitation})
+	}()
+	// More writes than the save has retries, while the answers hold the lock.
+	// A conflict only means that the save did not wait, which is checked below.
+	for k := range 5 {
+		latest, err := FindSharing(inst, s.SID)
+		require.NoError(t, err)
+		latest.Description = fmt.Sprintf("answer %d", k)
+		if err := couchdb.UpdateDoc(inst, latest); !couchdb.IsConflictError(err) {
+			require.NoError(t, err)
+		}
+	}
+	// A save slower than this passes without the lock, never fails with it.
+	select {
+	case err := <-done:
+		require.Fail(t, "the statuses were saved without waiting for the answers", "error: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+
+	require.NoError(t, <-done)
+	found, err := FindSharing(inst, s.SID)
+	require.NoError(t, err)
+	require.Equal(t, MemberStatusPendingInvitation, found.Members[1].Status)
 }
 
 func TestSendInvitationsMailLimits(t *testing.T) {

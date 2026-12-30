@@ -1,11 +1,14 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"path"
+	"reflect"
+	"strings"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
@@ -123,6 +126,29 @@ func routeMatches(path, ctx []string) bool {
 		}
 	}
 	return true
+}
+
+// withoutFoldedKeys removes from doc the keys that only fold to the JSON name
+// of a field of val, like "ſlug" for "slug": Go's decoder would match them to
+// that field, and one stored after the exact key would override the value set
+// by the installer. It returns j encoded again without them, or j as it is.
+func withoutFoldedKeys(j []byte, doc map[string]interface{}, val interface{}) ([]byte, error) {
+	t := reflect.TypeOf(val)
+	dropped := false
+	for k := range doc {
+		for i := range t.NumField() {
+			name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+			if k != name && strings.EqualFold(k, name) {
+				delete(doc, k)
+				dropped = true
+				break
+			}
+		}
+	}
+	if !dropped {
+		return j, nil
+	}
+	return json.Marshal(doc)
 }
 
 // UpgradeInstalledState is used to force the legacy "installed" state to

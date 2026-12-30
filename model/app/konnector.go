@@ -214,13 +214,11 @@ func (m *KonnManifest) UnmarshalJSON(j []byte) error {
 	if err := json.Unmarshal(j, &m.doc); err != nil {
 		return err
 	}
-	if err := json.Unmarshal(j, &m.val); err != nil {
+	j, err := withoutFoldedKeys(j, m.doc.M, m.val)
+	if err != nil {
 		return err
 	}
-	// Keys match case-insensitively (even "ſ" for "s"), so a key from the
-	// package could override the source set by the installer: use the exact one.
-	m.val.Source, _ = m.doc.M["source"].(string)
-	return nil
+	return json.Unmarshal(j, &m.val)
 }
 
 // ReadManifest is part of the Manifest interface

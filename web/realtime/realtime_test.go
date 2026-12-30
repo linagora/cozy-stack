@@ -20,6 +20,8 @@ import (
 	"github.com/cozy/cozy-stack/pkg/realtime"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/cozy/cozy-stack/web/errors"
+	"github.com/gavv/httpexpect/v2"
+	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 )
@@ -398,6 +400,122 @@ func TestRealtime(t *testing.T) {
 				require.Equal(t, "/Private/a", paths["path"], "the event is shared with the other subscribers")
 			})
 		}
+	})
+
+	t.Run("WSShareCodeClosedWhenItsShareChanges", func(t *testing.T) {
+		// The code is checked again with each ping.
+		period := pingPeriod
+		pingPeriod = 100 * time.Millisecond
+		t.Cleanup(func() { pingPeriod = period })
+		shared, err := vfs.Mkdir(inst.VFS(), "/closed-shared", nil)
+		require.NoError(t, err)
+		app := &couchdb.JSONDoc{Type: consts.Apps, M: map[string]interface{}{"slug": "closed-link-app"}}
+		app.SetID(consts.Apps + "/closed-link-app")
+		require.NoError(t, couchdb.CreateNamedDoc(inst, app))
+		parent := &permission.Permission{
+			Type:        permission.TypeWebapp,
+			SourceID:    consts.Apps + "/closed-link-app",
+			Permissions: permission.Set{{Type: consts.Files, Verbs: permission.ALL}},
+		}
+		openSocket := func(t *testing.T, code string) *httpexpect.Websocket {
+			ws := testutils.CreateTestClient(t, ts.URL).GET("/realtime/").
+				WithWebsocketUpgrade().
+				Expect().Status(http.StatusSwitchingProtocols).
+				Websocket()
+			t.Cleanup(func() { ws.Disconnect() })
+			ws.WithReadTimeout(5 * time.Second)
+			ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, code))
+			ws.WriteText(fmt.Sprintf(`{"method": "SUBSCRIBE", "payload": { "type": "io.cozy.files", "id": "%s" }}`, shared.ID()))
+			// The commands are read in order: this answer comes once the others are done.
+			ws.WriteText(`{"method": "SUBSCRIBE", "payload": { "type": "io.cozy.files.recents" }}`).
+				Expect().TextMessage().JSON().Object().ValueEqual("event", "error")
+			realtime.GetHub().Publish(inst, realtime.EventUpdate, shared, nil)
+			ws.Expect().TextMessage().JSON().Object().ValueEqual("event", "UPDATED")
+			return ws
+		}
+		openLink := func(t *testing.T, name string, expiresAt interface{}) (*permission.Permission, *httpexpect.Websocket) {
+			code, err := inst.CreateShareCode(name, name+"-perm")
+			require.NoError(t, err)
+			perm, err := permission.CreateShareSet(inst, parent, parent.SourceID, map[string]string{"link": code}, nil, permission.Permission{
+				PID: name + "-perm",
+				Permissions: permission.Set{
+					{Type: consts.Files, Verbs: permission.Verbs(permission.GET), Values: []string{shared.ID()}},
+				},
+			}, expiresAt, false)
+			require.NoError(t, err)
+			return perm, openSocket(t, code)
+		}
+
+		t.Run("Revoked", func(t *testing.T) {
+			perm, ws := openLink(t, "closed-revoked", nil)
+			require.NoError(t, perm.Revoke(inst))
+			ws.Expect().CloseMessage().Code(websocket.ClosePolicyViolation)
+		})
+
+		t.Run("CodeRemoved", func(t *testing.T) {
+			perm, ws := openLink(t, "closed-patched", nil)
+			perm.PatchCodes(map[string]string{})
+			require.NoError(t, couchdb.UpdateDoc(inst, perm))
+			ws.Expect().CloseMessage().Code(websocket.ClosePolicyViolation)
+		})
+
+		t.Run("ChangedWithTheSameCode", func(t *testing.T) {
+			perm, ws := openLink(t, "closed-changed", nil)
+			perm.ExpiresAt = time.Now().Add(time.Hour).Format(time.RFC3339)
+			require.NoError(t, couchdb.UpdateDoc(inst, perm))
+			ws.Expect().CloseMessage().Code(websocket.ClosePolicyViolation)
+			// The code still works: a new socket takes the new rules.
+			openSocket(t, perm.Codes["link"])
+		})
+
+		t.Run("Expired", func(t *testing.T) {
+			_, ws := openLink(t, "closed-expired", time.Now().Add(3*time.Second).Format(time.RFC3339))
+			ws.Expect().CloseMessage().Code(websocket.ClosePolicyViolation)
+		})
+
+		t.Run("ClosedWhileSubscribing", func(t *testing.T) {
+			perm, ws := openLink(t, "closed-subscribing", nil)
+			// The reader keeps subscribing while the socket closes.
+			for i := 0; i < 200; i++ {
+				ws.WriteText(fmt.Sprintf(`{"method": "SUBSCRIBE", "payload": { "type": "io.cozy.files", "id": "%s" }}`, shared.ID()))
+			}
+			require.NoError(t, perm.Revoke(inst))
+			for i := 0; i < 200; i++ {
+				ws.WriteText(fmt.Sprintf(`{"method": "SUBSCRIBE", "payload": { "type": "io.cozy.files", "id": "%s" }}`, shared.ID()))
+			}
+			ws.Expect().CloseMessage().Code(websocket.ClosePolicyViolation)
+		})
+
+		t.Run("PreviewOfARevokedMember", func(t *testing.T) {
+			s := &sharing.Sharing{
+				Active: true,
+				Owner:  true,
+				Rules: []sharing.Rule{
+					{Title: "closed-shared", DocType: consts.Files, Values: []string{shared.ID()}},
+				},
+				Members: []sharing.Member{
+					{Status: sharing.MemberStatusOwner, Email: "owner@example.net"},
+					{Status: sharing.MemberStatusReady, Email: "bob@example.net"},
+					{Status: sharing.MemberStatusReady, Email: "carol@example.net"},
+				},
+			}
+			require.NoError(t, couchdb.CreateDoc(inst, s))
+			preview, err := s.CreatePreviewPermissions(inst)
+			require.NoError(t, err)
+			bob := openSocket(t, preview.Codes["bob@example.net"])
+			carol := openSocket(t, preview.Codes["carol@example.net"])
+			// Opening the second socket sends an event of the folder to the first one.
+			bob.Expect().TextMessage().JSON().Object().ValueEqual("event", "UPDATED")
+
+			// A revocation keeps the preview codes in the permission.
+			s.Members[1].Status = sharing.MemberStatusRevoked
+			require.NoError(t, couchdb.UpdateDoc(inst, s))
+			bob.Expect().CloseMessage().Code(websocket.ClosePolicyViolation)
+
+			time.Sleep(3 * pingPeriod)
+			realtime.GetHub().Publish(inst, realtime.EventUpdate, shared, nil)
+			carol.Expect().TextMessage().JSON().Object().ValueEqual("event", "UPDATED")
+		})
 	})
 
 	t.Run("NotifyOnRecentsStaysClosed", func(t *testing.T) {

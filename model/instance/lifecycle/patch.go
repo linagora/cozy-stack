@@ -229,24 +229,34 @@ func Patch(i *instance.Instance, opts *Options) error {
 		RefreshBanners(i.Domain)
 	}
 
-	// Update the settings doc
-	if ok := needsSettingsUpdate(i, settings.M); ok {
+	oldSettings, err := i.SettingsDocument()
+	if err != nil {
+		return err
+	}
+	changed := needsSettingsUpdate(oldSettings.M, settings.M)
+	if opts.EmailChangedAt != nil && opts.Email != "" && !i.IsOrganizationInstance() {
+		var pending *couchdb.JSONDoc
+		if changed {
+			pending = settings
+		}
+		if err := instance.SetDirectoryEmail(i, opts.Email, *opts.EmailChangedAt, pending); err != nil {
+			return err
+		}
+	} else if changed {
 		if err := couchdb.UpdateDoc(i, settings); err != nil {
 			return err
 		}
-
-		if !opts.FromCloudery {
-			email, _ := settings.M["email"].(string)
-			publicName, _ := settings.M["public_name"].(string)
-
-			err = cloudery.SaveInstance(i, &cloudery.SaveCmd{
-				Locale:     i.Locale,
-				Email:      email,
-				PublicName: publicName,
-			})
-			if err != nil {
-				i.Logger().Errorf("Error during cloudery settings update %s", err)
-			}
+	}
+	email, _ := settings.M["email"].(string)
+	if changed && !opts.FromCloudery {
+		publicName, _ := settings.M["public_name"].(string)
+		err = cloudery.SaveInstance(i, &cloudery.SaveCmd{
+			Locale:     i.Locale,
+			Email:      email,
+			PublicName: publicName,
+		})
+		if err != nil {
+			i.Logger().Errorf("Error during cloudery settings update %s", err)
 		}
 	}
 
@@ -256,8 +266,7 @@ func Patch(i *instance.Instance, opts *Options) error {
 	// applicative accounts, the instance email names their owner in the
 	// directory, so only an explicit change from an admin or the cloudery
 	// moves it.
-	if opts.Email != "" || opts.FromCloudery || !config.HasAppAccounts(i.ContextName) {
-		email, _ := settings.M["email"].(string)
+	if opts.EmailChangedAt == nil && (opts.Email != "" || opts.FromCloudery || !config.HasAppAccounts(i.ContextName)) {
 		if err := instance.SetEmail(i, email); errors.Is(err, instance.ErrEmailTaken) {
 			i.Logger().WithNamespace("instance").Warnf("Email not synced: %s", err)
 		} else if err != nil {
@@ -296,13 +305,8 @@ func Patch(i *instance.Instance, opts *Options) error {
 
 // needsSettingsUpdate compares the old instance io.cozy.settings with the new
 // bunch of settings and tells if it needs an update
-func needsSettingsUpdate(inst *instance.Instance, newSettings map[string]interface{}) bool {
-	oldSettings, err := inst.SettingsDocument()
-	if err != nil {
-		return false
-	}
-
-	if oldSettings.M == nil {
+func needsSettingsUpdate(oldSettings, newSettings map[string]interface{}) bool {
+	if oldSettings == nil {
 		return true
 	}
 
@@ -312,14 +316,14 @@ func needsSettingsUpdate(inst *instance.Instance, newSettings map[string]interfa
 		}
 		// Check if we have the key in old settings and the value is different,
 		// or if we don't have the key at all
-		if oldValue, ok := oldSettings.M[k]; !ok || !reflect.DeepEqual(oldValue, newValue) {
+		if oldValue, ok := oldSettings[k]; !ok || !reflect.DeepEqual(oldValue, newValue) {
 			return true
 		}
 	}
 
 	// Handles if a key was removed in the new settings but exists in the old
 	// settings, and therefore needs an update
-	for oldKey := range oldSettings.M {
+	for oldKey := range oldSettings {
 		if _, ok := newSettings[oldKey]; !ok {
 			return true
 		}

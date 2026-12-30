@@ -48,6 +48,12 @@ server > {"event": "UPDATED",
 It must be the first command to be sent. The client gives its token with this
 command, and the stack will use it to know which are the permissions of the app.
 
+With the code of a share (a share by link, or the preview or interact code of a
+sharing), the stack checks the code again with each ping, about every minute,
+and closes the socket with the `1008` code when the share is revoked, changes or
+expires, or when the member of a sharing is revoked. The client can open a new
+socket and send its code again: it works if the share still gives it access.
+
 ```
 {"method": "AUTH", "payload": "eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJhcHAiLCJpYXQiOjE0OTg4MTY1OTEsImlzcyI6ImNvenkudG9vbHM6ODA4MCIsInN1YiI6Im1pbmkifQ.eH9DhoHz7rg8gR7noAiKfeo8eL3Q_PzyuskO_x3T8Hlh9q_IV-4zqoGtjTiO7luD6_VcLboEU-6o3XBek84VTg"}
 ```

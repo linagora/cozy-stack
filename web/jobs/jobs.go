@@ -453,11 +453,8 @@ func (h *HTTPHandler) patchTrigger(c echo.Context) error {
 	if err != nil {
 		return wrapJobsError(err)
 	}
-	infos := t.Infos()
-	if err := middlewares.Allow(c, permission.PATCH, t); err != nil {
-		if !allowKonnectorForItsOwnTrigger(c, infos) {
-			return err
-		}
+	if err := allowTriggerChange(c, permission.PATCH, t); err != nil {
+		return err
 	}
 
 	req := apiTriggerRequest{}
@@ -480,7 +477,7 @@ func (h *HTTPHandler) patchTrigger(c echo.Context) error {
 		}
 	}
 
-	return jsonapi.Data(c, http.StatusOK, apiTrigger{infos, inst}, nil)
+	return jsonapi.Data(c, http.StatusOK, apiTrigger{t.Infos(), inst}, nil)
 }
 
 func (h *HTTPHandler) launchTrigger(c echo.Context) error {
@@ -522,11 +519,8 @@ func (h *HTTPHandler) deleteTrigger(c echo.Context) error {
 	if err != nil {
 		return wrapJobsError(err)
 	}
-	infos := t.Infos()
-	if err := middlewares.Allow(c, permission.DELETE, t); err != nil {
-		if !allowKonnectorForItsOwnTrigger(c, infos) {
-			return err
-		}
+	if err := allowTriggerChange(c, permission.DELETE, t); err != nil {
+		return err
 	}
 	if err := sched.DeleteTrigger(instance, c.Param("trigger-id")); err != nil {
 		return wrapJobsError(err)
@@ -911,8 +905,23 @@ func wrapJobsError(err error) error {
 	return err
 }
 
-// checkReservedWorker returns an error if the worker should only by used by
-// the stack, and the clients must not push jobs for it.
+func allowTriggerChange(c echo.Context, verb permission.Verb, t job.Trigger) error {
+	infos := t.Infos()
+	if err := middlewares.Allow(c, verb, t); err != nil && !allowKonnectorForItsOwnTrigger(c, infos) {
+		return err
+	}
+	permd, err := middlewares.GetPermission(c)
+	if err != nil {
+		return err
+	}
+	// Client jobs run outside the stack and have no registered worker.
+	if permd.Type == permission.TypeCLI || infos.WorkerType == "client" {
+		return nil
+	}
+	return checkReservedWorker(infos.WorkerType)
+}
+
+// checkReservedWorker rejects workers reserved for the stack.
 func checkReservedWorker(worker string) error {
 	reserved, err := job.System().WorkerIsReserved(worker)
 	if err != nil {

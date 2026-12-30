@@ -1,0 +1,6 @@
+## 2026-12-22, [Tech] Keep local pointer storage after an unconfirmed create
+
+- Decision: Afero rolls back its exclusive pointer object only before sending the Files PUT or after a recognized rejection of the original PUT. It checks that the path still identifies the object created by the attempt. If cleanup fails, report that separately from an unknown Files outcome. An unknown outcome leaves the object in place and does not trigger a retry.
+- Decided by: repository owner, private coordination chat, 2026-12-22.
+- Why: CouchDB may commit before Stack receives the response. Removing the object on a lost response could leave the committed Files document without storage.
+- Scope: the disconnected Afero pointer creation primitive and its opt-in named Files PUT. Cleanup requires an independently established exclusive storage root and the non-expiring process-local VFS lock; a Redis lease or a path check is not sufficient. A CouchDB rejection counts only on a route independently known not to replay the PUT, even though the client itself does not follow redirects. Without those preconditions, preserve the object. No fallback, lookup-based repair, or automatic reattempt. Ordinary uploads and directory creation keep their existing behavior.

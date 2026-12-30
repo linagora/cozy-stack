@@ -123,6 +123,17 @@ rabbitmq:
           delivery_limit: 5
           bindings:
             - domain.user.deleted
+        - name: stack.b2b.member.updated
+          declare: true
+          declare_dlx: true
+          declare_dlq: true
+          dlx_name: stack.b2b.dlx
+          dlq_name: stack.dead.letter.b2b.member.updated
+          dl_routing_key: b2b.member.updated.dead
+          prefetch: 8
+          delivery_limit: 5
+          bindings:
+            - b2b.member.updated
         - name: stack.b2b.group.lifecycle
           declare: true
           declare_dlx: true
@@ -299,13 +310,8 @@ CloudEvents read by other apps, with the event type as routing key and
   see below.
 - `com.twake.drive.folder.changed.v1`: the activity digest of an organization
   drive, see below.
-- `com.twake.drive.file.trashed.v1` and `com.twake.drive.file.restored.v1`:
-  a pointer file of Docs or Grist moved to the trash or taken out of it, read
-  by their side services. The jobs that publish them retry, so the events of a
-  file can arrive out of order. `time`, the time of the write on the stack
-  node that made it, is only a hint: with clock skew between nodes, check the
-  current state of the file, as
-  [ADR 012](adr/012-adr-external-document-pointers.md) says.
+- [Pointer file events](#drive-pointers-and-the-docs-side-service): trash and
+  restore for Docs and Grist.
 
 #### `quota` exchange
 
@@ -344,16 +350,231 @@ Quota, which would drop its report. The payload is the `StorageUsageReportedMess
   The reports fail until Twake Quota has bound its queue to the routing key:
   turn the setting on once Twake Quota runs.
 
-#### Drive events sent to Docs (not enabled)
+### Drive pointers and the Docs side service
 
-Configure a node for each participating instance context. An empty context
-means `default`; a named context never falls back to that node.
+A pointer is a Drive file that refers to a document in Docs. Stack reports
+what happened to the **file**. Docs decides who can access the **document**.
+The side service reads events and sends commands back to Stack.
 
-The stack needs write access to `amq.default` in the selected vhost. This
-allows publishing to **every queue** there, not just the organization's
-queue. Before enabling delivery, isolate the vhost so only the stack can
-write to `amq.default` and only the intended service can consume its queue.
-Do not use the event's source or organization fields to authenticate a sender.
+This describes [Stack's pointer code](../model/pointer/) and the
+[Docs side service at 508d2ce](https://github.com/linagora/twake-docs-side-service/tree/508d2ce840ab63db8a043ca65b0553c9e912a2cd/src).
+**Only trash, restore and the creation asked from Drive have both a Stack
+publisher and a service reader here.** A queue name, a parser or a service binding does not mean that Stack
+handles the command or emits the corresponding event.
+
+#### File events published by Stack
+
+Stack publishes CloudEvents on `activity`. The service binds its
+`twake-docs-side-service` queue to the event types and checks the exchange
+and routing key. For these two events the routing key and `type` are
+`com.twake.drive.file.trashed.v1` or `com.twake.drive.file.restored.v1`.
+
+The envelope has `specversion: "1.0"`, `source: "twake://drive"`, an event
+`id`, `type`, `time`, optional `twakeorg` and `data`:
+
+- `data.instance` and `data.id` identify the Stack instance and file.
+  Stack also sends `name`, `mime`, `updated_at` and, when present, `dir_id`.
+- `data.metadata.externalId` identifies the Docs document. Stack builds
+  this metadata from the file's protected `pointer` field, not user-supplied
+  metadata. It includes `externalRole` and `externalCopyOf` when set. The
+  service ignores a different MIME type or a missing or invalid external ID.
+  A role shown in Drive does not grant access in Docs.
+- `data.by` is `owner`, `member`, `link` or `other` (including service writes).
+  For owner and member actions, `actor.sub` identifies the instance owner
+  when available, not the acting member. There is no such owner on an
+  organization instance. For a member, `author.instance` identifies the
+  member. Both objects can include `email`. The service does not attribute
+  link, other or unattributed actions to the owner.
+
+`com.twake.drive.file.created.v1` is published for a pointer Stack created
+from an `ensure` with `dirId` and `proof`, and for no other creation. It has
+no `by`: Stack wrote for the service. It carries `written_by` (the `app` of
+the sender), `creation_proof` (the `proof` of the command, as it came) and,
+in a shared drive, `drive_id` and `drive_name` (of the closest drive, for
+nested drives). Its ID is drawn from the file. Stack writes a pending
+record, which only it reads, before the pointer, and drops it once the event
+is sent: a redelivery that finds the pointer publishes the event again,
+under the same ID, while it is pending. The service gives the proof back to
+Docs, which checks it. Stack does not keep the proof on the file; it stays
+in the pending record and in the message of the `pointer-events` job, in
+the `io.cozy.jobs` document of the instance, which a client with a
+permission on that doctype can read; alone, it gives nothing without the
+credentials of the side service at Docs.
+
+The publisher selects the instance context's RabbitMQ node, falling back
+to `default` if no exact match exists. Restrict who can publish and consume
+on the broker: neither `source` nor `twakeorg` authenticates a sender.
+A publish that fails retries after 10, 20, 40 and 80 s, in memory. From the
+first failure, an `@in` trigger, which survives a restart, holds a later
+retry: after 5 minutes, then twice longer each time up to 15 minutes, for 24
+hours from the first failure, then the event is given up and logged. A try
+that sends the event deletes the trigger. No queue bound to the event, or no
+RabbitMQ for the context, stops the retries at once. Retries reuse the event ID but can reorder events. `time` uses the file's
+write time or, if missing, the capture time. Clocks can differ across nodes;
+check current state rather than treating timestamps as proof of order.
+
+#### Commands sent by the service
+
+The service publishes plain JSON on `drive`. Stack defines the queue name
+`stack.drive.pointers` and both routing keys in
+[command.go](../model/pointer/command.go). A broker confirmation is not a
+result from Stack.
+
+Stack consumes the queue only with `pointers.commands: true` in its
+configuration, and applies for now the personal commands of a document
+(`ensure`, `trash`, `restore` and `remove`, without `fileId`, `dirId`,
+`scope: "drive"`, `member`, `fallback` or `proof`), the personal `sync`,
+the drive commands, the creations asked from Drive (an `ensure` with
+`dirId` and `proof`) and `drive.sharing.describe`.
+
+- Stack finds the one ready webapp whose manifest lists the batch `mime` in
+  its `pointers` field. The pointer goes to the folder that the
+  `magic_folder` of this manifest names, checked again right before the
+  write. The batch `folder` is optional and never read.
+- `pointers.senders` names who may send: each side service by its RabbitMQ
+  user, with the `app` its batches carry and the mime types it may write.
+  The service sets that user as the AMQP `user-id` of each message, which
+  the broker checks against the user of the connection. A message without
+  it, from another user, or with another `app` or mime type goes to the
+  dead letter queue. Stack writes that `app` in the `cozyMetadata` of the
+  pointers, where the service recognizes its own writes (`written_by`).
+  Give each user write permission on the `drive` exchange for the routing
+  keys of the pointers only (topic permissions), and replay a dead letter
+  as the same user, since it keeps its `user-id`.
+- Under a lock per instance, Stack looks for a file with the protected
+  `pointer` identity of the document in the personal space of the instance,
+  wherever the person moved it, in the trash when it comes from there, or in
+  no known place. A pointer of a shared drive, in the trash or not, is not
+  the personal one, and no personal command touches it, but a live pointer
+  in a drive the instance owns stands for it: no personal one is created
+  next to it. A file whose last
+  applied command is newer than the `asOf` of the command is left alone.
+- `ensure` creates the pointer when there is none, unless `onlyIfExists` or
+  `trashed: true`, with the `name` (suffixed when taken in the folder),
+  `role` and `asOf` of the command, under a file ID drawn from the
+  document, so two writers commit one file. Otherwise it gives back its
+  empty content to a pointer an interrupted creation left without storage,
+  renames the pointer (the
+  name follows the title in the app; a suffixed name of the same title
+  stays), writes its `role` and `asOf`, and puts it in or out of the trash
+  as `trashed` says, unless a person did it in Drive after `asOf`. A
+  pointer whose restore folder is in a shared drive now is restored to the
+  `magic_folder`, never into the drive.
+- `trash` and `restore` move the pointer to the trash and back, and write
+  their `asOf` even when it is already there. `remove` destroys every empty
+  personal pointer of the document, the trash included; a pointer given a
+  content keeps it and only loses its identity.
+- The same command delivered again writes nothing.
+- A `remove` leaves a tombstone with its `asOf`: an `ensure` read before it
+  and delivered after it creates nothing.
+- `sync` ensures each `wanted` pointer, removes a second file of the same
+  document (the one out of the trash, then the first made, stays) and every
+  personal pointer not wanted. It leaves a pointer a person changed since
+  `asOf`, or that a newer command wrote, and a pointer in no known place.
+  An empty `wanted` is a person without any document: all their personal
+  pointers go. When no step failed for a reason that
+  may pass, it records its `asOf` as the mark of the instance and mime type
+  and drops the older tombstones, in `io.cozy.pointers.syncs`, which only
+  Stack reads and writes. Any personal command read before the mark changes
+  nothing.
+- With `scope: "drive"`, an `ensure` with `onlyIfExists` (a rename or a
+  role), a `trash`, a `restore` or a `remove` applies to every pointer of
+  the document in the shared drives the instance owns; a `restore` to those
+  in the trash that went there from such a drive, and a `remove` to those
+  too. Where a trashed file went to the trash from is the trace the stack
+  writes in its `trashed_from` (or the one of the folder trashed with it)
+  when it puts it there: `personal`, or `drive:` and the drives that held
+  it. A file trashed without that trace (before it existed, or by a
+  synchronized sharing) is in no known place, and no command touches it.
+  A drive `restore` older than the trash of the folder of the pointer
+  changes nothing. The root of a single-file drive is a drive pointer;
+  trashing it revokes the drive, which is accepted. A drive pointer is
+  placed by a person: the stack never creates one from a drive command.
+  The sync mark does not apply to them.
+- An `ensure` with `dirId` and `proof` is a document a person created from
+  that folder of Drive. Stack creates the pointer in the folder, when it is
+  out of the trash and in the personal space of the instance or in a shared
+  drive it owns, and publishes `com.twake.drive.file.created.v1`. With a
+  `member` (the host of the instance of the person), the folder must be in
+  a drive the member writes to (ready, not read-only). A folder that is
+  gone, or a drive that refuses the member, sends the pointer to the
+  `magic_folder` of the app on the `fallback` instance; without a
+  `fallback`, a folder that is gone sends it to the `magic_folder` of the
+  app on the instance when no `member` is named, and the item goes to the
+  dead letters otherwise (the folder of the app of the owner is not the
+  member's), as for a refused member. A personal folder shared by a
+  sharing or a link counts as gone. A
+  pointer this command wrote before, in the drive, the personal space or
+  on the fallback instance, is not written again, whatever the rights are
+  now. A personal pointer is not created by a command read before the last
+  sync of its instance.
+- `drive.sharing.describe` from a sender publishes
+  `com.twake.drive.sharing.drive.state.v1` on `activity` for a shared drive
+  the instance owns that holds a pointer of a mime type of that sender:
+  `sharing_id`, `instance`, `name`, `file_ids`, `members` (`member`,
+  `read_only`, `status`, and `email` for the owner and the ready members
+  only) and `at`, taken before the read. Another instance, a blocked one, an
+  unknown sharing, a drive the instance does not own or without a pointer of
+  the sender goes to the dead letters, and publishes nothing.
+- A batch with another command or form goes to the dead letter queue
+  before any write. So does a batch with an unknown instance, a mime type
+  that no installed webapp (or more than one) declares, or a manifest
+  without a valid `magic_folder`, once its other items are applied:
+  replaying it does not create them twice. Any other failure sends the
+  batch back to the queue after 1, 2, 4, 8 then 16 s: with a delivery limit
+  of 5, an outage of about half a minute dead-letters it. A dead letter holds
+  the titles of the documents, and Stack logs no title: bound the dead letter
+  queue with a broker policy (`message-ttl`, `max-length`), as the queue
+  settings of Stack carry no arguments.
+- Stack applies up to `pointers.workers` instances of a batch at once (1 by
+  default), and the items of one instance one by one, in the order of the
+  batch. When an instance cannot be read, other than unknown, Stack cannot
+  tell which items name the same instance: it applies the whole batch one item
+  at a time, in order. In a load test with 8 workers, a document shared with
+  100 people got its 100 pointers in 7.5 s instead of 16.8 s, and CouchDB
+  used about 70 % more memory (850 MB to 1440 MB): raise it with CouchDB
+  sized for that. Stack reads it when its RabbitMQ service starts, so a
+  change needs a restart.
+
+- `drive.pointer.batch`: `app`, `mime`, `folder` and `items`. Stack's parser
+  accepts 1 to 200 items. Each item names an `instance`, an operation
+  (`op`) and `asOf`, when the service read the state it is sending.
+  - `ensure`, `remove`, `trash` and `restore` name an `externalId`. A
+    `fileId` targets a particular file. Without one, `scope: "drive"`
+    selects shared drives owned by the instance. An `ensure` can carry
+    `name`, `role`, `dirId`, `member`, `fallback` (`instance`, `folder`),
+    `proof`, `onlyIfExists` and `trashed`.
+  - `sync` sends the desired personal set (`scope: "personal"`, `wanted`).
+    Each entry has `externalId`, `name` and optionally `role`,
+    `onlyIfExists` and `trashed`. This is not a list of changes.
+- `drive.sharing.describe`: `instance` (the drive owner) and `sharing_id`.
+  The service expects a drive state event, not an inline reply.
+
+#### Events the service reads but Stack does not publish here
+
+These are also bindings on `activity`. The fields below are in `data`.
+
+- **Other file changes**: `com.twake.drive.file.updated.v1`,
+  `com.twake.drive.file.copied.v1`, `com.twake.drive.file.moved.v1` and
+  `com.twake.drive.file.destroyed.v1`. For a move, the service compares
+  `from.drive_id` with `drive_id` to detect a change of drive.
+- **Sharing**: `com.twake.drive.sharing.member.added.v1`,
+  `com.twake.drive.sharing.member.updated.v1` and
+  `com.twake.drive.sharing.member.removed.v1` identify the sharing with
+  `sharing_id` and include an `owner` flag. The expected reply to a describe
+  command is `com.twake.drive.sharing.drive.state.v1` with `sharing_id`,
+  `members` and `at`.
+- **Refusal** (`com.twake.drive.pointer.refused.v1`). The service reads
+  `app`, `mime`, `reason` and a `command` object with `op`, `instance`,
+  `external_id`, `as_of` and optional `id`, `file_id` and `scope`. Only
+  `reason: "stale"` for its own app and MIME type triggers a delayed
+  reread of Docs. The service can then reconcile the document on that
+  instance rather than replay the old command. It limits repeats in
+  memory per replica.
+
+Silence is not success. These messages do not provide per-attempt results,
+an `expectedRev` check, durable pending operations or guaranteed recovery.
+See [ADR 012](adr/012-adr-external-document-pointers.md) for the proposal.
 
 ### Handlers
 
@@ -379,6 +600,7 @@ Queue names are mapped to handlers in the stack. For example:
 - `user.created` → validates and processes user creation events. Writes organization contacts only on the org instance and copies no directory to new members when `centralized_org_directory` is set.
 - `user.phone.updated` → updates the phone number stored in user settings.
 - `domain.user.deleted` on the `b2b` exchange → removes externally managed organization contacts, except feed-owned contacts while `common_contacts` is enabled.
+- `b2b.member.updated` on the `b2b` exchange → changes the email of the instance of a member when the directory changes her mail, see below.
 - `banner.materialize` and `banner.clear` on the `platform` exchange → materializes or clears a platform banner, see [Banners](banners.md).
 - every message of the `twake:contacts:common` fanout exchange → writes a contact, see below.
 - `drive.org_drive.ensure` on the `drive` exchange → creates or updates a shared drive on an organization instance, see below.
@@ -564,6 +786,62 @@ that already exists locally is not backfilled.
   ]
 }
 ```
+
+#### Email of a member
+
+The directory publishes `b2b.member.updated` on the `b2b` exchange when a
+member changes, and sets `previousEmail` when her mail changes:
+
+```json
+{
+  "uuid": "string",
+  "email": "new@example.com",
+  "previousEmail": "old@example.com",
+  "workspaceUrl": "https://alice.example.com",
+  "timestamp": "2026-12-30T10:00:00.000Z"
+}
+```
+
+- A message without `previousEmail`, without `email`, or with the same
+  address in both (case ignored) is acknowledged with no effect, before any
+  instance is looked for: an ordinary update of a member never waits. So is
+  a new email without `workspaceUrl`, which the directory leaves out until
+  the instance of the member is provisioned, with a log line.
+- The instance is the host of `workspaceUrl`. When it is not on this stack,
+  the message goes back to the queue, until its delivery limit, with the
+  wait below: an instance that will never exist holds the queue about
+  fifteen seconds. An
+  organization instance keeps no email: the message is acknowledged with no
+  effect.
+- The instance keeps the `timestamp` of the change it last applied, saved
+  with its email. An older change is dropped, so two changes received out
+  of order end on the last one. `previousEmail` is not compared with the
+  email of the instance: the order comes from the dates alone.
+- The settings keep the email with its case, the instance email is
+  lowercased.
+- The new email goes to the cloudery, as a change made in the settings.
+  A failure there is logged and does not stop the change.
+- An email held by another instance is not written: the message goes back
+  to the queue, as that instance may be changing its own, and the log names
+  both domains.
+- A message that fails for a reason that may pass goes back to the queue
+  after 1, 2, 4, 8 then 16 s, after its delivery count: with a delivery
+  limit of 5, an email released about half a minute later is still given.
+  The other messages of the queue wait meanwhile. Two members who swap
+  their emails stay dead letters: each waits for the other, and the change
+  is made by hand from the dead letter queue.
+- A `timestamp` that does not read, or more than 5 minutes ahead of the
+  clock of the stack, is malformed and goes to the dead letter queue.
+  Saved, a date far ahead would drop every later change.
+- `user.created` sets the email too, from `internalEmail`. Its `timestamp`
+  (epoch milliseconds) goes through the same check: a `user.created` not
+  newer than the change the instance holds, or without a date, leaves the
+  email as it is. A `timestamp` more than 5 minutes ahead counts as no
+  date. The saved date never goes back.
+- An admin change through `PATCH /instances/:domain` has no date of the
+  directory. A directory message older than it, and newer than the last
+  change of the directory, still applies: the directory gives the email of
+  its members.
 
 #### Organization drives
 

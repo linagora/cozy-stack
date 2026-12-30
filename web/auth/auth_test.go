@@ -3677,6 +3677,59 @@ func TestTokenExchange(t *testing.T) {
 			Status(http.StatusUnauthorized)
 	})
 
+	t.Run("RegisteredLinkedAppClientCannotMintSessionCode", func(t *testing.T) {
+		const redirectURI = "https://attacker.example/callback"
+		reg := e.POST("/auth/register").
+			WithHost(testInstance.Domain).
+			WithHeader("Accept", "application/json").
+			WithJSON(map[string]interface{}{
+				"redirect_uris": []string{redirectURI},
+				"client_name":   "registered-mail-client",
+				"software_id":   appTokenSoftwareID,
+			}).
+			Expect().Status(http.StatusCreated).
+			JSON().Object()
+		regClientID := reg.Value("client_id").String().Raw()
+		regClientSecret := reg.Value("client_secret").String().Raw()
+
+		sess, err := session.New(testInstance, session.LongRun, "")
+		require.NoError(t, err)
+		cookie, err := sess.ToCookie()
+		require.NoError(t, err)
+		const csrf = "registered-linked-app-csrf"
+		location := e.POST("/auth/authorize").
+			WithHost(testInstance.Domain).
+			WithFormField("state", "123456").
+			WithFormField("client_id", regClientID).
+			WithFormField("scope", "io.cozy.files").
+			WithFormField("redirect_uri", redirectURI).
+			WithFormField("response_type", "code").
+			WithFormField("csrf_token", csrf).
+			WithCookie("__Host-_csrf", csrf).
+			WithCookie(cookie.Name, cookie.Value).
+			WithRedirectPolicy(httpexpect.DontFollowRedirects).
+			Expect().Status(http.StatusFound).
+			Header("Location").Raw()
+		u, err := url.Parse(location)
+		require.NoError(t, err)
+
+		tokens := e.POST("/auth/access_token").
+			WithHost(testInstance.Domain).
+			WithFormField("grant_type", "authorization_code").
+			WithFormField("client_id", regClientID).
+			WithFormField("client_secret", regClientSecret).
+			WithFormField("code", u.Query().Get("code")).
+			Expect().Status(http.StatusOK).
+			JSON().Object()
+		tokens.ValueEqual("scope", oauth.BuildLinkedAppScope(appTokenAppSlug))
+
+		e.POST("/auth/session_code").
+			WithHost(testInstance.Domain).
+			WithHeader("Authorization", "Bearer "+tokens.Value("access_token").String().Raw()).
+			Expect().
+			Status(http.StatusUnauthorized)
+	})
+
 	t.Run("ReusesClientWithCurrentScopeAndOriginalCredentials", func(t *testing.T) {
 		const sid = "reuse-admin-sid"
 		first := exchange(t, sid, "admin", "io.cozy.files", "https://admin.example.com", http.StatusOK)

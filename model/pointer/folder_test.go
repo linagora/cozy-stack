@@ -175,7 +175,8 @@ func TestDocsFolderReplacesMissingOrTrashed(t *testing.T) {
 			got, err := EnsureFolder(inst, "docs")
 			require.NoError(t, err)
 			require.NotEqual(t, old.ID(), got.ID())
-			require.Empty(t, got.ReferencedBy)
+			require.Equal(t, []couchdb.DocReference{{Type: consts.Apps, ID: consts.Apps + "/docs"}}, got.ReferencedBy,
+				"the reference shows the folder of the app in Drive")
 			again, err := EnsureFolder(inst, "docs")
 			require.NoError(t, err)
 			require.Equal(t, got.ID(), again.ID())

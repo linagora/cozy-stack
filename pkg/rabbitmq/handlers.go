@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
@@ -227,24 +228,7 @@ func (h *UserCreatedHandler) Handle(ctx context.Context, d amqp.Delivery) error 
 		log.Infof("user.created: successfully updated passphrase for instance: %s (PasswordDefined: %v)", inst.Domain, inst.PasswordDefined)
 	}
 
-	settings, err := inst.SettingsDocument()
-	if err != nil {
-		return fmt.Errorf("user.created: get settings document: %w", err)
-	}
-	if matrixID := strings.TrimSpace(msg.MatrixID); matrixID != "" {
-		if common.IsMatrixID(matrixID) {
-			settings.M["matrix_id"] = matrixID
-		} else {
-			log.Warnf("user.created: ignoring malformed matrix id %q for instance: %s", matrixID, inst.Domain)
-		}
-	}
-
-	// Publish the email and explicit Matrix ID together to common settings.
-	if err := lifecycle.Patch(inst, &lifecycle.Options{
-		Email:        strings.TrimSpace(msg.InternalEmail),
-		SettingsObj:  settings,
-		FromCloudery: true,
-	}); err != nil {
+	if err := withDirectoryEmailLock(inst, msg.patchSettings); err != nil {
 		return fmt.Errorf("user.created: update settings: %w", err)
 	}
 
@@ -268,6 +252,36 @@ func (h *UserCreatedHandler) Handle(ctx context.Context, d amqp.Delivery) error 
 	}
 
 	return nil
+}
+
+func (msg *UserCreatedMessage) patchSettings(inst *instance.Instance) error {
+	email := strings.TrimSpace(msg.InternalEmail)
+	var createdAt time.Time
+	if msg.Timestamp > 0 && !time.UnixMilli(msg.Timestamp).After(time.Now().Add(maxClockSkew)) {
+		createdAt = time.UnixMilli(msg.Timestamp).UTC()
+	}
+	if done := inst.EmailChangedAt; done != nil && (createdAt.IsZero() || !createdAt.After(*done)) {
+		log.Infof("user.created: email of %s kept, changed on %s", inst.Domain, *done)
+		email = ""
+	}
+
+	opts := &lifecycle.Options{Email: email, EmailChangedAt: &createdAt, FromCloudery: true}
+	if matrixID := strings.TrimSpace(msg.MatrixID); matrixID != "" {
+		if common.IsMatrixID(matrixID) {
+			opts.MatrixID = matrixID
+		} else {
+			log.Warnf("user.created: ignoring malformed matrix id %q for instance: %s", matrixID, inst.Domain)
+		}
+	}
+
+	err := lifecycle.Patch(inst, opts)
+	if errors.Is(err, instance.ErrEmailTaken) {
+		// Creation still publishes the Matrix ID and acknowledges a taken email.
+		inst.Logger().WithNamespace("instance").Warnf("Email not synced: %s", err)
+		opts.Email = ""
+		return lifecycle.Patch(inst, opts)
+	}
+	return err
 }
 
 // UserDeletedHandler handles B2B user deletion messages.

@@ -19,6 +19,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/filetype"
 	"github.com/cozy/cozy-stack/pkg/lock"
 
@@ -488,6 +489,19 @@ func (afs *aferoVFS) DestroyFile(doc *vfs.FileDoc) error {
 		return lockerr
 	}
 	defer afs.mu.Unlock()
+	// The content is removed before the document: a document changed since it
+	// was read would lose the bytes of the change, and keep its row. A
+	// document without a revision is not checked, as before (no caller passes
+	// one). When the document cannot be read, or is gone, nothing is
+	// removed: the content goes before the document, so a missing document
+	// leaves nothing to clean, and another file may have taken its path.
+	current, err := afs.Indexer.FileByID(doc.DocID)
+	if err != nil {
+		return err
+	}
+	if doc.DocRev != "" && current.DocRev != doc.DocRev {
+		return vfs.ErrConflict
+	}
 	diskUsage, _ := afs.DiskUsage()
 	name, err := afs.Indexer.FilePath(doc)
 	if err != nil {
@@ -660,12 +674,14 @@ func (afs *aferoVFS) UpdateFileDoc(olddoc, newdoc *vfs.FileDoc) error {
 			return err
 		}
 	}
+	var oldpath, newpath string
 	if newdoc.DirID != olddoc.DirID || newdoc.DocName != olddoc.DocName {
-		oldpath, err := afs.Indexer.FilePath(olddoc)
+		var err error
+		oldpath, err = afs.Indexer.FilePath(olddoc)
 		if err != nil {
 			return err
 		}
-		newpath, err := afs.Indexer.FilePath(newdoc)
+		newpath, err = afs.Indexer.FilePath(newdoc)
 		if err != nil {
 			return err
 		}
@@ -684,7 +700,20 @@ func (afs *aferoVFS) UpdateFileDoc(olddoc, newdoc *vfs.FileDoc) error {
 			return err
 		}
 	}
-	return afs.Indexer.UpdateFileDoc(olddoc, newdoc)
+	err := afs.Indexer.UpdateFileDoc(olddoc, newdoc)
+	// The content went first: it comes back when the files database rejected
+	// the update. The write of the file gives the new document its revision:
+	// still the old one, it did not commit. A conflict can come from another
+	// write than the one of the file (the sharing indexer writes
+	// io.cozy.shared after it), and another error from a timeout while
+	// CouchDB may still write: the content stays then. The VFS lock keeps
+	// other writes of the file out meanwhile.
+	if couchdb.IsConflictError(err) && newpath != "" && newdoc.DocRev == olddoc.DocRev {
+		if errr := safeRenameFile(afs.fs, newpath, oldpath); errr != nil {
+			return errors.Join(err, fmt.Errorf("cannot move the content of %s back: %w", olddoc.ID(), errr))
+		}
+	}
+	return err
 }
 
 // UpdateDirDoc overrides the indexer's one since the afero.Fs is by essence

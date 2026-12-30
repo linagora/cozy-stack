@@ -3,15 +3,31 @@ package pointer
 import (
 	"errors"
 	"fmt"
+	"os"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/couchdb/mango"
+	"github.com/cozy/cozy-stack/pkg/prefixer"
 )
 
 const lookupPageSize = 100
+
+type documentLookup struct {
+	field   string
+	index   *mango.Index
+	matches func(*vfs.FileDoc, string, string) bool
+}
+
+var (
+	legacyDocumentLookup  = documentLookup{"metadata.externalId", couchdb.LegacyPointerFilesIndex, matchesDocument}
+	trustedDocumentLookup = documentLookup{"pointer.externalId", couchdb.TrustedPointerFilesIndex, matchesTrustedDocument}
+)
 
 // FindByItem returns live candidates and their lookup scope for a checked
 // item on this instance. An exact file reports its current scope, or no scope
@@ -105,7 +121,8 @@ func matchesDocument(file *vfs.FileDoc, mime, docExternalID string) bool {
 }
 
 func matchesTrustedDocument(file *vfs.FileDoc, mime, docExternalID string) bool {
-	return file.Mime == mime && file.Pointer != nil && file.Pointer.CopyOf == "" && file.Pointer.ExternalID == docExternalID
+	return file.Mime == mime && file.Pointer != nil &&
+		file.Pointer.CopyOf == "" && file.Pointer.ExternalID == docExternalID
 }
 
 // FindByExternalID returns all live candidates for a document in an explicit
@@ -113,18 +130,30 @@ func matchesTrustedDocument(file *vfs.FileDoc, mime, docExternalID string) bool 
 // proof of origin nor permission to write. An empty result says nothing about
 // the trash or about copies still waiting for their own document ID.
 func (r *ScopeResolver) FindByExternalID(mime, docExternalID, scope string) ([]*vfs.FileDoc, error) {
+	return r.findByExternalID(mime, docExternalID, scope, legacyDocumentLookup)
+}
+
+// FindTrustedByExternalID returns all live candidates with the server-owned
+// document identity in the given scope, excluding pending copies. ScopeDrive
+// can include several owned drives. This lookup neither selects among matches
+// nor establishes permission to update or create a file.
+func (r *ScopeResolver) FindTrustedByExternalID(mime, docExternalID, scope string) ([]*vfs.FileDoc, error) {
+	return r.findByExternalID(mime, docExternalID, scope, trustedDocumentLookup)
+}
+
+func (r *ScopeResolver) findByExternalID(mime, docExternalID, scope string, lookup documentLookup) ([]*vfs.FileDoc, error) {
 	if mime == "" || docExternalID == "" || (scope != ScopePersonal && scope != ScopeDrive) {
 		return nil, errors.New("pointer lookup requires a MIME type, document ID and explicit scope")
 	}
 	var matches []*vfs.FileDoc
 	for after := ""; ; {
-		files, err := r.documentPage(mime, docExternalID, after)
+		files, err := r.documentPage(mime, docExternalID, after, lookup)
 		if err != nil {
 			return nil, err
 		}
 		for _, file := range files {
 			// CouchDB string collation need not imply byte equality.
-			if !matchesDocument(file, mime, docExternalID) {
+			if file.Type != consts.FileType || !lookup.matches(file, mime, docExternalID) {
 				continue
 			}
 			placement, ok, err := r.FileScope(file)
@@ -142,36 +171,373 @@ func (r *ScopeResolver) FindByExternalID(mime, docExternalID, scope string) ([]*
 	}
 }
 
+// HasPersonalPointer tells if the instance holds a pointer with the
+// server-owned identity of the document that may be the personal one: in the
+// personal space, wherever the person moved it, in the trash when it comes
+// from there, or anywhere its place is unknown. Only when there is none may a
+// new personal pointer be created.
+func (r *ScopeResolver) HasPersonalPointer(mime, docExternalID string) (bool, error) {
+	for after := ""; ; {
+		files, err := r.documentPage(mime, docExternalID, after, trustedDocumentLookup)
+		if err != nil {
+			return false, err
+		}
+		for _, file := range files {
+			if file.Type != consts.FileType || !matchesTrustedDocument(file, mime, docExternalID) {
+				continue
+			}
+			if place, err := r.placementOf(file); err != nil {
+				return false, err
+			} else if place != placeDrive {
+				return true, nil
+			}
+		}
+		if len(files) < lookupPageSize {
+			return false, nil
+		}
+		after = files[len(files)-1].ID()
+	}
+}
+
+// PersonalPointers returns the files with the server-owned identity of the
+// document in the personal space of the instance, wherever the person moved
+// them, the trash included when they come from there. A file of a drive, or in
+// no known place, is not one: a personal command never touches it.
+func (r *ScopeResolver) PersonalPointers(mime, docExternalID string) ([]*vfs.FileDoc, error) {
+	var matches []*vfs.FileDoc
+	for after := ""; ; {
+		files, err := r.documentPage(mime, docExternalID, after, trustedDocumentLookup)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			if file.Type != consts.FileType || !matchesTrustedDocument(file, mime, docExternalID) {
+				continue
+			}
+			if place, err := r.placementOf(file); err != nil {
+				return nil, err
+			} else if place == placePersonal {
+				matches = append(matches, file)
+			}
+		}
+		if len(files) < lookupPageSize {
+			return matches, nil
+		}
+		after = files[len(files)-1].ID()
+	}
+}
+
+type placement uint8
+
+const (
+	placePersonal placement = iota
+	placeDrive
+	placeUnknown
+)
+
+// placementOf tells if a pointer file is in the personal space, in a shared
+// drive the instance owns, or in no known place (a missing folder, a folder
+// of sharings received). A file in the trash is where it comes from.
+func (r *ScopeResolver) placementOf(file *vfs.FileDoc) (placement, error) {
+	if r.roots.IsFileDriveRoot(file.ID()) {
+		return placeDrive, nil
+	}
+	if file.Trashed || file.RestorePath != "" {
+		// Where it was when it went to the trash, as the stack wrote it then:
+		// the path it may be restored to proves nothing, a drive may have
+		// taken it since. Trashed before the trace existed, it is in no known
+		// place.
+		trace, err := r.trashTrace(file)
+		if err != nil {
+			return placeUnknown, err
+		}
+		switch {
+		case trace == vfs.TrashedFromPersonal:
+			return placePersonal, nil
+		case len(r.trashDrives(trace)) > 0:
+			return placeDrive, nil
+		default:
+			return placeUnknown, nil
+		}
+	}
+	return r.dirPlacement(file.DirID)
+}
+
+// trashTrace is the trace of the place of the file when it went to the
+// trash, or of the folder that went there with it. Under the root of an
+// active drive, inside that folder, there is none: the trace of the folder
+// says where the folder was, not the drive.
+func (r *ScopeResolver) trashTrace(file *vfs.FileDoc) (string, error) {
+	if file.RestorePath != "" {
+		return file.TrashedFrom, nil
+	}
+	for id, depth := file.DirID, 0; depth < 256; depth++ {
+		dir, err := r.inst.VFS().DirByID(id)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if r.roots.IsDirectoryDriveRoot(dir.ID()) {
+			return "", nil
+		}
+		if dir.RestorePath != "" {
+			return dir.TrashedFrom, nil
+		}
+		if dir.DirID == "" || dir.ID() == consts.TrashDirID {
+			return "", nil
+		}
+		id = dir.DirID
+	}
+	return "", nil
+}
+
+// trashDrives are the drives of a trace that the instance still owns.
+func (r *ScopeResolver) trashDrives(trace string) []string {
+	ids, found := strings.CutPrefix(trace, vfs.TrashedFromDrive)
+	if !found {
+		return nil
+	}
+	var owned []string
+	for _, id := range strings.Split(ids, ",") {
+		if r.roots.OwnsDrive(id) {
+			owned = append(owned, id)
+		}
+	}
+	return owned
+}
+
+// trashedAt is when a file went to the trash, with the folder that went there
+// with it if any: the routes and the stack write it, else the last gesture
+// stands for it.
+func (r *ScopeResolver) trashedAt(file *vfs.FileDoc) (time.Time, error) {
+	if file.RestorePath != "" {
+		return dateOfTrash(file.CozyMetadata, file.UpdatedAt), nil
+	}
+	for id, depth := file.DirID, 0; depth < 256; depth++ {
+		dir, err := r.inst.VFS().DirByID(id)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if dir.RestorePath != "" {
+			return dateOfTrash(dir.CozyMetadata, dir.UpdatedAt), nil
+		}
+		if dir.DirID == "" || dir.ID() == consts.TrashDirID {
+			break
+		}
+		id = dir.DirID
+	}
+	return dateOfTrash(file.CozyMetadata, file.UpdatedAt), nil
+}
+
+func dateOfTrash(cozyMetadata *vfs.FilesCozyMetadata, updatedAt time.Time) time.Time {
+	if cozyMetadata != nil {
+		if cozyMetadata.TrashedAt != nil {
+			return *cozyMetadata.TrashedAt
+		}
+		if !cozyMetadata.UpdatedAt.IsZero() {
+			return cozyMetadata.UpdatedAt
+		}
+	}
+	return updatedAt
+}
+
+func (r *ScopeResolver) dirPlacement(dirID string) (placement, error) {
+	scope, err := r.dirScope(dirID)
+	switch {
+	case errors.Is(err, os.ErrNotExist), errors.Is(err, sharing.ErrTrashedFile), errors.Is(err, sharing.ErrReservedSharingFolder):
+		return placeUnknown, nil
+	case err != nil:
+		return placeUnknown, err
+	case scope == ScopeDrive:
+		return placeDrive, nil
+	}
+	return placePersonal, nil
+}
+
 // A Mango bookmark can skip the next file if the last row was deleted.
 // Page by file ID within the document instead.
-func (r *ScopeResolver) documentPage(mime, docExternalID, after string) ([]*vfs.FileDoc, error) {
-	index := couchdb.PointerFilesIndex
+func (r *ScopeResolver) documentPage(mime, docExternalID, after string, lookup documentLookup) ([]*vfs.FileDoc, error) {
 	req := &couchdb.FindRequest{
-		UseIndex: index.Request.DDoc,
+		UseIndex: lookup.index.Request.DDoc,
 		Selector: mango.And(
-			mango.Equal("metadata.externalId", docExternalID),
+			mango.Equal(lookup.field, docExternalID),
 			mango.Gt("_id", after),
 			mango.Equal("type", consts.FileType),
 			mango.Equal("mime", mime),
 		),
 		Sort: mango.SortBy{
-			{Field: "metadata.externalId", Direction: mango.Asc},
+			{Field: lookup.field, Direction: mango.Asc},
 			{Field: "_id", Direction: mango.Asc},
 		},
 		Limit: lookupPageSize,
 	}
 	var files []*vfs.FileDoc
-	err := couchdb.FindDocs(r.inst, consts.Files, req, &files)
-	if couchdb.IsNoUsableIndexError(err) {
-		if err := couchdb.DefineIndex(r.inst, index); err != nil {
+	err := findWithIndex(r.inst, lookup.index, req, &files)
+	return files, err
+}
+
+// findDocs is replaced by the tests.
+var findDocs = couchdb.FindDocs
+
+// findWithIndex finds the files, and defines the index when CouchDB has none
+// for the request. CouchDB can acknowledge the creation of an index before
+// Mango sees it (seen on 3.2): the request is tried again a few times, for
+// less than a second.
+func findWithIndex(db prefixer.Prefixer, index *mango.Index, req *couchdb.FindRequest, out interface{}) error {
+	err := findDocs(db, consts.Files, req, out)
+	if !couchdb.IsNoUsableIndexError(err) {
+		return err
+	}
+	if err := couchdb.DefineIndex(db, index); err != nil {
+		return err
+	}
+	for try := 0; ; try++ {
+		err = findDocs(db, consts.Files, req, out)
+		if !couchdb.IsNoUsableIndexError(err) || try == 3 {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond << try)
+	}
+}
+
+// AllPersonalPointers returns, by document, every file with a server-owned
+// pointer identity of the mime type that PersonalPointers would return.
+func (r *ScopeResolver) AllPersonalPointers(mime string) (map[string][]*vfs.FileDoc, error) {
+	byDocument := map[string][]*vfs.FileDoc{}
+	err := r.eachTrustedPointer(mime, func(file *vfs.FileDoc) (bool, error) {
+		place, err := r.placementOf(file)
+		if err == nil && place == placePersonal {
+			byDocument[file.Pointer.ExternalID] = append(byDocument[file.Pointer.ExternalID], file)
+		}
+		return false, err
+	})
+	return byDocument, err
+}
+
+// eachTrustedPointer calls fn once on every file with a server-owned pointer
+// identity of the mime type, until it says to stop. CouchDB collates two IDs
+// that differ by their bytes ("id" and "i\u200bd") as equal: the group of the
+// last ID of a page is read whole, as the next page starts after it, and a
+// file is called once by its file ID.
+func (r *ScopeResolver) eachTrustedPointer(mime string, fn func(*vfs.FileDoc) (stop bool, err error)) error {
+	for after := ""; ; {
+		var page []*vfs.FileDoc
+		req := &couchdb.FindRequest{
+			UseIndex: couchdb.TrustedPointerFilesIndex.Request.DDoc,
+			Selector: mango.And(
+				mango.Gt("pointer.externalId", after),
+				mango.Equal("type", consts.FileType),
+				mango.Equal("mime", mime),
+			),
+			Sort: mango.SortBy{
+				{Field: "pointer.externalId", Direction: mango.Asc},
+				{Field: "_id", Direction: mango.Asc},
+			},
+			Limit: lookupPageSize,
+		}
+		if err := findWithIndex(r.inst, couchdb.TrustedPointerFilesIndex, req, &page); err != nil || len(page) == 0 {
+			return err
+		}
+		files := page
+		last := page[len(page)-1].Pointer.ExternalID
+		if len(page) == lookupPageSize {
+			for next := ""; ; {
+				group, err := r.documentPage(mime, last, next, trustedDocumentLookup)
+				if err != nil {
+					return err
+				}
+				files = append(files, group...)
+				if len(group) < lookupPageSize {
+					break
+				}
+				next = group[len(group)-1].ID()
+			}
+		}
+		seen := map[string]bool{}
+		for _, file := range files {
+			if seen[file.ID()] || file.Type != consts.FileType || !matchesTrustedDocument(file, mime, file.Pointer.ExternalID) {
+				continue
+			}
+			seen[file.ID()] = true
+			if stop, err := fn(file); err != nil || stop {
+				return err
+			}
+		}
+		if len(page) < lookupPageSize {
+			return nil
+		}
+		after = last
+	}
+}
+
+// DrivePointers returns the files with the server-owned identity of the
+// document in the shared drives the instance owns: in their folders, as the
+// root of a single-file drive, or in the trash when they come from there.
+func (r *ScopeResolver) DrivePointers(mime, docExternalID string) ([]*vfs.FileDoc, error) {
+	var matches []*vfs.FileDoc
+	for after := ""; ; {
+		files, err := r.documentPage(mime, docExternalID, after, trustedDocumentLookup)
+		if err != nil {
 			return nil, err
 		}
-		err = couchdb.FindDocs(r.inst, consts.Files, req, &files)
-		// CouchDB can acknowledge creation before Mango sees the index.
-		if couchdb.IsNoUsableIndexError(err) {
-			time.Sleep(100 * time.Millisecond)
-			err = couchdb.FindDocs(r.inst, consts.Files, req, &files)
+		for _, file := range files {
+			if file.Type != consts.FileType || !matchesTrustedDocument(file, mime, docExternalID) {
+				continue
+			}
+			if place, err := r.placementOf(file); err != nil {
+				return nil, err
+			} else if place == placeDrive {
+				matches = append(matches, file)
+			}
 		}
+		if len(files) < lookupPageSize {
+			return matches, nil
+		}
+		after = files[len(files)-1].ID()
 	}
-	return files, err
+}
+
+// HoldsInADrive tells if a live pointer of the document is in a shared drive
+// the instance owns. Its owner sees it there: it stands for her personal
+// pointer, while the drive commands keep deciding its life.
+func (r *ScopeResolver) HoldsInADrive(mime, docExternalID string) (bool, error) {
+	files, err := r.DrivePointers(mime, docExternalID)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(files, func(f *vfs.FileDoc) bool { return !f.Trashed }), nil
+}
+
+// DriveHolds tells if a shared drive the instance owns holds a pointer of the
+// mime type, in the trash or not.
+func (r *ScopeResolver) DriveHolds(s *sharing.Sharing, mime string) (bool, error) {
+	var rootFiles []string
+	if rule := s.FirstFilesRule(); rule != nil && s.HasFileDriveRoot() {
+		rootFiles = rule.Values
+	}
+	found := false
+	err := r.eachTrustedPointer(mime, func(file *vfs.FileDoc) (bool, error) {
+		if slices.Contains(rootFiles, file.ID()) {
+			found = true
+			return true, nil
+		}
+		if file.Trashed || file.RestorePath != "" {
+			// The rule of the commands: the drive it was trashed from.
+			trace, err := r.trashTrace(file)
+			found = err == nil && slices.Contains(r.trashDrives(trace), s.SID)
+			return found, err
+		}
+		drives, err := r.roots.DriveIDsContaining(file.DirID)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, sharing.ErrTrashedFile) || errors.Is(err, sharing.ErrReservedSharingFolder) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		found = slices.Contains(drives, s.SID)
+		return found, nil
+	})
+	return found, err
 }

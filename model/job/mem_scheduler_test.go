@@ -2,13 +2,17 @@ package job_test
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/limits"
+	"github.com/cozy/cozy-stack/pkg/metadata"
 	"github.com/cozy/cozy-stack/pkg/realtime"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/stretchr/testify/assert"
@@ -180,6 +184,81 @@ func TestMemScheduler(t *testing.T) {
 		}, 5*time.Second, 10*time.Millisecond, "a fired @in trigger no longer counts as pending")
 		_, err = sch.GetTrigger(testInstance, trigger.ID())
 		require.ErrorIs(t, err, job.ErrNotFoundTrigger)
+	})
+
+	t.Run("OneShotTriggerWhoseJobIsRefused", func(t *testing.T) {
+		// fire runs an @in trigger on the broker, and tells if its document
+		// stays in CouchDB for the next start of the stack.
+		fire := func(t *testing.T, bro job.Broker, infos job.TriggerInfos) bool {
+			sch := job.NewMemScheduler()
+			require.NoError(t, sch.StartScheduler(bro))
+			t.Cleanup(func() { _ = sch.ShutdownScheduler(context.Background()) })
+			trigger, err := job.NewTrigger(testInstance, infos, nil)
+			require.NoError(t, err)
+			require.NoError(t, sch.AddTrigger(trigger))
+			// By its ID: the scheduler may still write the infos of the trigger.
+			id := trigger.ID()
+			t.Cleanup(func() {
+				var doc job.TriggerInfos
+				if couchdb.GetDoc(testInstance, consts.Triggers, id, &doc) == nil {
+					_ = couchdb.DeleteDoc(testInstance, &doc)
+				}
+			})
+			gone := func() bool {
+				var doc job.TriggerInfos
+				return couchdb.IsNotFoundError(couchdb.GetDoc(testInstance, consts.Triggers, id, &doc))
+			}
+			deadline := time.Now().Add(500 * time.Millisecond)
+			for time.Now().Before(deadline) {
+				if gone() {
+					return false
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			return true
+		}
+		broker := func(t *testing.T, conf job.WorkerConfig) job.Broker {
+			conf.Concurrency, conf.MaxExecCount, conf.Timeout = 1, 1, time.Second
+			conf.WorkerFunc = func(_ *job.TaskContext) error { return nil }
+			bro := job.NewMemBroker()
+			require.NoError(t, bro.StartWorkers(job.WorkersList{&conf}))
+			t.Cleanup(func() { _ = bro.ShutdownWorkers(context.Background()) })
+			return bro
+		}
+
+		t.Run("KeptAtAStopOfTheStack", func(t *testing.T) {
+			bro := broker(t, job.WorkerConfig{WorkerType: "one-shot-stopped"})
+			// A stop of the stack shuts the workers down before the scheduler.
+			require.NoError(t, bro.ShutdownWorkers(context.Background()))
+			require.True(t, fire(t, bro, job.TriggerInfos{Type: "@in", WorkerType: "one-shot-stopped", Arguments: "10ms"}))
+		})
+
+		t.Run("KeptOnAPassingError", func(t *testing.T) {
+			bro := broker(t, job.WorkerConfig{WorkerType: "one-shot-passing",
+				BeforeHook: func(*job.Job) (bool, error) { return false, errors.New("couchdb is away") }})
+			require.True(t, fire(t, bro, job.TriggerInfos{Type: "@in", WorkerType: "one-shot-passing", Arguments: "10ms"}))
+		})
+
+		t.Run("DeletedOnALimitReached", func(t *testing.T) {
+			limiter := config.GetRateLimiter()
+			t.Cleanup(func() { limiter.ResetCounter(testInstance, limits.JobNotificationType) })
+			for limiter.CheckRateLimit(testInstance, limits.JobNotificationType) == nil {
+			}
+			bro := broker(t, job.WorkerConfig{WorkerType: "push"})
+			require.False(t, fire(t, bro, job.TriggerInfos{Type: "@in", WorkerType: "push", Arguments: "10ms"}))
+		})
+
+		t.Run("KeptForAYoungUnknownWorker", func(t *testing.T) {
+			bro := broker(t, job.WorkerConfig{WorkerType: "one-shot-known"})
+			require.True(t, fire(t, bro, job.TriggerInfos{Type: "@in", WorkerType: "one-shot-unknown", Arguments: "10ms"}))
+		})
+
+		t.Run("DeletedForAnOldUnknownWorker", func(t *testing.T) {
+			bro := broker(t, job.WorkerConfig{WorkerType: "one-shot-known"})
+			old := metadata.New()
+			old.CreatedAt = time.Now().Add(-25 * time.Hour)
+			require.False(t, fire(t, bro, job.TriggerInfos{Type: "@in", WorkerType: "one-shot-unknown", Arguments: "10ms", Metadata: old}))
+		})
 	})
 
 	t.Run("HasTriggerWhileOneShotTriggersFire", func(t *testing.T) {

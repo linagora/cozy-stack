@@ -33,6 +33,7 @@ type OwnedDriveRoots struct {
 	byRoot    map[string][]string
 	fileRoots map[string]bool
 	ancestry  map[string]cachedDriveDirectory
+	drives    map[string]bool
 }
 
 // Each link represents one drive root. Descendants share their ancestors'
@@ -47,28 +48,41 @@ type ownedDriveChain struct {
 // make folders in the remaining drives appear to be outside all drives.
 func LoadOwnedDriveRoots(inst *instance.Instance) (*OwnedDriveRoots, error) {
 	req := &couchdb.FindRequest{
-		UseIndex: "active",
-		Selector: mango.And(
-			mango.Equal("active", true),
-			mango.Equal("drive", true),
-			mango.Equal("owner", true),
-		),
-		Fields: []string{"_id", "drive_root_type", "rules"},
-		Limit:  100,
+		UseIndex: "_all_docs",
+		Sort:     mango.SortBy{{Field: "_id", Direction: mango.Asc}},
+		Fields:   []string{"_id", "drive_root_type", "rules"},
+		Limit:    100,
 	}
 	roots := &OwnedDriveRoots{
 		dirByID:   driveDirectoryReader(inst),
 		byRoot:    make(map[string][]string),
 		fileRoots: make(map[string]bool),
 		ancestry:  make(map[string]cachedDriveDirectory),
+		drives:    make(map[string]bool),
 	}
+	// A bookmark can skip a drive if the last sharing in the prior page
+	// disappears. The exclusive _id range still starts at its successor.
+	after := ""
 	for {
+		req.Selector = mango.And(
+			mango.Gt("_id", after),
+			mango.Equal("active", true),
+			mango.Equal("drive", true),
+			mango.Equal("owner", true),
+		)
 		var page []Sharing
-		res, err := couchdb.FindDocsRaw(inst, consts.Sharings, req, &page)
-		if err != nil {
+		if err := couchdb.FindDocsUnoptimized(inst, consts.Sharings, req, &page); err != nil {
 			return nil, err
 		}
+		if page == nil {
+			return nil, errors.New("owned drive page has no document array")
+		}
 		for _, s := range page {
+			if s.SID <= after {
+				return nil, errors.New("owned drive page is not ordered by increasing sharing ID")
+			}
+			after = s.SID
+			roots.drives[s.SID] = true
 			id, err := s.DriveRootID()
 			if s.HasFileDriveRoot() {
 				if err == nil && id != "" {
@@ -84,11 +98,12 @@ func LoadOwnedDriveRoots(inst *instance.Instance) (*OwnedDriveRoots, error) {
 		if len(page) < req.Limit {
 			return roots, nil
 		}
-		if res.Bookmark == "" || res.Bookmark == req.Bookmark {
-			return nil, errors.New("cannot advance through owned drives")
-		}
-		req.Bookmark = res.Bookmark
 	}
+}
+
+// OwnsDrive tells if the sharing is an active drive the instance owns.
+func (roots *OwnedDriveRoots) OwnsDrive(sharingID string) bool {
+	return roots.drives[sharingID]
 }
 
 // IsDirectoryDriveRoot checks a directory in an already verified parent chain.

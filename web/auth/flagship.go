@@ -155,6 +155,11 @@ func isAppTokenExchangeToken(c echo.Context, inst *instance.Instance, pdoc *perm
 	if !ok {
 		return false
 	}
+	// Only an IdP login binds an OIDC session to a client: a client from
+	// /auth/register never has one, even with a linked-app software_id.
+	if client.OIDCSessionID == "" {
+		return false
+	}
 	if len(claims.Audience) != 1 || claims.Audience[0] != consts.AccessTokenAudience {
 		return false
 	}

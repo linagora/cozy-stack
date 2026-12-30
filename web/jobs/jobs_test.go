@@ -217,10 +217,12 @@ func TestJobs(t *testing.T) {
 			Expect().Status(403)
 	})
 
-	t.Run("LaunchATriggerOfAReservedWorker", func(t *testing.T) {
-		perms := &permission.Permission{Type: permission.TypeWebapp, SourceID: consts.Apps + "/trigger-launch", Permissions: permission.Set{{Type: "*", Verbs: permission.ALL}}}
+	t.Run("TriggerPermissions", func(t *testing.T) {
+		perms := &permission.Permission{Type: permission.TypeWebapp, SourceID: consts.Apps + "/trigger-permissions", Permissions: permission.Set{{Type: "*", Verbs: permission.ALL}}}
 		require.NoError(t, couchdb.CreateDoc(testInstance, perms))
-		appToken, err := testInstance.MakeJWT(consts.AppAudience, "trigger-launch", "", "", time.Now())
+		appToken, err := testInstance.MakeJWT(consts.AppAudience, "trigger-permissions", "", "", time.Now())
+		require.NoError(t, err)
+		cliToken, err := testInstance.MakeJWT(consts.CLIAudience, "CLI", consts.Triggers+":ALL:trash-files:worker", "", time.Now())
 		require.NoError(t, err)
 		trigger, err := job.NewTrigger(testInstance, job.TriggerInfos{Type: "@in", WorkerType: "trash-files", Arguments: "1h"}, nil)
 		require.NoError(t, err)
@@ -228,9 +230,37 @@ func TestJobs(t *testing.T) {
 		t.Cleanup(func() { _ = job.System().DeleteTrigger(testInstance, trigger.ID()) })
 
 		e := testutils.CreateTestClient(t, ts.URL)
-		e.POST("/jobs/triggers/"+trigger.ID()+"/launch").
-			WithHeader("Authorization", "Bearer "+appToken).
-			Expect().Status(403)
+		path := "/jobs/triggers/" + trigger.ID()
+		patch := []byte(`{"data":{"attributes":{"message":{"updated":true}}}}`)
+		app := "Bearer " + appToken
+		cli := "Bearer " + cliToken
+		e.POST(path+"/launch").WithHeader("Authorization", app).Expect().Status(403)
+		e.PATCH(path).WithHeader("Authorization", app).WithBytes(patch).Expect().Status(403)
+		e.DELETE(path).WithHeader("Authorization", app).Expect().Status(403)
+		e.PATCH(path).WithHeader("Authorization", "Bearer "+token).WithBytes(patch).Expect().Status(403)
+		e.DELETE(path).WithHeader("Authorization", "Bearer "+token).Expect().Status(403)
+		e.GET(path).WithHeader("Authorization", app).Expect().Status(200)
+		stored, err := job.System().GetTrigger(testInstance, trigger.ID())
+		require.NoError(t, err)
+		assert.Empty(t, stored.Infos().Message)
+
+		e.PATCH(path).WithHeader("Authorization", cli).WithBytes(patch).Expect().Status(200)
+		e.DELETE(path).WithHeader("Authorization", cli).Expect().Status(204)
+
+		for _, infos := range []job.TriggerInfos{
+			{Type: "@in", WorkerType: "print", Arguments: "1h"},
+			{Type: "@client"},
+		} {
+			t.Run(infos.Type, func(t *testing.T) {
+				tr, err := job.NewTrigger(testInstance, infos, nil)
+				require.NoError(t, err)
+				require.NoError(t, job.System().AddTrigger(tr))
+				path := "/jobs/triggers/" + tr.ID()
+				e := testutils.CreateTestClient(t, ts.URL)
+				e.PATCH(path).WithHeader("Authorization", app).WithBytes(patch).Expect().Status(200)
+				e.DELETE(path).WithHeader("Authorization", app).Expect().Status(204)
+			})
+		}
 	})
 
 	t.Run("CreateJobForMoveWorkers", func(t *testing.T) {

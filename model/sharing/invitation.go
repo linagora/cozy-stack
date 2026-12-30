@@ -129,6 +129,13 @@ func (s *Sharing) updateMemberStatusesWithRetry(inst *instance.Instance, statuse
 		states[i] = s.Credentials[i-1].State
 	}
 
+	// The answers would otherwise take every retry.
+	mu := s.ownerAnswersLock(inst)
+	if err := mu.Lock(); err != nil {
+		return err
+	}
+	defer mu.Unlock()
+
 	maxRetries := 3
 	for attempt := 0; ; attempt++ {
 		err := couchdb.UpdateDoc(inst, s)

@@ -582,6 +582,15 @@ func TestGetPublicDomainSuffix(t *testing.T) {
 	assert.Empty(t, GetPublicDomainSuffix("custom"))
 }
 
+func TestPointerWorkersConfig(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "pointers.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("pointers:\n  workers: 8\n"), 0644))
+
+	require.NoError(t, Setup(file))
+
+	assert.Equal(t, 8, GetConfig().PointerWorkers)
+}
+
 func TestRabbitMQConfig(t *testing.T) {
 	// Create a temporary YAML file with RabbitMQ configuration
 	yamlContent := `

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -104,11 +105,26 @@ func (s *InstanceService) listByOrgField(indexName, fieldName, value string) ([]
 // keep no email. The lock on the email keeps two instances from taking it at
 // the same time.
 func (s *InstanceService) SetEmail(inst *Instance, email string) error {
+	return s.SetEmailAt(inst, email, time.Time{})
+}
+
+// SetEmailAt stores the email with the date of its change in the directory,
+// in the same save: a change stopped before it is done again on a replay.
+// An email already there gets the date alone.
+func (s *InstanceService) SetEmailAt(inst *Instance, email string, at time.Time) error {
+	return s.setEmailAt(inst, email, at, nil)
+}
+
+func (s *InstanceService) setEmailAt(inst *Instance, email string, at time.Time, settings *couchdb.JSONDoc) error {
 	email = utils.NormalizeEmail(email)
-	if inst.IsOrganizationInstance() || email == "" || email == inst.Email {
+	if inst.IsOrganizationInstance() || email == "" {
 		return nil
 	}
-	mu := config.Lock().ReadWrite(prefixer.GlobalPrefixer, "instance-email/"+email)
+	advance := !at.IsZero() && (inst.EmailChangedAt == nil || at.After(*inst.EmailChangedAt))
+	if email == inst.Email && settings == nil && !advance {
+		return nil
+	}
+	mu := config.Lock().LongOperation(prefixer.GlobalPrefixer, "instance-email/"+email)
 	if err := mu.Lock(); err != nil {
 		return err
 	}
@@ -123,7 +139,18 @@ func (s *InstanceService) SetEmail(inst *Instance, email string) error {
 			return fmt.Errorf("%w: %s", ErrEmailTaken, doc.Domain)
 		}
 	}
+	if settings != nil {
+		if err := couchdb.UpdateDoc(inst, settings); err != nil {
+			return err
+		}
+	}
+	if email == inst.Email && !advance {
+		return nil
+	}
 	inst.Email = email
+	if advance {
+		inst.EmailChangedAt = &at
+	}
 	return s.Update(inst)
 }
 

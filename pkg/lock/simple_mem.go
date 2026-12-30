@@ -25,6 +25,12 @@ func (i *InMemoryLockGetter) LongOperation(db prefixer.Prefixer, name string) Er
 	return i.ReadWrite(db, name)
 }
 
+// IsInMemoryReadWrite reports whether the locker is process-local and has no lease expiry.
+func IsInMemoryReadWrite(l ErrorRWLocker) bool {
+	_, ok := l.(*memLock)
+	return ok
+}
+
 type memLock struct {
 	sync.RWMutex
 }
