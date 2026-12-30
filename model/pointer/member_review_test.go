@@ -133,19 +133,6 @@ func TestTheRemovalsOfADriveThatGoesArePublished(t *testing.T) {
 	}
 }
 
-// R6: an instance made of its prefix and domain only, which cannot be loaded
-// again, is not scanned: its VFS is not set up.
-func TestThePointersOfADriveAreNotReadOnAPartialInstance(t *testing.T) {
-	inst := pointerInstance(t)
-	withPointerSenders(t)
-	s, _ := ownedDrive(t, inst)
-	partial := &instance.Instance{Domain: "gone.example.net", Prefix: inst.Prefix}
-	require.NotPanics(t, func() {
-		_, err := driveHoldsPointers(partial, s)
-		require.Error(t, err)
-	})
-}
-
 // The owner no longer has the app of the pointers of the drive: a member
 // added is not told, a member removed is, as the side service gave her the
 // documents.

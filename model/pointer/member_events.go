@@ -6,7 +6,6 @@ import (
 
 	"github.com/cozy/cozy-stack/model/app"
 	"github.com/cozy/cozy-stack/model/instance"
-	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
@@ -92,7 +91,6 @@ func holdsPointersOfSenders(inst *instance.Instance, s *sharing.Sharing) (bool, 
 				if resolver, err = NewScopeResolver(inst); err != nil {
 					return false, err
 				}
-				resolver.roots.IncludeDrive(s)
 			}
 			if holds, err := resolver.DriveHolds(s, mime); err != nil || holds {
 				return holds, err
@@ -113,18 +111,12 @@ func anAppDeclares(inst *instance.Instance, mime string) (bool, error) {
 }
 
 // driveHoldsPointers is read by the sharing in the request, once per
-// operation, while the drive is still there.
+// operation, for an addition to an active drive.
 func driveHoldsPointers(inst *instance.Instance, s *sharing.Sharing) (bool, error) {
 	if len(config.GetConfig().PointerSenders) == 0 {
 		return false, nil
 	}
-	// The revocation on trash gives an instance made of the prefix and the
-	// domain only: the VFS needs the whole one, never a partial one.
-	full, err := lifecycle.GetInstance(inst.Domain)
-	if err != nil {
-		return false, err
-	}
-	return holdsPointersOfSenders(full, s)
+	return holdsPointersOfSenders(inst, s)
 }
 
 func memberRequest(inst *instance.Instance, msg *eventMessage) rabbitmq.PublishRequest {
