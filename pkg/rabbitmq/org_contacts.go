@@ -94,9 +94,6 @@ func syncCreatedOrgContact(ctx context.Context, target *instance.Instance, msg U
 // SyncDeletedOrgContact removes a deleted B2B user from every other instance
 // of the organization.
 func SyncDeletedOrgContact(ctx context.Context, msg UserDeletedMessage) error {
-	if strings.TrimSpace(msg.WorkplaceFqdn) == "" {
-		return fmt.Errorf("user.deleted: missing workplaceFqdn")
-	}
 	email := strings.TrimSpace(msg.InternalEmail)
 	if email == "" {
 		return fmt.Errorf("user.deleted: missing internalEmail")
@@ -126,6 +123,11 @@ func SyncDeletedOrgContact(ctx context.Context, msg UserDeletedMessage) error {
 		}
 		if existing == nil {
 			log.Infof("user.deleted: no external contact for %s in %s, skipping", email, inst.Domain)
+			continue
+		}
+		// A user without instance owns only a card of none, given by a group.
+		if strings.TrimSpace(msg.WorkplaceFqdn) == "" && existing.PrimaryCozyURL() != "" {
+			log.Infof("user.deleted: the contact for %s in %s points to an instance, kept", email, inst.Domain)
 			continue
 		}
 		// The feed deletes the contacts it wrote.

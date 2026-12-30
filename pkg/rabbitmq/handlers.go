@@ -320,16 +320,12 @@ func (h *UserDeletedHandler) Handle(ctx context.Context, d amqp.Delivery) error 
 	msg.Domain = strings.TrimSpace(msg.Domain)
 	msg.OrganizationID = strings.TrimSpace(msg.OrganizationID)
 
-	if msg.WorkplaceFqdn == "" {
-		return fmt.Errorf("user.deleted: missing workplaceFqdn")
-	}
 	if msg.InternalEmail == "" {
 		return fmt.Errorf("user.deleted: %w: missing internalEmail", ErrMalformed)
 	}
 	if msg.OrganizationID == "" && msg.Domain == "" {
 		return fmt.Errorf("user.deleted: %w: missing organizationId or organization domain", ErrMalformed)
 	}
-
 	log.Infof("user.deleted: processing message - UserID: %s, InternalEmail: %s, WorkplaceFqdn: %s, Domain: %s, OrganizationID: %s, Reason: %s",
 		msg.UserID, msg.InternalEmail, msg.WorkplaceFqdn, msg.Domain, msg.OrganizationID, msg.Reason)
 

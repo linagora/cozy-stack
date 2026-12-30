@@ -305,6 +305,40 @@ func TestOrganizationDirectoryFlags(t *testing.T) {
 	}
 }
 
+// Dan never got an instance: his card in the directory of the organization
+// goes, and the groups are propagated again.
+func TestTheDeletionOfAUserWithoutInstanceReachesTheGroups(t *testing.T) {
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+	conf := config.GetConfig()
+	previous := conf.Contexts
+	conf.Contexts = map[string]interface{}{"no-instance": map[string]interface{}{"centralized_org_directory": true}}
+	t.Cleanup(func() { conf.Contexts = previous })
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	orgID := "no-instance" + suffix
+	org, err := lifecycle.Create(&lifecycle.Options{
+		Domain: orgID + ".local", OrgDomain: orgID + ".example", OrgID: orgID,
+		Email: "org-" + suffix + "@acme.example", PublicName: "Organization", ContextName: "no-instance",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lifecycle.Destroy(org.Domain) })
+	require.NoError(t, orgdirectory.SyncGroupCreated(testCtx(t), orgdirectory.GroupCreatedMessage{
+		OrganizationID: orgID, ID: "team", Name: "Team",
+		Members: []orgdirectory.GroupMember{{Email: "dan@acme.example", FirstName: "Dan"}},
+	}))
+	_, err = contact.FindByEmail(org, "dan@acme.example")
+	require.NoError(t, err)
+
+	body, err := json.Marshal(rabbitmq.UserDeletedMessage{InternalEmail: "dan@acme.example", OrganizationID: orgID})
+	require.NoError(t, err)
+	err = rabbitmq.NewUserDeletedHandler().Handle(testCtx(t), amqp.Delivery{Body: body})
+	// These tests run without a job system: its error shows that the
+	// propagation is asked.
+	require.ErrorContains(t, err, "organization group propagation")
+	_, err = contact.FindByEmail(org, "dan@acme.example")
+	require.ErrorIs(t, err, contact.ErrNotFound)
+}
+
 func TestDeletedFeedContactWithoutService(t *testing.T) {
 	for _, common := range []bool{false, true} {
 		t.Run(fmt.Sprintf("service=%t", common), func(t *testing.T) {

@@ -412,13 +412,39 @@ func TestSyncDeletedOrgContact(t *testing.T) {
 		require.True(t, errors.Is(err, contact.ErrNotFound))
 	})
 
-	t.Run("MissingWorkplaceFqdn", func(t *testing.T) {
-		err := rabbitmq.SyncDeletedOrgContact(testCtx(t), rabbitmq.UserDeletedMessage{
-			InternalEmail: "alice@example.com",
-			Domain:        "example.com",
+	// Dan never got an instance, but a group gave him a card. The card that
+	// points to another instance is not his.
+	t.Run("WithoutWorkplaceFqdnRemovesACardOfNoInstance", func(t *testing.T) {
+		config.UseTestFile(t)
+		testutils.NeedCouchdb(t)
+
+		suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+		orgDomain := "sync-deleted-dan-" + suffix + ".example"
+		orgID := "org-sync-deleted-dan-" + suffix
+		bob := createInstanceInOrg(t, "sync-deleted-dan-bob-"+suffix+".local", orgDomain, orgID, "bob@example.com", "Bob")
+		carol := createInstanceInOrg(t, "sync-deleted-dan-carol-"+suffix+".local", orgDomain, orgID, "carol@example.com", "Carol")
+		require.NoError(t, orgdirectory.SyncGroupCreated(testCtx(t), orgdirectory.GroupCreatedMessage{
+			OrganizationID: orgID, ID: "team", Name: "Team",
+			Members: []orgdirectory.GroupMember{{Email: "dan@example.com", FirstName: "Dan"}},
+		}))
+		_, err := contact.FindByEmail(bob, "dan@example.com")
+		require.NoError(t, err, "the group gives Dan a card")
+		cards, err := contact.FindAllByEmail(carol, "dan@example.com")
+		require.NoError(t, err)
+		require.Len(t, cards, 1)
+		cards[0].M["cozy"] = []interface{}{map[string]interface{}{"url": bob.PageURL("", nil), "primary": true}}
+		require.NoError(t, couchdb.UpdateDoc(carol, cards[0]))
+
+		err = rabbitmq.SyncDeletedOrgContact(testCtx(t), rabbitmq.UserDeletedMessage{
+			InternalEmail:  "dan@example.com",
+			OrganizationID: orgID,
 		})
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "missing workplaceFqdn")
+		require.NoError(t, err)
+
+		_, err = contact.FindAllByEmail(bob, "dan@example.com")
+		require.ErrorIs(t, err, contact.ErrNotFound, "the card of no instance goes")
+		_, err = contact.FindAllByEmail(carol, "dan@example.com")
+		require.NoError(t, err, "the card of another instance stays")
 	})
 
 	t.Run("MissingInternalEmail", func(t *testing.T) {
