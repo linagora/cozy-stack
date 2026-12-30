@@ -198,7 +198,14 @@ func TestIntents(t *testing.T) {
 			SoftwareID:   linkedAppSoftwareID,
 		}
 		require.Nil(t, oauthClient.Create(ins, oauth.SoftwareIDPrevalidated))
-		return oauthClient
+		// As the token exchange does, bind the client to the OIDC session.
+		stored, err := oauth.FindClient(ins, oauthClient.ClientID)
+		require.NoError(t, err)
+		stored.OIDCSessionID = clientName + "-sid"
+		stored.ClientID = ""
+		require.NoError(t, couchdb.UpdateDoc(ins, stored))
+		stored.ClientID = stored.CouchID
+		return stored
 	}
 	createEligibleSessionCodeToken := func(t *testing.T, clientName string) string {
 		t.Helper()
@@ -448,6 +455,25 @@ func TestIntents(t *testing.T) {
 		require.NoError(t, err)
 
 		newPickIntentRequest(e, forgedAccessToken).
+			WithQuery("force_session_id", "true").
+			Expect().Status(403)
+	})
+
+	t.Run("CreateIntentWithForcedSessionCodeRejectsClientWithoutOIDCSession", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+
+		// A linked-app client as /auth/register creates it: no OIDC session
+		oauthClient := &oauth.Client{
+			ClientName:   "test-registered-linked-app",
+			RedirectURIs: []string{"https://foobar"},
+			SoftwareID:   linkedAppSoftwareID,
+		}
+		require.Nil(t, oauthClient.Create(ins, oauth.SoftwareIDPrevalidated))
+		tok, err := ins.MakeJWT(consts.AccessTokenAudience,
+			oauthClient.ClientID, oauth.BuildLinkedAppScope(linkedAppSlug), "", time.Now())
+		require.NoError(t, err)
+
+		newPickIntentRequest(e, tok).
 			WithQuery("force_session_id", "true").
 			Expect().Status(403)
 	})
