@@ -531,10 +531,11 @@ func (m *WebappManifest) UnmarshalJSON(j []byte) error {
 	if err := json.Unmarshal(j, &m.doc); err != nil {
 		return err
 	}
-	if err := json.Unmarshal(j, &m.val); err != nil {
+	j, err := withoutFoldedKeys(j, m.doc.M, m.val)
+	if err != nil {
 		return err
 	}
-	return nil
+	return json.Unmarshal(j, &m.val)
 }
 
 // ReadManifest is part of the Manifest interface
