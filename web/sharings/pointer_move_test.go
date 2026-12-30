@@ -437,10 +437,10 @@ func TestAFolderMovedFromAnotherInstanceTellsItsPointers(t *testing.T) {
 	require.True(t, (err == nil) != (errSrc == nil), "the first pointer is on one instance only")
 }
 
-// A folder of the personal space moved to another instance leaves no drive
-// to come back to: nothing is kept, so the move back is refused and the
-// pointer stays where it arrived.
-func TestAPointerMovedWithItsFolderAcrossKeepsNoFolder(t *testing.T) {
+// A folder of the personal space moved into a drive of another instance:
+// before each pointer leaves, the stack keeps that it left the personal
+// space, so that a refusal puts it back in the folder of its app.
+func TestAPointerMovedWithAPersonalFolderAcrossKeepsThePersonalSpace(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires CouchDB")
 	}
@@ -454,22 +454,21 @@ func TestAPointerMovedWithItsFolderAcrossKeepsNoFolder(t *testing.T) {
 	second := createFileWithMime(t, eB, folderID, "B.docs-note", env.bettyToken, mime)
 	makePointer(t, env.betty, second, "second-doc")
 
-	destroyed := 0
+	kept := map[string]any{}
 	prev := sharings.DestroySource
 	sharings.DestroySource = func(fs vfs.VFS, file *vfs.FileDoc) error {
-		destroyed++
-		var kept []couchdb.JSONDoc
-		err := couchdb.GetAllDocs(env.betty, consts.PointerSyncs, &couchdb.AllDocsRequest{StartKey: "moved-out:", EndKey: "moved-out:\uffff"}, &kept)
-		if !couchdb.IsNoDatabaseError(err) {
-			require.NoError(t, err)
+		if file.Pointer != nil {
+			var doc couchdb.JSONDoc
+			id := "moved-out:" + mime + ":" + folderID + ":" + file.Pointer.ExternalID
+			require.NoError(t, couchdb.GetDoc(env.betty, consts.PointerSyncs, id, &doc), "kept before it leaves")
+			kept[file.Pointer.ExternalID] = doc.M["personal"]
 		}
-		require.Empty(t, kept, "no folder kept while the pointers move")
 		return prev(fs, file)
 	}
 	t.Cleanup(func() { sharings.DestroySource = prev })
 	postDriveMove(t, eB, desktopToken(t, env.betty), map[string]string{"dir_id": folderID},
 		map[string]string{"instance": "https://" + env.acme.Domain, "sharing_id": env.firstSharingID, "dir_id": env.productDirID})
-	require.Equal(t, 2, destroyed)
+	require.Equal(t, map[string]any{"first-doc": true, "second-doc": true}, kept)
 }
 
 // An editor moves a folder out of the drive to her instance: before each

@@ -589,7 +589,9 @@ of the copy), refuses the take-in. The `ensure` with a
 `dirId` and without `fileId` or `proof` writes back a pointer moved to
 another instance: Stack keeps for a day the folder a pointer of the
 document left, writes it back there once, for a command read after the
-move, and refuses any other folder. A live pointer of the document already
+move, and refuses any other folder. A pointer moved with its folder comes
+back at the root of the closest drive it left, or, from the personal space,
+in the folder of its app. A live pointer of the document already
 there (anywhere in the drive of the folder, or in the personal space) is
 kept alone. Stack applies these commands first in a batch: when one is
 refused, a `remove` of a `fileId` of the same document in the batch is
