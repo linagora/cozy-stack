@@ -5157,6 +5157,42 @@ func TestSharedDriveProxyPreservesEscapedPath(t *testing.T) {
 		Header("X-Received-Path").IsEqual(path)
 }
 
+func TestSharedDriveProxyRefusesPrivateOwnerAddress(t *testing.T) {
+	if testing.Short() {
+		t.Skip("the recipient instance requires CouchDB")
+	}
+	env := setupSharedDrivesEnv(t)
+	hits := make(chan string, 2)
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits <- r.URL.Path
+	}))
+	t.Cleanup(internal.Close)
+	FakeOwnerInstanceForSharing(t, env.betty, internal.URL, env.firstSharingID)
+	// Outside dev mode, safehttp refuses the loopback address of the test server
+	build.BuildMode = build.ModeProd
+	t.Cleanup(func() { build.BuildMode = build.ModeDev })
+
+	t.Run("HTTP", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+		eB.GET("/sharings/drives/"+env.firstSharingID+"/_changes").
+			WithHeader("Authorization", "Bearer "+env.bettyToken).
+			Expect().Status(http.StatusBadGateway)
+		assert.Empty(t, hits, "the proxy reached the loopback address")
+	})
+
+	t.Run("Realtime", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+		ws := eB.GET("/sharings/drives/" + env.firstSharingID + "/realtime").
+			WithWebsocketUpgrade().
+			Expect().Status(http.StatusSwitchingProtocols).
+			Websocket()
+		defer ws.Disconnect()
+		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": %q}`, env.bettyToken))
+		waitForGoroutine(t, "sharings.wsProxy", false, "the proxy has not tried the owner")
+		assert.Empty(t, hits, "the proxy reached the loopback address")
+	})
+}
+
 func TestSharedDriveShortcut(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")

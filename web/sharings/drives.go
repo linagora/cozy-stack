@@ -30,6 +30,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/crypto"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
+	"github.com/cozy/cozy-stack/pkg/safehttp"
 	"github.com/cozy/cozy-stack/web/editor"
 	"github.com/cozy/cozy-stack/web/files"
 	"github.com/cozy/cozy-stack/web/middlewares"
@@ -1837,7 +1838,8 @@ func proxyWithLinkMutationGuard(fn func(c echo.Context, inst *instance.Instance,
 			req.Header.Del(echo.HeaderCookie)
 			req.Host = u.Host
 		}
-		proxy := &httputil.ReverseProxy{Director: director}
+		// The owner can change its instance URL: refuse internal addresses
+		proxy := &httputil.ReverseProxy{Director: director, Transport: safehttp.ClientWithKeepAlive.Transport}
 		logger := inst.Logger().WithNamespace("drive-proxy").Writer()
 		defer logger.Close()
 		proxy.ErrorLog = log.New(logger, "", 0)

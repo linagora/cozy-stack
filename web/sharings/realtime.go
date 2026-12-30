@@ -18,6 +18,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/jsonapi"
 	"github.com/cozy/cozy-stack/pkg/realtime"
+	"github.com/cozy/cozy-stack/pkg/safehttp"
 	"github.com/cozy/cozy-stack/web/middlewares"
 	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
@@ -542,7 +543,10 @@ func wsProxy(c echo.Context, inst *instance.Instance, s *sharing.Sharing, token 
 			Path:   fmt.Sprintf("/sharings/drives/%s/realtime", s.SID),
 		}
 
-		ownerWS, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL.String(), nil)
+		// The owner can change its instance URL: refuse internal addresses
+		dialer := *websocket.DefaultDialer
+		dialer.NetDialContext = safehttp.DialContext
+		ownerWS, _, err := dialer.DialContext(ctx, wsURL.String(), nil)
 		if err != nil {
 			if ctx.Err() == nil { // not a client that left during the dial
 				log.Errorf("wsProxy: failed to dial owner %s: %s", wsURL.String(), err)

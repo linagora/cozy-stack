@@ -8,6 +8,7 @@
 package safehttp
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -101,6 +102,12 @@ var transportWithKeepAlive = &http.Transport{
 // moving a Cozy.
 var ClientWithKeepAlive = &http.Client{
 	Transport: transportWithKeepAlive,
+}
+
+// DialContext dials with the checks of the safe clients, for the connections
+// made without them, like websockets.
+func DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return safeDialer.DialContext(ctx, network, address)
 }
 
 func safeControl(network string, address string, conn syscall.RawConn) error {
