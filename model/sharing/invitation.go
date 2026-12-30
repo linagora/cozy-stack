@@ -31,21 +31,28 @@ import (
 // mail-not-sent status (owner only). The members of a drive on this stack who
 // trust the owner are left to the batch (ADR 014).
 func (s *Sharing) SendInvitations(inst *instance.Instance, perms *permission.Permission) error {
-	return s.sendInvitations(inst, perms, true)
+	return s.sendInvitations(inst, perms, nil)
 }
 
-func (s *Sharing) sendInvitations(inst *instance.Instance, perms *permission.Permission, markLocal bool) error {
+// sendInvitations sends the invitations of the members with the states in
+// only. With no states, it marks the members for the batch and invites the
+// others.
+func (s *Sharing) sendInvitations(inst *instance.Instance, perms *permission.Permission, only map[string]bool) error {
 	if !s.Owner {
 		return ErrInvalidSharing
 	}
 	if len(s.Members) != len(s.Credentials)+1 {
 		return ErrInvalidSharing
 	}
-	if markLocal {
+	if only == nil {
 		if err := s.markLocalMembers(inst); err != nil {
 			inst.Logger().WithNamespace("sharing").
 				Warnf("No batch for the members of %s: %s", s.SID, err)
 		}
+	}
+	leftOut := func(i int) bool {
+		c := s.Credentials[i-1]
+		return c.BatchPending || (only != nil && !only[c.State])
 	}
 	sharer, desc := s.getSharerAndDescription(inst)
 	canSendShortcut := s.Rules[0].DocType != consts.BitwardenOrganizations
@@ -54,7 +61,7 @@ func (s *Sharing) sendInvitations(inst *instance.Instance, perms *permission.Per
 	if s.Drive {
 		var indexes []int
 		for i, m := range s.Members {
-			if i > 0 && m.Status == MemberStatusMailNotSent && m.Instance != "" && !s.Credentials[i-1].BatchPending {
+			if i > 0 && m.Status == MemberStatusMailNotSent && m.Instance != "" && !leftOut(i) {
 				indexes = append(indexes, i)
 			}
 		}
@@ -73,7 +80,7 @@ func (s *Sharing) sendInvitations(inst *instance.Instance, perms *permission.Per
 	g, _ := errgroup.WithContext(context.Background())
 	for i := range s.Members {
 		m := &s.Members[i]
-		if i == 0 || m.Status != MemberStatusMailNotSent || s.Credentials[i-1].BatchPending { // i == 0 is for the owner
+		if i == 0 || m.Status != MemberStatusMailNotSent || leftOut(i) { // i == 0 is for the owner
 			continue
 		}
 		state := s.Credentials[i-1].State

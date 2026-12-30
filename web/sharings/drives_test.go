@@ -25,6 +25,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/model/session"
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -2485,11 +2486,10 @@ func TestDriveAutoAcceptTrusted(t *testing.T) {
 	assertSharedDriveRedirectLocation(t, location, sharingID)
 }
 
-func TestDriveAutoAcceptSameOrganizationWithPort(t *testing.T) {
-	if testing.Short() {
-		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
-	}
-
+// sameOrganizationDrive returns a drive whose recipient is on the owner's
+// stack and in its organization, once the batch has accepted it.
+func sameOrganizationDrive(t *testing.T) (*driveAutoAcceptEnv, string) {
+	t.Helper()
 	env := setupDriveAutoAcceptEnv(t, 0)
 	config.GetConfig().Contexts[config.DefaultInstanceContext] = map[string]interface{}{
 		"common_contacts": true,
@@ -2527,6 +2527,15 @@ func TestDriveAutoAcceptSameOrganizationWithPort(t *testing.T) {
 	waitForDriveSharingReadyOnOwner(t, env.eOwner, env.ownerAppToken, sharingID)
 	waitForDriveSharingActiveOnRecipient(t, env.recipientInstance, sharingID)
 	require.False(t, hasAutoAcceptJobForSharing(env.recipientInstance, sharingID))
+	return env, sharingID
+}
+
+func TestDriveAutoAcceptSameOrganizationWithPort(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	env, sharingID := sameOrganizationDrive(t)
 
 	recipientSharing, err := sharing.FindSharing(env.recipientInstance, sharingID)
 	require.NoError(t, err)
@@ -2546,6 +2555,51 @@ func TestDriveAutoAcceptSameOrganizationWithPort(t *testing.T) {
 	contacts, err := contact.FindAllByEmail(env.recipientInstance, "owner@example.com")
 	require.ErrorIs(t, err, contact.ErrNotFound)
 	require.Empty(t, contacts)
+}
+
+func TestDriveBatchFinishesAMemberSavedOnTheOwner(t *testing.T) {
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+
+	env, sharingID := sameOrganizationDrive(t)
+	owner, recipient := env.ownerInstance, env.recipientInstance
+	first, err := sharing.FindSharing(owner, sharingID)
+	require.NoError(t, err)
+	before, err := sharing.FindSharing(recipient, sharingID)
+	require.NoError(t, err)
+
+	// A run that stopped after the owner saved the answer: the recipient has
+	// only the request, and the owner still has the mark.
+	stopped := *before
+	stopped.Active = false
+	stopped.Credentials = []sharing.Credentials{{State: before.Credentials[0].State, DriveToken: before.Credentials[0].DriveToken}}
+	require.NoError(t, couchdb.UpdateDoc(recipient, &stopped))
+	first.Credentials[0].BatchPending = true
+	require.NoError(t, couchdb.UpdateDoc(owner, first))
+
+	msg := sharing.BatchAcceptMessage{SharingID: sharingID}
+	require.NoError(t, sharing.AcceptLocalMembers(context.Background(), owner, msg))
+
+	again, err := sharing.FindSharing(owner, sharingID)
+	require.NoError(t, err)
+	after, err := sharing.FindSharing(recipient, sharingID)
+	require.NoError(t, err)
+	assert.False(t, again.Credentials[0].BatchPending)
+	assert.True(t, after.Active)
+	assert.Equal(t, before.ShortcutID, after.ShortcutID)
+	// New clients on both sides, each held by the other side
+	assert.NotEqual(t, first.Credentials[0].InboundClientID, again.Credentials[0].InboundClientID)
+	assert.NotEqual(t, before.Credentials[0].InboundClientID, after.Credentials[0].InboundClientID)
+	assert.Equal(t, again.Credentials[0].Client.ClientID, after.Credentials[0].InboundClientID)
+	assert.Equal(t, after.Credentials[0].Client.ClientID, again.Credentials[0].InboundClientID)
+	assert.Empty(t, again.Credentials[0].PreviousInboundClientIDs)
+	// and the old ones deleted
+	_, err = oauth.FindClient(owner, first.Credentials[0].InboundClientID)
+	assert.True(t, couchdb.IsNotFoundError(err), "old client on the owner: %v", err)
+	_, err = oauth.FindClient(recipient, before.Credentials[0].InboundClientID)
+	assert.True(t, couchdb.IsNotFoundError(err), "old client on the recipient: %v", err)
+	assert.False(t, hasAutoAcceptJobForSharing(recipient, sharingID))
 }
 
 func TestCheckSharingsSharedDriveE2E(t *testing.T) {
