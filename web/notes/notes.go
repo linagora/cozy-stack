@@ -469,10 +469,19 @@ func UploadImage(c echo.Context) error {
 		return jsonapi.BadRequest(errors.New("Upload has failed"))
 	}
 
-	// Manage the content upload
-	_, err = io.Copy(upload, c.Request().Body)
-	if cerr := upload.Close(); cerr != nil && (err == nil || errors.Is(err, io.ErrUnexpectedEOF)) {
-		err = cerr
+	// Manage the content upload. A chunked body has no Content-Length: cap the
+	// bytes read too, and keep nothing of a cut or oversize upload.
+	body := http.MaxBytesReader(c.Response(), c.Request().Body, note.MaxImageWeight)
+	if _, err = io.Copy(upload, body); err != nil {
+		if aerr := upload.Abort(err); aerr != nil {
+			inst.Logger().WithNamespace("notes").Warnf("Cannot abort the image upload: %s", aerr)
+		}
+	} else {
+		err = upload.Close()
+	}
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		return jsonapi.Errorf(http.StatusRequestEntityTooLarge, "%s", vfs.ErrMaxFileSize)
 	}
 	if err != nil {
 		inst.Logger().WithNamespace("notes").Infof("Image upload has failed: %s", err)

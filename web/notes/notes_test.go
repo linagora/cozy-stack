@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/note"
+	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/realtime"
@@ -880,6 +882,31 @@ func TestNotes(t *testing.T) {
 			Expect().Status(413)
 	})
 
+	t.Run("UploadImageTooBigWithoutContentLength", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		require.Zero(t, inst.DiskQuota())
+
+		before, err := note.GetImages(inst, noteID)
+		require.NoError(t, err)
+		thumbsDir := path.Join(config.FsURL().Path, inst.DirName(), vfs.ThumbsDirName, noteID[:4], noteID)
+		thumbsBefore, err := os.ReadDir(thumbsDir)
+		require.NoError(t, err)
+
+		e.POST("/notes/"+noteID+"/images").
+			WithQuery("Name", "huge.png").
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "image/png").
+			WithChunked(io.LimitReader(zeroReader{}, note.MaxImageWeight+1)).
+			Expect().Status(413)
+
+		after, err := note.GetImages(inst, noteID)
+		require.NoError(t, err)
+		assert.Len(t, after, len(before))
+		thumbsAfter, err := os.ReadDir(thumbsDir)
+		require.NoError(t, err)
+		assert.Len(t, thumbsAfter, len(thumbsBefore))
+	})
+
 	t.Run("CopyImage", func(t *testing.T) {
 		e := testutils.CreateTestClient(t, ts.URL)
 
@@ -1183,4 +1210,11 @@ func assertInitialNote(t *testing.T, obj *httpexpect.Object) {
 	meta.HasValue("version", 0)
 	meta.Value("schema").Object().NotEmpty()
 	meta.Value("content").Object().NotEmpty()
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
 }

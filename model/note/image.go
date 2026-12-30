@@ -107,6 +107,17 @@ func (u *ImageUpload) Write(p []byte) (int, error) {
 	return u.thumb.Write(p)
 }
 
+// Abort discards an upload that has failed: no image is stored. Call it
+// instead of Close, never both.
+func (u *ImageUpload) Abort(err error) error {
+	if u.meta != nil {
+		(*u.meta).Abort(err)
+	}
+	// The thumb Abort leaves an empty marker meant for photo thumbnails.
+	formats := []string{consts.NoteImageOriginalFormat}
+	return errors.Join(u.thumb.Abort(), u.inst.ThumbsFS().RemoveNoteThumb(u.Image.ID(), formats))
+}
+
 // Close is called to finalize an upload.
 func (u *ImageUpload) Close() error {
 	lock := u.inst.NotesLock()
