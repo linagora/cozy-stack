@@ -250,7 +250,7 @@ func TestEachCallerFailsWhenTheTraceCannotBeWritten(t *testing.T) {
 			inst, s, events := drivePointerSharing(t)
 			daveAt(t, inst, s)
 			write := sharing.WriteDriveMemberTrace
-			sharing.WriteDriveMemberTrace = func(*instance.Instance, *sharing.Sharing, sharing.MemberChange, sharing.Member, time.Time) error {
+			sharing.WriteDriveMemberTrace = func(*instance.Instance, *sharing.Sharing, sharing.MemberChange, sharing.Member, string, time.Time) error {
 				return down
 			}
 			t.Cleanup(func() { sharing.WriteDriveMemberTrace = write })

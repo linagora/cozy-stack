@@ -26,8 +26,9 @@ const (
 // there never fails the sharing. at is when the change was saved: the side
 // service orders the changes of a member by it, and a list of the drive read
 // before the save is older. traced names the event: the time of its trace,
-// or at when it has none.
-var OnDriveMemberChange func(inst *instance.Instance, s *Sharing, change MemberChange, m Member, traced, at time.Time)
+// or at when it has none. previous is the former e-mail of a member whose
+// e-mail changed, told with her row under the new one.
+var OnDriveMemberChange func(inst *instance.Instance, s *Sharing, change MemberChange, m Member, previous string, traced, at time.Time)
 
 // DriveHoldsPointers tells if a drive holds a pointer of a side service that
 // an app of the instance declares. The package of the pointers sets it.
@@ -69,7 +70,7 @@ func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChang
 	}
 	for _, c := range changes {
 		if stillSaved(saved, c) {
-			OnDriveMemberChange(inst, s, c.change, c.told, at, at)
+			OnDriveMemberChange(inst, s, c.change, c.told, c.previous, at, at)
 		}
 	}
 }
@@ -96,7 +97,7 @@ func stillSaved(saved *Sharing, c driveMemberChange) bool {
 // told: it is told again until RabbitMQ confirms it. The operation fails when
 // it fails, so a loss is never done untraced. The package of the pointers
 // sets it.
-var WriteDriveMemberTrace func(inst *instance.Instance, s *Sharing, change MemberChange, m Member, at time.Time) error
+var WriteDriveMemberTrace func(inst *instance.Instance, s *Sharing, change MemberChange, m Member, previous string, at time.Time) error
 
 // driveMemberLoss is what is told when an entry of a drive loses its access
 // or its writing: none when nothing is told.
@@ -106,8 +107,9 @@ type driveMemberLoss struct {
 }
 
 type driveMemberChange struct {
-	change MemberChange
-	told   Member
+	change   MemberChange
+	told     Member
+	previous string
 }
 
 // traceDriveMemberLoss reads, before the entry at index is revoked or made
@@ -127,7 +129,7 @@ func (s *Sharing) traceDriveMemberLoss(inst *instance.Instance, index int, revok
 	loss := &driveMemberLoss{changes: driveMemberDiff(s.driveMemberRows(), after.driveMemberRows()), at: time.Now().UTC()}
 	if WriteDriveMemberTrace != nil {
 		for _, c := range loss.changes {
-			if err := WriteDriveMemberTrace(inst, s, c.change, c.told, loss.at); err != nil {
+			if err := WriteDriveMemberTrace(inst, s, c.change, c.told, c.previous, loss.at); err != nil {
 				return nil, err
 			}
 		}
@@ -142,7 +144,7 @@ func (s *Sharing) tellDriveMemberLoss(inst *instance.Instance, loss *driveMember
 	}
 	at := time.Now().UTC()
 	for _, c := range loss.changes {
-		OnDriveMemberChange(inst, s, c.change, c.told, loss.at, at)
+		OnDriveMemberChange(inst, s, c.change, c.told, c.previous, loss.at, at)
 	}
 }
 
@@ -244,16 +246,16 @@ func driveMemberDiff(before, after []driveMemberRow) []driveMemberChange {
 		if !inAfter[b.key] {
 			told := b.told
 			told.Status = MemberStatusRevoked
-			changes = append(changes, driveMemberChange{MemberRemoved, told})
+			changes = append(changes, driveMemberChange{change: MemberRemoved, told: told})
 		}
 	}
 	for _, a := range after {
 		i, ok := inBefore[a.key]
 		switch {
 		case !ok:
-			changes = append(changes, driveMemberChange{MemberAdded, a.told})
+			changes = append(changes, driveMemberChange{change: MemberAdded, told: a.told})
 		case before[i].told.ReadOnly != a.told.ReadOnly || DriveMemberKey(&Member{Instance: before[i].told.Instance}) != DriveMemberKey(&Member{Instance: a.told.Instance}):
-			changes = append(changes, driveMemberChange{MemberUpdated, a.told})
+			changes = append(changes, driveMemberChange{change: MemberUpdated, told: a.told})
 		}
 	}
 	return changes

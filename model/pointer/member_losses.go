@@ -87,7 +87,7 @@ func lossTraceID(eventID string) string { return lossPrefix + eventID }
 
 // traceMemberLoss writes the trace and its first check. A revocation on trash
 // gives a partial instance: the trace goes on the whole one.
-func traceMemberLoss(inst *instance.Instance, s *sharing.Sharing, change sharing.MemberChange, m sharing.Member, at time.Time) error {
+func traceMemberLoss(inst *instance.Instance, s *sharing.Sharing, change sharing.MemberChange, m sharing.Member, previous string, at time.Time) error {
 	full, err := lifecycle.GetInstance(inst.Domain)
 	if err != nil {
 		return err
@@ -95,6 +95,7 @@ func traceMemberLoss(inst *instance.Instance, s *sharing.Sharing, change sharing
 	id := memberEventID(s.SID, &m, change, at)
 	loss := &memberLoss{DocID: lossTraceID(id), EventID: id, Type: memberEventTypes[change], At: at,
 		Member: memberDataOf(full, s, m)}
+	loss.Member.PreviousEmail = previous
 	if err := couchdb.CreateNamedDocWithDB(full, loss); err != nil && !couchdb.IsConflictError(err) {
 		return err
 	}

@@ -36,8 +36,8 @@ func TestARemovalIsDatedAfterAListReadBeforeItIsSaved(t *testing.T) {
 		return nil
 	})}
 	write := sharing.WriteDriveMemberTrace
-	sharing.WriteDriveMemberTrace = func(inst *instance.Instance, s *sharing.Sharing, change sharing.MemberChange, m sharing.Member, at time.Time) error {
-		if err := write(inst, s, change, m, at); err != nil {
+	sharing.WriteDriveMemberTrace = func(inst *instance.Instance, s *sharing.Sharing, change sharing.MemberChange, m sharing.Member, previous string, at time.Time) error {
+		if err := write(inst, s, change, m, previous, at); err != nil {
 			return err
 		}
 		return h.Handle(context.Background(), amqp.Delivery{RoutingKey: RoutingKeyDescribe, UserId: testSender,

@@ -51,7 +51,7 @@ func TestDriveMemberEvents(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, holds)
 	now := time.Now().UTC()
-	sharing.OnDriveMemberChange(inst, s, sharing.MemberRemoved, bob, now, now)
+	sharing.OnDriveMemberChange(inst, s, sharing.MemberRemoved, bob, "", now, now)
 	events := memberEvents(t, inst)
 	require.Len(t, events, 1)
 	removed := events[0]
@@ -81,7 +81,7 @@ func TestDriveMemberEvents(t *testing.T) {
 	}, event.Data)
 
 	// A member named by neither her instance nor her e-mail tells nothing.
-	sharing.OnDriveMemberChange(inst, s, sharing.MemberAdded, sharing.Member{Status: sharing.MemberStatusReady}, now, now)
+	sharing.OnDriveMemberChange(inst, s, sharing.MemberAdded, sharing.Member{Status: sharing.MemberStatusReady}, "", now, now)
 	require.Len(t, memberEvents(t, inst), 1)
 
 	// Once pushed, the event is published even when the drive is gone since.

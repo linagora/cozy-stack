@@ -34,16 +34,19 @@ type memberData struct {
 	Drive     bool   `json:"drive"`
 	// Member is the URL of the instance of the member, absent before she
 	// accepts.
-	Member   string `json:"member,omitempty"`
-	Email    string `json:"email,omitempty"`
-	ReadOnly bool   `json:"read_only"`
-	Status   string `json:"status"`
+	Member string `json:"member,omitempty"`
+	Email  string `json:"email,omitempty"`
+	// PreviousEmail is the former e-mail of a member whose e-mail changed: the
+	// side service moves her row to the new one.
+	PreviousEmail string `json:"previous_email,omitempty"`
+	ReadOnly      bool   `json:"read_only"`
+	Status        string `json:"status"`
 }
 
 // memberChanged pushes the job that publishes the change of a member of a
 // shared drive: the side service gives its members the documents of the
 // drive.
-func memberChanged(inst *instance.Instance, s *sharing.Sharing, change sharing.MemberChange, m sharing.Member, traced, at time.Time) {
+func memberChanged(inst *instance.Instance, s *sharing.Sharing, change sharing.MemberChange, m sharing.Member, previous string, traced, at time.Time) {
 	log := inst.Logger().WithNamespace("pointer")
 	// Named by neither, nobody could tell whose event it is.
 	if m.Instance == "" && m.Email == "" {
@@ -53,6 +56,7 @@ func memberChanged(inst *instance.Instance, s *sharing.Sharing, change sharing.M
 	// took a right away.
 	id := memberEventID(s.SID, &m, change, traced)
 	data := memberDataOf(inst, s, m)
+	data.PreviousEmail = previous
 	msg := &eventMessage{ID: id, Type: memberEventTypes[change], Time: at, Member: &data}
 	raw, err := job.NewMessage(msg)
 	if err == nil {

@@ -91,16 +91,16 @@ func quadraticDriveMemberDiff(before, after []driveMemberRow) []driveMemberChang
 		if !slices.ContainsFunc(after, func(a driveMemberRow) bool { return a.key == b.key }) {
 			told := b.told
 			told.Status = MemberStatusRevoked
-			changes = append(changes, driveMemberChange{MemberRemoved, told})
+			changes = append(changes, driveMemberChange{change: MemberRemoved, told: told})
 		}
 	}
 	for _, a := range after {
 		i := slices.IndexFunc(before, func(b driveMemberRow) bool { return b.key == a.key })
 		switch {
 		case i < 0:
-			changes = append(changes, driveMemberChange{MemberAdded, a.told})
+			changes = append(changes, driveMemberChange{change: MemberAdded, told: a.told})
 		case before[i].told.ReadOnly != a.told.ReadOnly || DriveMemberKey(&Member{Instance: before[i].told.Instance}) != DriveMemberKey(&Member{Instance: a.told.Instance}):
-			changes = append(changes, driveMemberChange{MemberUpdated, a.told})
+			changes = append(changes, driveMemberChange{change: MemberUpdated, told: a.told})
 		}
 	}
 	return changes

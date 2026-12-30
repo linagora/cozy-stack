@@ -36,7 +36,7 @@ func TestDriveMemberChangedOnTheOwnerOfADrive(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 	var changes []MemberChange
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _, _ time.Time) {
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ string, _, _ time.Time) {
 		changes = append(changes, change)
 	}
 	t.Cleanup(func() { OnDriveMemberChange = nil })
@@ -64,7 +64,7 @@ func TestDriveMemberChangedOnlyForAMemberWhoAccepted(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 	var changes []MemberChange
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _, _ time.Time) {
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ string, _, _ time.Time) {
 		changes = append(changes, change)
 	}
 	t.Cleanup(func() { OnDriveMemberChange = nil })
@@ -88,7 +88,9 @@ func TestAMemberChangeIsDatedBeforeTheReadOfThePointers(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 	var at, readEnd time.Time
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, _ MemberChange, _ Member, _, when time.Time) { at = when }
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, _ MemberChange, _ Member, _ string, _, when time.Time) {
+		at = when
+	}
 	DriveHoldsPointers = func(*instance.Instance, *Sharing) (bool, error) {
 		time.Sleep(100 * time.Millisecond)
 		readEnd = time.Now()
@@ -107,7 +109,7 @@ func TestAWritingGivenBackIsToldWithoutThePointers(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 	var told []Member
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _, _ time.Time) {
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _ string, _, _ time.Time) {
 		require.Equal(t, MemberUpdated, change)
 		told = append(told, m)
 	}
@@ -131,7 +133,7 @@ func TestALossIsToldWithoutThePointers(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 	var changes []MemberChange
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _, _ time.Time) {
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ string, _, _ time.Time) {
 		changes = append(changes, change)
 	}
 	read := 0
@@ -158,7 +160,7 @@ type toldChange struct {
 func recordTold(t *testing.T) *[]toldChange {
 	t.Helper()
 	var told []toldChange
-	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _, _ time.Time) {
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _ string, _, _ time.Time) {
 		told = append(told, toldChange{change, m.Email, m.ReadOnly, m.Status, DriveMemberKey(&Member{Instance: m.Instance})})
 	}
 	t.Cleanup(func() { OnDriveMemberChange = nil })
@@ -211,7 +213,7 @@ func TestALossIsNeverDoneUntraced(t *testing.T) {
 	told := recordTold(t)
 	down := errors.New("couchdb is down")
 	var traced []MemberChange
-	WriteDriveMemberTrace = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ time.Time) error {
+	WriteDriveMemberTrace = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _ string, _ time.Time) error {
 		traced = append(traced, change)
 		return down
 	}
