@@ -778,14 +778,32 @@ Example payload for `b2b/domain.user.deleted`:
   "workplaceFqdn": "alice.example.twake.app",
   "internalEmail": "alice@example.com",
   "reason": "user deleted",
+  "reasonCode": "member_deleted",
   "organizationId": "org-uuid-123",
   "userId": "alice",
   "domain": "example.com"
 }
 ```
 
-The delete handler removes the single matching contact found by `internalEmail`
-when `metadata.external` is true. 
+On each other instance of the organization, the delete handler looks for the
+external contacts of the user: the one found by `internalEmail`, and those
+whose Cozy URL is the instance of `workplaceFqdn`, as a change of email
+leaves the former one on the contacts. With `centralized_org_directory`, the
+Cozy URL is searched in the organization instance only, where the contacts
+are written.
+
+- A contact that points to another instance is kept, as is a contact the
+  CardDAV feed wrote while `common_contacts` is enabled. A contact that
+  points to the deleted instance, or to none, is removed.
+- A user who never got an instance comes without `workplaceFqdn`: only her
+  contacts that point to no instance, given by a group, are removed.
+- When the organization has no instance on this stack, a message whose
+  `reasonCode` is `organization_deleted` is acknowledged, as the instances
+  of a deleted organization go with its members. Any other goes back to the
+  queue, then to the dead letter queue after its delivery limit. The queue
+  has a single active consumer, so the message comes back to the same stack:
+  each stack reading a broker needs its own queue.
+- The groups of the organization are propagated again after the removal.
 
 Example payload for `b2b.group.created`:
 
