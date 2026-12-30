@@ -533,11 +533,12 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 			}
 			leftDrives[f.DirID] = left
 		}
-		// Without the drive kept, a move refused by the app would lose the
+		// Without the place kept, a move refused by the app would lose the
 		// pointer on both instances.
 		var recorded error
 		switch {
 		case left == nil:
+			// The drive above is unknown: nothing is kept.
 			recorded = pointer.RecordMovedOutWithFolder(srcInst, f, "", srcToDstDirID)
 		case *left == "":
 			recorded = pointer.RecordMovedOutOfPersonalFolder(srcInst, f, srcToDstDirID)

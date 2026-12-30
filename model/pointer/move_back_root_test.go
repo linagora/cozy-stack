@@ -248,7 +248,7 @@ func TestAPointerMovedWithItsFolderStaysWhereItArrivedWithoutItsRoot(t *testing.
 		refusedWhileItMoves(t, inst, innerRoot)
 	})
 
-	t.Run("the folder is in no drive", func(t *testing.T) {
+	t.Run("the drive above is unknown", func(t *testing.T) {
 		inst := pointerInstance(t)
 		plans, err := vfs.Mkdir(inst.VFS(), "/Plans", nil)
 		require.NoError(t, err)
