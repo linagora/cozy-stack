@@ -463,6 +463,10 @@ func (s *Sharing) SyncFile(inst *instance.Instance, target *FileDocWithRevisions
 	if len(target.MD5Sum) == 0 {
 		return nil, vfs.ErrInvalidHash
 	}
+	// The upload of the content reuses this target, so this check covers it too
+	if err := vfs.CheckFileName(target.DocName); err != nil {
+		return nil, err
+	}
 	sid := consts.Files + "/" + target.DocID
 	mu := config.Lock().ReadWrite(inst, "shared/"+sid)
 	if err := mu.Lock(); err != nil {

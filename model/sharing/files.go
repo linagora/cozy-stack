@@ -1099,6 +1099,9 @@ func (s *Sharing) getDirDocFromInstance(inst *instance.Instance, m *Member, cred
 	if err = json.NewDecoder(res.Body).Decode(&doc); err != nil {
 		return nil, err
 	}
+	if err = vfs.CheckFileName(doc.DocName); err != nil {
+		return nil, err
+	}
 	return doc, nil
 }
 
@@ -1165,6 +1168,9 @@ func extractNameAndIndexer(inst *instance.Instance, target map[string]interface{
 		inst.Logger().WithNamespace("replicator").
 			Warnf("Missing name for directory %#v", target)
 		return "", nil, ErrInternalServerError
+	}
+	if err := vfs.CheckFileName(name); err != nil {
+		return "", nil, err
 	}
 	rev, ok := target["_rev"].(string)
 	if !ok {

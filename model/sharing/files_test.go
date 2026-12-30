@@ -503,6 +503,66 @@ func TestFiles(t *testing.T) {
 		}
 	})
 
+	t.Run("ReplicatedNamesAreChecked", func(t *testing.T) {
+		s := Sharing{
+			SID: uuidv7(),
+			Rules: []Rule{
+				{
+					Title:   "Test replicated names",
+					DocType: consts.Files,
+					Values:  []string{uuidv7()},
+				},
+			},
+		}
+		fs := inst.VFS()
+		const rev1, rev2 = "4fff5291a41bf1f493460d2070694c5a", "96c72d35f3ad802484a61df501b0f1bb"
+		const dirPath = "/Tree Shared with me/Test replicated names/Folder"
+		dirID := uuidv7()
+		require.NoError(t, s.CreateDir(inst, map[string]interface{}{
+			"_id":        dirID,
+			"_rev":       "1-" + rev1,
+			"_revisions": map[string]interface{}{"start": float64(1), "ids": []interface{}{rev1}},
+			"name":       "Folder",
+		}, resolveResolution))
+
+		file, err := vfs.NewFileDoc("file.txt", dirID, 0, nil, "text/plain", "text", time.Now(), false, false, false, nil)
+		require.NoError(t, err)
+		upload, err := fs.CreateFile(file, nil)
+		require.NoError(t, err)
+		require.NoError(t, upload.Close())
+		file, err = fs.FileByID(file.ID())
+		require.NoError(t, err)
+		require.NotEmpty(t, file.MD5Sum)
+
+		// A file renamed by the other member
+		renamed := file.Clone().(*vfs.FileDoc)
+		renamed.DocName = "../../Escaped.txt"
+		renamed.DocRev = "2-" + rev2
+		revs := RevsStruct{Start: 2, IDs: []string{rev2, strings.SplitN(file.Rev(), "-", 2)[1]}}
+		_, err = s.SyncFile(inst, &FileDocWithRevisions{FileDoc: renamed, Revisions: revs})
+		assert.ErrorIs(t, err, vfs.ErrIllegalFilename)
+		file, err = fs.FileByID(file.ID())
+		require.NoError(t, err)
+		assert.Equal(t, "file.txt", file.DocName)
+		pth, err := file.Path(fs)
+		require.NoError(t, err)
+		assert.Equal(t, dirPath+"/file.txt", pth)
+
+		// A folder renamed by the other member
+		err = s.ApplyBulkFiles(inst, DocsList{{
+			"_id":        dirID,
+			"_rev":       "2-" + rev2,
+			"_revisions": map[string]interface{}{"start": float64(2), "ids": []interface{}{rev2, rev1}},
+			"type":       consts.DirType,
+			"name":       "../../Escaped",
+		}})
+		assert.ErrorIs(t, err, vfs.ErrIllegalFilename)
+		dir, err := fs.DirByID(dirID)
+		require.NoError(t, err)
+		assert.Equal(t, "Folder", dir.DocName)
+		assert.Equal(t, dirPath, dir.Fullpath)
+	})
+
 	t.Run("ReplicationInATrashedDir", func(t *testing.T) {
 		s := Sharing{
 			SID: uuidv7(),
