@@ -39,7 +39,7 @@ func RecordMovedOut(inst *instance.Instance, file *vfs.FileDoc) error {
 		return err
 	}
 	// A drive kept by a folder move that failed goes: this folder stays.
-	return writeMovedOut(inst, movedOutID(file.Mime, file.DirID, file.Pointer.ExternalID), "")
+	return writeMovedOut(inst, movedOutID(file.Mime, file.DirID, file.Pointer.ExternalID), "", false)
 }
 
 // RecordMovedOutWithFolder keeps, for a pointer moved with its folder to
@@ -69,12 +69,24 @@ func RecordMovedOutWithFolder(inst *instance.Instance, file *vfs.FileDoc, drive 
 	if _, gone := moved[root]; gone {
 		return forgetMovedOut(inst, id)
 	}
-	return writeMovedOut(inst, id, drive)
+	return writeMovedOut(inst, id, drive, false)
+}
+
+// RecordMovedOutOfPersonalFolder keeps, for a pointer moved with its folder
+// from the personal space to another instance, that it left the personal
+// space: the move destroys its folders, so the side service puts it back in
+// the folder of its app. The move route writes it before it destroys the
+// file, and fails without it.
+func RecordMovedOutOfPersonalFolder(inst *instance.Instance, file *vfs.FileDoc) error {
+	if !config.GetConfig().PointerCommands || !isRenamePointer(file.Pointer) {
+		return nil
+	}
+	return writeMovedOut(inst, movedOutID(file.Mime, file.DirID, file.Pointer.ExternalID), "", true)
 }
 
 // writeMovedOut keeps the folder left now, with the drive left with its
-// folder, if any.
-func writeMovedOut(inst *instance.Instance, id, drive string) error {
+// folder, if any, or whether it left the personal space with its folder.
+func writeMovedOut(inst *instance.Instance, id, drive string, personal bool) error {
 	doc, err := readSyncDoc(inst, id)
 	if err != nil {
 		return err
@@ -85,9 +97,13 @@ func writeMovedOut(inst *instance.Instance, id, drive string) error {
 	doc.Type = consts.PointerSyncs
 	doc.M["asOf"] = time.Now().UTC().Format(time.RFC3339Nano)
 	delete(doc.M, "drive")
+	delete(doc.M, "personal")
 	delete(doc.M, "taken")
 	if drive != "" {
 		doc.M["drive"] = drive
+	}
+	if personal {
+		doc.M["personal"] = true
 	}
 	if doc.Rev() != "" {
 		return couchdb.UpdateDoc(inst, doc)
@@ -105,11 +121,13 @@ func PurgeMovedOut(inst *instance.Instance) error {
 }
 
 // movedOut is what the move kept for the document: when it left, the drive
-// it left with its folder, if so, and the asOf of the move back that used it.
+// it left with its folder, or whether it left the personal space with its
+// folder, and the asOf of the move back that used it.
 type movedOut struct {
-	left  time.Time
-	drive string
-	taken string
+	left     time.Time
+	drive    string
+	personal bool
+	taken    string
 }
 
 // readMovedOut reads what the move kept for the document. An unreadable date
@@ -124,8 +142,9 @@ func readMovedOut(inst *instance.Instance, id string) (movedOut, error) {
 		return movedOut{}, nil
 	}
 	drive, _ := doc.M["drive"].(string)
+	personal, _ := doc.M["personal"].(bool)
 	taken, _ := doc.M["taken"].(string)
-	return movedOut{left: left, drive: drive, taken: taken}, nil
+	return movedOut{left: left, drive: drive, personal: personal, taken: taken}, nil
 }
 
 // ownedDriveRoot is the root folder of an active drive the instance owns.
@@ -222,13 +241,15 @@ func isMoveBackAcross(it *BatchItem) bool {
 // applyMoveBackAcross writes the pointer back in the folder it left for
 // another instance, when the stack kept that folder for the document less
 // than a day ago and before the command was read, and drops the folder kept.
-// A pointer moved with its folder goes to the root of the drive it left.
+// A pointer moved with its folder goes to the root of the drive it left, or,
+// from the personal space, to the folder of its app.
 // A live pointer of the document already there (anywhere in the drive of the
 // folder, or in the personal space) is kept alone.
 // Another folder, or one gone, in the trash or in no known place, refuses the
 // command: handleBatch then keeps the pointer on the other instance.
 func (r *batchRun) applyMoveBackAcross(inst *instance.Instance, b *Batch, it *BatchItem) error {
-	if _, err := r.pointerApp(inst, b.Mime); err != nil {
+	slug, err := r.pointerApp(inst, b.Mime)
+	if err != nil {
 		return err
 	}
 	mu := config.Lock().LongOperation(inst, "pointers")
@@ -254,25 +275,29 @@ func (r *batchRun) applyMoveBackAcross(inst *instance.Instance, b *Batch, it *Ba
 	}
 	left := rec.left
 	dirID := it.DirID
-	if rec.drive != "" {
-		// Moved with its folder, which the move destroys: it comes back at
-		// the root of the drive it left.
-		if dirID, err = ownedDriveRoot(inst, rec.drive); err != nil {
+	var dir *vfs.DirDoc
+	place := placePersonal
+	if !rec.personal {
+		if rec.drive != "" {
+			// Moved with its folder, which the move destroys: it comes back at
+			// the root of the drive it left.
+			if dirID, err = ownedDriveRoot(inst, rec.drive); err != nil {
+				return err
+			}
+		}
+		dir, err = inst.VFS().DirByID(dirID)
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: the folder is gone", errDefinitive)
+		}
+		if err != nil {
 			return err
 		}
-	}
-	dir, err := inst.VFS().DirByID(dirID)
-	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%w: the folder is gone", errDefinitive)
-	}
-	if err != nil {
-		return err
-	}
-	place, err := resolver.dirPlacement(dirID)
-	if err != nil {
-		return err
-	} else if place == placeUnknown {
-		return fmt.Errorf("%w: the folder is in no known place", errDefinitive)
+		place, err = resolver.dirPlacement(dirID)
+		if err != nil {
+			return err
+		} else if place == placeUnknown {
+			return fmt.Errorf("%w: the folder is in no known place", errDefinitive)
+		}
 	}
 	if there, err := livePointerFor(inst, resolver, place, mime, it.DocExternalID, dirID); err != nil {
 		return err
@@ -293,6 +318,13 @@ func (r *batchRun) applyMoveBackAcross(inst *instance.Instance, b *Batch, it *Ba
 	if it.AsOf.Before(left.Add(-moveBackSkew)) {
 		return fmt.Errorf("%w: the command was read before the move", errDefinitive)
 	}
+	if rec.personal {
+		// Moved with a personal folder, which the move destroys: it comes
+		// back in the folder of its app, checked again right before the write.
+		if dir, err = appFolderForMoveBack(inst, slug, b.Mime); err != nil {
+			return err
+		}
+	}
 	// One pointer for one move out, if the folder kept outlives the write.
 	id := uuid.NewV5(pointerNamespace, "back\x00"+mime+"\x00"+it.DocExternalID+"\x00"+it.DirID+"\x00"+
 		left.UTC().Format(time.RFC3339Nano)).String()
@@ -305,6 +337,27 @@ func (r *batchRun) applyMoveBackAcross(inst *instance.Instance, b *Batch, it *Ba
 		return err
 	}
 	return takeMovedOut(inst, kept, asOf)
+}
+
+// appFolderForMoveBack is the private folder of the app of the pointers, as
+// for a new personal pointer.
+func appFolderForMoveBack(inst *instance.Instance, slug, mime string) (*vfs.DirDoc, error) {
+	if err := checkPointerApp(inst, slug, mime); err != nil {
+		return nil, err
+	}
+	dir, err := EnsureFolder(inst, slug)
+	if errors.Is(err, errUnsafeFolder) || errors.Is(err, os.ErrExist) {
+		return nil, fmt.Errorf("%w: no folder for the pointers of %s: %w", errDefinitive, slug, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if current, err := privateFolder(inst, dir.ID()); err != nil {
+		return nil, err
+	} else if current == nil {
+		return nil, fmt.Errorf("%w: no folder for the pointers of %s: %w", errDefinitive, slug, errUnsafeFolder)
+	}
+	return dir, nil
 }
 
 // livePointerFor tells if the person already has a pointer of the document

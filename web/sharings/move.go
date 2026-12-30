@@ -535,12 +535,17 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 		}
 		// Without the drive kept, a move refused by the app would lose the
 		// pointer on both instances.
-		drive := ""
-		if left != nil {
-			drive = *left
+		var recorded error
+		switch {
+		case left == nil:
+			recorded = pointer.RecordMovedOutWithFolder(srcInst, f, "", srcToDstDirID)
+		case *left == "":
+			recorded = pointer.RecordMovedOutOfPersonalFolder(srcInst, f)
+		default:
+			recorded = pointer.RecordMovedOutWithFolder(srcInst, f, *left, srcToDstDirID)
 		}
-		if err := pointer.RecordMovedOutWithFolder(srcInst, f, drive, srcToDstDirID); err != nil {
-			return err
+		if recorded != nil {
+			return recorded
 		}
 		newFileDoc, err := moveFileSameStackCore(srcInst, destInst, f, destParentID, true, origin, nil)
 		if err != nil {
