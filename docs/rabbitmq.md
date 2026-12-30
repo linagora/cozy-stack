@@ -715,8 +715,12 @@ requires it.
   for the drive of a person. A drive the instance owns and
   revoked gets that event with `ended: true`, no member and no file: `at` is
   the time of the read for a drive kept revoked, and the time it ended for a
-  drive deleted since. Before it deletes a drive it revoked, the owner keeps
-  that time in `io.cozy.pointers.syncs`, and the deletion fails without it.
+  drive deleted since. The ended drive of a person also has `owner`, shaped
+  as a member (`member`, `email`, `read_only: false`, `status: "owner"`),
+  out of `members`: she keeps the documents that were in the drive. An
+  organization drive has no `owner`. Before it deletes a drive it revoked,
+  the owner keeps that time in `io.cozy.pointers.syncs`, and the deletion
+  fails without it.
   A service that applies the empty list at `at` takes the documents of the
   drive from its members, and a state read later, of a drive given again,
   is newer. Another instance, a blocked, moved or deleted one, an unknown

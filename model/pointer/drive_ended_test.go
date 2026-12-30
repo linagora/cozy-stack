@@ -32,6 +32,18 @@ func describeOf(t *testing.T, inst *instance.Instance, sid string) ([]driveState
 	return states, err
 }
 
+// requireEndedOwner checks that the ended state of a person's drive names its
+// owner apart from the members, as the owner of a live state is: she keeps
+// the documents that were in it.
+func requireEndedOwner(t *testing.T, inst *instance.Instance, email string, state driveState) {
+	t.Helper()
+	require.NotNil(t, state.Owner)
+	require.Equal(t, inst.PageURL("", nil), state.Owner.Member)
+	require.Equal(t, email, state.Owner.Email)
+	require.Equal(t, sharing.MemberStatusOwner, state.Owner.Status)
+	require.False(t, state.Owner.ReadOnly)
+}
+
 // A drive its owner revoked, kept or deleted since, is told ended: no member,
 // dated when it ended, so a state read before does not outlive it, and one
 // read after (the drive given again) does.
@@ -50,6 +62,15 @@ func TestTheStateOfAnEndedDrive(t *testing.T) {
 		require.Empty(t, states[0].Members)
 		require.False(t, states[0].At.Before(before))
 		require.False(t, states[0].OrgDrive)
+		requireEndedOwner(t, inst, "alice@example.com", states[0])
+
+		// The side services know the owner by the email the live states of
+		// the drive told, the one it keeps, not the email of the instance now.
+		inst.Email = "alice.new@example.com"
+		require.NoError(t, instance.Update(inst))
+		states, err = describeOf(t, inst, s.SID)
+		require.NoError(t, err)
+		requireEndedOwner(t, inst, "alice@example.com", states[0])
 
 		slug, _ := inst.SlugAndDomain()
 		inst.OrgID = slug
@@ -58,6 +79,8 @@ func TestTheStateOfAnEndedDrive(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, states[0].Ended)
 		require.True(t, states[0].OrgDrive, "the drive of an organization says so when it ends")
+		require.Nil(t, states[0].Owner, "an organization is no person to keep the documents")
+		require.Empty(t, states[0].Members)
 	})
 
 	// The member limit bounds the list of a live drive only: an ended drive
@@ -94,11 +117,16 @@ func TestTheStateOfAnEndedDrive(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			inst := pointerInstance(t)
 			withPointerSenders(t)
+			// Once the drive is deleted, the email of the owner is the one of her settings.
+			doc, err := inst.SettingsDocument()
+			require.NoError(t, err)
+			doc.M["email"] = "alice@example.com"
+			require.NoError(t, couchdb.UpdateDoc(inst, doc))
 			s, root := driveLeftByItsPointer(t, inst, "/Team")
 			before := time.Now().UTC()
 			require.NoError(t, end(inst, s, root))
 			after := time.Now().UTC()
-			_, err := sharing.FindSharing(inst, s.SID)
+			_, err = sharing.FindSharing(inst, s.SID)
 			require.True(t, couchdb.IsNotFoundError(err), "deleted")
 
 			states, err := describeOf(t, inst, s.SID)
@@ -108,6 +136,7 @@ func TestTheStateOfAnEndedDrive(t *testing.T) {
 			require.Empty(t, states[0].Members)
 			require.False(t, states[0].At.Before(before))
 			require.False(t, states[0].At.After(after), "dated when it ended, not when asked")
+			requireEndedOwner(t, inst, "alice@example.com", states[0])
 		})
 	}
 
