@@ -16,11 +16,29 @@ import (
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/lock"
+	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/require"
 )
+
+// Let a competing writer finish just before the handler takes the lock.
+type beforeEmailLock struct {
+	lock.Getter
+	key    string
+	before func()
+}
+
+func (l *beforeEmailLock) LongOperation(db prefixer.Prefixer, name string) lock.ErrorLocker {
+	if db.DBPrefix()+"/"+name == l.key && l.before != nil {
+		before := l.before
+		l.before = nil
+		before()
+	}
+	return l.Getter.LongOperation(db, name)
+}
 
 func TestB2BMemberUpdatedChangesTheEmail(t *testing.T) {
 	config.UseTestFile(t)
@@ -40,6 +58,12 @@ func TestB2BMemberUpdatedChangesTheEmail(t *testing.T) {
 	}))
 	t.Cleanup(manager.Close)
 	conf := config.GetConfig()
+	beforeLock := func(t *testing.T, db prefixer.Prefixer, name string, before func()) {
+		t.Helper()
+		original := conf.Lock
+		conf.Lock = &beforeEmailLock{Getter: original, key: db.DBPrefix() + "/" + name, before: before}
+		t.Cleanup(func() { conf.Lock = original })
+	}
 	oldClouderies := conf.Clouderies
 	conf.Clouderies = map[string]config.ClouderyConfig{
 		config.DefaultInstanceContext: {API: config.ClouderyAPI{URL: manager.URL, Token: "fixture"}},
@@ -205,13 +229,20 @@ func TestB2BMemberUpdatedChangesTheEmail(t *testing.T) {
 
 	t.Run("AnEmailTakenInTheMeantimeSendsTheChangeBack", func(t *testing.T) {
 		inst := newInstance(t, "jane", mail("jane"))
-		newInstance(t, "kurt", mail("kurt"))
-		t.Cleanup(rabbitmq.SeeNoEmailHolder())
-		err := handle(t, inst, mail("jane"), mail("kurt"), at(1))
-		require.Error(t, err)
+		other := newInstance(t, "kurt", mail("kurt"))
+		beforeLock(t, prefixer.GlobalPrefixer, "instance-email/"+mail("shared"), func() {
+			require.NoError(t, instance.SetEmail(other, mail("shared")))
+		})
+		err := handle(t, inst, mail("jane"), mail("SHARED"), at(1))
+		require.ErrorIs(t, err, instance.ErrEmailTaken)
 		require.False(t, errors.Is(err, rabbitmq.ErrMalformed), "the change may pass later")
-		email, _ := emailsOf(t, inst)
+		email, settings := emailsOf(t, inst)
 		require.Equal(t, mail("jane"), email)
+		require.Equal(t, mail("jane"), settings)
+		require.Empty(t, emailsToldTo(inst))
+		fresh, err := lifecycle.GetInstance(inst.Domain)
+		require.NoError(t, err)
+		require.Nil(t, fresh.EmailChangedAt)
 	})
 
 	t.Run("AReplayFinishesAChangeStoppedAfterTheSettings", func(t *testing.T) {
@@ -265,6 +296,43 @@ func TestB2BMemberUpdatedChangesTheEmail(t *testing.T) {
 		require.Equal(t, strings.ToLower(strings.TrimSpace(cased)), email)
 		require.Equal(t, strings.TrimSpace(cased), settings)
 		require.Equal(t, []string{strings.TrimSpace(cased)}, emailsToldTo(inst))
+	})
+
+	t.Run("UserCreatedRechecksTheEmailAfterWaitingForTheMemberChange", func(t *testing.T) {
+		inst := newInstance(t, "sara", mail("sara"))
+		beforeLock(t, inst, "directory-email", func() {
+			require.NoError(t, handle(t, inst, mail("sara"), mail("sara.b"), at(2)))
+		})
+		body, err := json.Marshal(rabbitmq.UserCreatedMessage{
+			TwakeID: "sara", WorkplaceFqdn: inst.Domain, InternalEmail: mail("sara"),
+			MatrixID: "@sara:acme.example", Timestamp: time.Date(2026, 6, 30, 10, 1, 0, 0, time.UTC).UnixMilli(),
+		})
+		require.NoError(t, err)
+		require.NoError(t, rabbitmq.NewUserCreatedHandler().Handle(t.Context(), amqp.Delivery{Body: body}))
+		email, settings := emailsOf(t, inst)
+		require.Equal(t, mail("sara.b"), email)
+		require.Equal(t, mail("sara.b"), settings)
+		doc, err := inst.SettingsDocument()
+		require.NoError(t, err)
+		require.Equal(t, "@sara:acme.example", doc.M["matrix_id"])
+		require.Equal(t, []string{mail("sara.b")}, emailsToldTo(inst))
+	})
+
+	t.Run("MemberChangeRechecksTheEmailAfterWaitingForCreation", func(t *testing.T) {
+		inst := newInstance(t, "sam", mail("sam"))
+		beforeLock(t, inst, "directory-email", func() {
+			body, err := json.Marshal(rabbitmq.UserCreatedMessage{
+				TwakeID: "sam", WorkplaceFqdn: inst.Domain, InternalEmail: mail("sam.c"),
+				Timestamp: time.Date(2026, 6, 30, 10, 2, 0, 0, time.UTC).UnixMilli(),
+			})
+			require.NoError(t, err)
+			require.NoError(t, rabbitmq.NewUserCreatedHandler().Handle(t.Context(), amqp.Delivery{Body: body}))
+		})
+		require.NoError(t, handle(t, inst, mail("sam"), mail("sam.b"), at(1)))
+		email, settings := emailsOf(t, inst)
+		require.Equal(t, mail("sam.c"), email)
+		require.Equal(t, mail("sam.c"), settings)
+		require.Empty(t, emailsToldTo(inst))
 	})
 
 	t.Run("AReplayedUserCreatedKeepsTheChangedEmail", func(t *testing.T) {

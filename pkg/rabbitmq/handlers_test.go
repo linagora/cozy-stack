@@ -145,6 +145,8 @@ func TestUserCreatedHandlerStoresEmail(t *testing.T) {
 		TwakeID:       "alice2",
 		WorkplaceFqdn: other,
 		InternalEmail: email,
+		MatrixID:      "@alice2:acme.example",
+		Timestamp:     time.Now().UnixMilli(),
 	})
 	require.NoError(t, err)
 	require.NoError(t, rabbitmq.NewUserCreatedHandler().
@@ -152,6 +154,11 @@ func TestUserCreatedHandlerStoresEmail(t *testing.T) {
 	got, err := lifecycle.GetInstance(other)
 	require.NoError(t, err)
 	assert.Empty(t, got.Email)
+	assert.Nil(t, got.EmailChangedAt)
+	doc, err := got.SettingsDocument()
+	require.NoError(t, err)
+	assert.Empty(t, doc.M["email"])
+	assert.Equal(t, "@alice2:acme.example", doc.M["matrix_id"])
 }
 
 func TestUserCreatedHandlerPatchesEmailAndMatrixIDTogether(t *testing.T) {

@@ -112,18 +112,19 @@ func (s *InstanceService) SetEmail(inst *Instance, email string) error {
 // in the same save: a change stopped before it is done again on a replay.
 // An email already there gets the date alone.
 func (s *InstanceService) SetEmailAt(inst *Instance, email string, at time.Time) error {
+	return s.setEmailAt(inst, email, at, nil)
+}
+
+func (s *InstanceService) setEmailAt(inst *Instance, email string, at time.Time, settings *couchdb.JSONDoc) error {
 	email = utils.NormalizeEmail(email)
 	if inst.IsOrganizationInstance() || email == "" {
 		return nil
 	}
-	if email == inst.Email {
-		if at.IsZero() || inst.EmailChangedAt != nil && !at.After(*inst.EmailChangedAt) {
-			return nil
-		}
-		inst.EmailChangedAt = &at
-		return s.Update(inst)
+	advance := !at.IsZero() && (inst.EmailChangedAt == nil || at.After(*inst.EmailChangedAt))
+	if email == inst.Email && settings == nil && !advance {
+		return nil
 	}
-	mu := config.Lock().ReadWrite(prefixer.GlobalPrefixer, "instance-email/"+email)
+	mu := config.Lock().LongOperation(prefixer.GlobalPrefixer, "instance-email/"+email)
 	if err := mu.Lock(); err != nil {
 		return err
 	}
@@ -138,9 +139,16 @@ func (s *InstanceService) SetEmailAt(inst *Instance, email string, at time.Time)
 			return fmt.Errorf("%w: %s", ErrEmailTaken, doc.Domain)
 		}
 	}
+	if settings != nil {
+		if err := couchdb.UpdateDoc(inst, settings); err != nil {
+			return err
+		}
+	}
+	if email == inst.Email && !advance {
+		return nil
+	}
 	inst.Email = email
-	// Never back: an older date would let an older change apply again.
-	if !at.IsZero() && (inst.EmailChangedAt == nil || at.After(*inst.EmailChangedAt)) {
+	if advance {
 		inst.EmailChangedAt = &at
 	}
 	return s.Update(inst)

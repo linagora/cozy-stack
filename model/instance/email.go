@@ -27,6 +27,12 @@ func SetEmailAt(inst *Instance, email string, at time.Time) error {
 	return service.SetEmailAt(inst, email, at)
 }
 
+// SetDirectoryEmail saves changed settings under the same address lock as
+// the instance email. A nil settings document means it is already up to date.
+func SetDirectoryEmail(inst *Instance, email string, at time.Time, settings *couchdb.JSONDoc) error {
+	return service.setEmailAt(inst, email, at, settings)
+}
+
 // FindByEmail returns at most two instances, enough to spot a duplicate.
 func FindByEmail(email string) ([]*Instance, error) {
 	var docs []*Instance
