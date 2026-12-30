@@ -90,6 +90,30 @@ func TestAMemberChangeIsDatedBeforeTheReadOfThePointers(t *testing.T) {
 	require.True(t, at.Before(readEnd.Add(-50*time.Millisecond)), "dated %s, read ended %s", at, readEnd)
 }
 
+// A writing given back changes only a row a loss may have told: it is told
+// on a drive without pointers too, without reading them.
+func TestAWritingGivenBackIsToldWithoutThePointers(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	var told []Member
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _, _ time.Time) {
+		require.Equal(t, MemberUpdated, change)
+		told = append(told, m)
+	}
+	read := 0
+	DriveHoldsPointers = func(*instance.Instance, *Sharing) (bool, error) { read++; return false, nil }
+	t.Cleanup(func() { OnDriveMemberChange, DriveHoldsPointers = nil, nil })
+
+	s := bobAlone(true, true)
+	lowerEntry(s, 1)
+	s.Members[1].ReadOnly = false
+	s.driveMemberChanged(nil, MemberUpdated, &s.Members[1])
+	require.Len(t, told, 2)
+	require.True(t, told[0].ReadOnly)
+	require.False(t, told[1].ReadOnly, "the writing given back is told")
+	require.Zero(t, read, "the pointers are not read")
+}
+
 // A drive without pointers tells no addition, and every loss: the pointers
 // may have left it after the side service gave the documents.
 func TestALossIsToldWithoutThePointers(t *testing.T) {

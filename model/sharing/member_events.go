@@ -35,10 +35,14 @@ var DriveHoldsPointers func(inst *instance.Instance, s *Sharing) (bool, error)
 
 // driveMemberChanged tells what changes for the side services once the entry
 // m has accepted, or got the writing. An invitee has been given nothing yet:
-// her e-mail stays off the bus.
+// her e-mail stays off the bus. A writing given back is told as the losses
+// are: it changes only a row a loss may have told.
 func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChange, m *Member) {
 	at := time.Now().UTC()
-	if m.Status != MemberStatusReady || !s.publishesMemberChanges(inst) {
+	if m.Status != MemberStatusReady {
+		return
+	}
+	if change == MemberAdded && !s.publishesMemberChanges(inst) || change != MemberAdded && !s.publishesMemberLosses() {
 		return
 	}
 	before := &Sharing{Members: slices.Clone(s.Members)}
@@ -251,10 +255,10 @@ func (s *Sharing) publishesMemberLosses() bool {
 	return s.Owner && s.Drive && OnDriveMemberChange != nil && config.GetConfig().PointerMemberEvents
 }
 
-// publishesMemberChanges tells if the additions and the rights given to the
-// members of the drive are published: as its losses, and only when the drive
-// holds a pointer of a side service. That is read once for the sharing in
-// memory. When it cannot be read, the change is published.
+// publishesMemberChanges tells if the additions to the drive are published:
+// as its losses, and only when the drive holds a pointer of a side service.
+// That is read once for the sharing in memory. When it cannot be read, the
+// change is published.
 func (s *Sharing) publishesMemberChanges(inst *instance.Instance) bool {
 	if !s.publishesMemberLosses() {
 		return false
