@@ -1,6 +1,7 @@
 package pointer
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -148,6 +149,10 @@ type driveState struct {
 	Members   []driveMember `json:"members"`
 	// Ended is set for a drive its owner revoked: it has no member left.
 	Ended bool `json:"ended,omitempty"`
+	// Owner is set on an ended drive of a person: she keeps the documents
+	// that were in it. Out of the members, as a list with her alone reads as
+	// a live drive.
+	Owner *driveMember `json:"owner,omitempty"`
 	// OrgDrive is set for a drive an organization owns, not a person.
 	OrgDrive bool      `json:"org_drive"`
 	At       time.Time `json:"at"`
@@ -197,7 +202,7 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 		if ended.IsZero() {
 			return describeMalformed("no sharing %s", req.SharingID)
 		}
-		return publishDriveEnded(ctx, pub, inst, req.SharingID, ended)
+		return publishDriveEnded(ctx, pub, inst, nil, req.SharingID, ended)
 	}
 	if err != nil {
 		return err
@@ -206,7 +211,7 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 		return describeMalformed("%s is no drive the instance owns", req.SharingID)
 	}
 	if !s.Active {
-		return publishDriveEnded(ctx, pub, inst, s.SID, at)
+		return publishDriveEnded(ctx, pub, inst, s, s.SID, at)
 	}
 	resolver, err := NewScopeResolver(inst)
 	if err != nil {
@@ -273,9 +278,22 @@ func driveStateMembers(inst *instance.Instance, members []sharing.Member, limit 
 
 // publishDriveEnded tells the side services that a drive its owner revoked
 // has no member left, as of the time it ended: a state read before is older.
-func publishDriveEnded(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, sid string, at time.Time) error {
+// The drive s is nil once deleted.
+func publishDriveEnded(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, s *sharing.Sharing, sid string, at time.Time) error {
 	state := driveState{SharingID: sid, Instance: inst.Domain, FileIDs: []string{}, Members: []driveMember{}, Ended: true,
 		OrgDrive: inst.IsOrganizationInstance(), At: at}
+	if !state.OrgDrive {
+		owner := driveMember{Member: inst.PageURL("", nil), Status: sharing.MemberStatusOwner}
+		// The email the live states told, by which the side services know her.
+		if s != nil && len(s.Members) > 0 {
+			owner.Email = s.Members[0].Email
+		}
+		if owner.Email == "" {
+			owner.Email, _ = inst.SettingsEMail()
+		}
+		owner.Email = cmp.Or(owner.Email, inst.Email)
+		state.Owner = &owner
+	}
 	event, err := rabbitmq.NewActivityRequest(inst.ContextName, RoutingKeyDriveState, inst.OrgID, state)
 	if err != nil {
 		return err
