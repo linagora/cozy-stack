@@ -113,10 +113,11 @@ func workEvent(ctx *job.TaskContext) error {
 	// is kept for later.
 	stopping := errors.Is(err, context.Canceled)
 	switch {
-	case err != nil && (retryEvent(err) || stopping) && ctx.ExecCount() == 0:
+	case err != nil && (retryEvent(err) || stopping):
 		// The retries of the job run in memory, for minutes: a stop of the
 		// stack, or a longer outage of the broker, would lose the event. From
-		// the first failure, a trigger stored in CouchDB pushes it again.
+		// the first failure, a trigger stored in CouchDB pushes it again; each
+		// try stores it, in case an earlier one could not.
 		if errr := retryLater(ctx.Instance, msg, time.Now()); errr != nil {
 			ctx.Logger().Errorf("Cannot retry the event %s later: %s", msg.ID, errr)
 		}
@@ -166,7 +167,7 @@ func retryLater(inst *instance.Instance, msg eventMessage, now time.Time) error 
 	if err := job.System().AddTrigger(t); err != nil && !couchdb.IsConflictError(err) {
 		return err
 	}
-	// A conflict: a job run twice already stored this retry.
+	// A conflict: an earlier try already stored this retry.
 	return nil
 }
 
