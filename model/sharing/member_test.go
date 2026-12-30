@@ -902,6 +902,32 @@ func TestAcceptKeepsTheClientUnlessRefused(t *testing.T) {
 			require.Equal(t, before+kept, countClients())
 		})
 	}
+
+	// The response is read before the recipient is set up.
+	t.Run("UnreadableResponse", func(t *testing.T) {
+		owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", jsonapi.ContentType)
+			_, _ = w.Write([]byte(`{"data":`))
+		}))
+		t.Cleanup(owner.Close)
+		s := &Sharing{
+			Members:     []Member{{Status: MemberStatusOwner, Instance: owner.URL}, {Status: MemberStatusPendingInvitation, Instance: inst.PageURL("", nil)}},
+			Credentials: []Credentials{{State: "state"}},
+			Rules:       []Rule{{Title: "folder", DocType: consts.Files, Values: []string{"unreadable-folder"}}},
+		}
+		require.NoError(t, couchdb.CreateDoc(inst, s))
+		triggers, err := job.System().GetAllTriggers(inst)
+		require.NoError(t, err)
+
+		require.ErrorIs(t, s.Accept(inst, "state"), ErrRequestFailed)
+		stored, err := FindSharing(inst, s.SID)
+		require.NoError(t, err)
+		assert.False(t, stored.Active)
+		assert.Equal(t, MemberStatusPendingInvitation, stored.Members[1].Status)
+		after, err := job.System().GetAllTriggers(inst)
+		require.NoError(t, err)
+		assert.Len(t, after, len(triggers))
+	})
 }
 
 func TestDowngradeToReadOnlyRejectsBrokenPayload(t *testing.T) {
