@@ -459,7 +459,7 @@ func TestHandlers(t *testing.T) {
 		ch, err := getChannel(t, MQ)
 		require.NoError(t, err)
 		waitForDeclaredQueues(t, MQ, queuePassiveCheck{
-			name:         rabbitmq.QueueB2BUserDeleted,
+			name:         rabbitmq.QueueUserLifecycle,
 			dlRoutingKey: rabbitmq.RoutingKeyB2BUserDeleted,
 		})
 
@@ -1282,7 +1282,7 @@ func setUpRabbitMQConfig(t *testing.T, mq *testutils.RabbitFixture, name string)
 			DeclareExchange: true,
 			Queues: []config.RabbitQueue{
 				{
-					Name:     "stack.b2b.user.deleted",
+					Name:     rabbitmq.QueueUserLifecycle,
 					Bindings: []string{rabbitmq.RoutingKeyB2BUserDeleted},
 					Prefetch: 4,
 					Declare:  true,

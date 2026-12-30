@@ -167,7 +167,7 @@ rabbitmq:
       dlx_name: stack.b2b.dlx
       dlq_name: stack.b2b.dlq
       queues:
-        - name: stack.b2b.user.deleted
+        - name: stack.user.lifecycle.queue
           declare: true
           declare_dlx: true
           declare_dlq: true
