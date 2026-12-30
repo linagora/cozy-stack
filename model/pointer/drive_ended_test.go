@@ -140,6 +140,34 @@ func TestTheStateOfAnEndedDrive(t *testing.T) {
 		})
 	}
 
+	// The drive of an organization with no reference is deleted once its root
+	// is in the trash, out of the revocation: it keeps the time it ended too,
+	// and tells no owner.
+	t.Run("the root of an organization drive in the trash", func(t *testing.T) {
+		inst := pointerInstance(t)
+		withPointerSenders(t)
+		s, root := driveLeftByItsPointer(t, inst, "/Org")
+		slug, _ := inst.SlugAndDomain()
+		inst.OrgID = slug
+		require.NoError(t, instance.Update(inst))
+		s.OrgDrive = true
+		require.NoError(t, couchdb.UpdateDoc(inst, s))
+		before := time.Now().UTC()
+		_, err := vfs.TrashDir(inst.VFS(), root)
+		require.NoError(t, err)
+		_, err = sharing.FindSharing(inst, s.SID)
+		require.True(t, couchdb.IsNotFoundError(err), "deleted")
+
+		states, err := describeOf(t, inst, s.SID)
+		require.NoError(t, err)
+		require.Len(t, states, 1)
+		require.True(t, states[0].Ended)
+		require.False(t, states[0].At.Before(before))
+		require.True(t, states[0].OrgDrive)
+		require.Nil(t, states[0].Owner)
+		require.Empty(t, states[0].Members)
+	})
+
 	// Without the time it ended, the drive is not deleted: kept revoked, it
 	// still tells it ended.
 	t.Run("the time it ended cannot be kept", func(t *testing.T) {
