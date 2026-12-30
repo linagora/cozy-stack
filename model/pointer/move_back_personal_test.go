@@ -1,9 +1,11 @@
 package pointer
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
@@ -86,5 +88,40 @@ func TestAPointerMovedWithTheAppFolderStaysWhereItArrived(t *testing.T) {
 		require.ErrorIs(t, deliver(batchOf(remove, moveBackAcrossOf(inst.Domain, doc, name, dir.ID(), t0))), rabbitmq.ErrMalformed)
 		require.Empty(t, pointersOf(t, inst, doc), doc)
 		require.Equal(t, arrived.ID(), livePointer(t, member, doc).ID(), doc)
+	}
+}
+
+// The person lost the document after the move: a move back read before her
+// sync or the removal of the document writes nothing, and is done.
+func TestAMoveBackReadBeforeALossWritesNothing(t *testing.T) {
+	for name, lose := range map[string]func(inst *instance.Instance, at time.Time) error{
+		"a removal": func(inst *instance.Instance, at time.Time) error { return writeTombstone(inst, docsMime, "doc", at) },
+		"a sync":    func(inst *instance.Instance, at time.Time) error { return writeSyncMark(inst, docsMime, at) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst := pointerInstance(t)
+			fs := inst.VFS()
+			for _, personal := range []bool{true, false} {
+				folder, err := vfs.Mkdir(fs, fmt.Sprintf("/Mine-%t", personal), nil)
+				require.NoError(t, err)
+				left := pointerFile(t, inst, folder.ID(), "Plan.docs-note", "doc")
+				if personal {
+					require.NoError(t, RecordMovedOutOfPersonalFolder(inst, left, movedTree(folder)))
+					require.NoError(t, fs.DestroyDirAndContent(folder, fs.EnsureErased))
+				} else {
+					// A pointer moved alone, out of a personal folder.
+					require.NoError(t, RecordMovedOut(inst, left))
+					require.NoError(t, fs.DestroyFile(left))
+				}
+				t1 := time.Now().Add(time.Second).UTC()
+				require.NoError(t, lose(inst, t1.Add(time.Second)))
+
+				back := batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", folder.ID(), t1))
+				require.NoError(t, deliver(back))
+				require.Empty(t, pointersOf(t, inst, "doc"), personal)
+				require.NoError(t, deliver(back))
+				require.Empty(t, pointersOf(t, inst, "doc"), personal)
+			}
+		})
 	}
 }

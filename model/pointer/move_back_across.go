@@ -351,6 +351,15 @@ func (r *batchRun) applyMoveBackAcross(inst *instance.Instance, b *Batch, it *Ba
 	if it.AsOf.Before(left.Add(-moveBackSkew)) {
 		return fmt.Errorf("%w: the command was read before the move", errDefinitive)
 	}
+	if place != placeDrive {
+		// The person lost the document after the command was read: the move
+		// back is done without a pointer.
+		if lost, err := lostSince(inst, mime, it.DocExternalID, it.AsOf); err != nil {
+			return err
+		} else if lost {
+			return takeMovedOut(inst, kept, asOf)
+		}
+	}
 	if rec.personal {
 		// Moved with a personal folder, which the move destroys: it comes
 		// back in the folder of its app, checked again right before the write.
@@ -370,6 +379,16 @@ func (r *batchRun) applyMoveBackAcross(inst *instance.Instance, b *Batch, it *Ba
 		return err
 	}
 	return takeMovedOut(inst, kept, asOf)
+}
+
+// lostSince tells if a personal sync or a removal of the document came after
+// the time, as for a new personal pointer.
+func lostSince(inst *instance.Instance, mime, docExternalID string, at time.Time) (bool, error) {
+	mark, err := readSyncMark(inst, mime)
+	if err != nil || at.Before(mark) {
+		return err == nil, err
+	}
+	return removedAfter(inst, mime, docExternalID, at)
 }
 
 // appFolderForMoveBack is the private folder of the app of the pointers, as
