@@ -516,6 +516,12 @@ the drive commands, the creations asked from Drive (an `ensure` with
   only) and `at`, taken before the read. Another instance, a blocked one, an
   unknown sharing, a drive the instance does not own or without a pointer of
   the sender goes to the dead letters, and publishes nothing.
+  The member list is always complete. Only entries included in the event
+  count toward the owner's `max_members_per_sharing` (default 90). Set
+  overrides as a decimal in the owner's context, e.g. `max_members_per_sharing: 100.0`.
+  If the limit is nonpositive or the list would exceed it, Stack sends the
+  request to the dead-letter queue without publishing a state. Send the
+  request again after correcting the limit or membership.
 - A batch with another command or form goes to the dead letter queue
   before any write. So does a batch with an unknown instance, a mime type
   that no installed webapp (or more than one) declares, or a manifest

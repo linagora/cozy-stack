@@ -1468,7 +1468,7 @@ func TestFindContactByEmail(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidEmail)
 	assert.Equal(t, []string{"hank@unknown.example"}, newContacts)
 
-	full := &Sharing{Members: make([]Member, maxNumberOfMembers(alice))}
+	full := &Sharing{Members: make([]Member, MaxMembersPerSharing(alice))}
 	collected, err = full.AddEmail(alice, "erin@unknown.example", false)
 	assert.ErrorIs(t, err, ErrTooManyMembers)
 	assert.Empty(t, collected)
