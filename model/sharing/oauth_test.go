@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cozy/cozy-stack/client/request"
@@ -13,6 +14,7 @@ import (
 	build "github.com/cozy/cozy-stack/pkg/config"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,6 +33,77 @@ func TestShouldRefreshToken(t *testing.T) {
 		{http.StatusInternalServerError, false},
 	} {
 		require.Equal(t, tc.want, ShouldRefreshToken(tc.status), "unexpected result for status %d", tc.status)
+	}
+}
+
+func TestDiscoveryWhileAnotherMemberFinishesSetup(t *testing.T) {
+	owner := setupMembersRound(t)
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		name         string
+		instance     string
+		batchPending bool
+		change       func(*Sharing)
+	}{
+		{name: "new address"},
+		{name: "known address", instance: srv.URL},
+		{name: "batch pending", instance: srv.URL, batchPending: true},
+		{name: "revoked", change: func(s *Sharing) { s.Members[2].Status = MemberStatusRevoked }},
+		{name: "accepted", change: func(s *Sharing) { s.Members[2].Status = MemberStatusReady }},
+		{name: "reinvited", change: func(s *Sharing) { s.Credentials[1].State = "replacement" }},
+		{name: "address changed", change: func(s *Sharing) { s.Members[2].Instance = "https://other.example" }},
+		{name: "rights changed", change: func(s *Sharing) { s.Members[2].ReadOnly = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Sharing{
+				Owner: true, Active: true,
+				Members: []Member{
+					{Status: MemberStatusOwner, Instance: owner.PageURL("", nil)},
+					{Status: MemberStatusReady, Instance: "https://bob.example"},
+					{Status: MemberStatusPendingInvitation, Email: "charlie@example.net", Instance: tc.instance},
+				},
+				Credentials: []Credentials{
+					{State: "bob"},
+					{State: "charlie", XorKey: MakeXorKey(), BatchPending: tc.batchPending},
+				},
+			}
+			require.NoError(t, couchdb.CreateDoc(owner, s))
+			// Bob's setup saves a trigger after discovery loaded Charlie's invitation.
+			updated := s.Clone().(*Sharing)
+			updated.Triggers.UploadID = "upload"
+			if tc.change != nil {
+				tc.change(updated)
+			}
+			require.NoError(t, couchdb.UpdateDoc(owner, updated))
+
+			before := requests.Load()
+			member := &s.Members[2]
+			err := s.RegisterCozyURLInteractive(owner, member, srv.URL)
+			require.Equal(t, before+1, requests.Load(), "send the invitation only once")
+			saved, readErr := FindSharing(owner, s.SID)
+			require.NoError(t, readErr)
+			require.Equal(t, "upload", saved.Triggers.UploadID)
+			if tc.change != nil {
+				require.ErrorIs(t, err, ErrInvalidSharing)
+				require.Equal(t, updated.SRev, saved.SRev, "leave the changed invitation alone")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, srv.URL, saved.Members[2].Instance)
+			require.False(t, saved.Credentials[1].BatchPending)
+			if tc.instance == srv.URL && !tc.batchPending {
+				require.Equal(t, updated.SRev, saved.SRev, "no extra write for a known address")
+			}
+			redirect, err := member.GenerateOAuthURL(s, "")
+			require.NoError(t, err)
+			require.Contains(t, redirect, "state=charlie")
+		})
 	}
 }
 
