@@ -384,6 +384,43 @@ func TestOauth(t *testing.T) {
 		errObj.ValueEqual("code", account.RefreshOAuthErrorCodeInvalidToken)
 		errObj.ValueEqual("detail", "OAuth refresh token is invalid or expired; reconnect account.")
 	})
+
+	t.Run("RefreshWithoutRefreshTokenDoesNotLeakClientSecret", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		_, token := setup.GetTestClient(consts.Accounts)
+
+		serviceType := account.AccountType{
+			DocID:         "test-service-no-refresh-token",
+			TokenEndpoint: "https://service.example/oauth2/token",
+			ClientID:      "the-client-id",
+			ClientSecret:  "the-client-secret",
+		}
+		err := couchdb.CreateNamedDoc(prefixer.SecretsPrefixer, &serviceType)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = couchdb.DeleteDoc(prefixer.SecretsPrefixer, &serviceType) })
+
+		acc := &account.Account{
+			AccountType: serviceType.DocID,
+			Oauth:       &account.OauthInfo{AccessToken: "the-access-token"},
+		}
+		require.NoError(t, couchdb.CreateDoc(testInstance, acc))
+		t.Cleanup(func() {
+			acc.ManualCleaning = true
+			_ = couchdb.DeleteDoc(testInstance, acc)
+		})
+
+		oauth := e.POST("/accounts/"+serviceType.DocID+"/"+acc.ID()+"/refresh").
+			WithHeader("Authorization", "Bearer "+token).
+			Expect().Status(http.StatusOK).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.data.attributes.oauth").Object()
+		oauth.ValueEqual("access_token", "the-access-token")
+		oauth.NotContainsKey("client_secret")
+
+		var saved account.Account
+		require.NoError(t, couchdb.GetDoc(testInstance, consts.Accounts, acc.ID(), &saved))
+		assert.Empty(t, saved.Oauth.ClientSecret)
+	})
 }
 
 func makeTestRedirectURLService(redirectURI string) *httptest.Server {

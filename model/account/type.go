@@ -400,6 +400,12 @@ func (at *AccountType) RefreshAccount(a Account) error {
 	// the client ID and client secret to the konnector and let it fetch the
 	// token its-self.
 	if a.Oauth.RefreshToken == "" {
+		// With a token endpoint, the stack redeems the tokens itself: its
+		// client secret must not leave the server.
+		if at.TokenEndpoint != "" {
+			log.Debugf("Account %s (type: %s): no refresh token, nothing to refresh", a.ID(), at.Slug)
+			return nil
+		}
 		log.Debugf("Account %s (type: %s): no refresh token, delegating to konnector", a.ID(), at.Slug)
 		a.Oauth.ClientID = at.ClientID
 		a.Oauth.ClientSecret = at.ClientSecret
