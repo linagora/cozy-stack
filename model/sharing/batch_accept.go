@@ -21,7 +21,15 @@ const BatchAcceptWorker = "share-batch-accept"
 const BatchAcceptTimeout = 5 * time.Minute
 
 // batchStartDelay lets the caller that added the members release its lock.
-const batchStartDelay = time.Second
+// The tests make it longer, so that no run starts while they count them.
+var batchStartDelay = time.Second
+
+// batchRecoveryDelay is the delay of a run that follows a run or a write of
+// marks that may stop on the way.
+const batchRecoveryDelay = BatchAcceptTimeout + time.Minute
+
+// enqueueAutoAccept is replaced by the tests.
+var enqueueAutoAccept = EnqueueAutoAccept
 
 var errNotAcceptedByBatch = errors.New("sharing: the batch cannot accept this member")
 
@@ -31,14 +39,16 @@ type BatchAcceptMessage struct {
 }
 
 // markLocalMembers marks for the batch the members of a drive who wait for an
-// invitation, are on this stack and trust the owner. A run is scheduled when
-// a member is marked, before the write of the new marks: a crash after this
-// write, or a lost chain of runs, still gets a run.
+// invitation, are on this stack and trust the owner. A recovery run is
+// scheduled before the write of new marks, and the start of the batch once
+// they are saved: a crash or a slow write still gets a run. A call that finds
+// marks already written restarts a lost chain of runs.
 func (s *Sharing) markLocalMembers(inst *instance.Instance) error {
 	// A blocked owner refuses the answers: its members keep the HTTP path.
 	if !s.Drive || inst.CheckInstanceBlocked() {
 		return nil
 	}
+	start := time.Now()
 	states := make(map[int]string)
 	for i := 1; i < len(s.Members); i++ {
 		if !s.Credentials[i-1].BatchPending && s.Members[i].Status == MemberStatusMailNotSent &&
@@ -46,14 +56,14 @@ func (s *Sharing) markLocalMembers(inst *instance.Instance) error {
 			states[i] = s.Credentials[i-1].State
 		}
 	}
-	if len(states) == 0 && len(s.markedMembers(nil)) == 0 {
-		return nil
-	}
-	if err := scheduleBatchAccept(inst, s.SID, batchStartDelay); err != nil {
-		return err
-	}
 	if len(states) == 0 {
-		return nil
+		if len(s.markedMembers(nil)) == 0 {
+			return nil
+		}
+		return scheduleBatchAccept(inst, s.SID, batchStartDelay)
+	}
+	if err := scheduleBatchAccept(inst, s.SID, batchRecoveryDelay); err != nil {
+		return err
 	}
 	mark := func(sh *Sharing) {
 		for i, state := range states {
@@ -74,7 +84,9 @@ func (s *Sharing) markLocalMembers(inst *instance.Instance) error {
 		return err
 	}
 	*s = marked
-	return nil
+	inst.Logger().WithNamespace("sharing").
+		Infof("Batch of %s: %d marked in %s", s.SID, len(states), time.Since(start))
+	return scheduleBatchAccept(inst, s.SID, batchStartDelay)
 }
 
 // trustingLocalRecipient returns the instance of a member who is on this
@@ -124,18 +136,25 @@ func AcceptLocalMembers(ctx context.Context, inst *instance.Instance, msg BatchA
 		return nil
 	}
 	log := inst.Logger().WithNamespace("sharing")
-	if err := scheduleBatchAccept(inst, s.SID, BatchAcceptTimeout+time.Minute); err != nil {
+	if err := scheduleBatchAccept(inst, s.SID, batchRecoveryDelay); err != nil {
 		// The next call of SendInvitations with marked members schedules one
 		log.Warnf("Batch of %s: no run scheduled after this one: %s", s.SID, err)
 	}
 
 	nbFiles := s.countFiles(inst)
-	tried := make(map[string]bool) // by state
-	accepted, skipped, invited, handedOver := 0, 0, 0, 0
+	// By state: tried, given the ordinary invitation, kept for the next run
+	tried, failed, kept := make(map[string]bool), make(map[string]bool), make(map[string]bool)
+	accepted, skipped, handedOver := 0, 0, 0
 	for ctx.Err() == nil {
 		indexes := s.markedMembers(tried)
 		if len(indexes) == 0 {
 			break
+		}
+		// Each answer reloads s: a member added again since has a new state,
+		// and its code is created by the next pass.
+		states := make(map[int]string, len(indexes))
+		for _, i := range indexes {
+			states[i] = s.Credentials[i-1].State
 		}
 		codes, err := s.createInteractCodes(inst, indexes)
 		if err != nil {
@@ -145,8 +164,11 @@ func AcceptLocalMembers(ctx context.Context, inst *instance.Instance, msg BatchA
 			if ctx.Err() != nil {
 				break
 			}
+			state := states[i]
+			if c := s.Credentials[i-1]; c.State != state || !c.BatchPending {
+				continue
+			}
 			m := s.Members[i]
-			state := s.Credentials[i-1].State
 			tried[state] = true
 			done, failure := s.acceptLocalMember(inst, i, interactCodeOf(codes, &m, i), nbFiles)
 			switch {
@@ -163,15 +185,16 @@ func AcceptLocalMembers(ctx context.Context, inst *instance.Instance, msg BatchA
 			}
 			if s.Members[i].Status != MemberStatusReady {
 				log.Warnf("Batch of %s: member %d gets the ordinary invitation: %s", s.SID, i, failure)
-				invited++
+				failed[state] = true
 				continue
 			}
 			// The owner has saved the answer: finish it as a lost answer
 			log.Warnf("Batch of %s: member %d gets its auto-accept job: %s", s.SID, i, failure)
 			handedOver++
 			if recipient := LocalInstanceFromURL(m.Instance); recipient != nil {
-				if err := EnqueueAutoAccept(recipient, s.SID, state); err != nil {
+				if err := enqueueAutoAccept(recipient, s.SID, state); err != nil {
 					log.Warnf("Batch of %s: no auto-accept job for member %d: %s", s.SID, i, err)
+					kept[state] = true
 				}
 			}
 		}
@@ -181,16 +204,19 @@ func AcceptLocalMembers(ctx context.Context, inst *instance.Instance, msg BatchA
 		}
 	}
 	log.Infof("Batch of %s: %d accepted, %d skipped, %d invited, %d handed over",
-		s.SID, accepted, skipped, invited, handedOver)
+		s.SID, accepted, skipped, len(failed), handedOver)
 
 	if accepted > 0 {
 		s.NotifyRecipients(inst)
 	}
+	for state := range kept {
+		delete(tried, state) // the recovery run tries again
+	}
 	if err := s.clearBatchMarks(inst, tried); err != nil {
 		return err
 	}
-	if invited > 0 {
-		return s.sendInvitations(inst, nil, false)
+	if len(failed) > 0 {
+		return s.sendInvitations(inst, nil, failed)
 	}
 	return nil
 }
@@ -238,6 +264,10 @@ func (s *Sharing) acceptLocalMember(inst *instance.Instance, i int, code string,
 	// Ready without the mark cleared: a run stopped between the two sides.
 	if m.Status != MemberStatusMailNotSent && m.Status != MemberStatusReady {
 		return false, nil // revoked, or invited in another way meanwhile
+	}
+	// A blocked owner refuses the answers: its members take the HTTP path.
+	if inst.CheckInstanceBlocked() {
+		return false, errNotAcceptedByBatch
 	}
 	recipient := s.trustingLocalRecipient(m)
 	if recipient == nil || recipient.CheckInstanceBlocked() || recipient.TOSDeadlineExpired() {
@@ -288,6 +318,14 @@ func (s *Sharing) acceptLocalMember(inst *instance.Instance, i int, code string,
 	}
 	back, _, err := s.processAnswer(inst, answer)
 	if err != nil {
+		// Refused, so not saved by the owner: as on a 409 over HTTP
+		if errors.Is(err, ErrAlreadyAccepted) {
+			refused := &Credentials{InboundClientID: answer.Client.ClientID}
+			if err := DeleteOAuthClient(recipient, &r.Members[0], refused); err != nil {
+				recipient.Logger().WithNamespace("sharing").
+					Warnf("Cannot delete the client of a refused answer: %s", err)
+			}
+		}
 		return false, err
 	}
 	if err := r.saveResponse(recipient, answer.Client.ClientID, back.Credentials); err != nil {

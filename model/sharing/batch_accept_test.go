@@ -2,6 +2,7 @@ package sharing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/oauth"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
@@ -37,6 +39,10 @@ func batchDrive(t *testing.T, nbLocal int) (*instance.Instance, *Sharing, []*ins
 	}
 	config.UseTestFile(t)
 	testutils.NeedCouchdb(t)
+	// No run starts while a test counts them
+	delay := batchStartDelay
+	batchStartDelay = time.Hour
+	t.Cleanup(func() { batchStartDelay = delay })
 	suffix := fmt.Sprint(time.Now().UnixNano())
 	newInstance := func(role string) *instance.Instance {
 		name := role + suffix
@@ -151,16 +157,7 @@ func hasJob(t *testing.T, inst *instance.Instance, workerType string) bool {
 func TestBatchHandsAMemberSavedOnTheOwnerToItsAutoAcceptJob(t *testing.T) {
 	owner, s, recipients := batchDrive(t, 1)
 	require.NoError(t, s.SendInvitations(owner, nil))
-	// The owner's step of a run that stopped before the recipient's
-	codes, err := s.createInteractCodes(owner, []int{1})
-	require.NoError(t, err)
-	r, err := s.invitation(owner, &s.Credentials[0], interactCodeOf(codes, &s.Members[1], 1))
-	require.NoError(t, err)
-	require.NoError(t, r.CreateRequest(recipients[0]))
-	answer, err := r.prepareAnswer(recipients[0], s.Credentials[0].State)
-	require.NoError(t, err)
-	_, _, err = s.processAnswer(owner, answer)
-	require.NoError(t, err)
+	ownerStep(t, owner, s, 1, recipients[0])
 	recipients[0].Blocked = true
 	require.NoError(t, instance.Update(recipients[0]))
 
@@ -200,7 +197,130 @@ func TestStoppedBatchKeepsTheMarksAndARun(t *testing.T) {
 	s, err := FindSharing(owner, s.SID)
 	require.NoError(t, err)
 	assert.True(t, s.Credentials[0].BatchPending)
-	assert.Equal(t, 1, batchRuns(t, owner, BatchAcceptTimeout+time.Minute))
+	// One from the write of the marks, one from the run
+	assert.Equal(t, 2, batchRuns(t, owner, batchRecoveryDelay))
+}
+
+func TestBatchGivesTheMembersOfABlockedOwnerTheOrdinaryInvitation(t *testing.T) {
+	owner, s, recipients := batchDrive(t, 1)
+	require.NoError(t, s.SendInvitations(owner, nil))
+	owner.Blocked = true
+	require.NoError(t, instance.Update(owner))
+
+	s = runBatch(t, owner, s)
+	assert.False(t, s.Credentials[0].BatchPending)
+	assert.Equal(t, MemberStatusPendingInvitation, s.Members[1].Status)
+	_, err := FindSharing(recipients[0], s.SID)
+	assert.True(t, couchdb.IsNotFoundError(err), "no invitation on the recipient: %v", err)
+}
+
+func TestBatchInvitesOnlyTheMembersThatFailed(t *testing.T) {
+	owner, s, recipients := batchDrive(t, 1)
+	external := len(s.Members) - 1
+	require.NoError(t, s.SendInvitations(owner, nil))
+	// The invitation of the external member is still on its way
+	s.Members[external].Status = MemberStatusMailNotSent
+	require.NoError(t, couchdb.UpdateDoc(owner, s))
+	recipients[0].Blocked = true
+	require.NoError(t, instance.Update(recipients[0]))
+
+	s = runBatch(t, owner, s)
+	assert.Equal(t, MemberStatusPendingInvitation, s.Members[1].Status)
+	assert.Equal(t, MemberStatusMailNotSent, s.Members[external].Status)
+}
+
+func TestBatchKeepsTheMarkOfAFailedHandOver(t *testing.T) {
+	owner, s, recipients := batchDrive(t, 1)
+	require.NoError(t, s.SendInvitations(owner, nil))
+	ownerStep(t, owner, s, 1, recipients[0])
+	recipients[0].Blocked = true
+	require.NoError(t, instance.Update(recipients[0]))
+	calls := 0
+	enqueue := enqueueAutoAccept
+	enqueueAutoAccept = func(*instance.Instance, string, string) error {
+		calls++
+		return errors.New("no broker")
+	}
+	t.Cleanup(func() { enqueueAutoAccept = enqueue })
+
+	s = runBatch(t, owner, s)
+	assert.True(t, s.Credentials[0].BatchPending, "the recovery run tries again")
+	assert.Equal(t, 1, calls)
+}
+
+// ownerStep saves on the owner the answer of the member i, as a run that
+// stopped before the recipient's step.
+func ownerStep(t *testing.T, owner *instance.Instance, s *Sharing, i int, recipient *instance.Instance) {
+	t.Helper()
+	codes, err := s.createInteractCodes(owner, []int{i})
+	require.NoError(t, err)
+	r, err := s.invitation(owner, &s.Credentials[i-1], interactCodeOf(codes, &s.Members[i], i))
+	require.NoError(t, err)
+	require.NoError(t, r.CreateRequest(recipient))
+	answer, err := r.prepareAnswer(recipient, s.Credentials[i-1].State)
+	require.NoError(t, err)
+	_, _, err = s.processAnswer(owner, answer)
+	require.NoError(t, err)
+}
+
+func TestBatchCreatesTheCodeOfAMemberAddedAgain(t *testing.T) {
+	owner, s, recipients := batchDrive(t, 2)
+	require.NoError(t, s.SendInvitations(owner, nil))
+	ownerStep(t, owner, s, 1, recipients[0])
+	// While the run works on the first member, the second one is revoked and
+	// added again: same slot, new state, and its first code is deleted.
+	state := string(crypto.Base64Encode(crypto.GenerateRandomBytes(StateLen)))
+	del := deleteClient
+	once := false
+	deleteClient = func(inst *instance.Instance, clientID string) error {
+		if !once {
+			once = true
+			latest, err := FindSharing(owner, s.SID)
+			require.NoError(t, err)
+			require.NoError(t, latest.RemoveInteractPermissionsForAMember(owner, &latest.Members[2], 2))
+			latest.Credentials[1] = Credentials{State: state, XorKey: MakeXorKey(), BatchPending: true}
+			require.NoError(t, couchdb.UpdateDoc(owner, latest))
+			// A code made within the same second would be the same JWT
+			time.Sleep(1100 * time.Millisecond)
+		}
+		return del(inst, clientID)
+	}
+	t.Cleanup(func() { deleteClient = del })
+
+	s = runBatch(t, owner, s)
+	assert.True(t, once)
+	assert.Equal(t, MemberStatusReady, s.Members[2].Status)
+	interact, err := permission.GetForShareInteract(owner, s.SID)
+	require.NoError(t, err)
+	got, err := FindSharing(recipients[1], s.SID)
+	require.NoError(t, err)
+	assert.Equal(t, state, got.Credentials[0].State)
+	assert.Equal(t, interactCodeOf(interact.Codes, &s.Members[2], 2), got.Credentials[0].DriveToken)
+}
+
+func TestBatchDeletesTheClientOfARefusedAnswer(t *testing.T) {
+	owner, s, recipients := batchDrive(t, 1)
+	require.NoError(t, s.SendInvitations(owner, nil))
+	codes, err := s.createInteractCodes(owner, []int{1})
+	require.NoError(t, err)
+	// The member gives another instance after the run has read the sharing
+	moved, err := FindSharing(owner, s.SID)
+	require.NoError(t, err)
+	moved.Members[1].Instance = "https://moved.batch.localhost"
+	require.NoError(t, couchdb.UpdateDoc(owner, moved))
+	countClients := func() int {
+		clients, _, err := oauth.GetAll(recipients[0], 100, "")
+		require.NoError(t, err)
+		return len(clients)
+	}
+	before := countClients()
+
+	_, err = s.acceptLocalMember(owner, 1, interactCodeOf(codes, &s.Members[1], 1), 0)
+	require.ErrorIs(t, err, ErrAlreadyAccepted)
+	assert.Equal(t, before, countClients())
+	latest, err := FindSharing(owner, s.SID)
+	require.NoError(t, err)
+	assert.Equal(t, MemberStatusMailNotSent, latest.Members[1].Status)
 }
 
 func TestABlockedOwnerMarksNoOne(t *testing.T) {
@@ -228,9 +348,12 @@ func batchRuns(t *testing.T, inst *instance.Instance, delay time.Duration) int {
 func TestSendInvitationsLeavesTheMarkedMembersToTheBatch(t *testing.T) {
 	owner, s, recipients := batchDrive(t, 1)
 	require.NoError(t, s.SendInvitations(owner, nil))
+	assert.Equal(t, 1, batchRuns(t, owner, batchRecoveryDelay), "a run even if the start is lost")
+	assert.Equal(t, 1, batchRuns(t, owner, batchStartDelay))
 	// A repair call, which also schedules a run in case the chain was lost
 	require.NoError(t, s.SendInvitations(owner, nil))
 	assert.Equal(t, 2, batchRuns(t, owner, batchStartDelay))
+	assert.Equal(t, 1, batchRuns(t, owner, batchRecoveryDelay))
 
 	assert.True(t, s.Credentials[0].BatchPending)
 	assert.Equal(t, MemberStatusMailNotSent, s.Members[1].Status)
