@@ -1,13 +1,17 @@
 package rabbitmq_test
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
+	"github.com/cozy/cozy-stack/tests/testutils"
+	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,4 +48,26 @@ func TestTheDeletedUsersQueueOfTheExampleConfigHasAHandler(t *testing.T) {
 	require.Len(t, bound, 1)
 	specs := new(rabbitmq.RabbitMQService).BuildExchangeSpecs(bound)
 	assert.Len(t, specs[0].Queues, 1, "the queue %s is consumed", bound[0].Queues[0].Name)
+}
+
+func TestTheDeletionOfTheLastUserOfAnOrganizationIsAcked(t *testing.T) {
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+
+	body := fmt.Sprintf(`{"workplaceFqdn":"gone-%d.example","internalEmail":"alice@example.com","organizationId":"org-gone-%d","domain":"example.com","reasonCode":"organization_deleted"}`,
+		time.Now().UnixNano(), time.Now().UnixNano())
+	err := rabbitmq.NewUserDeletedHandler().Handle(testCtx(t), amqp.Delivery{Body: []byte(body)})
+	assert.NoError(t, err, "the instances of the organization are destroyed already")
+}
+
+// The deletion is kept: it goes back, then to the dead letters.
+func TestTheDeletionOfAUserOfAnUnknownOrganizationGoesBack(t *testing.T) {
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+
+	body := fmt.Sprintf(`{"workplaceFqdn":"elsewhere-%d.example","internalEmail":"alice@example.com","organizationId":"org-elsewhere-%d","domain":"example.com","reasonCode":"member_deleted"}`,
+		time.Now().UnixNano(), time.Now().UnixNano())
+	err := rabbitmq.NewUserDeletedHandler().Handle(testCtx(t), amqp.Delivery{Body: []byte(body)})
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, rabbitmq.ErrMalformed)
 }

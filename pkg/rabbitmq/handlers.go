@@ -285,10 +285,15 @@ type UserDeletedMessage struct {
 	WorkplaceFqdn  string `json:"workplaceFqdn"`
 	InternalEmail  string `json:"internalEmail"`
 	Reason         string `json:"reason"`
+	ReasonCode     string `json:"reasonCode"`
 	OrganizationID string `json:"organizationId"`
 	UserID         string `json:"userId"`
 	Domain         string `json:"domain"`
 }
+
+// reasonOrganizationDeleted is the reasonCode of the members of a deleted
+// organization.
+const reasonOrganizationDeleted = "organization_deleted"
 
 // Handle processes a B2B user deletion message.
 func (h *UserDeletedHandler) Handle(ctx context.Context, d amqp.Delivery) error {
@@ -316,6 +321,16 @@ func (h *UserDeletedHandler) Handle(ctx context.Context, d amqp.Delivery) error 
 		msg.UserID, msg.InternalEmail, msg.WorkplaceFqdn, msg.Domain, msg.OrganizationID, msg.Reason)
 
 	err := SyncDeletedOrgContact(ctx, msg)
+	// On an organization deletion, its instances are destroyed on the same
+	// messages. Otherwise, the message goes back, then to the dead letters, so
+	// that the deletion is kept.
+	if errors.Is(err, instance.ErrNotFound) && msg.ReasonCode == reasonOrganizationDeleted {
+		log.Infof("user.deleted: organization of %s has no instance left, nothing to remove", msg.WorkplaceFqdn)
+		return nil
+	}
+	if errors.Is(err, instance.ErrNotFound) {
+		return fmt.Errorf("user.deleted: organization %s%s is not on this stack: %w", msg.OrganizationID, msg.Domain, err)
+	}
 	if err != nil {
 		log.Errorf("user.deleted: failed to sync organization contacts for %s: %v", msg.WorkplaceFqdn, err)
 	}
