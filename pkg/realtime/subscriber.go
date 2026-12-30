@@ -1,6 +1,8 @@
 package realtime
 
 import (
+	"sync"
+
 	"github.com/cozy/cozy-stack/pkg/prefixer"
 )
 
@@ -8,8 +10,10 @@ import (
 type Subscriber struct {
 	prefixer.Prefixer
 	Channel EventsChan
+	mu      sync.Mutex // serializes the hub calls with Close
 	hub     Hub
 	running chan struct{}
+	stop    sync.Once
 }
 
 // EventsChan is a chan of events
@@ -26,47 +30,48 @@ func newSubscriber(hub Hub, db prefixer.Prefixer) *Subscriber {
 
 // Subscribe adds a listener for events on a whole doctype
 func (sub *Subscriber) Subscribe(doctype string) {
-	if sub.hub == nil {
-		return
-	}
 	key := topicKey(sub, doctype)
-	sub.hub.subscribe(sub, key)
+	sub.withHub(func(h Hub) { h.subscribe(sub, key) })
 }
 
 // Unsubscribe removes a listener for events on a whole doctype
 func (sub *Subscriber) Unsubscribe(doctype string) {
-	if sub.hub == nil {
-		return
-	}
 	key := topicKey(sub, doctype)
-	sub.hub.unsubscribe(sub, key)
+	sub.withHub(func(h Hub) { h.unsubscribe(sub, key) })
 }
 
 // Watch adds a listener for events for a specific document (doctype+id)
 func (sub *Subscriber) Watch(doctype, id string) {
-	if sub.hub == nil {
-		return
-	}
 	key := topicKey(sub, doctype)
-	sub.hub.watch(sub, key, id)
+	sub.withHub(func(h Hub) { h.watch(sub, key, id) })
 }
 
 // Unwatch removes a listener for events for a specific document (doctype+id)
 func (sub *Subscriber) Unwatch(doctype, id string) {
-	if sub.hub == nil {
-		return
-	}
 	key := topicKey(sub, doctype)
-	sub.hub.unwatch(sub, key, id)
+	sub.withHub(func(h Hub) { h.unwatch(sub, key, id) })
 }
 
 // Close will unsubscribe to all topics and the subscriber should no longer be
 // used after that.
 func (sub *Subscriber) Close() {
-	if sub.hub == nil {
-		return
-	}
-	close(sub.running)
-	go sub.hub.close(sub)
+	// Close running before waiting for mu: a Subscribe holding mu can wait for
+	// the hub lock, held by a goroutine waiting for a topic that is blocked on
+	// sending to this subscriber.
+	sub.stop.Do(func() { close(sub.running) })
+	sub.mu.Lock()
+	hub := sub.hub
 	sub.hub = nil
+	sub.mu.Unlock()
+	if hub != nil {
+		go hub.close(sub)
+	}
+}
+
+func (sub *Subscriber) withHub(f func(h Hub)) {
+	sub.mu.Lock()
+	defer sub.mu.Unlock()
+	if sub.hub != nil {
+		f(sub.hub)
+	}
 }
