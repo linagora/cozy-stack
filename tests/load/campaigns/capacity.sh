@@ -18,7 +18,8 @@ else
   # Past the limits seen on the load VM, so each search ends on a failing level.
   upload=(BASELINE_ITERATIONS=50 CONFIRMATION_ITERATIONS=20)
   ramp=(CAPACITY_MAX=64)
-  fanout=(CAPACITY_MAX=256)
+  # A batch may take up to its worker timeout, 5 minutes: a slow level without errors still passes.
+  fanout=(CAPACITY_MAX=256 FANOUT_TIMEOUT_MS=300000)
   members=256
   mixed=(CAPACITY_MAX=32)
 fi
