@@ -62,11 +62,11 @@ func TestAPointerMovedWithAPersonalFolderComesBackToTheAppFolder(t *testing.T) {
 	require.Equal(t, there.ID(), livePointer(t, inst, "third").ID())
 }
 
-// The person moves the folder of the app itself to another instance. A
-// refusal read while the move still runs would write the pointer into that
-// folder, which the move destroys right after: nothing is kept, and the
-// pointer stays where it arrived.
-func TestAPointerMovedWithTheAppFolderStaysWhereItArrived(t *testing.T) {
+// The person moves the folder of the app itself to another instance. That
+// folder is no longer the one of the app before a pointer leaves, so a
+// refusal read while the move still runs brings the pointer back to a new
+// folder of the app, out of the one the move destroys.
+func TestAPointerMovedWithTheAppFolderComesBackToANewAppFolder(t *testing.T) {
 	inst := pointerInstance(t)
 	fs := inst.VFS()
 	appFolder, err := EnsureFolder(inst, "docsng")
@@ -86,9 +86,16 @@ func TestAPointerMovedWithTheAppFolderStaysWhereItArrived(t *testing.T) {
 		arrived := pointerFile(t, member, consts.RootDirID, name, doc)
 
 		remove := fileGestureOf(member, OpRemove, doc, arrived.ID(), t0)
-		require.ErrorIs(t, deliver(batchOf(remove, moveBackAcrossOf(inst.Domain, doc, name, dir.ID(), t0))), rabbitmq.ErrMalformed)
-		require.Empty(t, pointersOf(t, inst, doc), doc)
-		require.Equal(t, arrived.ID(), livePointer(t, member, doc).ID(), doc)
+		require.NoError(t, deliver(batchOf(remove, moveBackAcrossOf(inst.Domain, doc, name, dir.ID(), t0))), doc)
+		newFolder, err := EnsureFolder(inst, "docsng")
+		require.NoError(t, err)
+		require.NotEqual(t, appFolder.ID(), newFolder.ID())
+		require.Equal(t, newFolder.ID(), livePointer(t, inst, doc).DirID, doc)
+	}
+
+	require.NoError(t, fs.DestroyDirAndContent(appFolder, fs.EnsureErased))
+	for _, doc := range []string{"in-" + appFolder.DocName, "in-Sub"} {
+		require.NotNil(t, livePointer(t, inst, doc), "kept once the move ends")
 	}
 }
 

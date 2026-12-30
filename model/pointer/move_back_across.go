@@ -76,45 +76,51 @@ func RecordMovedOutWithFolder(inst *instance.Instance, file *vfs.FileDoc, drive 
 // from the personal space to another instance, that it left the personal
 // space: the move destroys its folders, so the side service puts it back in
 // the folder of its app. moved holds the IDs of the folders the move takes:
-// when the folder of the app is one of them, nothing is kept. The move route
-// writes it before it destroys the file, and fails without it.
+// when the folder of the app is one of them, it is no longer the folder of
+// the app, and the pointer comes back to a new one. The move route writes it
+// before it destroys the file, and fails without it.
 func RecordMovedOutOfPersonalFolder(inst *instance.Instance, file *vfs.FileDoc, moved map[string]string) error {
 	if !config.GetConfig().PointerCommands || !isRenamePointer(file.Pointer) {
 		return nil
 	}
-	id := movedOutID(file.Mime, file.DirID, file.Pointer.ExternalID)
-	if gone, err := appFolderMoved(inst, file.Mime, moved); err != nil {
+	if err := detachMovedAppFolder(inst, file.Mime, moved); err != nil {
 		return err
-	} else if gone {
-		// A refusal read before the move ends would write into the folder
-		// the move destroys.
-		return forgetMovedOut(inst, id)
 	}
-	return writeMovedOut(inst, id, "", true)
+	return writeMovedOut(inst, movedOutID(file.Mime, file.DirID, file.Pointer.ExternalID), "", true)
 }
 
-// appFolderMoved tells if the folder bound to the app of the pointers is one
-// of the folders the move takes. Without a single app for the mime type, the
-// move back is refused anyway.
-func appFolderMoved(inst *instance.Instance, mime string, moved map[string]string) (bool, error) {
+// detachMovedAppFolder unbinds the folder of the app of the pointers when
+// the move takes it, so that a refusal read before the move ends does not
+// write into the folder the move destroys. Without a single app for the mime
+// type, the move back is refused anyway.
+func detachMovedAppFolder(inst *instance.Instance, mime string, moved map[string]string) error {
 	slug, err := pointerApp(inst, mime)
 	if errors.Is(err, errDefinitive) {
-		return false, nil
+		return nil
 	}
 	if err != nil {
-		return false, err
+		return err
 	}
+	mu := config.Lock().LongOperation(inst, "pointer-folder-"+slug)
+	if err := mu.Lock(); err != nil {
+		return err
+	}
+	defer mu.Unlock()
 	var binding couchdb.JSONDoc
 	err = couchdb.GetDoc(inst, consts.PointerFolders, slug, &binding)
 	if couchdb.IsNotFoundError(err) {
-		return false, nil
+		return nil
 	}
 	if err != nil {
-		return false, err
+		return err
 	}
 	dirID, _ := binding.M["directory_id"].(string)
-	_, gone := moved[dirID]
-	return gone, nil
+	if _, gone := moved[dirID]; !gone {
+		return nil
+	}
+	binding.Type = consts.PointerFolders
+	binding.M["directory_id"] = ""
+	return couchdb.UpdateDoc(inst, &binding)
 }
 
 // writeMovedOut keeps the folder left now, with the drive left with its

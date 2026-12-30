@@ -6,7 +6,7 @@
 - Limits:
   - The documents of one folder come back side by side in the folder of the app, without their folders; two of the same name, or one named as a file already there, get a free name.
   - When the folder of the app was moved into a drive, or a file holds its name, a new folder is made, as for a new document. When none can be made, the move back is refused and the pointer stays where it arrived.
-  - When the folder of the app goes with the move (the person moves it, or a folder above it), nothing is kept: a refusal read before the move ends would write the pointer into a folder the move then destroys. The move back is refused and the pointer stays where it arrived.
+  - When the folder of the app goes with the move (the person moves it, or a folder above it), it is no longer the folder of the app from before the first pointer leaves: a refusal, read before or after the move ends, brings the pointer back to a new folder of the app, and the pointer does not stay in a drive whose app refused it. Cost: when the move then fails, the old folder stays where it was but is no longer the folder of the app, and the next document makes a new one; both folders then show as folders of the app in Drive, and a new folder made while the old one is still there takes a free name.
   - A move back read before a personal sync or a removal of the document writes nothing, as a new personal pointer.
   - Within one instance, a pointer moved with its folder keeps that folder, and the side service leaves it there.
 - Scope: `web/sharings` (the move of a folder between two instances) and `model/pointer` (the record and the move back).
