@@ -110,6 +110,10 @@ type Instance struct {
 	PassphraseResetToken []byte     `json:"passphrase_reset_token,omitempty"`
 	PassphraseResetTime  *time.Time `json:"passphrase_reset_time,omitempty"`
 
+	// EmailChangedAt is the date, given by the directory, of the change of
+	// the email saved with it: an older change is not applied.
+	EmailChangedAt *time.Time `json:"email_changed_at,omitempty"`
+
 	// Secure assets
 
 	// Register token is used on registration to prevent from stealing instances
