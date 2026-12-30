@@ -2,6 +2,7 @@ package settings
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/cozy/cozy-stack/model/cloudery"
@@ -178,6 +179,30 @@ func TestConfirmEmailUpdate_success(t *testing.T) {
 
 	err := svc.ConfirmEmailUpdate(&inst, "some-token")
 	assert.NoError(t, err)
+}
+
+func TestConfirmEmailUpdate_a_failed_hook_still_tells_the_cloudery(t *testing.T) {
+	_, instSvc, tokenSvc, clouderySvc, storage, svc := setupTest(t)
+
+	inst := instance.Instance{Domain: "foo.mycozy.cloud", Locale: "fr/FR"}
+	storage.On("getInstanceSettings", &inst).Return(&couchdb.JSONDoc{
+		M: map[string]interface{}{
+			"public_name":   "Jane Doe",
+			"email":         "foo@bar.baz",
+			"pending_email": "some@email.com",
+		},
+	}, nil).Once()
+	tokenSvc.On("Validate", &inst, token.EmailUpdate, "some@email.com", "some-token").Return(nil).Once()
+	storage.On("setInstanceSettings", &inst, mock.Anything).Return(nil).Twice()
+	instSvc.On("SetEmail", &inst, "some@email.com").
+		Return(fmt.Errorf("%w: no job", instance.ErrEmailChangedHook)).Once()
+	clouderySvc.On("SaveInstance", &inst, &cloudery.SaveCmd{
+		Locale:     "fr/FR",
+		Email:      "some@email.com",
+		PublicName: "Jane Doe",
+	}).Return(nil).Once()
+
+	assert.NoError(t, svc.ConfirmEmailUpdate(&inst, "some-token"))
 }
 
 func TestConfirmEmailUpdate_retry(t *testing.T) {

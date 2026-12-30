@@ -13,6 +13,10 @@ import (
 // ErrEmailTaken is returned when the email is already on another instance.
 var ErrEmailTaken = errors.New("email is already on another instance")
 
+// ErrEmailChangedHook is returned when the new email is saved but
+// OnEmailChanged fails.
+var ErrEmailChangedHook = errors.New("email saved, but its hook failed")
+
 // SetEmail stores the email of the instance owner. Organization instances
 // keep no email. The lock on the email keeps two instances from taking it at
 // the same time.

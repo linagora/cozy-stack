@@ -234,12 +234,17 @@ func Patch(i *instance.Instance, opts *Options) error {
 		return err
 	}
 	changed := needsSettingsUpdate(oldSettings.M, settings.M)
+	// The email is saved when its hook fails: the cloudery and the common
+	// settings still learn it, and the error is returned at the end.
+	var hookErr error
 	if opts.EmailChangedAt != nil && opts.Email != "" && !i.IsOrganizationInstance() {
 		var pending *couchdb.JSONDoc
 		if changed {
 			pending = settings
 		}
-		if err := instance.SetDirectoryEmail(i, opts.Email, *opts.EmailChangedAt, pending); err != nil {
+		if err := instance.SetDirectoryEmail(i, opts.Email, *opts.EmailChangedAt, pending); errors.Is(err, instance.ErrEmailChangedHook) {
+			hookErr = err
+		} else if err != nil {
 			return err
 		}
 	} else if changed {
@@ -269,6 +274,8 @@ func Patch(i *instance.Instance, opts *Options) error {
 	if opts.EmailChangedAt == nil && (opts.Email != "" || opts.FromCloudery || !config.HasAppAccounts(i.ContextName)) {
 		if err := instance.SetEmail(i, email); errors.Is(err, instance.ErrEmailTaken) {
 			i.Logger().WithNamespace("instance").Warnf("Email not synced: %s", err)
+		} else if errors.Is(err, instance.ErrEmailChangedHook) {
+			hookErr = err
 		} else if err != nil {
 			return err
 		}
@@ -300,7 +307,7 @@ func Patch(i *instance.Instance, opts *Options) error {
 		}
 	}
 
-	return nil
+	return hookErr
 }
 
 // needsSettingsUpdate compares the old instance io.cozy.settings with the new

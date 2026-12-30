@@ -523,6 +523,20 @@ keep, read before and after each operation:
 - A row that goes is published as `.removed.v1`, one event ID per e-mail,
   a row that comes as `.added.v1`. A row whose right or `member` changes is
   published as `.updated.v1`, with the status `ready`.
+- When a member on the same stack changes the e-mail of her instance, her
+  ready entries take it, and her row moves to it as one `.updated.v1` with
+  `previous_email`, the former e-mail: her access stays. The rows of her
+  other e-mails go. It is traced and sent again as a loss is, since the
+  former e-mail loses the access. An entry invited by its address alone,
+  with no e-mail, is told as the removal of its row and the addition of the
+  new one. A member whose owner is on another stack keeps the former e-mail
+  in that drive. The codes of her entries follow her to the new e-mail, and
+  the copies of the drive on the instances of the members get the new list.
+  A first e-mail, at the creation of the instance or by `cozy-stack fix
+  emails`, changes no drive.
+- The owner who changes the e-mail of her instance gets it in her drives,
+  with no member event: the drives that hold a pointer of a sender publish
+  their `sharing.drive.state` again.
 
 A revocation and a read-only flag added first write a trace of each event
 in `io.cozy.pointers.syncs`, and fail if one cannot be written. On a
@@ -535,7 +549,11 @@ anew, right before the worker reads the drive, as `at` of a drive state. An
 event is sent only while the table still tells it: an update whose row
 changed since is not sent, and a removal whose row came back sends that row
 as `.updated.v1` instead, under its own ID. A drive gone keeps its removals
-only.
+only. An update with `previous_email` whose row went since sends the
+removal of `previous_email` instead, under its own ID, in a drive gone too;
+it is not sent while the row of `previous_email` is still there alone, as
+when the change failed after its trace. Its row still there is sent as it
+is now, with `previous_email` only while no row has that e-mail again.
 The logs name the drive only.
 
 The publisher selects the instance context's RabbitMQ node, falling back
@@ -1018,6 +1036,10 @@ member changes, and sets `previousEmail` when her mail changes:
   email of the instance: the order comes from the dates alone.
 - The settings keep the email with its case, the instance email is
   lowercased.
+- Once a new email is saved, a hook pushes the job that gives it to the
+  drives of the instance. When it fails, the common settings still get the
+  email and the message goes back to the queue: the same change again calls
+  the hook only.
 - The new email goes to the cloudery, as a change made in the settings.
   A failure there is logged and does not stop the change.
 - An email held by another instance is not written: the message goes back

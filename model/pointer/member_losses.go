@@ -243,7 +243,37 @@ func sendMemberLoss(ctx *job.TaskContext, id string) (bool, error) {
 		s = nil
 	}
 	msg := loss.message(at)
-	if loss.staleIn(s) {
+	stale := loss.staleIn(s)
+	if loss.Member.PreviousEmail != "" {
+		former := sharing.Member{Instance: loss.Member.Member, Email: loss.Member.PreviousEmail}
+		var row sharing.Member
+		formerBack, kept := false, false
+		if s != nil {
+			_, formerBack = s.DriveMemberRow(&former)
+			row, kept = s.DriveMemberRow(&sharing.Member{Instance: loss.Member.Member, Email: loss.Member.Email})
+		}
+		switch {
+		case formerBack && !kept:
+			// The change of the e-mail failed after its trace.
+			return true, dropMemberLoss(inst, id)
+		case kept:
+			// Her row as it is now. A former address invited again and told
+			// since keeps its row: the update does not move it.
+			data := memberDataOf(inst, s, row)
+			if !formerBack {
+				data.PreviousEmail = former.Email
+			}
+			msg = &eventMessage{ID: memberEventID(s.SID, &row, sharing.MemberUpdated, loss.At),
+				Type: rabbitmq.RoutingKeyDriveMemberUpdated, Time: at, Member: &data}
+		default:
+			// The new row went since: the former e-mail, which only this
+			// update removed, is sent as removed, under its own ID.
+			data := loss.Member
+			data.Email, data.PreviousEmail, data.Status = former.Email, "", sharing.MemberStatusRevoked
+			msg = &eventMessage{ID: memberEventID(loss.Member.SharingID, &former, sharing.MemberRemoved, loss.At),
+				Type: rabbitmq.RoutingKeyDriveMemberRemoved, Time: at, Member: &data}
+		}
+	} else if stale {
 		row, back := sharing.Member{}, false
 		if s != nil && loss.Type == rabbitmq.RoutingKeyDriveMemberRemoved {
 			row, back = s.DriveMemberRow(&sharing.Member{Instance: loss.Member.Member, Email: loss.Member.Email})

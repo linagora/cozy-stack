@@ -78,25 +78,44 @@ func memberDataOf(inst *instance.Instance, s *sharing.Sharing, m sharing.Member)
 // holdsPointersOfSenders tells if the drive holds a pointer of a mime type a
 // side service may write, and a ready app of the instance declares.
 func holdsPointersOfSenders(inst *instance.Instance, s *sharing.Sharing) (bool, error) {
-	var resolver *ScopeResolver
+	return newPointersGate(inst).holds(s)
+}
+
+// pointersGate reads the apps and the drives of the instance once, for the
+// drives checked one after the other.
+type pointersGate struct {
+	inst     *instance.Instance
+	declared map[string]bool
+	resolver *ScopeResolver
+}
+
+func newPointersGate(inst *instance.Instance) *pointersGate {
+	return &pointersGate{inst: inst, declared: map[string]bool{}}
+}
+
+func (g *pointersGate) holds(s *sharing.Sharing) (bool, error) {
 	for _, sender := range config.GetConfig().PointerSenders {
 		for _, mime := range sender.Mimes {
 			mime, _ = vfs.ExtractMimeAndClass(mime)
 			// The cheap gate first: no app of the type, no pointer to look for.
-			declared, err := anAppDeclares(inst, mime)
-			if err != nil {
-				return false, err
+			declared, ok := g.declared[mime]
+			if !ok {
+				var err error
+				if declared, err = anAppDeclares(g.inst, mime); err != nil {
+					return false, err
+				}
+				g.declared[mime] = declared
 			}
 			if !declared {
 				continue
 			}
-			if resolver == nil {
+			if g.resolver == nil {
 				var err error
-				if resolver, err = NewScopeResolver(inst); err != nil {
+				if g.resolver, err = NewScopeResolver(g.inst); err != nil {
 					return false, err
 				}
 			}
-			if holds, err := resolver.DriveHolds(s, mime); err != nil || holds {
+			if holds, err := g.resolver.DriveHolds(s, mime); err != nil || holds {
 				return holds, err
 			}
 		}

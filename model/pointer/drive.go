@@ -169,8 +169,7 @@ type driveMember struct {
 // describeDrive publishes the state of a shared drive its owner holds: its
 // members and their roles, for the side service that gives them the documents
 // of the drive. A drive the instance does not own, or that holds no pointer of
-// the types of the sender, publishes nothing. Only the members who see the
-// drive are named by their e-mail.
+// the types of the sender, publishes nothing.
 func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.PointerSender, body []byte) error {
 	var req describeRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -238,6 +237,13 @@ func describeDrive(ctx context.Context, pub messaging.Publisher, sender config.P
 		// Docs and Grist would revoke access for everyone missing from a v1 state.
 		return describeMalformed("drive %s exceeds the member limit of %d", s.SID, limit)
 	}
+	return publishDriveState(ctx, pub, inst, s, members, at)
+}
+
+// publishDriveState publishes the state of a drive the instance owns, as of
+// at, with these members. Only the members who see the drive are named by
+// their e-mail.
+func publishDriveState(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, s *sharing.Sharing, members []driveMember, at time.Time) error {
 	state := driveState{SharingID: s.SID, Instance: inst.Domain, Name: s.Description, FileIDs: []string{}, Members: members,
 		OrgDrive: inst.IsOrganizationInstance(), At: at}
 	if rule := s.FirstFilesRule(); rule != nil {

@@ -642,6 +642,16 @@ func TestLifecycle(t *testing.T) {
 		assert.Len(t, report.Errors, 1)
 		assert.Equal(t, 0, report.Updated)
 		assert.Empty(t, emailOf(dave))
+
+		// A first email has no former one for the drives: the hook is not run.
+		hooked := 0
+		instance.OnEmailChanged = func(*instance.Instance) error { hooked++; return nil }
+		t.Cleanup(func() { instance.OnEmailChanged = nil })
+		frank := create("frank", "frank@"+suffix)
+		report = lifecycle.BackfillEmails([]*instance.Instance{frank}, false)
+		assert.Equal(t, 1, report.Updated)
+		assert.Equal(t, "frank@"+suffix, emailOf(frank))
+		assert.Zero(t, hooked)
 	})
 
 	t.Run("OrgPlanSkipsOverriddenAfterConflict", func(t *testing.T) {
