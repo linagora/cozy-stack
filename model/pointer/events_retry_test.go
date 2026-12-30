@@ -104,13 +104,27 @@ func TestTheLaterRetryFiresThroughTheScheduler(t *testing.T) {
 	require.Empty(t, laterRetries(t, inst), "a fired trigger is gone")
 }
 
-// Sent after a failure: the trigger of the first failure goes.
+// Sent after a failure: the trigger of the first failure goes, found by its
+// ID.
 func TestASentEventDropsItsLaterRetry(t *testing.T) {
 	inst := retryInstance(t)
-	require.Error(t, runEvent(t, inst, trashEvent("event-3"), &fakePublisher{errs: []error{errors.New("broker down")}}))
-	require.Len(t, laterRetries(t, inst), 1)
-	require.NoError(t, dropLaterRetry(inst, "event-3"))
+	first := trashEvent("event-3")
+	require.Error(t, runEvent(t, inst, first, &fakePublisher{errs: []error{errors.New("broker down")}}))
+	_, err := job.System().GetTrigger(inst, laterRetryID("event-3", 1))
+	require.NoError(t, err)
+	require.NoError(t, dropLaterRetry(inst, first))
 	require.Empty(t, laterRetries(t, inst))
+	// Already gone, or fired: nothing to drop.
+	require.NoError(t, dropLaterRetry(inst, first))
+}
+
+// A first try run twice stores its retry once.
+func TestAFirstTryRunTwiceStoresOneRetry(t *testing.T) {
+	inst := retryInstance(t)
+	for range 2 {
+		require.Error(t, runEvent(t, inst, trashEvent("event-twice"), &fakePublisher{errs: []error{errors.New("broker down")}}))
+	}
+	require.Len(t, laterRetries(t, inst), 1)
 }
 
 func TestAnEventIsGivenUpAfterADayOfFailures(t *testing.T) {
