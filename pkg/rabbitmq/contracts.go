@@ -26,7 +26,7 @@ const (
 	QueueDomainSubscriptionChanged = "stack.domain.subscription.changed"
 	QueueUser2FAUpdated            = "stack.user.2fa.updated"
 	QueueUserRecoveryEmailUpdated  = "stack.user.recovery-email.updated"
-	QueueB2BUserDeleted            = "stack.b2b.user.deleted"
+	QueueUserLifecycle             = "stack.user.lifecycle.queue"
 	QueueB2BGroupLifecycle         = "stack.b2b.group.lifecycle"
 	QueueB2BMemberUpdated          = "stack.b2b.member.updated"
 	QueueAppCommands               = "stack.app.commands.queue"
