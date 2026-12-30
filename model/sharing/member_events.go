@@ -199,18 +199,27 @@ func (s *Sharing) driveMemberRows() []driveMemberRow {
 // removed, a row that comes is added, a row whose instance or right changes
 // is updated.
 func driveMemberDiff(before, after []driveMemberRow) []driveMemberChange {
+	inAfter := make(map[string]bool, len(after))
+	for _, a := range after {
+		inAfter[a.key] = true
+	}
+	// The first row of a key, as a scan finds it.
+	inBefore := make(map[string]int, len(before))
+	for i := len(before) - 1; i >= 0; i-- {
+		inBefore[before[i].key] = i
+	}
 	var changes []driveMemberChange
 	for _, b := range before {
-		if !slices.ContainsFunc(after, func(a driveMemberRow) bool { return a.key == b.key }) {
+		if !inAfter[b.key] {
 			told := b.told
 			told.Status = MemberStatusRevoked
 			changes = append(changes, driveMemberChange{MemberRemoved, told})
 		}
 	}
 	for _, a := range after {
-		i := slices.IndexFunc(before, func(b driveMemberRow) bool { return b.key == a.key })
+		i, ok := inBefore[a.key]
 		switch {
-		case i < 0:
+		case !ok:
 			changes = append(changes, driveMemberChange{MemberAdded, a.told})
 		case before[i].told.ReadOnly != a.told.ReadOnly || DriveMemberKey(&Member{Instance: before[i].told.Instance}) != DriveMemberKey(&Member{Instance: a.told.Instance}):
 			changes = append(changes, driveMemberChange{MemberUpdated, a.told})
