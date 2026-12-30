@@ -122,6 +122,35 @@ func TestDriveStateTellsTheTypeOfItsRoot(t *testing.T) {
 	require.Equal(t, sharing.DriveRootTypeDirectory, stateOfDrive(inst, s, nil, time.Now()).RootType)
 }
 
+// The creation of a drive says, as its describe, whether an organization
+// owns it.
+func TestDriveCreatedTellsAnOrganizationDrive(t *testing.T) {
+	inst := pointerInstance(t)
+	withDriveEvents(t)
+	_, root := ownedDrive(t, inst)
+	member := sharing.Member{Status: sharing.MemberStatusMailNotSent, Email: "carol@example.com"}
+
+	teamDrive(t, inst, root.ID(), member)
+	slug, _ := inst.SlugAndDomain()
+	inst.OrgID = slug
+	require.NoError(t, instance.Update(inst))
+	t.Cleanup(func() {
+		inst.OrgID = ""
+		_ = instance.Update(inst)
+	})
+	teamDrive(t, inst, root.ID(), member)
+
+	events := lifecycleEvents(t, inst, "com.twake.drive.sharing.drive.created.v1")
+	require.Len(t, events, 2)
+	orgDrives := 0
+	for _, e := range events {
+		if e.Created.OrgDrive {
+			orgDrives++
+		}
+	}
+	require.Equal(t, 1, orgDrives, "the drive of the person says false, the one of the organization true")
+}
+
 // The additions to a drive that holds no pointer are told only when the
 // drive events are on, and its losses with the drive events alone.
 func TestDriveWithoutPointerIsToldOnlyWhenTheDriveEventsAreOn(t *testing.T) {
