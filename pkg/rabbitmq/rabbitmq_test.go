@@ -497,6 +497,61 @@ func TestHandlers(t *testing.T) {
 		})
 	})
 
+	t.Run("DeleteUserAsTheLifecycleRulesPublishIt", func(t *testing.T) {
+		setup := setUpRabbitMQConfig(t, MQ, "DeleteUserAsTheLifecycleRulesPublishIt")
+		_ = setup.GetTestInstance()
+
+		suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+		orgDomain := "rules-" + suffix + ".example"
+		orgID := "org-rules-" + suffix
+		email := "alice@" + orgDomain
+		target := createInstanceInOrg(t, "rules-alice-"+suffix+".local", orgDomain, orgID, email, "Alice")
+		bob := createInstanceInOrg(t, "rules-bob-"+suffix+".local", orgDomain, orgID, "bob@"+orgDomain, "Bob")
+		createContact(t, bob, email, target.PageURL("", nil), true, "Alice")
+		manual := createContact(t, bob, email, "", false, "Alice, by hand")
+
+		// The fields the lifecycle rules of ldap-rest publish on domain.user.deleted
+		body := []byte(fmt.Sprintf(`{
+			"emitter": "ldap-rest",
+			"type": "user.deleted",
+			"userId": "alice",
+			"uuid": "9a6a1d4e-2f0b-4c1e-9d55-%s",
+			"internalEmail": %q,
+			"workplaceFqdn": %q,
+			"organizationId": %q,
+			"domain": %q,
+			"reason": "user deleted",
+			"reasonCode": "member_deleted",
+			"deletedAt": "2026-12-30T08:00:00.000Z"
+		}`, suffix[len(suffix)-12:], email, target.Domain, orgID, orgDomain))
+
+		ch, err := getChannel(t, MQ)
+		require.NoError(t, err)
+		waitForDeclaredQueues(t, MQ, queuePassiveCheck{name: rabbitmq.QueueUserLifecycle})
+		publish := func() {
+			require.NoError(t, ch.PublishWithContext(testCtx(t), "b2b", rabbitmq.RoutingKeyB2BUserDeleted, false, false, amqp.Publishing{
+				DeliveryMode: amqp.Persistent,
+				ContentType:  "application/json",
+				Body:         body,
+				MessageId:    fmt.Sprintf("%d", time.Now().UnixNano()),
+			}))
+		}
+		left := func() []*contact.Contact {
+			cards, err := contact.FindAllByEmail(bob, email)
+			require.NoError(t, err)
+			return cards
+		}
+		publish()
+		publish()
+		testutils.WaitForOrFail(t, 10*time.Second, func() bool { return len(left()) == 1 })
+		require.Equal(t, manual.ID(), left()[0].ID(), "the card written by hand stays")
+
+		require.NoError(t, rabbitmq.NewUserDeletedHandler().Handle(testCtx(t), amqp.Delivery{Body: body}), "a second delivery is acked")
+		require.NoError(t, lifecycle.Destroy(target.Domain))
+		require.NoError(t, rabbitmq.NewUserDeletedHandler().Handle(testCtx(t), amqp.Delivery{Body: body}), "a delivery after the instance is gone is acked")
+		require.Len(t, left(), 1)
+	})
+
 	t.Run("UpdateUserPhone", func(t *testing.T) {
 		// Configure RabbitMQ before starting the stack so it is initialized by the stack
 		setup := setUpRabbitMQConfig(t, MQ, "UpdateUserPhone")
