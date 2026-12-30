@@ -655,6 +655,9 @@ requires it.
   document (the one out of the trash, then the first made, stays) and every
   personal pointer not wanted. It leaves a pointer a person changed since
   `asOf`, or that a newer command wrote, and a pointer in no known place.
+  It also leaves a pointer under the root of a drive of the instance that
+  ended less than two days before `asOf`: the side service learns the end
+  at its night pass, and gives the documents back to the owner then.
   An empty `wanted` is a person without any document: all their personal
   pointers go. When no step failed for a reason that
   may pass, it records its `asOf` as the mark of the instance and mime type
