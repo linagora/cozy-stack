@@ -540,7 +540,7 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 		case left == nil:
 			recorded = pointer.RecordMovedOutWithFolder(srcInst, f, "", srcToDstDirID)
 		case *left == "":
-			recorded = pointer.RecordMovedOutOfPersonalFolder(srcInst, f)
+			recorded = pointer.RecordMovedOutOfPersonalFolder(srcInst, f, srcToDstDirID)
 		default:
 			recorded = pointer.RecordMovedOutWithFolder(srcInst, f, *left, srcToDstDirID)
 		}
