@@ -11,6 +11,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
+	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/utils"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -28,10 +29,6 @@ type B2BMemberUpdatedMessage struct {
 // maxClockSkew is how far ahead of the clock of the stack a date of the
 // directory may be.
 const maxClockSkew = 5 * time.Minute
-
-// emailHolders finds the instances that hold an email. The tests replace it
-// to take the email in the meantime.
-var emailHolders = instance.FindByEmail
 
 // B2BMemberUpdatedHandler changes the email of the instance of a member.
 type B2BMemberUpdatedHandler struct{}
@@ -88,51 +85,36 @@ func (h *B2BMemberUpdatedHandler) handle(d amqp.Delivery) error {
 	if err != nil {
 		return fmt.Errorf("b2b.member.updated: get instance %s: %w", host, err)
 	}
-	log := inst.Logger().WithNamespace("b2b.member.updated")
-	// It keeps no email: its settings would be changed, and the instance
-	// email never.
-	if inst.IsOrganizationInstance() {
-		log.Infof("Change dropped: organization instance")
-		return nil
-	}
-
-	if done := inst.EmailChangedAt; done != nil && !at.After(*done) {
-		log.Infof("Change of %s dropped: the instance has a change of %s", at, *done)
-		return nil
-	}
-
-	// Another instance may hold the email while its own change waits: the
-	// message comes back until then, and nothing is written.
-	holders, err := emailHolders(email)
-	if err != nil {
-		return err
-	}
-	for _, holder := range holders {
-		if holder.Domain != inst.Domain {
-			log.Errorf("Email held by %s, not given to %s", holder.Domain, inst.Domain)
-			return fmt.Errorf("b2b.member.updated: %w: %s", instance.ErrEmailTaken, holder.Domain)
+	return withDirectoryEmailLock(inst, func(inst *instance.Instance) error {
+		log := inst.Logger().WithNamespace("b2b.member.updated")
+		if inst.IsOrganizationInstance() {
+			log.Infof("Change dropped: organization instance")
+			return nil
 		}
-	}
+		if done := inst.EmailChangedAt; done != nil && !at.After(*done) {
+			log.Infof("Change of %s dropped: the instance has a change of %s", at, *done)
+			return nil
+		}
+		if err := lifecycle.Patch(inst, &lifecycle.Options{Email: given, EmailChangedAt: &at}); err != nil {
+			return fmt.Errorf("b2b.member.updated: %s: %w", inst.Domain, err)
+		}
+		log.Infof("Email changed as of %s", at)
+		return nil
+	})
+}
 
-	settings, err := inst.SettingsDocument()
+// The two queues run independently. Read both documents after taking the
+// instance lock so a stale delivery cannot overwrite newer settings.
+func withDirectoryEmailLock(inst *instance.Instance, apply func(*instance.Instance) error) error {
+	mu := config.Lock().LongOperation(inst, "directory-email")
+	if err := mu.Lock(); err != nil {
+		return err
+	}
+	defer mu.Unlock()
+
+	fresh, err := lifecycle.GetInstance(inst.Domain)
 	if err != nil {
 		return err
 	}
-	settings.M["email"] = given
-	if err := lifecycle.Patch(inst, &lifecycle.Options{
-		Email:          given,
-		SettingsObj:    settings,
-		EmailChangedAt: at,
-	}); err != nil {
-		return fmt.Errorf("b2b.member.updated: %w", err)
-	}
-	// Taken meanwhile, Patch leaves the instance email out: the message comes
-	// back to finish it.
-	if saved, err := lifecycle.GetInstance(inst.Domain); err != nil {
-		return err
-	} else if saved.Email != email {
-		return fmt.Errorf("b2b.member.updated: email of %s not saved", inst.Domain)
-	}
-	log.Infof("Email changed as of %s", at)
-	return nil
+	return apply(fresh)
 }

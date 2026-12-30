@@ -662,6 +662,26 @@ func TestLifecycle(t *testing.T) {
 		assert.Equal(t, []string{"member-plan"}, current.FeatureSets)
 	})
 
+	t.Run("SettingsReadFailureKeepsTheEmailAndDate", func(t *testing.T) {
+		domain := fmt.Sprintf("email-read-%d.example", time.Now().UnixNano())
+		inst, err := lifecycle.Create(&lifecycle.Options{Domain: domain, Email: "before@" + domain})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = lifecycle.Destroy(domain) })
+		settings, err := inst.SettingsDocument()
+		require.NoError(t, err)
+		require.NoError(t, couchdb.DeleteDoc(inst, settings))
+
+		at := time.Now()
+		err = lifecycle.Patch(inst, &lifecycle.Options{
+			SettingsObj: settings, Email: "after@" + domain, EmailChangedAt: &at,
+		})
+		require.True(t, couchdb.IsNotFoundError(err), "the failed comparison must be retried")
+		fresh, err := lifecycle.GetInstance(domain)
+		require.NoError(t, err)
+		require.Equal(t, "before@"+domain, fresh.Email)
+		require.Nil(t, fresh.EmailChangedAt)
+	})
+
 	t.Run("SetEmail", func(t *testing.T) {
 		suffix := fmt.Sprintf("%d.example", time.Now().UnixNano())
 		domain := "sync-" + suffix
