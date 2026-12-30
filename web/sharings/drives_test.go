@@ -2527,6 +2527,12 @@ func sameOrganizationDrive(t *testing.T) (*driveAutoAcceptEnv, string) {
 	waitForDriveSharingReadyOnOwner(t, env.eOwner, env.ownerAppToken, sharingID)
 	waitForDriveSharingActiveOnRecipient(t, env.recipientInstance, sharingID)
 	require.False(t, hasAutoAcceptJobForSharing(env.recipientInstance, sharingID))
+	// The batch clears its mark on the owner after both sides are ready: a
+	// test that writes the owner's sharing must not race with it.
+	require.Eventually(t, func() bool {
+		s, err := sharing.FindSharing(env.ownerInstance, sharingID)
+		return err == nil && !s.Credentials[0].BatchPending
+	}, 10*time.Second, 50*time.Millisecond, "the batch did not end on the owner")
 	return env, sharingID
 }
 
