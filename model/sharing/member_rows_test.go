@@ -83,6 +83,46 @@ func randomDriveMembers(r *rand.Rand, n int) []Member {
 	return members
 }
 
+// quadraticDriveMemberDiff is the diff as it was before its indexes, row by
+// row: the indexed diff must give the same changes.
+func quadraticDriveMemberDiff(before, after []driveMemberRow) []driveMemberChange {
+	var changes []driveMemberChange
+	for _, b := range before {
+		if !slices.ContainsFunc(after, func(a driveMemberRow) bool { return a.key == b.key }) {
+			told := b.told
+			told.Status = MemberStatusRevoked
+			changes = append(changes, driveMemberChange{MemberRemoved, told})
+		}
+	}
+	for _, a := range after {
+		i := slices.IndexFunc(before, func(b driveMemberRow) bool { return b.key == a.key })
+		switch {
+		case i < 0:
+			changes = append(changes, driveMemberChange{MemberAdded, a.told})
+		case before[i].told.ReadOnly != a.told.ReadOnly || DriveMemberKey(&Member{Instance: before[i].told.Instance}) != DriveMemberKey(&Member{Instance: a.told.Instance}):
+			changes = append(changes, driveMemberChange{MemberUpdated, a.told})
+		}
+	}
+	return changes
+}
+
+func TestTheChangesOfADriveAreTheSameAsBeforeTheirIndexes(t *testing.T) {
+	r := rand.New(rand.NewPCG(5773, 2))
+	for round := range 3000 {
+		before := (&Sharing{Members: randomDriveMembers(r, 1+r.IntN(12))}).driveMemberRows()
+		after := (&Sharing{Members: randomDriveMembers(r, 1+r.IntN(12))}).driveMemberRows()
+		if round%3 == 0 {
+			// Keys twice, with another right: a scan reads the first one.
+			again := slices.Clone(before)
+			for i := range again {
+				again[i].told.ReadOnly = !again[i].told.ReadOnly
+			}
+			before = append(before, again...)
+		}
+		require.Equal(t, quadraticDriveMemberDiff(before, after), driveMemberDiff(before, after), "round %d", round)
+	}
+}
+
 func TestTheRowsOfADriveAreTheSameAsBeforeTheirIndexes(t *testing.T) {
 	r := rand.New(rand.NewPCG(5773, 1))
 	for round := range 3000 {
