@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/contact"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/rabbitmq"
 	"github.com/cozy/cozy-stack/tests/testutils"
@@ -70,4 +71,31 @@ func TestTheDeletionOfAUserOfAnUnknownOrganizationGoesBack(t *testing.T) {
 	err := rabbitmq.NewUserDeletedHandler().Handle(testCtx(t), amqp.Delivery{Body: []byte(body)})
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, rabbitmq.ErrMalformed)
+}
+
+func TestADeletionKeepsTheCardOfAnotherInstance(t *testing.T) {
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	orgDomain := "other-card-" + suffix + ".example"
+	orgID := "org-other-card-" + suffix
+	other := createInstanceInOrg(t, "other-card-alice2-"+suffix+".local", orgDomain, orgID, "alice@example.com", "Alice")
+	bob := createInstanceInOrg(t, "other-card-bob-"+suffix+".local", orgDomain, orgID, "bob@example.com", "Bob")
+	carol := createInstanceInOrg(t, "other-card-carol-"+suffix+".local", orgDomain, orgID, "carol@example.com", "Carol")
+	createContact(t, bob, "alice@example.com", other.PageURL("", nil), true, "Alice")
+	createContact(t, carol, "alice@example.com", "", true, "Alice")
+
+	err := rabbitmq.SyncDeletedOrgContact(testCtx(t), rabbitmq.UserDeletedMessage{
+		WorkplaceFqdn:  "other-card-alice1-" + suffix + ".local",
+		InternalEmail:  "alice@example.com",
+		OrganizationID: orgID,
+	})
+	require.NoError(t, err)
+
+	cards, err := contact.FindAllByEmail(bob, "alice@example.com")
+	require.NoError(t, err)
+	assert.Len(t, cards, 1, "the card of another instance is kept")
+	_, err = contact.FindAllByEmail(carol, "alice@example.com")
+	assert.ErrorIs(t, err, contact.ErrNotFound, "a card of no instance goes")
 }
