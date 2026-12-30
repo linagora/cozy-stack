@@ -111,6 +111,13 @@ func (s *Sharing) tellDriveMemberLoss(inst *instance.Instance, loss *driveMember
 	}
 }
 
+// OutOfDriveLists tells if the entry sees the drive without an instance: the
+// lists of its members told to the side services, the full one and the rows
+// of the changes, leave it out.
+func (m *Member) OutOfDriveLists() bool {
+	return (m.Status == MemberStatusReady || m.Status == MemberStatusOwner) && m.Instance == ""
+}
+
 // driveMemberRow is what the side services keep for an e-mail of a drive, one
 // per e-mail: told has the e-mail, and the instance and the right of the
 // ready entry the row is read from.
@@ -139,7 +146,7 @@ func (s *Sharing) driveMemberRows() []driveMemberRow {
 	for i := range s.Members {
 		m := &s.Members[i]
 		keys[i], persons[i] = driveRowKey(m), DriveMemberKey(m)
-		listed[i] = m.Status == MemberStatusReady && m.Instance != ""
+		listed[i] = m.Status == MemberStatusReady && !m.OutOfDriveLists()
 	}
 	var rows []driveMemberRow
 	var links []int

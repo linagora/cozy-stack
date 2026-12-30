@@ -251,13 +251,13 @@ func driveStateMembers(inst *instance.Instance, members []sharing.Member, limit 
 		if i == 0 && inst.IsOrganizationInstance() {
 			continue
 		}
+		// A member who sees the drive has an instance: without one, the state
+		// would not read.
+		if m.OutOfDriveLists() {
+			continue
+		}
 		member := driveMember{Member: m.Instance, ReadOnly: m.ReadOnly, Status: m.Status}
 		if seen := m.Status == sharing.MemberStatusReady || m.Status == sharing.MemberStatusOwner; seen {
-			// A member who sees the drive has an instance: without one, the
-			// state would not read.
-			if m.Instance == "" {
-				continue
-			}
 			member.Email = m.Email
 			if i == 0 && member.Email == "" {
 				member.Email, _ = inst.SettingsEMail()
