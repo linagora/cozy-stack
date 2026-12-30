@@ -312,18 +312,22 @@ func (h *UserDeletedHandler) Handle(ctx context.Context, d amqp.Delivery) error 
 
 	var msg UserDeletedMessage
 	if err := json.Unmarshal(d.Body, &msg); err != nil {
-		return fmt.Errorf("user.deleted: failed to unmarshal message: %w", err)
+		return fmt.Errorf("user.deleted: %w: %w", ErrMalformed, err)
 	}
 
 	msg.WorkplaceFqdn = strings.TrimSpace(msg.WorkplaceFqdn)
 	msg.InternalEmail = strings.TrimSpace(msg.InternalEmail)
 	msg.Domain = strings.TrimSpace(msg.Domain)
+	msg.OrganizationID = strings.TrimSpace(msg.OrganizationID)
 
 	if msg.WorkplaceFqdn == "" {
 		return fmt.Errorf("user.deleted: missing workplaceFqdn")
 	}
 	if msg.InternalEmail == "" {
-		return fmt.Errorf("user.deleted: missing internalEmail")
+		return fmt.Errorf("user.deleted: %w: missing internalEmail", ErrMalformed)
+	}
+	if msg.OrganizationID == "" && msg.Domain == "" {
+		return fmt.Errorf("user.deleted: %w: missing organizationId or organization domain", ErrMalformed)
 	}
 
 	log.Infof("user.deleted: processing message - UserID: %s, InternalEmail: %s, WorkplaceFqdn: %s, Domain: %s, OrganizationID: %s, Reason: %s",
