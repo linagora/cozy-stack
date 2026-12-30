@@ -55,9 +55,40 @@ func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChang
 			}
 		}
 	}
-	for _, c := range driveMemberDiff(before.driveMemberRows(), s.driveMemberRows()) {
-		OnDriveMemberChange(inst, s, c.change, c.told, at, at)
+	changes := driveMemberDiff(before.driveMemberRows(), s.driveMemberRows())
+	if len(changes) == 0 {
+		return
 	}
+	// Read again once dated: a revocation saved meanwhile is seen here, and
+	// one saved later is dated later, so an older grant never wins over it.
+	saved, err := savedSharing(inst, s)
+	if err != nil {
+		inst.Logger().WithNamespace("sharing").
+			Errorf("Cannot read drive %s again to tell a change of its members: %s", s.SID, err)
+		return
+	}
+	for _, c := range changes {
+		if stillSaved(saved, c) {
+			OnDriveMemberChange(inst, s, c.change, c.told, at, at)
+		}
+	}
+}
+
+// savedSharing reads the sharing as it is saved. The tests of the rows in
+// memory replace it.
+var savedSharing = func(inst *instance.Instance, s *Sharing) (*Sharing, error) {
+	return FindSharing(inst, s.SID)
+}
+
+// stillSaved tells if the saved sharing still holds the row a change tells,
+// with the same right and instance, or no row for a removal.
+func stillSaved(saved *Sharing, c driveMemberChange) bool {
+	row, ok := saved.DriveMemberRow(&c.told)
+	if c.change == MemberRemoved {
+		return !ok
+	}
+	return ok && row.ReadOnly == c.told.ReadOnly &&
+		DriveMemberKey(&Member{Instance: row.Instance}) == DriveMemberKey(&Member{Instance: c.told.Instance})
 }
 
 // WriteDriveMemberTrace writes, before an operation takes an access or a right
