@@ -576,7 +576,7 @@ func MkdirAllCreated(fs VFS, name string) (*DirDoc, bool, error) {
 	var base, file string
 	var parent *DirDoc
 
-	base = name
+	base = path.Clean(name)
 	for {
 		parent, err = fs.DirByPath(base)
 		if os.IsNotExist(err) {
@@ -591,7 +591,6 @@ func MkdirAllCreated(fs VFS, name string) (*DirDoc, bool, error) {
 	}
 
 	for i := len(dirs) - 1; i >= 0; i-- {
-		fullpath := path.Join(parent.Fullpath, dirs[i])
 		parent, err = NewDirDocWithParent(dirs[i], parent, nil)
 		if err == nil {
 			parent.CozyMetadata = NewCozyMetadata("")
@@ -599,7 +598,7 @@ func MkdirAllCreated(fs VFS, name string) (*DirDoc, bool, error) {
 			created = err == nil
 			// XXX MkdirAll has no lock, so we have to consider the risk of a race condition
 			if os.IsExist(err) {
-				parent, err = fs.DirByPath(fullpath)
+				parent, err = fs.DirByPath(parent.Fullpath)
 			}
 		}
 		if err != nil {

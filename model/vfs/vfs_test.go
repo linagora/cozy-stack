@@ -105,15 +105,24 @@ func TestAbortFileUpload(t *testing.T) {
 	}
 }
 
-// racedVFS creates the folder, then answers like another request created it
-// first.
-type racedVFS struct{ vfs.VFS }
+// racedVFS lets another request create the folder of the given path just before
+// the call that wants to create it.
+type racedVFS struct {
+	vfs.VFS
+	path string
+}
 
 func (fs racedVFS) CreateDir(doc *vfs.DirDoc, opts ...vfs.CreateOptions) error {
-	if err := fs.VFS.CreateDir(doc, opts...); err != nil {
-		return err
+	if doc.Fullpath == fs.path {
+		other, err := vfs.NewDirDoc(fs.VFS, doc.DocName, doc.DirID, nil)
+		if err != nil {
+			return err
+		}
+		if err = fs.VFS.CreateDir(other); err != nil {
+			return err
+		}
 	}
-	return os.ErrExist
+	return fs.VFS.CreateDir(doc, opts...)
 }
 
 func TestMkdirAllCreated(t *testing.T) {
@@ -124,20 +133,38 @@ func TestMkdirAllCreated(t *testing.T) {
 	testutils.NeedCouchdb(t)
 	fs := makeAferoFS(t)
 
-	dir, created, err := vfs.MkdirAllCreated(fs, "/a/b")
-	require.NoError(t, err)
-	assert.True(t, created)
-	assert.Equal(t, "/a/b", dir.Fullpath)
+	for _, tc := range []struct {
+		name, path, raced, want string
+		created                 bool
+	}{
+		{name: "new folder", path: "/a/b", want: "/a/b", created: true},
+		{name: "new folder with a trailing slash", path: "/slash/b/", want: "/slash/b", created: true},
+		{name: "another request creates the parent", path: "/c/d", raced: "/c", want: "/c/d", created: true},
+		{name: "another request creates the folder", path: "/e/f", raced: "/e/f", want: "/e/f"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, created, err := vfs.MkdirAllCreated(racedVFS{fs, tc.raced}, tc.path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.created, created)
+			assert.Equal(t, tc.want, dir.Fullpath)
 
-	dir, created, err = vfs.MkdirAllCreated(fs, "/a/b")
-	require.NoError(t, err)
-	assert.False(t, created, "the folder already exists")
-	assert.Equal(t, "/a/b", dir.Fullpath)
+			// The folder given is the one at this path, in the parent at its path.
+			saved, err := fs.DirByPath(tc.want)
+			require.NoError(t, err)
+			assert.Equal(t, saved.ID(), dir.ID())
+			parent, err := fs.DirByPath(path.Dir(tc.want))
+			require.NoError(t, err)
+			assert.Equal(t, parent.ID(), dir.DirID)
+			empty, err := saved.IsEmpty(fs)
+			require.NoError(t, err)
+			assert.True(t, empty, "no other folder is created in it")
 
-	dir, created, err = vfs.MkdirAllCreated(racedVFS{fs}, "/a/c/d")
-	require.NoError(t, err)
-	assert.False(t, created, "another request created the folder")
-	assert.Equal(t, "/a/c/d", dir.Fullpath)
+			again, created, err := vfs.MkdirAllCreated(fs, tc.path)
+			require.NoError(t, err)
+			assert.False(t, created, "the folder already exists")
+			assert.Equal(t, dir.ID(), again.ID())
+		})
+	}
 }
 
 func TestQuotaExceededRefusesWrites(t *testing.T) {
