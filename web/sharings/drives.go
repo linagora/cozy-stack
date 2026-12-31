@@ -249,7 +249,7 @@ func CreateSharedDrive(c echo.Context) error {
 	}
 	var before folderBeforeDrive
 	if newDir == nil {
-		before = readFolderBeforeDrive(inst, attrs.FolderID)
+		before = readFolderBeforeDrive(inst, rootID)
 	}
 	if err := createDriveFromContacts(c, inst, obj, rootID, attrs.Description); err != nil {
 		return err

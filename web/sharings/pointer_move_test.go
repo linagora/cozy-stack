@@ -8,6 +8,7 @@ import (
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/pointer"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
@@ -53,6 +54,26 @@ func movedEventsOf(t *testing.T, inst *instance.Instance, id string) []movedEven
 		}
 	}
 	return events
+}
+
+func requireFolderMoveJob(t *testing.T, inst *instance.Instance, dirID string) {
+	t.Helper()
+	jobs, err := job.GetAllJobs(inst)
+	require.NoError(t, err)
+	var matches int
+	for _, j := range jobs {
+		if j.WorkerType != pointer.WorkerFolderMoves {
+			continue
+		}
+		var msg struct {
+			DirID string `json:"dir_id"`
+		}
+		require.NoError(t, j.Message.Unmarshal(&msg))
+		if msg.DirID == dirID {
+			matches++
+		}
+	}
+	require.Equal(t, 1, matches, "folder move jobs for %s", dirID)
 }
 
 func withPointerCommands(t *testing.T, on bool) {

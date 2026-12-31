@@ -4227,6 +4227,7 @@ func TestSharedDriveCreation(t *testing.T) {
 	})
 
 	t.Run("CreateDriveFromFolderViaFileID", func(t *testing.T) {
+		withPointerCommands(t, true)
 		eA, _, _ := env.createClients(t)
 		dirID := createRootDirectory(t, eA, "SharedDriveFolderViaFileID", env.acmeToken)
 
@@ -4247,6 +4248,7 @@ func TestSharedDriveCreation(t *testing.T) {
 
 		obj.Path("$.data.attributes.drive_root_type").String().IsEqual("directory")
 		obj.Path("$.data.attributes.rules[0].values[0]").String().IsEqual(dirID)
+		requireFolderMoveJob(t, env.acme, dirID)
 	})
 
 	t.Run("CreateDriveFromFileViaFolderID", func(t *testing.T) {
