@@ -66,7 +66,7 @@ func TestOriginFromReq(t *testing.T) {
 		"preview not accepted": {preview, anonymous, nil, invited,
 			&capture.Origin{Actor: capture.Actor{Anonymous: true}, Via: throughSharing}},
 		"drive code used for the visitor of a link": {interact, anonymous, nil, bob,
-			&capture.Origin{Actor: middlewares.CaptureActorFromMember(bob), Via: throughSharing}},
+			&capture.Origin{Actor: capture.Actor{Anonymous: true}, Via: throughSharing}},
 		"no actor": {link, nil, nil, nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {

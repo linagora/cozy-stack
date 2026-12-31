@@ -10,7 +10,7 @@ An event is one action. It has no count: grouping belongs to the consumers.
 |---|---|
 | Action | one of the actions listed below |
 | Item | the file or folder: its id, its type (`file` or `directory`), its name, the id of its folder, its MIME type and its class |
-| Actor | who acts, as the request resolves it (`middlewares.ResolveRequestActor`): name, email, domain, whether it is the owner of the instance, or somebody who is not named (the visitor of a link, or the holder of a preview code who has not accepted the sharing). A member who acts with their code, a drive code included, is named by that member alone: name, email and domain. Somebody who writes in a shared drive through a link of a member uses the drive code of that member, so the event names the member |
+| Actor | who acts, as the request resolves it (`middlewares.ResolveRequestActor`): name, email, domain, whether it is the owner of the instance, or somebody who is not named (the visitor of a link, or the holder of a preview code who has not accepted the sharing). A member who acts with their code, a drive code included, is named by that member alone: name, email and domain. Somebody who writes in a shared drive through a link of a member is not named when the instance of the member is on the stack of the owner. From another stack, the owner only sees the drive code of the member, so the event names the member |
 | Via | what the action went through: a sharing, shared drives included, or a public link, with its id. Empty when the owner of the instance acts with their own token |
 | Time | when the stack saw the action |
 
@@ -155,7 +155,7 @@ For reference: what leaves the stack about a drive, and whether the capture feed
 - Each route that gives an event in "The write routes" gives it with its actor.
 - A consumer or a `wants` that panics stops neither the others nor the request.
 - A folder created by its path gives one event, and none when it already exists.
-- A link of a member gives the same actor on the two proxies of the shared drives.
+- A link of a member gives an anonymous actor on the proxy of the same stack, and the member on the HTTP one, which only sends their drive code.
 
 ## Pull requests
 
