@@ -276,8 +276,8 @@ func createDirHandler(c echo.Context, fs vfs.VFS, sharedDrive *sharing.Sharing) 
 		}
 		if created {
 			recordWrite(c, capture.Created, doc, nil)
+			maybeNotifyShareByLinkUpload(c, inst, doc.DocName, doc.ID(), doc.DirID, true)
 		}
-		maybeNotifyShareByLinkUpload(c, inst, doc.DocName, doc.ID(), doc.DirID, true)
 		return NewDir(doc, sharedDrive), nil
 	}
 
