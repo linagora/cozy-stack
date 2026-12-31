@@ -1877,12 +1877,14 @@ func proxyWithLinkMutationGuard(fn func(c echo.Context, inst *instance.Instance,
 			return fn(c, owner, ownerSharing)
 		}
 
+		actor, _ := middlewares.RequestAttribution(c)
 		director := func(req *http.Request) {
 			req.URL = u
 			req.URL.Path = c.Request().URL.Path
 			req.URL.RawPath = c.Request().URL.RawPath
 			req.URL.RawQuery = c.Request().URL.RawQuery
 			req.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
+			req.Header.Set(middlewares.DriveActorHeader, string(actor))
 			req.Header.Del(echo.HeaderCookie)
 			req.Host = u.Host
 		}

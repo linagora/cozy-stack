@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"sync"
 
@@ -45,6 +46,8 @@ type Client struct {
 	AuthStorage auth.Storage
 	Authorizer  request.Authorizer
 
+	// Headers are added to each request.
+	Headers   request.Headers
 	UserAgent string
 	Retries   int
 	Transport http.RoundTripper
@@ -129,6 +132,11 @@ func (c *Client) Req(opts *request.Options) (*http.Response, error) {
 	opts.Scheme = c.Scheme
 	opts.Client = c.Client
 	opts.UserAgent = c.UserAgent
+	if len(c.Headers) > 0 {
+		headers := maps.Clone(c.Headers)
+		maps.Copy(headers, opts.Headers)
+		opts.Headers = headers
+	}
 	opts.ParseError = parseJSONAPIError
 	// Listings for the CLI and file contents can be bigger than MaxJSONBody.
 	opts.NoBodyLimit = true

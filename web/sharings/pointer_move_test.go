@@ -319,14 +319,14 @@ func TestAFolderMadeANestedDriveByAMemberTellsItsPointers(t *testing.T) {
 	f := setupSharedDrivePermissionFixture(t)
 	withPointerCommands(t, true)
 	withDocsSender(t)
-	eBetty, bettyToken := f.newBettyClient(t)
+	eBetty, _ := f.newBettyClient(t)
 	dirID := createDirectory(t, f.eOwner, f.productID, "Nested by Betty", f.ownerAppToken)
 	id := createFileWithMime(t, f.eOwner, dirID, "Nested.docs-note", f.ownerAppToken, "application/vnd.twake.docs")
 	makePointer(t, f.env.acme, id, "member-nested-doc")
 	carol := createContact(t, f.env.betty, "Carol", "carol@example.net")
 
 	nested := eBetty.POST("/sharings/drives/"+f.sharingID+"/"+dirID+"/drives").
-		WithHeader("Authorization", "Bearer "+bettyToken).
+		WithHeader("Authorization", "Bearer "+desktopToken(t, f.env.betty)).
 		WithHeader("Content-Type", jsonAPIContentType).
 		WithBytes(mustJSON(t, map[string]interface{}{"data": map[string]interface{}{
 			"type": consts.Sharings, "attributes": map[string]interface{}{"description": "Nested"},

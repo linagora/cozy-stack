@@ -2,6 +2,7 @@ package middlewares
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
@@ -13,6 +14,11 @@ import (
 )
 
 const contextRequestActor = "request_actor"
+
+// DriveActorHeader is set by the stack of a member on the requests it makes
+// with their drive code, to tell the owner's stack who acts: the
+// RequestAttribution of the request on the member's instance.
+const DriveActorHeader = "X-Cozy-Drive-Actor"
 
 // ActorOrigin classifies a request for attribution, not for authorization.
 type ActorOrigin string
@@ -94,7 +100,8 @@ func GetActor(c echo.Context) (*Actor, bool) {
 
 // RequestAttribution returns the original actor's origin relative to the
 // instance serving the request, and a domain only for an identified person.
-// A drive token alone yields ActorUnknown, even when GetActor names a member.
+// On the routes of a drive, a drive token alone yields ActorUnknown, even when
+// GetActor names a member: DriveActorHeader tells who acts.
 func RequestAttribution(c echo.Context) (ActorOrigin, string) {
 	actor, ok := GetActor(c)
 	if !ok {
@@ -152,9 +159,11 @@ func ResolveRequestActor(c echo.Context, inst *instance.Instance, pdoc *permissi
 		codeMember := getShareCodeMember(c)
 		member := codeMember.Member
 		actor := actorFromMember(inst, member)
-		// A drive's interact code may have been substituted by the HTTP proxy.
-		if !codeMember.Drive && member != nil && member.Status == sharing.MemberStatusReady && actor.Domain != "" {
+		if member != nil && member.Status == sharing.MemberStatusReady && actor.Domain != "" {
 			actor.origin = ActorMember
+			if codeMember.Drive {
+				actor.origin = driveCodeOrigin(c)
+			}
 		}
 		SetActor(c, actor)
 		return nil
@@ -188,6 +197,23 @@ func ResolveRequestActor(c echo.Context, inst *instance.Instance, pdoc *permissi
 	default:
 		SetActor(c, nil)
 		return nil
+	}
+}
+
+// driveCodeOrigin tells who acts with the drive code of a member. On the routes
+// of a drive, it is the stack of the member that sends the code, for anyone
+// it lets in. On the other routes, it is the code that opening a file gave.
+func driveCodeOrigin(c echo.Context) ActorOrigin {
+	if !strings.HasPrefix(c.Request().URL.Path, "/sharings/drives/") {
+		return ActorMember
+	}
+	switch origin := ActorOrigin(c.Request().Header.Get(DriveActorHeader)); origin {
+	case ActorOwner:
+		return ActorMember
+	case ActorLink, ActorNonPerson:
+		return origin
+	default:
+		return ActorUnknown
 	}
 }
 

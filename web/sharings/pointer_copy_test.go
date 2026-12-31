@@ -95,7 +95,7 @@ func TestACopiedPointerWaitsForItsDocument(t *testing.T) {
 	inDrive := createFileWithMime(t, eA, env.productDirID, "Team.docs-note", env.acmeToken, mime)
 	makePointer(t, env.acme, inDrive, "team-doc")
 	memberCopyID := eB.POST("/sharings/drives/"+env.firstSharingID+"/"+inDrive+"/copy").
-		WithHeader("Authorization", "Bearer "+env.bettyToken).
+		WithHeader("Authorization", "Bearer "+person).
 		Expect().Status(201).JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
 		Object().Path("$.data.id").String().Raw()
 	memberCopy, err := env.acme.VFS().FileByID(memberCopyID)

@@ -3,6 +3,7 @@ package sharings_test
 import (
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,7 +140,7 @@ func TestSharedDriveProxyActor(t *testing.T) {
 		require.Empty(t, actor.Domain)
 	})
 
-	t.Run("HTTPProxyDoesNotAttributeItsDriveToken", func(t *testing.T) {
+	t.Run("HTTPProxyTellsWhoActs", func(t *testing.T) {
 		ownerURL := bettySharing.Members[0].Instance
 		bettySharing.Members[0].Instance = env.tsA.URL
 		require.NoError(t, couchdb.UpdateDoc(env.betty, bettySharing))
@@ -159,8 +160,16 @@ func TestSharedDriveProxyActor(t *testing.T) {
 		require.NotNil(t, actor.Actor)
 		require.True(t, actor.Person)
 		require.Equal(t, "Betty", actor.DisplayName())
-		require.Equal(t, middlewares.ActorUnknown, actor.origin)
-		require.Empty(t, actor.domain)
+		require.Equal(t, middlewares.ActorMember, actor.origin)
+		require.Equal(t, strings.TrimPrefix(env.tsB.URL, "http://"), actor.domain)
+
+		// A client cannot tell that somebody else acts: the proxy does.
+		eB.GET("/sharings/drives/"+env.firstSharingID+"/"+env.checklistID).
+			WithHeader("Authorization", "Bearer "+env.bettyToken).
+			WithHeader(middlewares.DriveActorHeader, "owner").
+			Expect().Status(200)
+		nextActor(t, actors)
+		require.Equal(t, middlewares.ActorNonPerson, nextActor(t, ownerActors).origin)
 	})
 }
 
