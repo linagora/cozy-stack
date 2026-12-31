@@ -1,12 +1,35 @@
 package pointer
 
 import (
+	"os"
 	"testing"
 	"time"
 
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPersonalEnsureLeavesAFolderTrashedBetweenReads(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	folder, err := vfs.Mkdir(fs, "/Plans", nil)
+	require.NoError(t, err)
+	file := pointerFile(t, inst, folder.ID(), "Plan.docs-note", "doc")
+	b, err := ParseBatch(batchOf(ensureAt(inst, "doc", file.DocName, time.Now().UTC())))
+	require.NoError(t, err)
+	afterNextPointerOpen(t, func(*vfs.FileDoc) {
+		_, err := vfs.TrashDir(fs, folder)
+		require.NoError(t, err)
+	})
+
+	run := &batchRun{apps: map[string]string{}}
+	require.NoError(t, run.applyPersonal(inst, b, &b.Items[0]))
+	stored := storedFile(t, inst, file.ID())
+	require.True(t, stored.Trashed)
+	require.Equal(t, folder.ID(), stored.DirID)
+	_, err = fs.DirByPath("/Plans")
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
 
 // A pointer trashed with its folder stays there whatever the app sends: a
 // restore of it alone would make the folder again, beside the one in the

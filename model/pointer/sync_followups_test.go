@@ -55,19 +55,24 @@ func syncAfterARead(t *testing.T, inst *instance.Instance, asOf time.Time, betwe
 	syncWantingAfterARead(t, inst, asOf, false, between)
 }
 
+func afterNextPointerOpen(t *testing.T, between func(*vfs.FileDoc)) {
+	t.Helper()
+	openFile = func(fs vfs.VFS, f *vfs.FileDoc) (vfs.File, error) {
+		openFile = openStorage
+		opened, err := openStorage(fs, f)
+		require.NoError(t, err)
+		between(f)
+		return opened, nil
+	}
+	t.Cleanup(func() { openFile = openStorage })
+}
+
 // syncWantingAfterARead is syncAfterARead, the pointer wanted in or out of
 // the trash.
 func syncWantingAfterARead(t *testing.T, inst *instance.Instance, asOf time.Time, trashed bool, between func(f *vfs.FileDoc)) {
 	t.Helper()
 	if between != nil {
-		openFile = func(fs vfs.VFS, f *vfs.FileDoc) (vfs.File, error) {
-			openFile = openStorage
-			opened, err := openStorage(fs, f)
-			require.NoError(t, err)
-			between(f)
-			return opened, nil
-		}
-		t.Cleanup(func() { openFile = openStorage })
+		afterNextPointerOpen(t, between)
 	}
 	b, err := ParseBatch(batchOf(syncOf(inst, asOf, Wanted{DocExternalID: "doc", Name: "Plan.docs-note", Role: "owner", Trashed: &trashed})))
 	require.NoError(t, err)
