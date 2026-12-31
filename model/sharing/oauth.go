@@ -253,6 +253,7 @@ func (s *Sharing) registerCozyURL(inst *instance.Instance, m *Member, cozyURL st
 	u.RawPath = ""
 	u.RawQuery = ""
 	u.Fragment = ""
+	before := *m
 	m.Instance = u.String()
 	if interactive {
 		q := u.Query()
@@ -272,7 +273,27 @@ func (s *Sharing) registerCozyURL(inst *instance.Instance, m *Member, cozyURL st
 		return ErrRequestFailed
 	}
 	creds.BatchPending = false // the member accepts by hand, not the batch
-	return couchdb.UpdateDoc(inst, s)
+	// Another member's setup can save triggers mid-request. Don't send the invitation twice.
+	var invitationChanged bool
+	err = updateSharingWithConflictRetry(inst, s, 3, func(latest *Sharing) bool {
+		current, currentCreds, lookupErr := latest.memberAndCredentialsByState(creds.State)
+		invitationChanged = lookupErr != nil || creds.State == "" ||
+			len(latest.Members) != len(latest.Credentials)+1 ||
+			!current.Same(before) || current.Status != before.Status || current.ReadOnly != before.ReadOnly
+		if invitationChanged {
+			return true
+		}
+		if current.Instance == m.Instance && !currentCreds.BatchPending {
+			return true
+		}
+		current.Instance = m.Instance
+		currentCreds.BatchPending = false
+		return false
+	})
+	if invitationChanged {
+		return ErrInvalidSharing
+	}
+	return err
 }
 
 // GenerateOAuthURL takes care of creating a correct OAuth request for
