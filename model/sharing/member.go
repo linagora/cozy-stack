@@ -1115,9 +1115,13 @@ func (s *Sharing) AddReadOnlyFlag(inst *instance.Instance, index int) (err error
 	if s.Members[index].ReadOnly {
 		return nil
 	}
+	loss, err := s.traceDriveMemberLoss(inst, index, false)
+	if err != nil {
+		return err
+	}
 	defer func() {
 		if err == nil {
-			s.driveMemberChanged(inst, MemberUpdated, &s.Members[index])
+			s.tellDriveMemberLoss(inst, loss)
 		}
 	}()
 	if s.shouldUpdateReadOnlyFlagWithoutRecipientSync(index) {
@@ -1479,9 +1483,10 @@ func (s *Sharing) revokeMember(inst *instance.Instance, index int) error {
 
 	c := &s.Credentials[index-1]
 
-	if m.Status == MemberStatusReady {
-		// Read while the drive is there: the cleanup may delete it.
-		s.publishesMemberChanges(inst)
+	// Read and traced while the drive is there: the cleanup may delete it.
+	loss, err := s.traceDriveMemberLoss(inst, index, true)
+	if err != nil {
+		return err
 	}
 	if err := s.mode().cleanupMember(inst, s, m, c); err != nil {
 		return err
@@ -1505,8 +1510,8 @@ func (s *Sharing) revokeMember(inst *instance.Instance, index int) error {
 		*c = Credentials{}
 
 		err := couchdb.UpdateDoc(inst, s)
-		if err == nil {
-			s.driveMemberRemoved(inst, m, wasReady)
+		if err == nil && wasReady {
+			s.tellDriveMemberLoss(inst, loss)
 		}
 		if !couchdb.IsConflictError(err) || leftRetries == 0 {
 			return err
@@ -1517,6 +1522,10 @@ func (s *Sharing) revokeMember(inst *instance.Instance, index int) error {
 		}
 		m = &s.Members[index]
 		c = &s.Credentials[index-1]
+		// The other entries may have changed too: the loss is read again.
+		if loss, err = s.traceDriveMemberLoss(inst, index, true); err != nil {
+			return err
+		}
 		leftRetries--
 	}
 }

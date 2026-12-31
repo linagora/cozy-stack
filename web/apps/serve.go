@@ -522,13 +522,7 @@ func getServeToken(
 		return token
 	}
 	if m.Instance != "" && !m.ReadOnly && m.Status != sharing.MemberStatusRevoked {
-		memberIndex := 0
-		for i := range sharingDoc.Members {
-			if sharingDoc.Members[i].Instance == m.Instance {
-				memberIndex = i
-			}
-		}
-		interact, err := sharingDoc.GetInteractCode(inst, m, memberIndex)
+		interact, err := sharingDoc.InteractCodeOfMember(inst, m)
 		if err == nil {
 			return interact
 		}

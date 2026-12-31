@@ -13,7 +13,8 @@ import (
 // isFileCommand matches the commands a side service sends to the one file of
 // an event when the app refused what was done to it in Drive: an ensure that
 // gives it back the title of the document, or its folder with a dirId, and a
-// trash or a remove of that file alone. Never a scope, a creation or a sync.
+// trash, a remove or a restore of that file alone. Never a scope, a creation
+// or a sync.
 func isFileCommand(it *BatchItem) bool {
 	if it.FileID == "" || it.Scope != "" || it.MemberHost != "" || it.FallbackDestination != nil ||
 		it.Proof != "" || len(it.Wanted) != 0 || !validRole(it.Role) || len(it.DocExternalID) > maxExternalID {
@@ -24,7 +25,7 @@ func isFileCommand(it *BatchItem) bool {
 		// Back to its folder, or a title in the one it is in: with a fileId,
 		// never a creation, onlyIfExists or not.
 		return it.Trashed == nil && (it.DirID == "" || !it.OnlyIfExists) && (it.DirID != "" || it.RefusedDirID == "")
-	case OpTrash, OpRemove:
+	case OpTrash, OpRemove, OpRestore:
 		return it.DirID == "" && it.RefusedDirID == "" && !it.OnlyIfExists && it.Trashed == nil
 	}
 	return false
@@ -32,9 +33,11 @@ func isFileCommand(it *BatchItem) bool {
 
 // applyFile applies a command to the named file, personal or in a drive the
 // instance owns, when it holds the identity of the document. A file that is
-// gone, in the trash, in no known place, no longer a pointer, or changed in
-// Drive since the read changes nothing; a file of another document, or a
-// copy still waiting for its own, refuses the command.
+// gone, in the trash (but for a restore), in no known place, no longer a
+// pointer, or changed in Drive since the read changes nothing; a file of another document refuses
+// the command. A copy still waiting for its own document, in the trash too,
+// takes the ensure of that document, and a trash or a remove under the
+// document copied (applyPendingCopy).
 func (r *batchRun) applyFile(inst *instance.Instance, b *Batch, it *BatchItem) error {
 	// Refused here rather than with the batch: the other items still apply.
 	if it.DirID != "" && it.RefusedDirID == "" {
@@ -57,9 +60,27 @@ func (r *batchRun) applyFile(inst *instance.Instance, b *Batch, it *BatchItem) e
 	if err != nil {
 		return err
 	}
-	// Gone, in the trash, or no longer a pointer (a remove took its identity
-	// meanwhile): a miss, as for an ordinary ensure.
-	if file.Type != consts.FileType || file.Trashed || file.Pointer == nil {
+	// Gone, or no longer a pointer (a remove took its identity meanwhile): a
+	// miss, as for an ordinary ensure.
+	if file.Type != consts.FileType || file.Pointer == nil {
+		return nil
+	}
+	if isPendingCopy(file.Pointer) {
+		resolver, err := r.resolver(inst)
+		if err != nil {
+			return err
+		}
+		place, err := resolver.placementOf(file)
+		if err != nil || place == placeUnknown {
+			return err
+		}
+		return applyPendingCopy(inst, resolver, place, b, it, file)
+	}
+	if it.Op == OpRestore {
+		return r.restoreFile(inst, b, it, file)
+	}
+	// In the trash: a miss too.
+	if file.Trashed {
 		return nil
 	}
 	if !matchesTrustedDocument(file, b.Mime, it.DocExternalID) {
@@ -111,6 +132,59 @@ func (r *batchRun) applyFile(inst *instance.Instance, b *Batch, it *BatchItem) e
 		return moveBack(inst, resolver, b, &item, file)
 	}
 	return updatePointer(inst, b, &item, file)
+}
+
+// restoreFile takes the file of a restore out of the trash, which the side
+// service sends when the app refuses its trash: where a restore of the person
+// would put it, out of the drives for a personal pointer, in its drive for a
+// drive pointer. A restore older than the trash, or than the last command
+// applied to the pointer, changes nothing.
+func (r *batchRun) restoreFile(inst *instance.Instance, b *Batch, it *BatchItem, file *vfs.FileDoc) error {
+	if !file.Trashed || trashedWithItsFolder(file) {
+		return nil
+	}
+	if !matchesTrustedDocument(file, b.Mime, it.DocExternalID) {
+		return fmt.Errorf("%w: the file holds no such document", errDefinitive)
+	}
+	// Changed by the person since, a rename in the trash too: as applyPersonal,
+	// a restore refused makes no folder and keeps where it is to go back to.
+	if file.Pointer.AsOf.After(it.AsOf) || changedSince(file, it.AsOf) {
+		return nil
+	}
+	resolver, err := r.resolver(inst)
+	if err != nil {
+		return err
+	}
+	if at, err := resolver.trashedAt(file); err != nil || at.After(it.AsOf) {
+		return err
+	}
+	place, err := resolver.placementOf(file)
+	if err != nil {
+		return err
+	}
+	switch place {
+	case placePersonal:
+		mark, err := readSyncMark(inst, b.Mime)
+		if err != nil || it.AsOf.Before(mark) {
+			return err
+		}
+		slug, err := r.pointerApp(inst, b.Mime)
+		if err != nil {
+			return err
+		}
+		if err := restoreOutOfDrives(inst, resolver, slug, file); err != nil {
+			return err
+		}
+	case placeDrive:
+		if back, err := restoresIntoItsDrive(inst, resolver, file); err != nil || !back {
+			return err
+		}
+	default:
+		return nil
+	}
+	restored := false
+	return updatePointer(inst, b, &BatchItem{Op: OpEnsure, DocExternalID: it.DocExternalID, Name: file.DocName,
+		Role: file.Pointer.Role, Trashed: &restored, AsOf: it.AsOf}, file)
 }
 
 // moveBack puts a pointer back in the folder it came from, with the title of

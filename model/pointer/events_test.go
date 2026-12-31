@@ -22,6 +22,7 @@ import (
 )
 
 func TestEventWants(t *testing.T) {
+	config.UseTestFile(t)
 	pointer := capture.Item{ID: "f1", Type: consts.FileType, Pointer: &vfs.Pointer{ExternalID: "doc"}}
 	plain := capture.Item{ID: "f2", Type: consts.FileType}
 	folder := capture.Item{ID: "d1", Type: consts.DirType}
@@ -33,7 +34,6 @@ func TestEventWants(t *testing.T) {
 	require.False(t, wantsEvent(capture.Event{Action: capture.Trashed, Item: folder}))
 
 	// The rename of a pointer is told only with pointers.rename_events on.
-	config.UseTestFile(t)
 	require.False(t, wantsEvent(capture.Event{Action: capture.Renamed, Item: pointer}), "off by default")
 	config.GetConfig().PointerRenameEvents = true
 	t.Cleanup(func() { config.GetConfig().PointerRenameEvents = false })

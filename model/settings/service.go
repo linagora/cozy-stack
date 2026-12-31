@@ -207,8 +207,8 @@ func (s *SettingsService) ConfirmEmailUpdate(inst *instance.Instance, tok string
 	}
 
 	// An email held by another instance is left out, as the settings update
-	// has already been saved.
-	if err := s.instance.SetEmail(inst, pendingEmail); errors.Is(err, instance.ErrEmailTaken) {
+	// has already been saved. A failed hook comes after the save of the email.
+	if err := s.instance.SetEmail(inst, pendingEmail); errors.Is(err, instance.ErrEmailTaken) || errors.Is(err, instance.ErrEmailChangedHook) {
 		inst.Logger().WithNamespace("settings").Warnf("Email not synced: %s", err)
 	} else if err != nil {
 		return fmt.Errorf("failed to update the instance: %w", err)

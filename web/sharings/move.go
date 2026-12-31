@@ -406,6 +406,10 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 		if err != nil {
 			return err
 		}
+		fromDrive, known, err := pointer.DriveAbove(srcInst, srcRoot.ID())
+		if err != nil {
+			srcInst.Logger().WithNamespace("pointer").Warnf("Cannot read the drive of the folder %s: %s", srcRoot.ID(), err)
+		}
 		newDir, err := vfs.ModifyDirMetadata(srcInst.VFS(), srcRoot, patch)
 		if err != nil {
 			return files.WrapVfsError(err)
@@ -414,6 +418,11 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 			destSharing.LoadDriveRootPathOnUse(destInst)
 		}
 		recordMoveToDrive(c, destInst, sourceSharing, destSharing, capture.DirItem(newDir))
+		if origin := pointerMoveOrigin(c, destInst, destSharing); known && origin != nil {
+			if err := pointer.TellFolderMove(destInst, newDir.ID(), fromDrive, *origin, time.Now()); err != nil {
+				destInst.Logger().WithNamespace("pointer").Errorf("Cannot tell the pointers of the folder %s: %s", newDir.ID(), err)
+			}
+		}
 		obj := files.NewDir(newDir, destSharing)
 		return jsonapi.Data(c, http.StatusCreated, obj, nil)
 	}
@@ -422,7 +431,10 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 	if err != nil {
 		return files.WrapVfsError(err)
 	}
-	origin := destDriveOrigin(c, destInst, destSharing)
+	origin, err := moveOrCopyOrigin(c, destInst, destSharing, copy, filesToMove...)
+	if err != nil {
+		return jsonapi.InternalServerError(err)
+	}
 
 	// Map from source dirID to destination dirID
 	srcToDstDirID := make(map[string]string)
@@ -463,17 +475,78 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 
 	// Copy files and delete sources
 	var moved []job.RecentsMovePair
+	var pointers []*vfs.FileDoc
 	for _, f := range filesToMove {
+		// A pointer moved takes its identity, so it goes last, one by one:
+		// a failure before leaves each one where it was.
+		if !copy && f.Pointer != nil {
+			pointers = append(pointers, f)
+			continue
+		}
 		destParentID, ok := srcToDstDirID[f.DirID]
 		if !ok {
 			return files.WrapVfsError(errors.New("destination parent directory not found while moving file"))
 		}
 		// When moving a directory we copy files but do not delete sources here
-		newFileDoc, err := moveFileSameStackCore(srcInst, destInst, f, destParentID, false, origin)
+		newFileDoc, err := moveFileSameStackCore(srcInst, destInst, f, destParentID, false, origin, copyOriginOf(c, copy, origin))
 		if err != nil {
 			return err
 		}
 		moved = append(moved, job.RecentsMovePair{OldID: f.DocID, NewID: newFileDoc.DocID})
+	}
+	leftDrives := map[string]*string{}
+	var by *capture.Origin
+	var entered, enteredName string
+	if len(pointers) > 0 {
+		by = pointerMoveOrigin(c, destInst, destSharing)
+		var known bool
+		var err error
+		entered, enteredName, known, err = pointer.EnteredDrive(destInst, destDirID)
+		if err != nil {
+			destInst.Logger().WithNamespace("pointer").Warnf("Cannot read the drive of the folder %s: %s", destDirID, err)
+		}
+		if !known {
+			by = nil
+		}
+		if err := pointer.PurgeMovedOut(srcInst); err != nil {
+			return err
+		}
+	}
+	for _, f := range pointers {
+		destParentID, ok := srcToDstDirID[f.DirID]
+		if !ok {
+			return files.WrapVfsError(errors.New("destination parent directory not found while moving file"))
+		}
+		left, ok := leftDrives[f.DirID]
+		if !ok {
+			drive, known, err := pointer.DriveAbove(srcInst, f.DirID)
+			if err != nil {
+				srcInst.Logger().WithNamespace("pointer").Warnf("Cannot read the drive of the folder %s: %s", f.DirID, err)
+			}
+			if known {
+				left = &drive
+			}
+			leftDrives[f.DirID] = left
+		}
+		// Without the drive kept, a move refused by the app would lose the
+		// pointer on both instances.
+		drive := ""
+		if left != nil {
+			drive = *left
+		}
+		if err := pointer.RecordMovedOutWithFolder(srcInst, f, drive, srcToDstDirID); err != nil {
+			return err
+		}
+		newFileDoc, err := moveFileSameStackCore(srcInst, destInst, f, destParentID, true, origin, nil)
+		if err != nil {
+			return err
+		}
+		moved = append(moved, job.RecentsMovePair{OldID: f.DocID, NewID: newFileDoc.DocID})
+		if left != nil && by != nil {
+			if err := pointer.TellMovedAcross(destInst, srcInst.Domain, f, newFileDoc, *left, entered, enteredName, *by); err != nil {
+				destInst.Logger().WithNamespace("pointer").Errorf("Cannot tell the move of %s: %s", newFileDoc.ID(), err)
+			}
+		}
 	}
 
 	// Delete source directories bottom-up (reverse order) only if not copying
@@ -498,27 +571,57 @@ func moveDirSameStack(c echo.Context, srcInst *instance.Instance, destInst *inst
 // destDriveOrigin returns the origin of what a move or a copy creates in a
 // shared drive of this stack. The request stays on the instance of the caller,
 // so the member comes from the drive of its owner. It returns nil for a
-// destination outside a shared drive.
+// destination outside a shared drive, and for a move or a copy without pointer
+// whose member cannot be found, which then goes untold.
 func destDriveOrigin(c echo.Context, destInst *instance.Instance, destSharing *sharing.Sharing) *capture.Origin {
-	if destSharing == nil {
-		return nil
-	}
-	origin := middlewares.OriginFromReq(c)
-	if origin == nil || destSharing.Owner {
-		return origin
-	}
-	member, err := findDriveMember(destInst, destSharing)
+	origin, err := driveOrigin(c, destInst, destSharing)
 	if err != nil {
 		destInst.Logger().WithNamespace("capture").
 			Warnf("Cannot find who moves to the drive %s: %s", destSharing.SID, err)
-		return nil
+	}
+	return origin
+}
+
+// moveOrCopyOrigin is destDriveOrigin, except that a copy of pointers whose
+// member cannot be found fails: told as made by the owner, the app would make
+// the copy for the owner.
+func moveOrCopyOrigin(c echo.Context, destInst *instance.Instance, destSharing *sharing.Sharing, copy bool, copied ...*vfs.FileDoc) (*capture.Origin, error) {
+	if !copy || !slices.ContainsFunc(copied, func(f *vfs.FileDoc) bool { return f.Pointer != nil }) {
+		return destDriveOrigin(c, destInst, destSharing), nil
+	}
+	return driveOrigin(c, destInst, destSharing)
+}
+
+func driveOrigin(c echo.Context, destInst *instance.Instance, destSharing *sharing.Sharing) (*capture.Origin, error) {
+	if destSharing == nil {
+		return nil, nil
+	}
+	origin := middlewares.OriginFromReq(c)
+	if origin == nil || destSharing.Owner {
+		return origin, nil
+	}
+	member, err := findDriveMember(destInst, destSharing)
+	if err != nil {
+		return nil, err
 	}
 	actor := middlewares.CaptureActorFromMember(member)
 	actor.Service = origin.Actor.Service
 	return &capture.Origin{
 		Actor: actor,
 		Via:   capture.Via{Type: capture.ViaSharing, ID: destSharing.SID},
+	}, nil
+}
+
+// copyOriginOf is the origin of a copy asked by a person: the member in a
+// shared drive, else who made the request. It is nil for a move.
+func copyOriginOf(c echo.Context, copy bool, origin *capture.Origin) *capture.Origin {
+	switch {
+	case !copy:
+		return nil
+	case origin != nil:
+		return origin
 	}
+	return middlewares.OriginFromReq(c)
 }
 
 // recordCreated gives the event of an item created in a shared drive, and
@@ -546,10 +649,7 @@ func recordPointerMove(c echo.Context, srcInst, inst *instance.Instance, destSha
 	if !pointer.MovedToAnotherFolder(before, after, srcInst.Domain != inst.Domain) {
 		return
 	}
-	origin := middlewares.OriginFromReq(c)
-	if destSharing != nil {
-		origin = destDriveOrigin(c, inst, destSharing)
-	}
+	origin := pointerMoveOrigin(c, inst, destSharing)
 	if origin == nil {
 		return
 	}
@@ -560,10 +660,19 @@ func recordPointerMove(c echo.Context, srcInst, inst *instance.Instance, destSha
 	capture.Record(inst, capture.Event{Action: capture.Moved, Item: capture.FileItem(after), Before: &item, Origin: *origin})
 }
 
+// pointerMoveOrigin is who moves a pointer: the member in a shared drive, and
+// out of a drive, the person who made the request.
+func pointerMoveOrigin(c echo.Context, inst *instance.Instance, destSharing *sharing.Sharing) *capture.Origin {
+	if destSharing != nil {
+		return destDriveOrigin(c, inst, destSharing)
+	}
+	return middlewares.OriginFromReq(c)
+}
+
 // findDriveMember returns the member that holds the credentials of s, the copy
 // of a drive on the instance of a recipient, as the owner of the drive knows
 // them.
-func findDriveMember(owner *instance.Instance, s *sharing.Sharing) (*sharing.Member, error) {
+var findDriveMember = func(owner *instance.Instance, s *sharing.Sharing) (*sharing.Member, error) {
 	ownerDrive, err := sharing.FindSharing(owner, s.SID)
 	if err != nil {
 		return nil, err
@@ -572,8 +681,11 @@ func findDriveMember(owner *instance.Instance, s *sharing.Sharing) (*sharing.Mem
 }
 
 // moveFileSameStackCore performs the actual file move between two instances on the same stack.
-// It returns the newly created destination file document.
-func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instance, srcFile *vfs.FileDoc, destDirID string, deleteSource bool, origin *capture.Origin) (*vfs.FileDoc, error) {
+// It returns the newly created destination file document. copyOrigin is set
+// for a copy asked by a person, never for the files of a folder moved: the
+// copy of a pointer then waits for its own document, and is told with that
+// origin when the drive gives none.
+func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instance, srcFile *vfs.FileDoc, destDirID string, deleteSource bool, origin, copyOrigin *capture.Origin) (*vfs.FileDoc, error) {
 	isNote := srcFile.Mime == consts.NoteMimeType
 	if isNote {
 		// The file may not have the last edits and the last title yet.
@@ -592,18 +704,15 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 		return nil, files.WrapVfsError(err)
 	}
 	// A pointer moved takes the identity of its document with it; a copy
-	// does not.
+	// waits for its own.
+	var pending *vfs.Pointer
 	if deleteSource && srcFile.Pointer != nil {
 		newFileDoc.SetNewPointer(*srcFile.Pointer)
-	}
-	// Without the folder kept, a move refused by the app would lose the
-	// pointer on both instances.
-	if deleteSource && srcInst.Domain != destInst.Domain {
-		if err := pointer.RecordMovedOut(srcInst, srcFile); err != nil {
-			return nil, err
+	} else if copyOrigin != nil {
+		if pending = pointer.PendingCopy(srcFile); pending != nil {
+			newFileDoc.SetNewPointer(*pending)
 		}
 	}
-
 	// Check for name conflicts and resolve automatically
 	oldName := newFileDoc.DocName
 	uniqueName, err := ensureUniqueName(destInst.VFS(), destDirID, oldName, true)
@@ -644,6 +753,9 @@ func moveFileSameStackCore(srcInst *instance.Instance, destInst *instance.Instan
 			return nil, err
 		}
 	}
+	if pending != nil && origin == nil {
+		origin = copyOrigin
+	}
 	recordCreated(destInst, origin, capture.FileItem(newFileDoc))
 	return newFileDoc, nil
 }
@@ -667,6 +779,7 @@ func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *ins
 		if err != nil {
 			return err
 		}
+		files.UpdateFileCozyMetadata(c, srcFile, false)
 		newFile, err := vfs.ModifyFileMetadata(srcInst.VFS(), srcFile, patch)
 		if err != nil {
 			return files.WrapVfsError(err)
@@ -680,8 +793,19 @@ func moveFileSameStack(c echo.Context, srcInst *instance.Instance, destInst *ins
 		return jsonapi.Data(c, http.StatusCreated, obj, nil)
 	}
 	deleteSource := !copy
-	origin := destDriveOrigin(c, destInst, destSharing)
-	newFileDoc, err := moveFileSameStackCore(srcInst, destInst, srcFile, dirID, deleteSource, origin)
+	origin, err := moveOrCopyOrigin(c, destInst, destSharing, copy, srcFile)
+	if err != nil {
+		return jsonapi.InternalServerError(err)
+	}
+	// Without the folder kept, a move refused by the app would lose the
+	// pointer on both instances. A pointer moved with its folder keeps the
+	// drive it left instead (moveDirSameStack).
+	if deleteSource {
+		if err := pointer.RecordMovedOut(srcInst, srcFile); err != nil {
+			return err
+		}
+	}
+	newFileDoc, err := moveFileSameStackCore(srcInst, destInst, srcFile, dirID, deleteSource, origin, copyOriginOf(c, copy, origin))
 	if err != nil {
 		return err
 	}

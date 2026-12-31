@@ -125,7 +125,7 @@ func (s *Sharing) GetInteractCode(inst *instance.Instance, member *Member, membe
 	interact, err := permission.GetForShareInteract(inst, s.ID())
 	if err != nil {
 		if couchdb.IsNotFoundError(err) {
-			return s.createInteractPermissions(inst, member)
+			return s.createInteractPermissions(inst, s.newInteractCodeKey(member, memberIndex))
 		}
 		return "", err
 	}
@@ -140,7 +140,6 @@ func (s *Sharing) GetInteractCode(inst *instance.Instance, member *Member, membe
 	}
 
 	// If we already have a code for this member, let's use it
-	indexKey := keyFromMemberIndex(memberIndex)
 	if key := s.memberCodeKey(interact.Codes, member, memberIndex); key != "" {
 		if needUpdate {
 			_, err := permission.CreateShareInteractSet(inst, s.SID, nil, permission.Permission{
@@ -155,13 +154,7 @@ func (s *Sharing) GetInteractCode(inst *instance.Instance, member *Member, membe
 	}
 
 	// Else, create a code and add it to the permission doc
-	key := member.Email
-	if key == "" {
-		key = member.Instance
-	}
-	if key == "" {
-		key = indexKey
-	}
+	key := s.newInteractCodeKey(member, memberIndex)
 	// Use a scoped subject to avoid collisions with preview codes or other sharings
 	code, err := inst.CreateShareCode("interact:"+s.SID+":"+key, permission.ShareInteractPermissionID(s.SID))
 	if err != nil {
@@ -206,7 +199,7 @@ func (s *Sharing) createInteractCodes(inst *instance.Instance, indexes []int) (m
 		if interact != nil && s.interactCodeOf(interact.Codes, m, i) != "" {
 			continue
 		}
-		key := previewCodeKey(m, i)
+		key := s.newInteractCodeKey(m, i)
 		code, err := inst.CreateShareCode("interact:"+s.SID+":"+key, permission.ShareInteractPermissionID(s.SID))
 		if err != nil {
 			return nil, err
@@ -235,11 +228,35 @@ func (s *Sharing) interactCodeOf(codes map[string]string, m *Member, index int) 
 // share a code.
 func (s *Sharing) memberCodeKey(codes map[string]string, m *Member, index int) string {
 	for n, key := range []string{previewCodeKey(m, index), m.Email, m.Instance, keyFromMemberIndex(index)} {
-		if key != "" && codes[key] != "" && (n == 0 || !s.otherMemberHasKey(key, index)) {
+		if key != "" && codes[key] != "" && (n == 0 && s.ownKeyLeadsTo(key, index) || n > 0 && !s.otherMemberHasKey(key, index)) {
 			return key
 		}
 	}
 	return ""
+}
+
+// newInteractCodeKey is the key of a new code of the member at index: its own
+// key, or its index when that key finds another member.
+func (s *Sharing) newInteractCodeKey(m *Member, index int) string {
+	if key := previewCodeKey(m, index); s.ownKeyLeadsTo(key, index) {
+		return key
+	}
+	return keyFromMemberIndex(index)
+}
+
+// ownKeyLeadsTo tells if the own key of the member at index finds it: two
+// entries of one person may share an e-mail, and the key is then the first
+// one's. An index out of the members keeps the key.
+func (s *Sharing) ownKeyLeadsTo(key string, index int) bool {
+	if index < 0 || index >= len(s.Members) {
+		return true
+	}
+	for i := range s.Members {
+		if previewCodeKey(&s.Members[i], i) == key {
+			return i == index
+		}
+	}
+	return true
 }
 
 func (s *Sharing) otherMemberHasKey(key string, index int) bool {
@@ -251,11 +268,7 @@ func (s *Sharing) otherMemberHasKey(key string, index int) bool {
 	return false
 }
 
-func (s *Sharing) createInteractPermissions(inst *instance.Instance, m *Member) (string, error) {
-	key := m.Email
-	if key == "" {
-		key = m.Instance
-	}
+func (s *Sharing) createInteractPermissions(inst *instance.Instance, key string) (string, error) {
 	// Use a scoped subject to avoid collisions with preview codes or other sharings
 	code, err := inst.CreateShareCode("interact:"+s.SID+":"+key, permission.ShareInteractPermissionID(s.SID))
 	if err != nil {
@@ -334,11 +347,28 @@ func (s *Sharing) RemoveInteractPermissionsForAMember(inst *instance.Instance, m
 		return err
 	}
 
-	if key := s.memberCodeKey(interact.Codes, m, memberIndex); key != "" {
-		delete(interact.Codes, key)
-		return couchdb.UpdateDoc(inst, interact)
+	keys := []string{s.memberCodeKey(interact.Codes, m, memberIndex)}
+	if keys[0] == "" && m.InstanceHost() != "" {
+		// Before the keys of their own, the entries of one person shared a
+		// single code: an entry without a code of its own takes theirs away.
+		for i := range s.Members {
+			o := &s.Members[i]
+			if i != memberIndex && o.InstanceHost() == m.InstanceHost() && strings.EqualFold(o.Email, m.Email) {
+				keys = append(keys, s.memberCodeKey(interact.Codes, o, i))
+			}
+		}
 	}
-	return nil
+	changed := false
+	for _, key := range keys {
+		if key != "" {
+			delete(interact.Codes, key)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return couchdb.UpdateDoc(inst, interact)
 }
 
 // GetSharecode returns a sharecode for the given client that can be used to
@@ -413,34 +443,51 @@ func (s *Sharing) FindMemberByCode(perms *permission.Permission, sharecode strin
 			}
 		}
 	}
-	if emailOrInstance == "" {
-		return nil, ErrMemberNotFound
+	if m := s.memberOfCodeKey(emailOrInstance); m != nil {
+		return m, nil
 	}
+	return nil, ErrMemberNotFound
+}
 
+func (s *Sharing) memberOfCodeKey(emailOrInstance string) *Member {
+	if emailOrInstance == "" {
+		return nil
+	}
 	// The member whose own key it is first: a URL-only member and a member
 	// with an email can have the same URL.
 	for i := range s.Members {
 		if previewCodeKey(&s.Members[i], i) == emailOrInstance {
-			return &s.Members[i], nil
+			return &s.Members[i]
 		}
 	}
 	for i, m := range s.Members {
 		if m.Email == emailOrInstance {
-			return &s.Members[i], nil
+			return &s.Members[i]
 		}
 	}
 	for i, m := range s.Members {
 		if m.Instance == emailOrInstance {
-			return &s.Members[i], nil
+			return &s.Members[i]
 		}
 	}
 	if strings.HasPrefix(emailOrInstance, "index:") {
 		i, err := strconv.Atoi(strings.TrimPrefix(emailOrInstance, "index:"))
 		if err == nil && i > 0 && i < len(s.Members) {
-			return &s.Members[i], nil
+			return &s.Members[i]
 		}
 	}
-	return nil, ErrMemberNotFound
+	return nil
+}
+
+// InteractCodeOfMember returns the share-interact code of m, an entry of the
+// sharing.
+func (s *Sharing) InteractCodeOfMember(inst *instance.Instance, m *Member) (string, error) {
+	for i := range s.Members {
+		if &s.Members[i] == m {
+			return s.GetInteractCode(inst, m, i)
+		}
+	}
+	return "", ErrMemberNotFound
 }
 
 // memberInteractCode returns the share-interact code of a member, or an

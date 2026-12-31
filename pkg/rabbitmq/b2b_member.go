@@ -92,6 +92,11 @@ func (h *B2BMemberUpdatedHandler) handle(d amqp.Delivery) error {
 			return nil
 		}
 		if done := inst.EmailChangedAt; done != nil && !at.After(*done) {
+			// The same change again, after its hook failed once the email was
+			// saved: the hook runs again. It only pushes a job, under the lock.
+			if at.Equal(*done) && inst.Email == email && instance.OnEmailChanged != nil {
+				return instance.OnEmailChanged(inst)
+			}
 			log.Infof("Change of %s dropped: the instance has a change of %s", at, *done)
 			return nil
 		}

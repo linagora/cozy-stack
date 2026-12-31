@@ -14,6 +14,7 @@ import (
 	"github.com/cozy/cozy-stack/model/cloudery"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
+	cscommon "github.com/cozy/cozy-stack/model/settings/common"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/pkg/lock"
@@ -388,5 +389,63 @@ func TestB2BMemberUpdatedChangesTheEmail(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, mail("paul.c"), fresh.Email)
 		require.Equal(t, at(2), fresh.EmailChangedAt.UTC().Format(time.RFC3339Nano))
+	})
+
+	t.Run("AReplayRunsTheHookAgain", func(t *testing.T) {
+		inst := newInstance(t, "jack", mail("jack"))
+		calls := 0
+		instance.OnEmailChanged = func(changed *instance.Instance) error {
+			if changed.Domain != inst.Domain {
+				return nil
+			}
+			calls++
+			if calls == 1 {
+				return errors.New("no job")
+			}
+			return nil
+		}
+		t.Cleanup(func() { instance.OnEmailChanged = nil })
+
+		require.Error(t, handle(t, inst, mail("jack"), mail("jack.b"), at(1)))
+		// The email and its date are saved before the hook: a replay is not
+		// newer, and would be dropped without the hook run again.
+		saved, err := lifecycle.GetInstance(inst.Domain)
+		require.NoError(t, err)
+		require.Equal(t, mail("jack.b"), saved.Email)
+		require.Equal(t, at(1), saved.EmailChangedAt.UTC().Format(time.RFC3339Nano))
+		require.NoError(t, handle(t, inst, mail("jack"), mail("jack.b"), at(1)))
+		require.Equal(t, 2, calls, "the replay runs the hook again")
+		require.NoError(t, handle(t, inst, mail("jack"), mail("jack.b"), at(1)))
+		require.Equal(t, 3, calls, "a replay after a success runs it again, which is harmless")
+		email, _ := emailsOf(t, inst)
+		require.Equal(t, mail("jack.b"), email)
+	})
+
+	t.Run("AFailedHookStillUpdatesTheCommonSettings", func(t *testing.T) {
+		// Created before the common settings are on: the change creates them.
+		inst := newInstance(t, "kim", mail("kim"))
+		var told []string
+		oldDo := cscommon.DoCommonHTTP
+		cscommon.DoCommonHTTP = func(method, urlStr, token string, body []byte) error {
+			told = append(told, string(body))
+			return nil
+		}
+		oldCommon := conf.CommonSettings
+		conf.CommonSettings = map[string]config.CommonSettings{
+			config.DefaultInstanceContext: {URL: "http://common.example", Token: "fixture"},
+		}
+		t.Cleanup(func() {
+			cscommon.DoCommonHTTP = oldDo
+			conf.CommonSettings = oldCommon
+		})
+		instance.OnEmailChanged = func(*instance.Instance) error { return errors.New("no job") }
+		t.Cleanup(func() { instance.OnEmailChanged = nil })
+
+		require.Error(t, handle(t, inst, mail("kim"), mail("kim.b"), at(1)))
+		require.NotEmpty(t, told, "the common settings are told")
+		require.Contains(t, told[len(told)-1], mail("kim.b"))
+		email, settings := emailsOf(t, inst)
+		require.Equal(t, mail("kim.b"), email)
+		require.Equal(t, mail("kim.b"), settings)
 	})
 }

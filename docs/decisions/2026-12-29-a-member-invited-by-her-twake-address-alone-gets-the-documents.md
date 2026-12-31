@@ -1,0 +1,5 @@
+## 2026-12-29, [Product] A member invited by her Twake address alone gets the documents of the drive
+
+- Decision: once [linagora/twake-docs#19](https://github.com/linagora/twake-docs/pull/19) and [linagora/twake-grist#14](https://github.com/linagora/twake-grist/pull/14) are deployed, Docs and Grist follow a member of a shared drive by her instance, then by her e-mail. A member invited by her Twake address alone, without an e-mail, then gets the documents of the drive. The stack tells her as it tells any member. From then on, this replaces the limit "a person invited by her Twake address alone, without an e-mail, is skipped by both side services" of [Name a member of a drive by her instance, her e-mail as a fallback](2026-12-29-name-a-drive-member-by-her-instance.md).
+- Decided by: agent (cozy-stack pointer session), to be confirmed by Crash-- (CTO), on the review of [#5768](https://github.com/linagora/cozy-stack/pull/5768) by Christophe Thiriot (doubleface).
+- Scope: none in the stack.

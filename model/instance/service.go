@@ -101,6 +101,13 @@ func (s *InstanceService) listByOrgField(indexName, fieldName, value string) ([]
 	}
 }
 
+// OnEmailChanged is called once a new email of the instance is saved, out of
+// the lock on the email, for the drives of the instance to learn it: the
+// package of the pointers sets it. Its error is wrapped in
+// ErrEmailChangedHook: the email is saved, and Patch ends its work before it
+// returns it.
+var OnEmailChanged func(inst *Instance) error
+
 // SetEmail stores the email of the instance owner. Organization instances
 // keep no email. The lock on the email keeps two instances from taking it at
 // the same time.
@@ -124,6 +131,21 @@ func (s *InstanceService) setEmailAt(inst *Instance, email string, at time.Time,
 	if email == inst.Email && settings == nil && !advance {
 		return nil
 	}
+	// A first email, at the creation or by the backfill, has no former one
+	// for the drives to forget.
+	replaced := inst.Email != "" && inst.Email != email
+	if err := s.takeEmail(inst, email, at, advance, settings); err != nil {
+		return err
+	}
+	if OnEmailChanged != nil && replaced {
+		if err := OnEmailChanged(inst); err != nil {
+			return fmt.Errorf("%w: %w", ErrEmailChangedHook, err)
+		}
+	}
+	return nil
+}
+
+func (s *InstanceService) takeEmail(inst *Instance, email string, at time.Time, advance bool, settings *couchdb.JSONDoc) error {
 	mu := config.Lock().LongOperation(prefixer.GlobalPrefixer, "instance-email/"+email)
 	if err := mu.Lock(); err != nil {
 		return err

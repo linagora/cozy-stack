@@ -206,15 +206,15 @@ func (o *FileOpener) publicName() string {
 	return name
 }
 
-// memberByKey returns the member identified by MemberKey (email or instance),
-// and its index, or nil. The last match wins.
+// memberByKey returns the member identified by MemberKey, the key of the code,
+// and its index, or nil. It finds the same entry as the sharecode middleware.
 func (o *FileOpener) memberByKey() (int, *Member) {
-	if o.MemberKey == "" || o.Sharing == nil {
+	if o.Sharing == nil {
 		return -1, nil
 	}
-	for i := len(o.Sharing.Members) - 1; i >= 0; i-- {
-		m := &o.Sharing.Members[i]
-		if m.Instance == o.MemberKey || m.Email == o.MemberKey {
+	m := o.Sharing.memberOfCodeKey(o.MemberKey)
+	for i := range o.Sharing.Members {
+		if &o.Sharing.Members[i] == m {
 			return i, m
 		}
 	}
@@ -254,7 +254,7 @@ func (o *FileOpener) GetSharecode(memberIndex int, readOnly bool) (string, error
 	var err error
 	if o.MemberKey != "" {
 		// Preview of cozy-to-cozy sharing, or share-interact token on a
-		// drive; MemberKey is email or instance, and its lookup finds the
+		// drive; MemberKey is the key of the code, and its lookup finds the
 		// member. memberIndex is reset to the member's position, needed for
 		// getPreviewCode member-index matching.
 		memberIndex, member = o.memberByKey()
@@ -299,8 +299,7 @@ func (o *FileOpener) GetSharecode(memberIndex int, readOnly bool) (string, error
 			return o.getPreviewCode(member, memberIndex)
 		}
 		o.Sharing = sc.Sharing
-		member = sc.Member
-		memberIndex = -1 // the code is keyed by the member email or instance
+		return o.Sharing.InteractCodeOfMember(o.Inst, sc.Member)
 	}
 	return o.Sharing.GetInteractCode(o.Inst, member, memberIndex)
 }

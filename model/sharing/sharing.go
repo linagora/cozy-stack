@@ -102,8 +102,7 @@ type Sharing struct {
 	// On a recipient, there is only credentials[0] (for the owner)
 	Credentials []Credentials `json:"credentials,omitempty"`
 
-	// holdsPointers is read once per operation on the drive: a revocation of
-	// every member, or of the last one, deletes the drive just after.
+	// holdsPointers is read once per operation on the drive.
 	holdsPointers *bool
 
 	driveRootPath   string
@@ -639,6 +638,10 @@ func (s *Sharing) revoke(inst *instance.Instance, opts revokeOptions) error {
 	if err := couchdb.UpdateDoc(inst, s); err != nil {
 		return err
 	}
+	// Without it, the drive is kept revoked, not deleted.
+	if err := s.keepDriveEnded(inst, time.Now().UTC()); err != nil {
+		return err
+	}
 	if s.Drive && errm == nil {
 		return s.deleteRevokedDriveSharing(inst)
 	}
@@ -801,6 +804,16 @@ func (s *Sharing) RevokeRecipientByNotification(inst *instance.Instance, m *Memb
 		return ErrInvalidSharing
 	}
 	c := s.FindCredentials(m)
+	same := func(o Member) bool { return o.Instance == m.Instance && o.Email == m.Email }
+	// Read and traced while the drive is there: the last recipient gone, it
+	// is deleted.
+	var loss *driveMemberLoss
+	if index := slices.IndexFunc(s.Members, same); index > 0 {
+		var err error
+		if loss, err = s.traceDriveMemberLoss(inst, index, true); err != nil {
+			return err
+		}
+	}
 	if err := DeleteOAuthClient(inst, m, c); err != nil {
 		return err
 	}
@@ -812,17 +825,37 @@ func (s *Sharing) RevokeRecipientByNotification(inst *instance.Instance, m *Memb
 			return err
 		}
 	}
-	wasReady := m.Status == MemberStatusReady
-	m.Status = MemberStatusRevoked
-	*c = Credentials{}
-
-	// Read while the drive is there: the last recipient gone, it is deleted.
-	s.publishesMemberChanges(inst)
-	err := s.NoMoreRecipient(inst)
-	// Told even when the cleanup failed after the revocation was saved: a
-	// lost removal would leave the member her access.
-	s.driveMemberRemoved(inst, m, wasReady)
-	return err
+	// Saved before the cleanup, retried on a fresh copy when another member
+	// left at the same time, and told only once saved.
+	for leftRetries := 3; ; leftRetries-- {
+		m.Status = MemberStatusRevoked
+		*c = Credentials{}
+		err := couchdb.UpdateDoc(inst, s)
+		if err == nil {
+			break
+		}
+		if !couchdb.IsConflictError(err) || leftRetries == 0 {
+			return err
+		}
+		fresh, errg := FindSharing(inst, s.SID)
+		if errg != nil {
+			return err
+		}
+		*s = *fresh
+		index := slices.IndexFunc(s.Members, same)
+		if index <= 0 {
+			return ErrMemberNotFound
+		}
+		m, c = &s.Members[index], s.FindCredentials(&s.Members[index])
+		if m.Status == MemberStatusRevoked {
+			return nil
+		}
+		if loss, err = s.traceDriveMemberLoss(inst, index, true); err != nil {
+			return err
+		}
+	}
+	s.tellDriveMemberLoss(inst, loss)
+	return s.NoMoreRecipient(inst)
 }
 
 // NoMoreRecipient keeps empty org drives active and cleans up other sharings.
@@ -844,11 +877,34 @@ func (s *Sharing) hasRemainingRecipients() bool {
 	return false
 }
 
+// WriteDriveEnded keeps on the owner when a drive ended, with its root. A
+// zero time keeps the time already kept, or now when there is none. The
+// package of the pointers sets it.
+var WriteDriveEnded func(inst *instance.Instance, s *Sharing, at time.Time) error
+
+// keepDriveEnded keeps when a drive of the owner ended, as it becomes
+// inactive: a drive kept revoked, by its reference, has it too.
+func (s *Sharing) keepDriveEnded(inst *instance.Instance, at time.Time) error {
+	if !s.Owner || !s.Drive || WriteDriveEnded == nil {
+		return nil
+	}
+	return WriteDriveEnded(inst, s, at)
+}
+
+// deleteDriveDoc deletes the document of a revoked drive; the owner keeps
+// when it ended first, the time kept as it became inactive if there is one.
+func (s *Sharing) deleteDriveDoc(inst *instance.Instance) error {
+	if err := s.keepDriveEnded(inst, time.Time{}); err != nil {
+		return err
+	}
+	return couchdb.DeleteDoc(inst, s)
+}
+
 func (s *Sharing) deleteRevokedDriveSharing(inst *instance.Instance) error {
 	if !s.Drive || s.OrgDrive || (s.Owner && s.Reference != nil) {
 		return nil
 	}
-	err := couchdb.DeleteDoc(inst, s)
+	err := s.deleteDriveDoc(inst)
 	if couchdb.IsNotFoundError(err) {
 		return nil
 	}

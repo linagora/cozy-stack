@@ -149,9 +149,9 @@ func TestASyncRestoresFromTheStateReadAgain(t *testing.T) {
 }
 
 // #5749 R7/R9: the folder of the pointer trashed between the inventory and
-// the read again, and a drive made on its path: the pointer is restored in
-// the folder of the app, not in that drive.
-func TestASyncRestoresAPointerWhoseFolderWasTrashedSinceTheRead(t *testing.T) {
+// the read again, and a drive made on its path: the pointer stays in the
+// trash with its folder, out of that drive.
+func TestASyncLeavesAPointerWhoseFolderWasTrashedSinceTheRead(t *testing.T) {
 	inst := pointerInstance(t)
 	fs := inst.VFS()
 	_, err := vfs.Mkdir(fs, "/Projects", nil)
@@ -168,7 +168,10 @@ func TestASyncRestoresAPointerWhoseFolderWasTrashedSinceTheRead(t *testing.T) {
 		require.NoError(t, err)
 		makeDrive(t, inst, again)
 	})
-	requireRestoredInTheAppFolder(t, inst, file.ID())
+	stored, err := fs.FileByID(file.ID())
+	require.NoError(t, err)
+	require.True(t, stored.Trashed, "kept with its folder")
+	require.Equal(t, plans.ID(), stored.DirID)
 }
 
 // A pointer a person changed after the read of the service, already in the

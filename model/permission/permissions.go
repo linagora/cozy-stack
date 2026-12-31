@@ -935,6 +935,30 @@ func CreateShareInteractSet(db prefixer.Prefixer, sharingID string, codes map[st
 	})
 }
 
+// UpdateShareInteractCodes changes the codes of the share-interact doc of the
+// sharing, under the lock of its writers. The doc is saved when edit returns
+// true.
+func UpdateShareInteractCodes(db prefixer.Prefixer, sharingID string, edit func(codes map[string]string) bool) error {
+	mu := config.Lock().ReadWrite(db, shareInteractLockName(sharingID))
+	if err := mu.Lock(); err != nil {
+		return err
+	}
+	defer mu.Unlock()
+	return utils.RetryWithBackoff(context.Background(), shareInteractRetryOptions(), func() error {
+		doc, err := GetPermissionByIDIncludingExpired(db, ShareInteractPermissionID(sharingID))
+		if couchdb.IsNotFoundError(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if doc.Codes == nil || !edit(doc.Codes) {
+			return nil
+		}
+		return couchdb.UpdateDoc(db, doc)
+	})
+}
+
 // ForceWebapp creates or updates a Permission doc for a given webapp
 func ForceWebapp(db prefixer.Prefixer, slug string, set Set) error {
 	existing, _ := GetForWebapp(db, slug)
