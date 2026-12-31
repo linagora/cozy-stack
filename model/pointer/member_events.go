@@ -6,7 +6,6 @@ import (
 
 	"github.com/cozy/cozy-stack/model/app"
 	"github.com/cozy/cozy-stack/model/instance"
-	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
@@ -23,6 +22,7 @@ var memberEventTypes = map[sharing.MemberChange]string{
 func init() {
 	sharing.OnDriveMemberChange = memberChanged
 	sharing.DriveHoldsPointers = driveHoldsPointers
+	sharing.WriteDriveEnded = writeDriveEnded
 }
 
 // memberData is the data of a com.twake.drive.sharing.member event, as the
@@ -41,8 +41,8 @@ type memberData struct {
 }
 
 // memberChanged pushes the job that publishes the change of a member of a
-// shared drive that holds a pointer of a side service: the service gives its
-// members the documents of the drive.
+// shared drive: the side service gives its members the documents of the
+// drive.
 func memberChanged(inst *instance.Instance, s *sharing.Sharing, change sharing.MemberChange, m sharing.Member, traced, at time.Time) {
 	log := inst.Logger().WithNamespace("pointer")
 	// Named by neither, nobody could tell whose event it is.
@@ -72,30 +72,25 @@ func memberDataOf(inst *instance.Instance, s *sharing.Sharing, m sharing.Member)
 }
 
 // holdsPointersOfSenders tells if the drive holds a pointer of a mime type a
-// side service may write, and a ready app of the instance declares. A drive
-// being removed, no longer active, is counted too. For a removal, the app may
-// be gone: the side service still gave the member the documents.
-func holdsPointersOfSenders(inst *instance.Instance, s *sharing.Sharing, removal bool) (bool, error) {
+// side service may write, and a ready app of the instance declares.
+func holdsPointersOfSenders(inst *instance.Instance, s *sharing.Sharing) (bool, error) {
 	var resolver *ScopeResolver
 	for _, sender := range config.GetConfig().PointerSenders {
 		for _, mime := range sender.Mimes {
 			mime, _ = vfs.ExtractMimeAndClass(mime)
 			// The cheap gate first: no app of the type, no pointer to look for.
-			if !removal {
-				declared, err := anAppDeclares(inst, mime)
-				if err != nil {
-					return false, err
-				}
-				if !declared {
-					continue
-				}
+			declared, err := anAppDeclares(inst, mime)
+			if err != nil {
+				return false, err
+			}
+			if !declared {
+				continue
 			}
 			if resolver == nil {
 				var err error
 				if resolver, err = NewScopeResolver(inst); err != nil {
 					return false, err
 				}
-				resolver.roots.IncludeDrive(s)
 			}
 			if holds, err := resolver.DriveHolds(s, mime); err != nil || holds {
 				return holds, err
@@ -116,18 +111,12 @@ func anAppDeclares(inst *instance.Instance, mime string) (bool, error) {
 }
 
 // driveHoldsPointers is read by the sharing in the request, once per
-// operation, while the drive is still there.
-func driveHoldsPointers(inst *instance.Instance, s *sharing.Sharing, removal bool) (bool, error) {
+// operation, for an addition to an active drive.
+func driveHoldsPointers(inst *instance.Instance, s *sharing.Sharing) (bool, error) {
 	if len(config.GetConfig().PointerSenders) == 0 {
 		return false, nil
 	}
-	// The revocation on trash gives an instance made of the prefix and the
-	// domain only: the VFS needs the whole one, never a partial one.
-	full, err := lifecycle.GetInstance(inst.Domain)
-	if err != nil {
-		return false, err
-	}
-	return holdsPointersOfSenders(full, s, removal)
+	return holdsPointersOfSenders(inst, s)
 }
 
 func memberRequest(inst *instance.Instance, msg *eventMessage) rabbitmq.PublishRequest {

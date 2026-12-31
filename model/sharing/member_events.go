@@ -20,8 +20,8 @@ const (
 	MemberRemoved MemberChange = "removed"
 )
 
-// OnDriveMemberChange is called by the owner of a shared drive that holds
-// pointers, once a change of a ready member is saved. The package of the
+// OnDriveMemberChange is called by the owner of a shared drive once a change
+// of a ready member is saved. The package of the
 // pointers sets it: it publishes the change for the side services. A failure
 // there never fails the sharing. at is when the change was saved: the side
 // service orders the changes of a member by it, and a list of the drive read
@@ -29,17 +29,20 @@ const (
 // or at when it has none.
 var OnDriveMemberChange func(inst *instance.Instance, s *Sharing, change MemberChange, m Member, traced, at time.Time)
 
-// DriveHoldsPointers tells if a drive holds a pointer of a side service. For
-// a removal, the app of the pointers may be gone from the instance: the
-// pointers count all the same. The package of the pointers sets it.
-var DriveHoldsPointers func(inst *instance.Instance, s *Sharing, removal bool) (bool, error)
+// DriveHoldsPointers tells if a drive holds a pointer of a side service that
+// an app of the instance declares. The package of the pointers sets it.
+var DriveHoldsPointers func(inst *instance.Instance, s *Sharing) (bool, error)
 
 // driveMemberChanged tells what changes for the side services once the entry
 // m has accepted, or got the writing. An invitee has been given nothing yet:
-// her e-mail stays off the bus.
+// her e-mail stays off the bus. A writing given back is told as the losses
+// are: it changes only a row a loss may have told.
 func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChange, m *Member) {
 	at := time.Now().UTC()
-	if m.Status != MemberStatusReady || !s.publishesMemberChanges(inst, false) {
+	if m.Status != MemberStatusReady {
+		return
+	}
+	if change == MemberAdded && !s.publishesMemberChanges(inst) || change != MemberAdded && !s.publishesMemberLosses() {
 		return
 	}
 	before := &Sharing{Members: slices.Clone(s.Members)}
@@ -52,9 +55,40 @@ func (s *Sharing) driveMemberChanged(inst *instance.Instance, change MemberChang
 			}
 		}
 	}
-	for _, c := range driveMemberDiff(before.driveMemberRows(), s.driveMemberRows()) {
-		OnDriveMemberChange(inst, s, c.change, c.told, at, at)
+	changes := driveMemberDiff(before.driveMemberRows(), s.driveMemberRows())
+	if len(changes) == 0 {
+		return
 	}
+	// Read again once dated: a revocation saved meanwhile is seen here, and
+	// one saved later is dated later, so an older grant never wins over it.
+	saved, err := savedSharing(inst, s)
+	if err != nil {
+		inst.Logger().WithNamespace("sharing").
+			Errorf("Cannot read drive %s again to tell a change of its members: %s", s.SID, err)
+		return
+	}
+	for _, c := range changes {
+		if stillSaved(saved, c) {
+			OnDriveMemberChange(inst, s, c.change, c.told, at, at)
+		}
+	}
+}
+
+// savedSharing reads the sharing as it is saved. The tests of the rows in
+// memory replace it.
+var savedSharing = func(inst *instance.Instance, s *Sharing) (*Sharing, error) {
+	return FindSharing(inst, s.SID)
+}
+
+// stillSaved tells if the saved sharing still holds the row a change tells,
+// with the same right and instance, or no row for a removal.
+func stillSaved(saved *Sharing, c driveMemberChange) bool {
+	row, ok := saved.DriveMemberRow(&c.told)
+	if c.change == MemberRemoved {
+		return !ok
+	}
+	return ok && row.ReadOnly == c.told.ReadOnly &&
+		DriveMemberKey(&Member{Instance: row.Instance}) == DriveMemberKey(&Member{Instance: c.told.Instance})
 }
 
 // WriteDriveMemberTrace writes, before an operation takes an access or a right
@@ -77,10 +111,11 @@ type driveMemberChange struct {
 }
 
 // traceDriveMemberLoss reads, before the entry at index is revoked or made
-// read-only, what the side services lose, and traces it. A revocation is told
-// whatever the apps of the drive, a lowered right with the check of the apps.
+// read-only, what the side services lose, and traces it. A loss is told for
+// every drive, whatever its pointers and apps: the pointers that made the
+// side service give the documents may have left the drive since.
 func (s *Sharing) traceDriveMemberLoss(inst *instance.Instance, index int, revoked bool) (*driveMemberLoss, error) {
-	if s.Members[index].Status != MemberStatusReady || !s.publishesMemberChanges(inst, revoked) {
+	if s.Members[index].Status != MemberStatusReady || !s.publishesMemberLosses() {
 		return nil, nil
 	}
 	after := &Sharing{Members: slices.Clone(s.Members)}
@@ -111,6 +146,13 @@ func (s *Sharing) tellDriveMemberLoss(inst *instance.Instance, loss *driveMember
 	}
 }
 
+// OutOfDriveLists tells if the entry sees the drive without an instance: the
+// lists of its members told to the side services, the full one and the rows
+// of the changes, leave it out.
+func (m *Member) OutOfDriveLists() bool {
+	return (m.Status == MemberStatusReady || m.Status == MemberStatusOwner) && m.Instance == ""
+}
+
 // driveMemberRow is what the side services keep for an e-mail of a drive, one
 // per e-mail: told has the e-mail, and the instance and the right of the
 // ready entry the row is read from.
@@ -129,50 +171,56 @@ func driveRowKey(m *Member) string {
 // driveMemberRows is the table of the side services for the drive: a row for
 // the e-mail of each ready entry, read from a ready entry of the person of a
 // ready entry with that e-mail: a writing one, else one with the e-mail, else
-// the first.
+// the first. A ready entry without an instance is out of the full list of the
+// drive, so out of the table: it makes no row and gives none its right.
 func (s *Sharing) driveMemberRows() []driveMemberRow {
-	// The keys are read once per entry: a drive may have hundreds of members.
+	// Indexed by e-mail and by person, as the revocation of a whole drive
+	// builds the table twice per member: a drive may have thousands.
 	keys := make([]string, len(s.Members))
 	persons := make([]string, len(s.Members))
+	listed := make([]bool, len(s.Members))
+	byKey := make(map[string][]int)
+	byPerson := make(map[string][]int)
 	for i := range s.Members {
-		keys[i], persons[i] = driveRowKey(&s.Members[i]), DriveMemberKey(&s.Members[i])
+		m := &s.Members[i]
+		keys[i], persons[i] = driveRowKey(m), DriveMemberKey(m)
+		listed[i] = m.Status == MemberStatusReady && !m.OutOfDriveLists()
+		if listed[i] {
+			byKey[keys[i]] = append(byKey[keys[i]], i)
+			byPerson[persons[i]] = append(byPerson[persons[i]], i)
+		}
 	}
 	var rows []driveMemberRow
-	var links []int
+	made := make(map[string]bool)
 	for i := range s.Members {
-		x := &s.Members[i]
 		key := keys[i]
-		if x.Status != MemberStatusReady || slices.ContainsFunc(rows, func(r driveMemberRow) bool { return r.key == key }) {
+		if !listed[i] || made[key] {
 			continue
 		}
-		// The ready entries with the e-mail, that link the person of the row.
-		links = links[:0]
-		for j := range s.Members {
-			if keys[j] == key && s.Members[j].Status == MemberStatusReady {
-				links = append(links, j)
-			}
-		}
-		from, fromScore := x, -1
-		for j := range s.Members {
-			o := &s.Members[j]
-			if o.Status != MemberStatusReady || !slices.ContainsFunc(links, func(l int) bool {
-				return persons[j] == persons[l] || (o.Email != "" && strings.EqualFold(o.Email, s.Members[l].Email))
-			}) {
-				continue
-			}
+		made[key] = true
+		// The ready entries with the e-mail link the person of the row; the
+		// entries with the same e-mail are among them.
+		from, fromScore := i, -1
+		consider := func(j int) {
 			score := 0
-			if !o.ReadOnly {
+			if !s.Members[j].ReadOnly {
 				score += 2
 			}
 			if keys[j] == key {
 				score++
 			}
-			if score > fromScore {
-				from, fromScore = o, score
+			if score > fromScore || (score == fromScore && j < from) {
+				from, fromScore = j, score
 			}
 		}
-		told := *x
-		told.Instance, told.ReadOnly = from.Instance, from.ReadOnly
+		for _, l := range byKey[key] {
+			for _, j := range byPerson[persons[l]] {
+				consider(j)
+			}
+			consider(l)
+		}
+		told := s.Members[i]
+		told.Instance, told.ReadOnly = s.Members[from].Instance, s.Members[from].ReadOnly
 		rows = append(rows, driveMemberRow{key: key, told: told})
 	}
 	return rows
@@ -182,18 +230,27 @@ func (s *Sharing) driveMemberRows() []driveMemberRow {
 // removed, a row that comes is added, a row whose instance or right changes
 // is updated.
 func driveMemberDiff(before, after []driveMemberRow) []driveMemberChange {
+	inAfter := make(map[string]bool, len(after))
+	for _, a := range after {
+		inAfter[a.key] = true
+	}
+	// The first row of a key, as a scan finds it.
+	inBefore := make(map[string]int, len(before))
+	for i := len(before) - 1; i >= 0; i-- {
+		inBefore[before[i].key] = i
+	}
 	var changes []driveMemberChange
 	for _, b := range before {
-		if !slices.ContainsFunc(after, func(a driveMemberRow) bool { return a.key == b.key }) {
+		if !inAfter[b.key] {
 			told := b.told
 			told.Status = MemberStatusRevoked
 			changes = append(changes, driveMemberChange{MemberRemoved, told})
 		}
 	}
 	for _, a := range after {
-		i := slices.IndexFunc(before, func(b driveMemberRow) bool { return b.key == a.key })
+		i, ok := inBefore[a.key]
 		switch {
-		case i < 0:
+		case !ok:
 			changes = append(changes, driveMemberChange{MemberAdded, a.told})
 		case before[i].told.ReadOnly != a.told.ReadOnly || DriveMemberKey(&Member{Instance: before[i].told.Instance}) != DriveMemberKey(&Member{Instance: a.told.Instance}):
 			changes = append(changes, driveMemberChange{MemberUpdated, a.told})
@@ -232,30 +289,33 @@ func DriveMemberKey(m *Member) string {
 	return strings.ToLower(m.Instance)
 }
 
-// publishesMemberChanges tells if the changes of the members of the drive are
-// published: pointers.member_events is on, and the drive holds a pointer of
-// a side service. That is read once for the sharing in memory, before the
-// operation deletes the drive. When it cannot be read, the change is
-// published: a lost removal would leave the member her access.
-func (s *Sharing) publishesMemberChanges(inst *instance.Instance, removal bool) bool {
-	if !s.Owner || !s.Drive || OnDriveMemberChange == nil || !config.GetConfig().PointerMemberEvents {
+// publishesMemberLosses tells if the losses of the members of the drive are
+// published: pointers.member_events is on with a side service among the
+// senders, for a drive the instance owns.
+func (s *Sharing) publishesMemberLosses() bool {
+	conf := config.GetConfig()
+	return s.Owner && s.Drive && OnDriveMemberChange != nil && conf.PointerMemberEvents && len(conf.PointerSenders) > 0
+}
+
+// publishesMemberChanges tells if the additions to the drive are published:
+// as its losses, and only when the drive holds a pointer of a side service.
+// That is read once for the sharing in memory. When it cannot be read, the
+// change is published.
+func (s *Sharing) publishesMemberChanges(inst *instance.Instance) bool {
+	if !s.publishesMemberLosses() {
 		return false
 	}
-	cached := &s.holdsPointers
-	if removal {
-		cached = &s.holdsPointersForRemovals
-	}
-	if *cached == nil {
+	if s.holdsPointers == nil {
 		holds := true
 		if DriveHoldsPointers != nil {
-			if h, err := DriveHoldsPointers(inst, s, removal); err != nil {
+			if h, err := DriveHoldsPointers(inst, s); err != nil {
 				inst.Logger().WithNamespace("sharing").
 					Warnf("Cannot tell if drive %s holds pointers: %s", s.SID, err)
 			} else {
 				holds = h
 			}
 		}
-		*cached = &holds
+		s.holdsPointers = &holds
 	}
-	return **cached
+	return *s.holdsPointers
 }

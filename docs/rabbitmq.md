@@ -492,19 +492,21 @@ credentials of the side service at Docs.
 #### Member events published by Stack
 
 With `pointers.member_events: true` (off by default), the owner of a shared
-drive that holds a pointer of a mime type of a configured sender publishes `com.twake.drive.sharing.member.added.v1` when
-a member accepts, `.updated.v1` when she gets or loses the read-only flag,
-and `.removed.v1` when she is revoked or leaves, also when the drive is
-being removed. What a revocation tells is published whether or not an app
-of the instance still declares the mime type; an acceptance and a read-only
-flag keep that check.
+drive publishes `com.twake.drive.sharing.member.removed.v1` when a member
+is revoked or leaves, also when the drive is being removed, and
+`.updated.v1` when she gets or loses the read-only flag. These are
+published for every drive, whatever its pointers and the apps of the
+instance: the pointers that made the service give the documents may have
+left the drive since, and a writing given back changes only a row a loss
+may have told. `.added.v1` when a member accepts is published only when the
+drive holds a pointer of a mime type of a configured sender that an app of
+the instance declares. Without a configured sender, nothing is published.
 Only a member who has accepted is published: an invitation, and its
 revocation, are not. `time` is when the change is saved; `data` has
 `sharing_id`, `instance` (the owner), `owner: true`, `drive: true`,
 `member` (the URL of her instance), `email`, `read_only` and `status`. The
 request reads whether the drive holds such a pointer once per operation,
-before a revocation deletes the drive, and the `pointer-events` job
-publishes what was pushed. The service gives the members of the drive the
+and the `pointer-events` job publishes what was pushed. The service gives the members of the drive the
 documents of the drive, and keeps one member per `email`.
 
 The events are the changes of the table of the members the service should
@@ -512,7 +514,9 @@ keep, read before and after each operation:
 
 - Two entries with the same instance (the host of `member`) or the same
   `email` are one person.
-- A row is the `email` of a ready entry, as in `sharing.drive.state`.
+- A row is the `email` of a ready entry with an instance, as in
+  `sharing.drive.state`. A ready entry without an instance (an e-mail
+  delegated to an open sharing) makes no row and gives none its right.
 - A row tells the right and the `member` of one ready entry of the person
   of a ready entry with its e-mail: a writing one if any, else one with
   that e-mail.
@@ -651,6 +655,9 @@ requires it.
   document (the one out of the trash, then the first made, stays) and every
   personal pointer not wanted. It leaves a pointer a person changed since
   `asOf`, or that a newer command wrote, and a pointer in no known place.
+  It also leaves a pointer under the root of a drive of the instance that
+  ended less than two days before `asOf`: the side service learns the end
+  at its night pass, and gives the documents back to the owner then.
   An empty `wanted` is a person without any document: all their personal
   pointers go. When no step failed for a reason that
   may pass, it records its `asOf` as the mark of the instance and mime type
@@ -705,15 +712,31 @@ requires it.
   the instance owns that holds a pointer of a mime type of that sender:
   `sharing_id`, `instance`, `name`, `file_ids`, `members` (`member`,
   `read_only`, `status`, and `email` for the owner and the ready members
-  only) and `at`, taken before the read. Another instance, a blocked one, an
-  unknown sharing, a drive the instance does not own or without a pointer of
+  only), `org_drive` and `at`, taken before the read. `org_drive` is true
+  when the owner is the instance of an organization (its slug is its
+  organization ID), whose drive has no owner among its members, and false
+  for the drive of a person. A drive the instance owns and
+  revoked gets that event with `ended: true`, no member and no file: `at` is
+  the time of the read for a drive kept revoked, and the time it ended for a
+  drive deleted since. The ended drive of a person also has `owner`, shaped
+  as a member (`member`, `email`, `read_only: false`, `status: "owner"`),
+  out of `members`: she keeps the documents that were in the drive. An
+  organization drive has no `owner`. Before it deletes a drive it revoked,
+  the owner keeps that time in `io.cozy.pointers.syncs`, and the deletion
+  fails without it.
+  A service that applies the empty list at `at` takes the documents of the
+  drive from its members, and a state read later, of a drive given again,
+  is newer. Another instance, a blocked, moved or deleted one, an unknown
+  sharing (a drive deleted before the owner kept that time included), a
+  drive the instance does not own or an active drive without a pointer of
   the sender goes to the dead letters, and publishes nothing.
   The member list is always complete. Only entries included in the event
   count toward the owner's `max_members_per_sharing` (default 90). Set
   overrides as a decimal in the owner's context, e.g. `max_members_per_sharing: 100.0`.
   If the limit is nonpositive or the list would exceed it, Stack sends the
   request to the dead-letter queue without publishing a state. Send the
-  request again after correcting the limit or membership.
+  request again after correcting the limit or membership. An ended drive
+  lists no member: the limit never stops its state.
 - A batch with another command or form goes to the dead letter queue
   before any write. So does a batch with an unknown instance, a mime type
   that no installed webapp (or more than one) declares, or a manifest

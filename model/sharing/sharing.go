@@ -102,11 +102,8 @@ type Sharing struct {
 	// On a recipient, there is only credentials[0] (for the owner)
 	Credentials []Credentials `json:"credentials,omitempty"`
 
-	// holdsPointers is read once per operation on the drive: a revocation of
-	// every member, or of the last one, deletes the drive just after. A
-	// removal counts the pointers whose app is gone too.
-	holdsPointers            *bool
-	holdsPointersForRemovals *bool
+	// holdsPointers is read once per operation on the drive.
+	holdsPointers *bool
 
 	driveRootPath   string
 	driveRootLoaded bool
@@ -641,6 +638,10 @@ func (s *Sharing) revoke(inst *instance.Instance, opts revokeOptions) error {
 	if err := couchdb.UpdateDoc(inst, s); err != nil {
 		return err
 	}
+	// Without it, the drive is kept revoked, not deleted.
+	if err := s.keepDriveEnded(inst, time.Now().UTC()); err != nil {
+		return err
+	}
 	if s.Drive && errm == nil {
 		return s.deleteRevokedDriveSharing(inst)
 	}
@@ -876,11 +877,34 @@ func (s *Sharing) hasRemainingRecipients() bool {
 	return false
 }
 
+// WriteDriveEnded keeps on the owner when a drive ended, with its root. A
+// zero time keeps the time already kept, or now when there is none. The
+// package of the pointers sets it.
+var WriteDriveEnded func(inst *instance.Instance, s *Sharing, at time.Time) error
+
+// keepDriveEnded keeps when a drive of the owner ended, as it becomes
+// inactive: a drive kept revoked, by its reference, has it too.
+func (s *Sharing) keepDriveEnded(inst *instance.Instance, at time.Time) error {
+	if !s.Owner || !s.Drive || WriteDriveEnded == nil {
+		return nil
+	}
+	return WriteDriveEnded(inst, s, at)
+}
+
+// deleteDriveDoc deletes the document of a revoked drive; the owner keeps
+// when it ended first, the time kept as it became inactive if there is one.
+func (s *Sharing) deleteDriveDoc(inst *instance.Instance) error {
+	if err := s.keepDriveEnded(inst, time.Time{}); err != nil {
+		return err
+	}
+	return couchdb.DeleteDoc(inst, s)
+}
+
 func (s *Sharing) deleteRevokedDriveSharing(inst *instance.Instance) error {
 	if !s.Drive || s.OrgDrive || (s.Owner && s.Reference != nil) {
 		return nil
 	}
-	err := couchdb.DeleteDoc(inst, s)
+	err := s.deleteDriveDoc(inst)
 	if couchdb.IsNotFoundError(err) {
 		return nil
 	}

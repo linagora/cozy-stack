@@ -780,7 +780,9 @@ contexts:
 # name its batches carry (its APP_SLUG) and the mime types of the pointers it
 # may write; without senders nothing is accepted. member_events, off by
 # default, publishes on activity the changes of the members who accepted a
-# shared drive that holds a pointer of a mime type of a sender. rename_events,
+# shared drive: every loss and every right given back, and the additions to
+# a drive that holds a pointer of a mime type of a sender; without senders
+# nothing is published. rename_events,
 # off by default, publishes on activity the pointers a person renames in
 # Drive, for their app to take the name as the title.
 # pointers:

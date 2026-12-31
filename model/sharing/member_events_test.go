@@ -15,9 +15,13 @@ import (
 func withMemberEvents(t *testing.T) {
 	t.Helper()
 	conf := config.GetConfig()
-	events := conf.PointerMemberEvents
+	events, senders := conf.PointerMemberEvents, conf.PointerSenders
 	conf.PointerMemberEvents = true
-	t.Cleanup(func() { conf.PointerMemberEvents = events })
+	conf.PointerSenders = []config.PointerSender{{User: "docs-side-service", App: "docs", Mimes: []string{"application/vnd.twake.docs"}}}
+	// The rows built in memory are the saved ones.
+	saved := savedSharing
+	savedSharing = func(_ *instance.Instance, s *Sharing) (*Sharing, error) { return s, nil }
+	t.Cleanup(func() { conf.PointerMemberEvents, conf.PointerSenders, savedSharing = events, senders, saved })
 }
 
 // bobAlone is a drive of alice with bob as its only member, ready.
@@ -42,9 +46,16 @@ func TestDriveMemberChangedOnTheOwnerOfADrive(t *testing.T) {
 	}
 	require.Equal(t, []MemberChange{MemberAdded}, changes, "only the owner of a drive tells")
 
-	// Off by default.
-	config.GetConfig().PointerMemberEvents = false
+	// Without a side service among the senders, nobody reads them.
+	config.GetConfig().PointerSenders = nil
 	s := bobAlone(true, true)
+	revokeEntry(s, 1)
+	require.Len(t, changes, 1)
+
+	// Off by default.
+	withMemberEvents(t)
+	config.GetConfig().PointerMemberEvents = false
+	s = bobAlone(true, true)
 	s.driveMemberChanged(nil, MemberAdded, &s.Members[1])
 	require.Len(t, changes, 1)
 }
@@ -78,7 +89,7 @@ func TestAMemberChangeIsDatedBeforeTheReadOfThePointers(t *testing.T) {
 	withMemberEvents(t)
 	var at, readEnd time.Time
 	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, _ MemberChange, _ Member, _, when time.Time) { at = when }
-	DriveHoldsPointers = func(*instance.Instance, *Sharing, bool) (bool, error) {
+	DriveHoldsPointers = func(*instance.Instance, *Sharing) (bool, error) {
 		time.Sleep(100 * time.Millisecond)
 		readEnd = time.Now()
 		return true, nil
@@ -90,24 +101,49 @@ func TestAMemberChangeIsDatedBeforeTheReadOfThePointers(t *testing.T) {
 	require.True(t, at.Before(readEnd.Add(-50*time.Millisecond)), "dated %s, read ended %s", at, readEnd)
 }
 
-// The same sharing reads the pointers of the drive once for its additions
-// and its changes of right, and once for its revocations: a revocation
-// counts them without their app.
-func TestAnAdditionAndARemovalReadThePointersApart(t *testing.T) {
+// A writing given back changes only a row a loss may have told: it is told
+// on a drive without pointers too, without reading them.
+func TestAWritingGivenBackIsToldWithoutThePointers(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	var told []Member
+	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, m Member, _, _ time.Time) {
+		require.Equal(t, MemberUpdated, change)
+		told = append(told, m)
+	}
+	read := 0
+	DriveHoldsPointers = func(*instance.Instance, *Sharing) (bool, error) { read++; return false, nil }
+	t.Cleanup(func() { OnDriveMemberChange, DriveHoldsPointers = nil, nil })
+
+	s := bobAlone(true, true)
+	lowerEntry(s, 1)
+	s.Members[1].ReadOnly = false
+	s.driveMemberChanged(nil, MemberUpdated, &s.Members[1])
+	require.Len(t, told, 2)
+	require.True(t, told[0].ReadOnly)
+	require.False(t, told[1].ReadOnly, "the writing given back is told")
+	require.Zero(t, read, "the pointers are not read")
+}
+
+// A drive without pointers tells no addition, and every loss: the pointers
+// may have left it after the side service gave the documents.
+func TestALossIsToldWithoutThePointers(t *testing.T) {
 	config.UseTestFile(t)
 	withMemberEvents(t)
 	var changes []MemberChange
 	OnDriveMemberChange = func(_ *instance.Instance, _ *Sharing, change MemberChange, _ Member, _, _ time.Time) {
 		changes = append(changes, change)
 	}
-	DriveHoldsPointers = func(_ *instance.Instance, _ *Sharing, removal bool) (bool, error) { return removal, nil }
+	read := 0
+	DriveHoldsPointers = func(*instance.Instance, *Sharing) (bool, error) { read++; return false, nil }
 	t.Cleanup(func() { OnDriveMemberChange, DriveHoldsPointers = nil, nil })
 
 	s := bobAlone(true, true)
 	s.driveMemberChanged(nil, MemberAdded, &s.Members[1])
 	lowerEntry(s, 1)
 	revokeEntry(s, 1)
-	require.Equal(t, []MemberChange{MemberRemoved}, changes, "a lowered right keeps the check of the apps")
+	require.Equal(t, []MemberChange{MemberUpdated, MemberRemoved}, changes)
+	require.Equal(t, 1, read, "a loss reads no pointer")
 }
 
 type toldChange struct {
@@ -220,6 +256,35 @@ func TestARevokedEntryIsRemovedUnderItsEmailAtOnce(t *testing.T) {
 
 	require.Equal(t, "bob.example.net", DriveMemberKey(&Member{Instance: "https://Bob.example.net"}))
 	require.Equal(t, "carol@example.com", DriveMemberKey(&Member{Email: "Carol@example.com"}))
+}
+
+// An entry made ready without an instance (by an e-mail delegated to an open
+// sharing) is out of the full list of the drive, so out of the table too: it
+// makes no row, and the row of its e-mail is read from the entry with an
+// instance.
+func TestAReadyEntryWithoutInstanceMakesNoRow(t *testing.T) {
+	config.UseTestFile(t)
+	withMemberEvents(t)
+	noInstance := func() *Sharing {
+		return &Sharing{Owner: true, Drive: true, Members: []Member{
+			{Status: MemberStatusOwner, Instance: "https://alice.example.net"},
+			{Status: MemberStatusReady, Instance: "https://bob.example.net", Email: "bob@example.com", ReadOnly: true},
+			{Status: MemberStatusReady, Email: "bob@example.com"},
+		}}
+	}
+
+	told := recordTold(t)
+	s := noInstance()
+	revokeEntry(s, 1)
+	require.Equal(t, []toldChange{{MemberRemoved, "bob@example.com", true, MemberStatusRevoked, bobHost}}, *told)
+
+	told = recordTold(t)
+	s = noInstance()
+	revokeEntry(s, 2)
+	require.Empty(t, *told, "never in the list, never removed")
+	alone := &Sharing{Members: []Member{noInstance().Members[0], noInstance().Members[2]}}
+	_, ok := alone.DriveMemberRow(&Member{Email: "bob@example.com"})
+	require.False(t, ok, "no row for an entry without instance")
 }
 
 // The side services keep one row per e-mail: a lowered right is told under

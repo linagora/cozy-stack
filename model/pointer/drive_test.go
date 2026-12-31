@@ -131,6 +131,23 @@ func TestDescribeDrive(t *testing.T) {
 		// Invited: no e-mail, as the drive is not theirs yet.
 		{Status: sharing.MemberStatusMailNotSent},
 	}, state.Members)
+	require.False(t, state.OrgDrive)
+
+	// The drive of an organization says so, and has no owner among its members.
+	slug, _ := inst.SlugAndDomain()
+	inst.OrgID = slug
+	require.NoError(t, instance.Update(inst))
+	require.NoError(t, describe(inst.Domain, s.SID))
+	require.Len(t, published, 2)
+	orgState := published[1].Payload.(rabbitmq.CloudEvent).Data.(driveState)
+	require.True(t, orgState.OrgDrive)
+	require.Len(t, orgState.Members, 2)
+	for _, m := range orgState.Members {
+		require.NotEqual(t, sharing.MemberStatusOwner, m.Status)
+	}
+	inst.OrgID = ""
+	require.NoError(t, instance.Update(inst))
+	published = published[:1]
 
 	grist := commandHandler{senders: map[string]config.PointerSender{"twake-grist": {App: "grist-side-service", Mimes: []string{"application/vnd.twake.grist"}}},
 		publisher: h.publisher}
