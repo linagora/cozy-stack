@@ -205,6 +205,15 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 			return err
 		}
 	}
+	if it.Op == OpEnsure && file != nil && !file.Trashed {
+		if err := completeFile(inst, file); err != nil {
+			return err
+		}
+		// Completion may write a new revision, or the person may trash the folder.
+		if file, err = inst.VFS().FileByID(file.ID()); err != nil {
+			return err
+		}
+	}
 	if file != nil && restores && trashedWithItsFolder(file) {
 		return nil
 	}
@@ -216,15 +225,6 @@ func (r *batchRun) applyPersonal(inst *instance.Instance, b *Batch, it *BatchIte
 	}
 	switch it.Op {
 	case OpEnsure:
-		if file != nil && !file.Trashed {
-			if err := completeFile(inst, file); err != nil {
-				return err
-			}
-			// Read again: a completion writes a new revision.
-			if file, err = inst.VFS().FileByID(file.ID()); err != nil {
-				return err
-			}
-		}
 		if file != nil {
 			return updatePointer(inst, b, it, file)
 		}
