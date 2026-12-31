@@ -251,10 +251,9 @@ func CreateSharedDrive(c echo.Context) error {
 	if newDir == nil {
 		before = readFolderBeforeDrive(inst, rootID)
 	}
-	if err := createDriveFromContacts(c, inst, obj, rootID, attrs.Description); err != nil {
+	if err := createDriveFromContacts(c, inst, obj, rootID, attrs.Description, before); err != nil {
 		return err
 	}
-	before.tell(inst, middlewares.OriginFromReq(c))
 	// This route makes the folder of the drive without the files handlers.
 	if newDir != nil {
 		files.RecordActivity(c, newDir, nil, recents.KindEdit)
@@ -263,7 +262,7 @@ func CreateSharedDrive(c echo.Context) error {
 }
 
 // createDriveFromContacts resolves recipients on the owner's instance and checks the app's permissions.
-func createDriveFromContacts(c echo.Context, inst *instance.Instance, obj *jsonapi.ObjectMarshalling, rootID, description string) error {
+func createDriveFromContacts(c echo.Context, inst *instance.Instance, obj *jsonapi.ObjectMarshalling, rootID, description string, before folderBeforeDrive) error {
 	newSharing, err := sharing.CreateDrive(inst, rootID, description, "")
 	if err != nil {
 		return wrapDriveRootErrors(err)
@@ -292,6 +291,8 @@ func createDriveFromContacts(c echo.Context, inst *instance.Instance, obj *jsona
 	if err != nil {
 		return wrapErrors(err)
 	}
+	// The drive stays active even if an invitation fails.
+	before.tell(inst, middlewares.OriginFromReq(c))
 	if len(newSharing.Members) > 1 {
 		if err = newSharing.SendInvitations(inst, perms); err != nil {
 			return wrapErrors(err)
@@ -395,11 +396,7 @@ func CreateNestedSharedDriveHandler(c echo.Context, owner *instance.Instance, pa
 		return jsonapi.BadJSON()
 	}
 	before := readFolderBeforeDrive(owner, c.Param("file-id"))
-	if err := createDriveFromContacts(c, owner, obj, c.Param("file-id"), attrs.Description); err != nil {
-		return err
-	}
-	before.tell(owner, middlewares.OriginFromReq(c))
-	return nil
+	return createDriveFromContacts(c, owner, obj, c.Param("file-id"), attrs.Description, before)
 }
 
 // folderBeforeDrive is an existing folder about to be made a drive, with the
@@ -459,12 +456,12 @@ func createDriveForMember(c echo.Context, owner *instance.Instance, parent *shar
 	if _, err = newSharing.Create(owner); err != nil {
 		return wrapErrors(err)
 	}
+	before.tell(owner, destDriveOrigin(c, owner, parent))
 	if len(req.Members) > 0 {
 		if err = newSharing.AddMembers(owner, req.Members); err != nil {
 			return wrapErrors(err)
 		}
 	}
-	before.tell(owner, destDriveOrigin(c, owner, parent))
 	return jsonapi.Data(c, http.StatusCreated, &sharing.APISharing{Sharing: newSharing}, nil)
 }
 
