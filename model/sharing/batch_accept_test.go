@@ -318,7 +318,7 @@ func TestBatchDeletesTheClientOfARefusedAnswer(t *testing.T) {
 	}
 	before := countClients()
 
-	_, err = s.acceptLocalMember(owner, 1, s.interactCodeOf(codes, &s.Members[1], 1), 0)
+	_, err = s.acceptLocalMember(owner, 1, s.interactCodeOf(codes, &s.Members[1], 1), 0, nil)
 	require.ErrorIs(t, err, ErrAlreadyAccepted)
 	assert.Equal(t, before, countClients())
 	latest, err := FindSharing(owner, s.SID)

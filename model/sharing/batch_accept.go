@@ -145,6 +145,7 @@ func AcceptLocalMembers(ctx context.Context, inst *instance.Instance, msg BatchA
 	// By state: tried, given the ordinary invitation, kept for the next run
 	tried, failed, kept := make(map[string]bool), make(map[string]bool), make(map[string]bool)
 	accepted, skipped, handedOver := 0, 0, 0
+	directory := orgContacts{}
 	for ctx.Err() == nil {
 		indexes := s.markedMembers(tried)
 		if len(indexes) == 0 {
@@ -170,7 +171,7 @@ func AcceptLocalMembers(ctx context.Context, inst *instance.Instance, msg BatchA
 			}
 			m := s.Members[i]
 			tried[state] = true
-			done, failure := s.acceptLocalMember(inst, i, s.interactCodeOf(codes, &m, i), nbFiles)
+			done, failure := s.acceptLocalMember(inst, i, s.interactCodeOf(codes, &m, i), nbFiles, directory)
 			switch {
 			case failure == nil && done:
 				accepted++
@@ -258,7 +259,7 @@ func (s *Sharing) clearBatchMarks(inst *instance.Instance, states map[string]boo
 // stack, with the checks of the recipient's routes that it skips. It returns
 // true when the member is accepted on both sides, and false with no error when
 // the batch has nothing to do for this member.
-func (s *Sharing) acceptLocalMember(inst *instance.Instance, i int, code string, nbFiles int) (bool, error) {
+func (s *Sharing) acceptLocalMember(inst *instance.Instance, i int, code string, nbFiles int, directory orgContacts) (bool, error) {
 	m := &s.Members[i]
 	c := s.Credentials[i-1]
 	// Ready without the mark cleared: a run stopped between the two sides.
@@ -282,7 +283,7 @@ func (s *Sharing) acceptLocalMember(inst *instance.Instance, i int, code string,
 		return false, err
 	}
 	r.NbFiles = nbFiles
-	if err := r.CreateRequest(recipient); err != nil {
+	if err := r.createRequest(recipient, directory); err != nil {
 		if errors.Is(err, ErrAlreadyAccepted) {
 			return true, nil // the pair is complete
 		}

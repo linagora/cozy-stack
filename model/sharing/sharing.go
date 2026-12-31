@@ -18,7 +18,6 @@ import (
 	"github.com/cozy/cozy-stack/client/request"
 	"github.com/cozy/cozy-stack/model/app"
 	"github.com/cozy/cozy-stack/model/bitwarden"
-	"github.com/cozy/cozy-stack/model/contact"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
 	"github.com/cozy/cozy-stack/model/permission"
@@ -524,6 +523,11 @@ func CreateDrive(inst *instance.Instance, rootID, description, appSlug string) (
 // CreateRequest prepares a sharing as just a request that the user will have to
 // accept before it does anything.
 func (s *Sharing) CreateRequest(inst *instance.Instance) error {
+	return s.createRequest(inst, nil)
+}
+
+// createRequest is CreateRequest with the directory's contacts a batch keeps.
+func (s *Sharing) createRequest(inst *instance.Instance, cache orgContacts) error {
 	if err := s.ValidateRules(); err != nil {
 		return err
 	}
@@ -549,11 +553,10 @@ func (s *Sharing) CreateRequest(inst *instance.Instance) error {
 			emails = append(emails, m.Email)
 		}
 	}
-	if contacts, err := contact.FindByEmails(inst, emails); err == nil {
-		for i, m := range s.Members {
-			if c, ok := contacts[strings.ToLower(strings.TrimSpace(m.Email))]; ok {
-				s.Members[i].Name = c.PrimaryName()
-			}
+	contacts := memberContacts(inst, emails, cache)
+	for i, m := range s.Members {
+		if c, ok := contacts[utils.NormalizeEmail(m.Email)]; ok {
+			s.Members[i].Name = c.PrimaryName()
 		}
 	}
 

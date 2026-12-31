@@ -20,6 +20,7 @@ context before creating the fixture, for example:
 contexts:
   load-org-sharing:
     common_contacts: true
+    centralized_org_directory: true
     max_members_per_sharing: 1001.0
     sharing:
       auto_accept_trusted: true
