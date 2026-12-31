@@ -29,6 +29,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/mail"
 	"github.com/cozy/cozy-stack/pkg/metadata"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
+	"github.com/cozy/cozy-stack/pkg/utils"
 	"github.com/labstack/echo/v4"
 )
 
@@ -828,12 +829,19 @@ func (s *Sharing) UpdateRecipients(inst *instance.Instance, params PutRecipients
 		}
 		s.MembersRevision = params.Revision
 	}
+	var emails []string
+	for i, m := range params.Members {
+		if m.Email != "" && (i >= len(s.Members) || m.Email != s.Members[i].Email) {
+			emails = append(emails, m.Email)
+		}
+	}
+	contacts := memberContacts(inst, emails, nil)
 	for i, m := range params.Members {
 		if i >= len(s.Members) {
 			s.Members = append(s.Members, Member{})
 		}
 		if m.Email != s.Members[i].Email && m.Email != "" {
-			if c, err := contact.FindByEmail(inst, m.Email); err == nil {
+			if c, ok := contacts[utils.NormalizeEmail(m.Email)]; ok {
 				s.Members[i].Name = c.PrimaryName()
 			}
 		}
