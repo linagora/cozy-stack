@@ -108,6 +108,9 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 				continue
 			}
 			if kept.Trashed && w.Trashed != nil && !*w.Trashed {
+				if trashedWithItsFolder(kept) {
+					continue
+				}
 				// Restored by the sync: never into a drive, as by a restore.
 				if err := restoreOutOfDrives(inst, fresh, slug, kept); err != nil {
 					step(err)
@@ -126,8 +129,20 @@ func (r *batchRun) applySync(inst *instance.Instance, resolver *ScopeResolver, b
 			step(r.createIfNone(inst, resolver, b, item, slug))
 		}
 	}
+	// The documents of a drive that ended are not in a sync read before the
+	// side service learned it: their pointers stay for a while.
+	var roots []string
+	if len(current) > 0 && !stopped {
+		if roots, err = endedRoots(inst, it.AsOf); err != nil {
+			return err
+		}
+	}
 	for _, files := range current {
 		for _, f := range files {
+			if kept, err := underEndedRoot(inst, f, roots); err != nil || kept {
+				step(err)
+				continue
+			}
 			remove(f)
 		}
 	}
@@ -211,20 +226,35 @@ func removedAfter(inst *instance.Instance, mime, docExternalID string, at time.T
 // readAsOf reads the asOf of a document of the stack, or the zero time when
 // it is missing. An unreadable date counts as none.
 func readAsOf(inst *instance.Instance, id string) (time.Time, error) {
+	doc, err := readSyncDoc(inst, id)
+	if err != nil || doc == nil {
+		return time.Time{}, err
+	}
+	return asOfOf(doc), nil
+}
+
+// readSyncDoc reads a document of the stack, or nil when it is missing.
+func readSyncDoc(inst *instance.Instance, id string) (*couchdb.JSONDoc, error) {
 	var doc couchdb.JSONDoc
 	err := couchdb.GetDoc(inst, consts.PointerSyncs, id, &doc)
 	if couchdb.IsNotFoundError(err) {
-		return time.Time{}, nil
+		return nil, nil
 	}
 	if err != nil {
-		return time.Time{}, err
+		return nil, err
 	}
+	return &doc, nil
+}
+
+// asOfOf is the asOf of a document of the stack, or the zero time when it is
+// unreadable.
+func asOfOf(doc *couchdb.JSONDoc) time.Time {
 	raw, _ := doc.M["asOf"].(string)
 	asOf, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
-		return time.Time{}, nil
+		return time.Time{}
 	}
-	return asOf, nil
+	return asOf
 }
 
 // writeSyncMark records the asOf of a sync, if it is later than the mark, and

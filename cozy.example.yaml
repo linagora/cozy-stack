@@ -168,6 +168,7 @@ jobs:
   #   - "migrations":        transforming a VFS with Swift to layout v3
   #   - "notes-save":        saving notes to the VFS
   #   - "pointer-events":    publishing the events of the Docs and Grist pointers
+  #   - "pointer-folder-moves": telling the pointers of a folder that changed drive, or was trashed or restored
   #   - "rag-index":         send data to the RAG server for being indexed
   #   - "rag-query":         send a query to the RAG server
   #   - "recents-sync":      updating the personal recents rows of changed items
@@ -779,7 +780,9 @@ contexts:
 # name its batches carry (its APP_SLUG) and the mime types of the pointers it
 # may write; without senders nothing is accepted. member_events, off by
 # default, publishes on activity the changes of the members who accepted a
-# shared drive that holds a pointer of a mime type of a sender. rename_events,
+# shared drive: every loss and every right given back, and the additions to
+# a drive that holds a pointer of a mime type of a sender; without senders
+# nothing is published. rename_events,
 # off by default, publishes on activity the pointers a person renames in
 # Drive, for their app to take the name as the title.
 # pointers:
@@ -791,6 +794,11 @@ contexts:
 #   workers: 8
 #   member_events: true
 #   rename_events: true
+#   # Off by default, and independent of member_events: publishes the creation,
+#   # the removal and the destruction of every shared drive, its members, and answers the
+#   # describe, whether or not the drive holds a pointer of a sender. The
+#   # events go to every reader of activity, drive names and e-mails included.
+#   drive_events: true
 #   senders:
 #     - user: twake-docs
 #       app: docs-side-service

@@ -73,6 +73,7 @@ func MarkRemoved(inst *instance.Instance, cmd *Command) (bool, error) {
 		if err := couchdb.UpdateDoc(inst, s); err != nil {
 			return false, err
 		}
+		s.NotifyDriveRemoved(inst)
 	}
 	return true, nil
 }

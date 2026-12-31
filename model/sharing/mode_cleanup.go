@@ -1,6 +1,8 @@
 package sharing
 
 import (
+	"time"
+
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 )
@@ -88,8 +90,16 @@ func (driveMode) cleanupSharing(inst *instance.Instance, s *Sharing) error {
 	if err := s.RevokeInteractPermissions(inst); err != nil {
 		return err
 	}
+	wasActive := s.Active
 	s.Active = false
 	if err := couchdb.UpdateDoc(inst, s); err != nil {
+		return err
+	}
+	// Before the mark: a retry finds the drive inactive, and tells nothing.
+	if wasActive {
+		s.NotifyDriveRemoved(inst)
+	}
+	if err := s.keepDriveEnded(inst, time.Now().UTC()); err != nil {
 		return err
 	}
 	return s.deleteRevokedDriveSharing(inst)

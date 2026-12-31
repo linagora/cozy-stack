@@ -85,9 +85,59 @@ func TestAMoveToAnotherInstanceRefusedByTheAppPutsThePointerBack(t *testing.T) {
 
 	// The folder kept went with the move back: once the person removed the
 	// pointer, a redelivery does not make it again.
+	// Another answer to the same move (its event read twice) finds the
+	// pointer back: done, and the first answer keeps its mark.
+	require.NoError(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0.Add(time.Second)))))
+	require.Len(t, pointersOf(t, inst, "doc"), 1)
+	kept, err := readMovedOut(inst, movedOutID(docsMime, root.ID(), "doc"))
+	require.NoError(t, err)
+	require.Equal(t, t0.Format(time.RFC3339Nano), kept.taken)
+	// Without the pointer, another move back is refused.
 	require.NoError(t, inst.VFS().DestroyFile(back))
-	require.ErrorIs(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0.Add(time.Second)))), rabbitmq.ErrMalformed)
+	require.ErrorIs(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0.Add(2*time.Second)))), rabbitmq.ErrMalformed)
 	require.Empty(t, pointersOf(t, inst, "doc"))
+	// The same command again is done: it writes nothing.
+	require.NoError(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0))))
+	require.Empty(t, pointersOf(t, inst, "doc"))
+}
+
+// Two pointers of one document leave the same folder, and the app refuses
+// both moves: the first answer puts one back, the second finds it there.
+func TestTwoPointersOfOneDocumentRefusedBringOneBack(t *testing.T) {
+	inst := pointerInstance(t)
+	fs := inst.VFS()
+	s, root := ownedDrive(t, inst)
+	t0 := time.Now().Add(time.Second).UTC()
+
+	for _, p := range []*vfs.FileDoc{
+		pointerFile(t, inst, root.ID(), "Plan.docs-note", "alone"),
+		pointerFile(t, inst, root.ID(), "Plan bis.docs-note", "alone"),
+	} {
+		require.NoError(t, RecordMovedOut(inst, p))
+		require.NoError(t, fs.DestroyFile(p))
+	}
+	first := moveBackAcrossOf(inst.Domain, "alone", "Plan.docs-note", root.ID(), t0)
+	second := moveBackAcrossOf(inst.Domain, "alone", "Plan bis.docs-note", root.ID(), t0.Add(time.Second))
+	for _, b := range []string{first, second, first, second} {
+		require.NoError(t, deliver(batchOf(b)))
+		require.Len(t, pointersOf(t, inst, "alone"), 1)
+	}
+	require.Equal(t, root.ID(), livePointer(t, inst, "alone").DirID)
+
+	folder, err := vfs.Mkdir(fs, "/Team/Folder", nil)
+	require.NoError(t, err)
+	moved := movedTree(folder)
+	for _, name := range []string{"Plan.docs-note", "Plan bis.docs-note"} {
+		require.NoError(t, RecordMovedOutWithFolder(inst, pointerFile(t, inst, folder.ID(), name, "with-folder"), s.SID, moved))
+	}
+	require.NoError(t, fs.DestroyDirAndContent(folder, fs.EnsureErased))
+	first = moveBackAcrossOf(inst.Domain, "with-folder", "Plan.docs-note", folder.ID(), t0)
+	second = moveBackAcrossOf(inst.Domain, "with-folder", "Plan bis.docs-note", folder.ID(), t0.Add(time.Second))
+	for _, b := range []string{first, second, first, second} {
+		require.NoError(t, deliver(batchOf(b)))
+		require.Len(t, pointersOf(t, inst, "with-folder"), 1)
+	}
+	require.Equal(t, root.ID(), livePointer(t, inst, "with-folder").DirID)
 }
 
 // A pointer of the document already in the folder (moved back by a person,
@@ -103,9 +153,9 @@ func TestAMoveBackAcrossKeepsTheLivePointerThere(t *testing.T) {
 
 	require.NoError(t, deliver(batchOf(moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0))))
 	require.Equal(t, there.ID(), livePointer(t, inst, "doc").ID())
-	kept, err := readAsOf(inst, movedOutID(docsMime, root.ID(), "doc"))
+	kept, err := readMovedOut(inst, movedOutID(docsMime, root.ID(), "doc"))
 	require.NoError(t, err)
-	require.True(t, kept.IsZero(), "the folder kept is dropped")
+	require.Equal(t, t0.Format(time.RFC3339Nano), kept.taken, "the folder kept is used")
 
 	// In a drive, a pointer in another folder of the same drive is enough.
 	sub, err := vfs.Mkdir(inst.VFS(), root.Fullpath+"/Sub", nil)
@@ -206,6 +256,26 @@ func TestARefusedMoveBackKeepsThePointerWhereItArrived(t *testing.T) {
 	require.NoError(t, deliver(batchOf(remove, moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0))))
 	require.Empty(t, pointersOf(t, member, "doc"))
 	require.Equal(t, root.ID(), livePointer(t, inst, "doc").DirID)
+}
+
+// Known behaviour: the stack cannot tell a remove sent alone from any other,
+// so one that lost its move back takes the pointer out of both instances.
+// The side services never split the pair.
+func TestARemoveWithoutItsMoveBackTakesThePointerOutOfBothInstances(t *testing.T) {
+	inst := pointerInstance(t)
+	_, root := ownedDrive(t, inst)
+	member := testutils.NewSetup(t, t.Name()+"member").GetTestInstance()
+	installPointerApp(t, member, "docsng", docsMime)
+	arrived := pointerFile(t, member, consts.RootDirID, "Plan.docs-note", "doc")
+	t0 := time.Now().Add(time.Second).UTC()
+
+	remove := fileGestureOf(member, OpRemove, "doc", arrived.ID(), t0)
+	require.ErrorIs(t, deliver(batchOf(remove, moveBackAcrossOf(inst.Domain, "doc", "Plan.docs-note", root.ID(), t0))), rabbitmq.ErrMalformed)
+	require.Equal(t, arrived.ID(), livePointer(t, member, "doc").ID())
+
+	require.NoError(t, deliver(batchOf(remove)))
+	require.Empty(t, pointersOf(t, member, "doc"))
+	require.Empty(t, pointersOf(t, inst, "doc"))
 }
 
 // A folder kept more than a day lets no move back, and goes with the next

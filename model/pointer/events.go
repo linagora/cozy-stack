@@ -10,6 +10,7 @@ import (
 	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/job"
+	"github.com/cozy/cozy-stack/model/sharing"
 	"github.com/cozy/cozy-stack/model/vfs"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -78,12 +79,29 @@ func isRenamePointer(identity *vfs.Pointer) bool {
 	return identity != nil && identity.ExternalID != "" && identity.CopyOf == ""
 }
 
+// eventType is the CloudEvent type of an action: the creation of a copy of a
+// pointer, waiting for its own document, is told as a copy.
+func eventType(e capture.Event) string {
+	if e.Action == capture.Created {
+		if isPendingCopy(e.Item.Pointer) {
+			return rabbitmq.RoutingKeyDriveFileCopied
+		}
+		return ""
+	}
+	return eventTypes[e.Action]
+}
+
 func wantsEvent(e capture.Event) bool {
-	_, ok := eventTypes[e.Action]
-	if !ok || e.Item.Type != consts.FileType || e.Item.Pointer == nil {
+	if isFolderTrash(e) {
+		return len(config.GetConfig().PointerSenders) > 0
+	}
+	if eventType(e) == "" || e.Item.Type != consts.FileType || e.Item.Pointer == nil {
 		return false
 	}
 	switch e.Action {
+	case capture.Created:
+		// Only an app that sends pointer commands can take a copy in.
+		return config.GetConfig().PointerCommands
 	case capture.Renamed:
 		return config.GetConfig().PointerRenameEvents && isRenamePointer(e.Item.Pointer)
 	case capture.Moved:
@@ -93,9 +111,46 @@ func wantsEvent(e capture.Event) bool {
 	return true
 }
 
+// TellDestroyed pushes the event of a pointer a person destroyed, by any
+// route. The event is made in the request, from the file read before it went:
+// the job would find nothing to read. Only a side service of pointers reads
+// it, as the trash of a folder.
+func TellDestroyed(inst *instance.Instance, file *vfs.FileDoc, origin capture.Origin) {
+	if len(config.GetConfig().PointerSenders) == 0 || !isRenamePointer(file.Pointer) {
+		return
+	}
+	now := time.Now()
+	item := capture.FileItem(file)
+	item.UpdatedAt = now
+	msg, err := newEventMessage(capture.Event{Action: capture.Trashed, Item: item, Origin: origin, Time: now})
+	if err == nil {
+		msg.Type = rabbitmq.RoutingKeyDriveFileDestroyed
+		err = pushEventJob(inst, msg)
+	}
+	if err != nil {
+		inst.Logger().WithNamespace("pointer").Errorf("Cannot push the destroyed event of %s: %s", file.ID(), err)
+	}
+}
+
+// isFolderTrash tells if a folder went to the trash or came out of it: each
+// pointer under it is told, by the job of the folder.
+func isFolderTrash(e capture.Event) bool {
+	return e.Item.Type == consts.DirType && (e.Action == capture.Trashed || e.Action == capture.Restored)
+}
+
 // consumeEvent pushes a job per event, so that an outage of the broker loses
 // no event.
 func consumeEvent(inst *instance.Instance, e capture.Event) {
+	if isFolderTrash(e) {
+		gesture, err := uuid.NewV7()
+		if err == nil {
+			err = pushFolderMove(inst, &folderMove{DirID: e.Item.ID, Action: e.Action, Origin: e.Origin, At: e.Time.UTC(), Gesture: gesture.String()})
+		}
+		if err != nil {
+			inst.Logger().WithNamespace("pointer").Errorf("Cannot push the %s job of the folder %s: %s", e.Action, e.Item.ID, err)
+		}
+		return
+	}
 	msg, err := newEventMessage(e)
 	var raw job.Message
 	if err == nil {
@@ -116,10 +171,18 @@ func workEvent(ctx *job.TaskContext) error {
 		return err
 	}
 	// Told only when the move changes the drive of the pointer.
-	if msg.Type == rabbitmq.RoutingKeyDriveFileMoved && msg.Data.From != nil {
+	if msg.Type == rabbitmq.RoutingKeyDriveFileMoved && msg.Data.From != nil && !msg.Decided {
 		if told, err := decideMove(ctx.Instance, &msg); err != nil || !told {
 			return err
 		}
+	}
+	if msg.Type == rabbitmq.RoutingKeyDriveFileCopied {
+		if told, err := tellCopyDrive(ctx.Instance, &msg); err != nil || !told {
+			return err
+		}
+	}
+	if stale, err := staleDriveCreation(ctx.Instance, &msg); err != nil || stale {
+		return err
 	}
 	sent, err := publishEvent(ctx, ctx.Publisher, ctx.Instance, &msg)
 	// A stop of the stack cancels the job: no try in memory, but the event
@@ -143,6 +206,10 @@ func workEvent(ctx *job.TaskContext) error {
 	// Without RabbitMQ, nothing was sent: the creation stays pending.
 	if sent && msg.Type == rabbitmq.RoutingKeyDriveFileCreated {
 		return sentPending(ctx.Instance, msg.Data.ID)
+	}
+	// A member change that took a right away has a trace, named by its ID.
+	if sent && msg.Member != nil {
+		return dropMemberLoss(ctx.Instance, lossTraceID(msg.ID))
 	}
 	return err
 }
@@ -210,13 +277,37 @@ func dropLaterRetry(inst *instance.Instance, msg eventMessage) error {
 	return err
 }
 
+// staleDriveCreation tells if a creation retried late is for a drive that is
+// gone or inactive by now: its removal has been told, and the creation would
+// come after it.
+func staleDriveCreation(inst *instance.Instance, msg *eventMessage) (bool, error) {
+	if msg.Created == nil {
+		return false, nil
+	}
+	s, err := sharing.FindSharing(inst, msg.Created.SharingID)
+	if couchdb.IsNotFoundError(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !s.Active, nil
+}
+
 // publishEvent publishes the event, and tells if it was sent: without
 // RabbitMQ for the context, no side service reads the events, and it is not.
 func publishEvent(ctx context.Context, pub messaging.Publisher, inst *instance.Instance, msg *eventMessage) (bool, error) {
 	var req rabbitmq.PublishRequest
-	if msg.Member != nil {
+	switch {
+	case msg.Member != nil:
 		req = memberRequest(inst, msg)
-	} else {
+	case msg.Created != nil:
+		req = driveRequest(inst, msg.ID, msg.Type, msg.Created.At, msg.Created)
+	case msg.Removed != nil:
+		req = driveRequest(inst, msg.ID, msg.Type, msg.Removed.At, msg.Removed)
+	case msg.Renamed != nil:
+		req = driveRequest(inst, msg.ID, msg.Type, msg.Renamed.At, msg.Renamed)
+	default:
 		var email string
 		if ownerSub(inst, msg.Data.By) != "" {
 			// The e-mail only helps the side service find the owner.
@@ -241,10 +332,19 @@ type eventMessage struct {
 	// instead of Data.
 	Time   time.Time   `json:"time,omitzero"`
 	Member *memberData `json:"member,omitempty"`
+	// Decided is set when the drives of a move are already told: the folder
+	// of the pointer moved with it, so it cannot tell the drive it left.
+	Decided bool `json:"decided,omitempty"`
 	// FailingSince and Retries count the retries pushed after the ones of
 	// the job.
 	FailingSince time.Time `json:"failing_since,omitzero"`
 	Retries      int       `json:"retries,omitempty"`
+	// Created is the state of a drive that was just created, instead of Data.
+	Created *driveState `json:"created,omitempty"`
+	// Removed is a drive that was just removed, instead of Data.
+	Removed *driveRemovedData `json:"removed,omitempty"`
+	// Renamed is a drive whose name was just changed, instead of Data.
+	Renamed *driveRenamedData `json:"renamed,omitempty"`
 }
 
 // fileData is the data of a com.twake.drive.file event, as the side services
@@ -327,7 +427,7 @@ func newEventMessage(e capture.Event) (*eventMessage, error) {
 		// The move route keeps the cozyMetadata of the file as it was.
 		data.UpdatedAt = e.Time.UTC()
 	}
-	return &eventMessage{ID: id.String(), Type: eventTypes[e.Action], Data: data}, nil
+	return &eventMessage{ID: id.String(), Type: eventType(e), Data: data}, nil
 }
 
 func actedBy(origin capture.Origin) string {

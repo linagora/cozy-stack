@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/sharing"
@@ -123,6 +124,24 @@ func TestEnsure(t *testing.T) {
 		}
 		require.NoError(t, NewHandler(pub).Handle(context.Background(), ensure(t, org, "duplicate", 101, "Stale")))
 		assert.Empty(t, pub.requests)
+	})
+
+	t.Run("ReplacedDriveIsToldRemovedOnce", func(t *testing.T) {
+		org := newOrgInstance(t)
+		var removed []string
+		previous := sharing.OnDriveRemoved
+		sharing.OnDriveRemoved = func(_ *instance.Instance, s *sharing.Sharing, _ time.Time) { removed = append(removed, s.SID) }
+		t.Cleanup(func() { sharing.OnDriveRemoved = previous })
+		cmd := &Command{Reference: Reference{Source: "app", ID: "replaced"}, Revision: 1, Name: "Replaced"}
+		first, _, err := Ensure(org, cmd)
+		require.NoError(t, err)
+		require.NoError(t, couchdb.DeleteDoc(org, rootDir(t, org, first)))
+		cmd.Revision = 2
+		cmd.Name = "Replacement"
+		replacement, _, err := Ensure(org, cmd)
+		require.NoError(t, err)
+		assert.NotEqual(t, first.SID, replacement.SID)
+		assert.Equal(t, []string{first.SID}, removed)
 	})
 
 	t.Run("FailedDeactivationPreventsReplacement", func(t *testing.T) {
