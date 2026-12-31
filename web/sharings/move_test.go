@@ -607,6 +607,33 @@ func TestSharedDrivesMove(t *testing.T) {
 		verifyFileDeleted(t, env.acme, srcFileDoc)
 	})
 
+	t.Run("AutoRename_MoveFile_LocalToShared_DifferentStack_NameExists", func(t *testing.T) {
+		eA, eB, _ := env.createClients(t)
+		conflictName := testify(t, "taken.txt")
+		_ = createFile(t, eA, env.meetingsDirID, conflictName, env.acmeToken)
+		sourceFileID := createFile(t, eB, "", conflictName, env.bettyToken)
+		srcFileDoc, err := env.betty.VFS().FileByID(sourceFileID)
+		require.NoError(t, err)
+		defer forceCrossStack(t, env.tsA.URL)()
+
+		responseObj := postMove(t, eB, env.bettyToken, `{
+			  "source": {
+			    "file_id": "`+sourceFileID+`"
+			  },
+			  "dest": {
+			    "instance": "https://`+env.acme.Domain+`",
+			    "sharing_id": "`+env.firstSharingID+`",
+			    "dir_id": "`+env.meetingsDirID+`"
+			  }
+			}`)
+
+		movedFileName := assertAutoRename(t, responseObj, conflictName)
+		verifyBothFilesExist(t, env.acme, env.meetingsDirID, conflictName, movedFileName)
+		movedFileID := responseObj.Path("$.data.id").String().Raw()
+		verifyFileMove(t, env.acme, movedFileID, movedFileName, env.meetingsDirID, "foo")
+		verifyFileDeleted(t, env.betty, srcFileDoc)
+	})
+
 	// Folder move with conflict resolution: moving a directory between shared drives (same stack)
 	// when a directory with the same name already exists at destination should auto-rename.
 	t.Run("AutoRename_MoveDir_BetweenSharedDrives_SameStack_NameExists", func(t *testing.T) {
