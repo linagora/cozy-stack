@@ -146,7 +146,6 @@ func TestUserCreatedHandlerStoresEmail(t *testing.T) {
 		WorkplaceFqdn: other,
 		InternalEmail: email,
 		MatrixID:      "@alice2:acme.example",
-		Timestamp:     time.Now().UnixMilli(),
 	})
 	require.NoError(t, err)
 	require.NoError(t, rabbitmq.NewUserCreatedHandler().
@@ -154,11 +153,55 @@ func TestUserCreatedHandlerStoresEmail(t *testing.T) {
 	got, err := lifecycle.GetInstance(other)
 	require.NoError(t, err)
 	assert.Empty(t, got.Email)
-	assert.Nil(t, got.EmailChangedAt)
 	doc, err := got.SettingsDocument()
 	require.NoError(t, err)
 	assert.Empty(t, doc.M["email"])
 	assert.Equal(t, "@alice2:acme.example", doc.M["matrix_id"])
+}
+
+// An instance saved without its email, or whose email drifted from the
+// settings, gets it back from a user.created that carries none, or one held
+// by another instance.
+func TestUserCreatedHandlerRealignsDriftedEmail(t *testing.T) {
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+
+	contextName := "realign-test"
+	config.GetConfig().Authentication = map[string]interface{}{
+		contextName: map[string]interface{}{"disable_password_authentication": true},
+	}
+
+	holder := fmt.Sprintf("holder-%d.example", time.Now().UnixNano())
+	taken := "bob@" + holder
+	_, err := lifecycle.Create(&lifecycle.Options{Domain: holder, Email: taken, ContextName: contextName})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lifecycle.Destroy(holder) })
+
+	for name, internalEmail := range map[string]string{"no email": "", "a taken email": taken} {
+		t.Run(name, func(t *testing.T) {
+			domain := fmt.Sprintf("realign-%d.example", time.Now().UnixNano())
+			email := "alice@" + domain
+			inst, err := lifecycle.Create(&lifecycle.Options{Domain: domain, Email: email, ContextName: contextName})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = lifecycle.Destroy(domain) })
+			inst.Email = ""
+			require.NoError(t, instance.Update(inst))
+
+			body, err := json.Marshal(rabbitmq.UserCreatedMessage{
+				TwakeID: "alice", WorkplaceFqdn: domain, InternalEmail: internalEmail,
+			})
+			require.NoError(t, err)
+			require.NoError(t, rabbitmq.NewUserCreatedHandler().
+				Handle(context.Background(), amqp.Delivery{Body: body}))
+
+			got, err := lifecycle.GetInstance(domain)
+			require.NoError(t, err)
+			assert.Equal(t, email, got.Email)
+			settingsEmail, err := got.SettingsEMail()
+			require.NoError(t, err)
+			assert.Equal(t, email, settingsEmail)
+		})
+	}
 }
 
 func TestUserCreatedHandlerPatchesEmailAndMatrixIDTogether(t *testing.T) {
