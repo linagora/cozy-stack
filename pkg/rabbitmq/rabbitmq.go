@@ -283,8 +283,6 @@ func (s *RabbitMQService) BuildExchangeSpecs(exchangesCfg []config.RabbitExchang
 				handler = NewDomainSubscriptionChangedHandler()
 			case QueueUserLifecycle:
 				handler = NewUserDeletedHandler()
-			case QueueB2BMemberUpdated:
-				handler = NewB2BMemberUpdatedHandler()
 			case QueueB2BGroupLifecycle:
 				handler = NewB2BGroupLifecycleHandler()
 			case QueueAppCommands:

@@ -880,17 +880,6 @@ rabbitmq:
           delivery_limit: 5
           bindings:
             - domain.user.deleted
-        - name: stack.b2b.member.updated
-          declare: true
-          declare_dlx: true
-          declare_dlq: true
-          dlx_name: stack.b2b.dlx
-          dlq_name: stack.dead.letter.b2b.member.updated
-          dl_routing_key: b2b.member.updated.dead
-          prefetch: 8
-          delivery_limit: 5
-          bindings:
-            - b2b.member.updated
         - name: stack.b2b.group.lifecycle
           declare: true
           declare_dlx: true

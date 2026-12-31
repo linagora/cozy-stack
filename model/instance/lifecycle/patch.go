@@ -233,30 +233,23 @@ func Patch(i *instance.Instance, opts *Options) error {
 	if err != nil {
 		return err
 	}
-	changed := needsSettingsUpdate(oldSettings.M, settings.M)
-	if opts.EmailChangedAt != nil && opts.Email != "" && !i.IsOrganizationInstance() {
-		var pending *couchdb.JSONDoc
-		if changed {
-			pending = settings
-		}
-		if err := instance.SetDirectoryEmail(i, opts.Email, *opts.EmailChangedAt, pending); err != nil {
-			return err
-		}
-	} else if changed {
+	if needsSettingsUpdate(oldSettings.M, settings.M) {
 		if err := couchdb.UpdateDoc(i, settings); err != nil {
 			return err
 		}
-	}
-	email, _ := settings.M["email"].(string)
-	if changed && !opts.FromCloudery {
-		publicName, _ := settings.M["public_name"].(string)
-		err = cloudery.SaveInstance(i, &cloudery.SaveCmd{
-			Locale:     i.Locale,
-			Email:      email,
-			PublicName: publicName,
-		})
-		if err != nil {
-			i.Logger().Errorf("Error during cloudery settings update %s", err)
+
+		if !opts.FromCloudery {
+			email, _ := settings.M["email"].(string)
+			publicName, _ := settings.M["public_name"].(string)
+
+			err = cloudery.SaveInstance(i, &cloudery.SaveCmd{
+				Locale:     i.Locale,
+				Email:      email,
+				PublicName: publicName,
+			})
+			if err != nil {
+				i.Logger().Errorf("Error during cloudery settings update %s", err)
+			}
 		}
 	}
 
@@ -266,7 +259,8 @@ func Patch(i *instance.Instance, opts *Options) error {
 	// applicative accounts, the instance email names their owner in the
 	// directory, so only an explicit change from an admin or the cloudery
 	// moves it.
-	if opts.EmailChangedAt == nil && (opts.Email != "" || opts.FromCloudery || !config.HasAppAccounts(i.ContextName)) {
+	if opts.Email != "" || opts.FromCloudery || !config.HasAppAccounts(i.ContextName) {
+		email, _ := settings.M["email"].(string)
 		if err := instance.SetEmail(i, email); errors.Is(err, instance.ErrEmailTaken) {
 			i.Logger().WithNamespace("instance").Warnf("Email not synced: %s", err)
 		} else if err != nil {
