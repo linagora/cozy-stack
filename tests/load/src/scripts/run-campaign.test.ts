@@ -553,7 +553,7 @@ test('smoke and capacity run every runner on their own ladders, locally on one o
   // Locally the capacity ladders go past the VM's limits; shared DEV keeps them within its budgets.
   for (const [campaign, uploads, levels, batches, members, rates, devLevels] of [
     ['smoke', '2', '2', '2', '2', '2', '2'],
-    ['capacity', undefined, '64', '256', '256', '32', '16'],
+    ['capacity', undefined, '64', '512', '512', '32', '16'],
   ] as const) {
     const run = await runCampaign(t, '', plays, undefined, { campaign })
     equal(run.code, 0, run.log)
