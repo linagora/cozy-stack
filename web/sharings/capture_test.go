@@ -196,12 +196,12 @@ func TestCaptureOfWrites(t *testing.T) {
 		return code, capture.Via{Type: capture.ViaLink, ID: link.ID()}
 	}
 	bettyLinkCode, _ := wholeLink(t, env.betty)
-	testLinkOfAMember := func(t *testing.T) {
+	testLinkOfAMember := func(t *testing.T, actor capture.Actor) {
 		w := captureWriter{t, eB, bettyLinkCode, driveRoute}
 		fileID := w.create(dirID, "through a link of Betty.txt", consts.FileType, "link")
-		assert.Equal(t, fileID, requireEvent(t, capture.Created, betty, throughDrive).ID)
+		assert.Equal(t, fileID, requireEvent(t, capture.Created, actor, throughDrive).ID)
 		w.write("DELETE", driveRoute+"/"+fileID, nil, "", "")
-		assert.Equal(t, fileID, requireEvent(t, capture.Trashed, betty, throughDrive).ID)
+		assert.Equal(t, fileID, requireEvent(t, capture.Trashed, actor, throughDrive).ID)
 	}
 
 	t.Run("MemberOfAnotherStack", func(t *testing.T) {
@@ -210,7 +210,10 @@ func TestCaptureOfWrites(t *testing.T) {
 		testRestore(t, w, betty, throughDrive)
 		testNote(t, w, driveRoute+"/notes", betty, throughDrive)
 	})
-	t.Run("LinkOfAMemberOfAnotherStack", testLinkOfAMember)
+	t.Run("LinkOfAMemberOfAnotherStack", func(t *testing.T) {
+		// Known limit: the owner's stack only sees the drive code of Betty.
+		testLinkOfAMember(t, betty)
+	})
 
 	// From now on, the owner's URL on the drive of Betty is the domain of an
 	// instance of this stack: there is no proxy request.
@@ -225,7 +228,9 @@ func TestCaptureOfWrites(t *testing.T) {
 		testRestore(t, w, betty, throughDrive)
 		testNote(t, w, driveRoute+"/notes", betty, throughDrive)
 	})
-	t.Run("LinkOfAMemberOfTheSameStack", testLinkOfAMember)
+	t.Run("LinkOfAMemberOfTheSameStack", func(t *testing.T) {
+		testLinkOfAMember(t, capture.Actor{Anonymous: true})
+	})
 
 	t.Run("ServiceTokens", func(t *testing.T) {
 		owner := captureWriter{t, eA, acmeService, "/files"}
