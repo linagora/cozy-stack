@@ -373,6 +373,51 @@ func TestActorShareInteract(t *testing.T) {
 	})
 }
 
+func TestDriveCodeAttribution(t *testing.T) {
+	const drive, file = "/sharings/drives/drive-id/file-id", "/files/file-id"
+	ready := &sharing.Member{Status: sharing.MemberStatusReady, PublicName: "Bob", Instance: "https://bob.example.net"}
+	pending := &sharing.Member{Status: sharing.MemberStatusPendingInvitation, PublicName: "Bob", Instance: "https://bob.example.net"}
+	if testing.Short() {
+		t.Skip("an instance is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	testutils.NeedCouchdb(t)
+
+	for _, tc := range []struct {
+		name, path, header string
+		member             *sharing.Member
+		want               ActorOrigin
+	}{
+		{"the member", drive, "owner", ready, ActorMember},
+		{"somebody else with a code of the member's instance", drive, "member", ready, ActorUnknown},
+		{"a link of the member", drive, "link", ready, ActorLink},
+		{"a service of the member", drive, "non-person", ready, ActorNonPerson},
+		{"nobody known", drive, "", ready, ActorUnknown},
+		{"a value of a newer stack", drive, "robot", ready, ActorUnknown},
+		{"a member who has not accepted", drive, "owner", pending, ActorUnknown},
+		{"the code given to open a file", file, "", ready, ActorMember},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := echo.New().NewContext(httptest.NewRequest("PUT", tc.path, nil), httptest.NewRecorder())
+			if tc.header != "" {
+				c.Request().Header.Set(DriveActorHeader, tc.header)
+			}
+			inst := &instance.Instance{Domain: "alice.example.net"}
+			SetInstance(c, inst)
+			c.Set(contextShareCodeMember, sharing.CodeMember{Member: tc.member, Drive: true})
+			require.NoError(t, ResolveRequestActor(c, inst, &permission.Permission{Type: permission.TypeShareInteract}))
+
+			origin, _ := RequestAttribution(c)
+			require.Equal(t, tc.want, origin)
+			// The recents and the trash read the actor: it does not change.
+			actor, ok := GetActor(c)
+			require.True(t, ok)
+			require.True(t, actor.Person)
+			require.Equal(t, "Bob", actor.DisplayName())
+		})
+	}
+}
+
 // TestActorMemberOfCurrentToken swaps the token of a request the way the shared
 // drive proxy does: the member of the former token, found on another instance,
 // must not be credited for what follows.

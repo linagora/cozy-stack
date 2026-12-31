@@ -10,7 +10,7 @@ An event is one action. It has no count: grouping belongs to the consumers.
 |---|---|
 | Action | one of the actions listed below |
 | Item | the file or folder: its id, its type (`file` or `directory`), its name, the id of its folder, its MIME type and its class |
-| Actor | who acts, as the request resolves it (`middlewares.ResolveRequestActor`): name, email, domain, whether it is the owner of the instance, or somebody who is not named (the visitor of a link, or the holder of a preview code who has not accepted the sharing). A member who acts with their code, a drive code included, is named by that member alone: name, email and domain. Somebody who writes in a shared drive through a link of a member is not named when the instance of the member is on the stack of the owner. From another stack, the owner only sees the drive code of the member, so the event names the member |
+| Actor | who acts, as the request resolves it (`middlewares.ResolveRequestActor`): name, email, domain, whether it is the owner of the instance, or somebody who is not named (the visitor of a link, or the holder of a preview code who has not accepted the sharing). A member who acts with their code, a drive code included, is named by that member alone: name, email and domain. Somebody else who writes in a shared drive through the instance of a member, with a link of that member for example, is not named. From another stack, the `X-Cozy-Drive-Actor` header tells who acts; without it, nobody is named |
 | Via | what the action went through: a sharing, shared drives included, or a public link, with its id. Empty when the owner of the instance acts with their own token |
 | Time | when the stack saw the action |
 
@@ -35,7 +35,7 @@ An event is one action. It has no count: grouping belongs to the consumers.
 
 - The words are those used by the other features: `opened` and `downloaded` in `model/publiclink`, `created` and `updated` in `model/driveactivity`.
 - Ordinary renames, moves inside a drive, permanent deletions and other metadata changes give no event. A folder gives one event, not one per file it holds.
-- `renamed` is told for a pointer renamed within its folder, by `PATCH /files` and by the routes of a shared drive, when the stack setting `pointers.rename_events` is on (off by default), and the event keeps the item as it was before. The pointer consumer maps it to `com.twake.drive.file.updated.v1` on `activity`, with `from.name`, for a file that holds the identity of a document, not for a copy waiting for its own. On the routes of a drive, the pointer must belong to the requested drive. A request forwarded with only the drive credential, or with a different original person than the member of that credential, gives `by: other` and no named author.
+- `renamed` is told for a pointer renamed within its folder, by `PATCH /files` and by the routes of a shared drive, when the stack setting `pointers.rename_events` is on (off by default), and the event keeps the item as it was before. The pointer consumer maps it to `com.twake.drive.file.updated.v1` on `activity`, with `from.name`, for a file that holds the identity of a document, not for a copy waiting for its own. On the routes of a drive, the pointer must belong to the requested drive. Its actor follows the same rule as the other writes.
 - This version has `created`, `updated`, `renamed`, `trashed`, `restored` and `moved`. `opened` and `downloaded` come with the pull request of the reads, which adds them to `model/capture`. They are told from the read routes. [ADR 016](016-adr-drive-notifications.md) (point 1) lists them, with their rules: `Dl=1`, the `Range` header, the temporary links, the document server. The read of the metadata of a file (`GET /files/:file-id`), a thumbnail and a `HEAD` are never an event.
 
 ## Where the events come from
@@ -45,8 +45,8 @@ Every event comes from `capture.Record`, called once the action has succeeded.
 | Called from | For | Who acts |
 |---|---|---|
 | The handlers of `web/files`, `web/notes` and `web/shortcuts` that write a file or folder | the personal drive, the shared drives (their requests run these handlers through the proxy), the public links | `middlewares.RecordWrite(c, action, item)`: the actor, and the sharing or link of the request |
-| The shared-drive metadata handler (`web/sharings/drives.go`) | a pointer rename inside its folder | the original actor, not the proxy credential |
-| The moves and copies to a shared drive of the same stack (`web/sharings/move.go`) | the folders and files they create on the destination, or the one they move between two drives of an instance | the member, as the owner of the drive knows them, and the drive |
+| The shared-drive metadata handler (`web/sharings/drives.go`) | a pointer rename inside its folder | `middlewares.RecordRename`, as above |
+| The moves and copies to a shared drive of the same stack (`web/sharings/move.go`) | the folders and files they create on the destination, or the one they move between two drives of an instance | the member who asks for it, as the owner of the drive knows them, or nobody for somebody else, and the drive |
 | The routes that read a file or list a folder, next to `RecordActivity` and the `Track*` calls of `web/publiclinkevents` (ADR 016, point 1), not yet | the reads: `opened`, `downloaded` | the actor, and the sharing or link of the request |
 | The change of a note (`PatchNote`), not yet | the notes: `updated` | the actor, and the sharing or link of the request |
 | The Office callback (ADR 016, point 2), not yet | the Office documents: `updated` | each person of the editing session |
@@ -149,13 +149,13 @@ For reference: what leaves the stack about a drive, and whether the capture feed
 - An upload gives one `created`.
 - A move inside a drive gives no event. A rename gives no event except for an eligible Docs pointer on an instance that opts in.
 - A trash and a restore give one event, for a file as for a folder that holds files.
-- A token that stands for no person gives an event whose actor is a service, also through the shared drive proxy of the same stack.
+- A token that stands for no person gives an event whose actor is a service, also through the shared drive proxy, on the same stack or another one.
 - A folder moved to the drive of another instance gives one `created` per folder and file. Moved to another drive of the same instance, it gives one.
 - The same content sent again, or restored, gives no event.
 - Each route that gives an event in "The write routes" gives it with its actor.
 - A consumer or a `wants` that panics stops neither the others nor the request.
 - A folder created by its path gives one event, and none when it already exists.
-- A link of a member gives an anonymous actor on the proxy of the same stack, and the member on the HTTP one, which only sends their drive code.
+- A link of a member, or the code of somebody else on their instance, gives an anonymous actor on the two proxies and for the moves to a drive.
 
 ## Pull requests
 

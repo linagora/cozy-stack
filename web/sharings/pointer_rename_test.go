@@ -120,9 +120,9 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 		require.Equal(t, 1, found, "the rename must enqueue exactly one event on the owner")
 	}
 
-	// The HTTP proxy forwards only the drive credential; it identifies no actor.
+	betty := fmt.Sprintf(`{"instance":%q,"email":"betty@example.net"}`, strings.TrimPrefix(env.tsB.URL, "http://"))
 	patchName(fileID, "Through HTTP.docs-note")
-	checkEvent(checkSaved("Through HTTP.docs-note"), "other", "")
+	checkEvent(checkSaved("Through HTTP.docs-note"), "member", betty)
 
 	code, err := env.betty.CreateShareCode("link", "")
 	require.NoError(t, err)
@@ -135,6 +135,12 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 	visitor.patch(fileID, `{"name":"Through a link over HTTP.docs-note"}`)
 	checkEvent(checkSaved("Through a link over HTTP.docs-note"), "other", "")
 
+	otherCode, _ := driveProxyOtherMemberCodes(t, env)
+	other := w
+	other.token = otherCode
+	other.patch(fileID, `{"name":"Through another member over HTTP.docs-note"}`)
+	checkEvent(checkSaved("Through another member over HTTP.docs-note"), "other", "")
+
 	// Select the local shortcut so the original person's token is attributable.
 	bettySharing, err := sharing.FindSharing(env.betty, env.firstSharingID)
 	require.NoError(t, err)
@@ -142,15 +148,11 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 	require.NoError(t, couchdb.UpdateDoc(env.betty, bettySharing))
 
 	patchName(fileID, "Through local proxy.docs-note")
-	checkEvent(checkSaved("Through local proxy.docs-note"), "member",
-		fmt.Sprintf(`{"instance":%q,"email":"betty@example.net"}`, strings.TrimPrefix(env.tsB.URL, "http://")))
+	checkEvent(checkSaved("Through local proxy.docs-note"), "member", betty)
 
 	visitor.patch(fileID, `{"name":"Through a local link.docs-note"}`)
 	checkEvent(checkSaved("Through a local link.docs-note"), "other", "")
 
-	otherCode, _ := driveProxyOtherMemberCodes(t, env)
-	other := w
-	other.token = otherCode
 	other.patch(fileID, `{"name":"Through another member.docs-note"}`)
 	checkEvent(checkSaved("Through another member.docs-note"), "other", "")
 
@@ -162,8 +164,7 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 	// A pointer keeps its type whatever its name: renamed to .txt, it still
 	// opens in Docs, so its rename is told like the others.
 	patchName(fileID, "Changed type.txt")
-	checkEvent(checkSaved("Changed type.txt"), "member",
-		fmt.Sprintf(`{"instance":%q,"email":"betty@example.net"}`, strings.TrimPrefix(env.tsB.URL, "http://")))
+	checkEvent(checkSaved("Changed type.txt"), "member", betty)
 
 	outside := createPointer(env.outsideOfShareID, "Private.docs-note", &vfs.Pointer{ExternalID: "private-doc"})
 	ownerWriter := captureWriter{t: t, client: eA, token: desktopToken(t, env.acme), files: route}
@@ -171,5 +172,5 @@ func TestSharedDrivePointerRenameEvent(t *testing.T) {
 	private, err := env.acme.VFS().FileByID(outside.ID())
 	require.NoError(t, err)
 	require.Equal(t, "Still private.docs-note", private.DocName)
-	require.Len(t, readJobs(), 6, "no job for an unchanged name, ordinary file, folder move or private file")
+	require.Len(t, readJobs(), 7, "no job for an unchanged name, ordinary file, folder move or private file")
 }

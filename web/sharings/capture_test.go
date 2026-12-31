@@ -15,6 +15,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
 	"github.com/cozy/cozy-stack/tests/testutils"
+	"github.com/cozy/cozy-stack/web/middlewares"
 	"github.com/gavv/httpexpect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -196,12 +197,44 @@ func TestCaptureOfWrites(t *testing.T) {
 		return code, capture.Via{Type: capture.ViaLink, ID: link.ID()}
 	}
 	bettyLinkCode, _ := wholeLink(t, env.betty)
-	testLinkOfAMember := func(t *testing.T, actor capture.Actor) {
-		w := captureWriter{t, eB, bettyLinkCode, driveRoute}
-		fileID := w.create(dirID, "through a link of Betty.txt", consts.FileType, "link")
-		assert.Equal(t, fileID, requireEvent(t, capture.Created, actor, throughDrive).ID)
-		w.write("DELETE", driveRoute+"/"+fileID, nil, "", "")
-		assert.Equal(t, fileID, requireEvent(t, capture.Trashed, actor, throughDrive).ID)
+	daveCode, _ := driveProxyOtherMemberCodes(t, env)
+	// Betty does not act, but her instance uses her drive code for them.
+	notBetty := map[string]string{"visitor of a link of Betty": bettyLinkCode, "Dave with a code of Betty": daveCode}
+	testNotBetty := func(t *testing.T) {
+		for name, code := range notBetty {
+			w := captureWriter{t, eB, code, driveRoute}
+			fileID := w.create(dirID, name+".txt", consts.FileType, "not Betty")
+			assert.Equal(t, fileID, requireEvent(t, capture.Created, capture.Actor{Anonymous: true}, throughDrive).ID, name)
+			w.write("DELETE", driveRoute+"/"+fileID, nil, "", "")
+			assert.Equal(t, fileID, requireEvent(t, capture.Trashed, capture.Actor{Anonymous: true}, throughDrive).ID, name)
+
+			eB.POST(driveRoute+"/"+dirID).
+				WithQuery("Name", path.Base(t.Name())+" "+name+" forged.txt").WithQuery("Type", consts.FileType).
+				WithHeader("Authorization", "Bearer "+code).
+				WithHeader(middlewares.DriveActorHeader, string(middlewares.ActorOwner)).
+				WithBytes([]byte("forged")).
+				Expect().Status(201)
+			requireEvent(t, capture.Created, capture.Actor{Anonymous: true}, throughDrive)
+		}
+	}
+	testService := func(t *testing.T) {
+		w := captureWriter{t, eB, bettyService, driveRoute}
+		w.create(dirID, path.Base(t.Name())+".txt", consts.FileType, "service")
+		service := betty
+		service.Service = true
+		requireEvent(t, capture.Created, service, throughDrive)
+	}
+	// The files moved to the drive from the instance of Betty.
+	testMovedNotByBetty := func(t *testing.T) {
+		src := captureWriter{t, eB, env.bettyToken, "/files"}
+		for name, code := range notBetty {
+			fileID := src.create("", path.Base(t.Name())+" "+name+".txt", consts.FileType, "not Betty")
+			postMove(t, eB, code, fmt.Sprintf(`{
+				"source": {"file_id": %q},
+				"dest": {"instance": "https://%s", "sharing_id": %q, "dir_id": %q}
+			}`, fileID, env.acme.Domain, driveID, dirID))
+			requireEvent(t, capture.Created, capture.Actor{Anonymous: true}, throughDrive)
+		}
 	}
 
 	t.Run("MemberOfAnotherStack", func(t *testing.T) {
@@ -210,9 +243,14 @@ func TestCaptureOfWrites(t *testing.T) {
 		testRestore(t, w, betty, throughDrive)
 		testNote(t, w, driveRoute+"/notes", betty, throughDrive)
 	})
-	t.Run("LinkOfAMemberOfAnotherStack", func(t *testing.T) {
-		// Known limit: the owner's stack only sees the drive code of Betty.
-		testLinkOfAMember(t, betty)
+	t.Run("NotTheMemberOfAnotherStack", testNotBetty)
+	t.Run("ServiceOfAMemberOfAnotherStack", testService)
+	t.Run("CodeGivenToOpenAFile", func(t *testing.T) {
+		s, err := sharing.FindSharing(env.betty, driveID)
+		require.NoError(t, err)
+		w := captureWriter{t, eA, s.Credentials[0].DriveToken, "/files"}
+		w.create(dirID, "opened by Betty.txt", consts.FileType, "opened")
+		requireEvent(t, capture.Created, betty, throughDrive)
 	})
 
 	// From now on, the owner's URL on the drive of Betty is the domain of an
@@ -228,9 +266,7 @@ func TestCaptureOfWrites(t *testing.T) {
 		testRestore(t, w, betty, throughDrive)
 		testNote(t, w, driveRoute+"/notes", betty, throughDrive)
 	})
-	t.Run("LinkOfAMemberOfTheSameStack", func(t *testing.T) {
-		testLinkOfAMember(t, capture.Actor{Anonymous: true})
-	})
+	t.Run("NotTheMemberOfTheSameStack", testNotBetty)
 
 	t.Run("ServiceTokens", func(t *testing.T) {
 		owner := captureWriter{t, eA, acmeService, "/files"}
@@ -239,11 +275,7 @@ func TestCaptureOfWrites(t *testing.T) {
 
 		// Through the shortcut of the drive proxy, the token of the member's
 		// instance still tells.
-		member := captureWriter{t, eB, bettyService, driveRoute}
-		member.create(dirID, "member-service.txt", consts.FileType, "service")
-		service := betty
-		service.Service = true
-		requireEvent(t, capture.Created, service, throughDrive)
+		testService(t)
 
 		// And for a copy from the personal drive of the member.
 		personalID := captureWriter{t, eB, bettyService, "/files"}.
@@ -253,6 +285,8 @@ func TestCaptureOfWrites(t *testing.T) {
 			"dest": {"instance": "https://%s", "sharing_id": %q, "dir_id": %q},
 			"copy": true
 		}`, personalID, env.acme.Domain, driveID, dirID))
+		service := betty
+		service.Service = true
 		requireEvent(t, capture.Created, service, throughDrive)
 	})
 
@@ -413,6 +447,8 @@ func TestCaptureOfWrites(t *testing.T) {
 			names = append(names, e.Item.Name)
 		}
 		assert.Equal(t, []string{"tree", "leaf.txt"}, names)
+
+		testMovedNotByBetty(t)
 	})
 
 	t.Run("MoveToADriveOfAnotherStack", func(t *testing.T) {
@@ -443,6 +479,8 @@ func TestCaptureOfWrites(t *testing.T) {
 			names = append(names, e.Item.Name)
 		}
 		assert.Equal(t, []string{"crossed tree", "leaf.txt"}, names)
+
+		testMovedNotByBetty(t)
 	})
 
 	t.Run("MoveToThePersonalDrive", func(t *testing.T) {

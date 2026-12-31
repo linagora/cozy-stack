@@ -597,8 +597,13 @@ func driveOrigin(c echo.Context, destInst *instance.Instance, destSharing *shari
 	if err != nil {
 		return nil, err
 	}
-	actor := middlewares.CaptureActorFromMember(member)
-	actor.Service = origin.Actor.Service
+	// The credentials are the ones of the member, whoever asks for the move.
+	actor := capture.Actor{Anonymous: true}
+	switch attribution, _ := middlewares.RequestAttribution(c); attribution {
+	case middlewares.ActorOwner, middlewares.ActorNonPerson:
+		actor = middlewares.CaptureActorFromMember(member)
+		actor.Service = origin.Actor.Service
+	}
 	return &capture.Origin{
 		Actor: actor,
 		Via:   capture.Via{Type: capture.ViaSharing, ID: destSharing.SID},
@@ -995,7 +1000,7 @@ func moveDirToSharedDrive(c echo.Context, srcInst *instance.Instance,
 	if err != nil {
 		return files.WrapVfsError(err)
 	}
-	dstClient, err := NewSharedDriveClient(s)
+	dstClient, err := NewSharedDriveClient(c, s)
 	if err != nil {
 		return err
 	}
@@ -1038,7 +1043,7 @@ func moveDirToSharedDrive(c echo.Context, srcInst *instance.Instance,
 			return files.WrapVfsError(errors.New("destination parent directory not found while moving file"))
 		}
 		// When moving a directory we copy files but do not delete sources here
-		if _, err := moveFileToSharedDriveCore(srcInst, destParentID, f.DocID, s, false); err != nil {
+		if _, err := moveFileToSharedDriveCore(c, srcInst, destParentID, f.DocID, s, false); err != nil {
 			return files.WrapVfsError(err)
 		}
 	}
@@ -1066,20 +1071,20 @@ func moveDirToSharedDrive(c echo.Context, srcInst *instance.Instance,
 func moveFileToSharedDrive(c echo.Context, inst *instance.Instance,
 	targetDirID string, sourceFileID string, s *sharing.Sharing, copy bool) error {
 	deleteSource := !copy
-	uploaded, err := moveFileToSharedDriveCore(inst, targetDirID, sourceFileID, s, deleteSource)
+	uploaded, err := moveFileToSharedDriveCore(c, inst, targetDirID, sourceFileID, s, deleteSource)
 	if err != nil {
 		return err
 	}
 	return respondRemoteUpload(c, uploaded, s.ID())
 }
 
-func moveFileToSharedDriveCore(inst *instance.Instance,
+func moveFileToSharedDriveCore(c echo.Context, inst *instance.Instance,
 	targetDirID string, sourceFileID string, s *sharing.Sharing, delete bool) (*client.File, error) {
 	localSrcFile, err := inst.VFS().FileByID(sourceFileID)
 	if err != nil {
 		return nil, files.WrapVfsError(err)
 	}
-	dstClient, err := NewSharedDriveClient(s)
+	dstClient, err := NewSharedDriveClient(c, s)
 	if err != nil {
 		return nil, err
 	}
@@ -1179,7 +1184,7 @@ func moveDirBetweenSharedDrives(c echo.Context, sourceInstanceURL, sourceDirID s
 	if err != nil {
 		return err
 	}
-	destClient := client.NewFilesClient(NewRemoteClient(destURL, destBearer), destSharing.ID())
+	destClient := client.NewFilesClient(newDestClient(c, destURL, destBearer), destSharing.ID())
 
 	// Get the remote directory structure to move
 	dirs, filesToMove, err := remoteContentToMove(sourceClient, sourceDirID)
@@ -1284,7 +1289,7 @@ func moveFileBetweenSharedDrives(c echo.Context, sourceInstanceURL, fileID strin
 	if err != nil {
 		return err
 	}
-	destClient := client.NewFilesClient(NewRemoteClient(destURL, destBearer), destSharing.ID())
+	destClient := client.NewFilesClient(newDestClient(c, destURL, destBearer), destSharing.ID())
 
 	srcFile, err := sourceClient.GetFileByID(fileID)
 	if err != nil {
@@ -1353,7 +1358,16 @@ var NewRemoteClient = func(u *url.URL, bearerToken string) *client.Client {
 	return c
 }
 
-var NewSharedDriveClient = func(s *sharing.Sharing) (*client.FilesClient, error) {
+// newDestClient gives the client for the stack of the drive that receives a move
+// or a copy, which cannot tell who asks for it from the drive token.
+func newDestClient(c echo.Context, u *url.URL, bearerToken string) *client.Client {
+	actor, _ := middlewares.RequestAttribution(c)
+	remote := NewRemoteClient(u, bearerToken)
+	remote.Headers = request.Headers{middlewares.DriveActorHeader: string(actor)}
+	return remote
+}
+
+var NewSharedDriveClient = func(c echo.Context, s *sharing.Sharing) (*client.FilesClient, error) {
 	if len(s.Members) == 0 || s.Members[0].Instance == "" {
 		return nil, jsonapi.Forbidden(errors.New("invalid sharing: missing member instance"))
 	}
@@ -1365,7 +1379,7 @@ var NewSharedDriveClient = func(s *sharing.Sharing) (*client.FilesClient, error)
 	if err != nil {
 		return nil, files.WrapVfsError(err)
 	}
-	return client.NewFilesClient(NewRemoteClient(destURL, bearer), s.ID()), nil
+	return client.NewFilesClient(newDestClient(c, destURL, bearer), s.ID()), nil
 }
 
 // respondRemoteUpload returns a minimal JSONAPI-like response for a file created

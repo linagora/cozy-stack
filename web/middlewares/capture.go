@@ -24,30 +24,7 @@ func RecordWrite(c echo.Context, action capture.Action, item capture.Item) {
 // file as it was before.
 func RecordRename(c echo.Context, item, before capture.Item) {
 	if origin := OriginFromReq(c); origin != nil {
-		if !canAttributeRename(c, origin) {
-			origin.Actor = capture.Actor{Anonymous: true}
-		}
 		capture.Record(GetInstance(c), capture.Event{Action: capture.Renamed, Item: item, Before: &before, Origin: *origin})
-	}
-}
-
-// The member from the drive credential is not always the original actor.
-func canAttributeRename(c echo.Context, origin *capture.Origin) bool {
-	attribution, domain := RequestAttribution(c)
-	switch attribution {
-	case ActorOwner, ActorNonPerson:
-		return true
-	case ActorMember:
-		if domain == "" || origin.Actor.Domain == "" {
-			return false
-		}
-		if origin.Actor.Domain == domain {
-			return true
-		}
-		actor, _ := GetActor(c)
-		return actor.Instance != nil && actor.Instance.Domain == domain && actor.Instance.HasDomain(origin.Actor.Domain)
-	default:
-		return false
 	}
 }
 
@@ -97,6 +74,9 @@ func captureActor(c echo.Context, inst *instance.Instance, actor *Actor) capture
 		return capture.Actor{Anonymous: true}
 	}
 	if member := GetShareMember(c); member != nil {
+		if !actsAsMember(c, actor, member) {
+			return capture.Actor{Anonymous: true}
+		}
 		return CaptureActorFromMember(member)
 	}
 	if actor.Domain == inst.Domain {
@@ -105,6 +85,17 @@ func captureActor(c echo.Context, inst *instance.Instance, actor *Actor) capture
 		return capture.Actor{Domain: inst.Domain, Owner: true}
 	}
 	return capture.Actor{Name: actor.DisplayName(), Domain: actor.Domain}
+}
+
+// actsAsMember tells if the member whose code the request uses acts, or a
+// service of their instance: a drive proxy uses that code for anyone it lets in.
+func actsAsMember(c echo.Context, actor *Actor, member *sharing.Member) bool {
+	attribution, domain := RequestAttribution(c)
+	if attribution != ActorMember {
+		return attribution == ActorNonPerson
+	}
+	host := member.InstanceHost()
+	return domain == host || actor.Instance != nil && actor.Instance.HasDomain(host)
 }
 
 func captureVia(pdoc *permission.Permission) capture.Via {
