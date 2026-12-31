@@ -120,7 +120,7 @@ func getFeatureConfig(c echo.Context) error {
 }
 
 func getFeatureContext(c echo.Context) error {
-	id := fmt.Sprintf("%s.%s", consts.ContextFlagsSettingsID, c.Param("context"))
+	id := feature.ContextFlagsID(c.Param("context"))
 	var flags feature.Flags
 	err := couchdb.GetDoc(prefixer.GlobalPrefixer, consts.Settings, id, &flags)
 	if err != nil && !couchdb.IsNotFoundError(err) {
@@ -135,7 +135,7 @@ type contextParameters struct {
 }
 
 func patchFeatureContext(c echo.Context) error {
-	id := fmt.Sprintf("%s.%s", consts.ContextFlagsSettingsID, c.Param("context"))
+	id := feature.ContextFlagsID(c.Param("context"))
 	var flags couchdb.JSONDoc
 	err := couchdb.GetDoc(prefixer.GlobalPrefixer, consts.Settings, id, &flags)
 	if err != nil && !couchdb.IsNotFoundError(err) {
@@ -158,7 +158,10 @@ func patchFeatureContext(c echo.Context) error {
 			flags.M[k] = v
 		}
 	}
-	if err := couchdb.Upsert(prefixer.GlobalPrefixer, &flags); err != nil {
+	err = couchdb.Upsert(prefixer.GlobalPrefixer, &flags)
+	// Even on error: CouchDB may have applied the write
+	feature.RefreshGlobalFlagsCache(id)
+	if err != nil {
 		return wrapError(err)
 	}
 
@@ -199,7 +202,10 @@ func patchFeatureDefaults(c echo.Context) error {
 			defaults.M[k] = v
 		}
 	}
-	if err := couchdb.Upsert(prefixer.GlobalPrefixer, &defaults); err != nil {
+	err = couchdb.Upsert(prefixer.GlobalPrefixer, &defaults)
+	// Even on error: CouchDB may have applied the write
+	feature.RefreshGlobalFlagsCache(consts.DefaultFlagsSettingsID)
+	if err != nil {
 		return wrapError(err)
 	}
 

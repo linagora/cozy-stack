@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cozy/cozy-stack/model/bitwarden/settings"
+	"github.com/cozy/cozy-stack/model/feature"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/model/oauth"
@@ -1468,7 +1469,11 @@ func TestSettings(t *testing.T) {
 		e := testutils.CreateTestClient(t, tsURL)
 
 		_ = couchdb.DeleteDB(prefixer.GlobalPrefixer, consts.Settings)
-		t.Cleanup(func() { _ = couchdb.DeleteDB(prefixer.GlobalPrefixer, consts.Settings) })
+		t.Cleanup(func() {
+			_ = couchdb.DeleteDB(prefixer.GlobalPrefixer, consts.Settings)
+			feature.RefreshGlobalFlagsCache(feature.ContextFlagsID(testInstance.ContextName))
+			feature.RefreshGlobalFlagsCache(consts.DefaultFlagsSettingsID)
+		})
 
 		obj := e.GET("/settings/flags").
 			WithCookie(sessCookie, "connected").
@@ -1532,6 +1537,8 @@ func TestSettings(t *testing.T) {
 		defFlags.SetID(consts.DefaultFlagsSettingsID)
 		err = couchdb.CreateNamedDocWithDB(prefixer.GlobalPrefixer, &defFlags)
 		assert.NoError(t, err)
+		feature.RefreshGlobalFlagsCache(id)
+		feature.RefreshGlobalFlagsCache(consts.DefaultFlagsSettingsID)
 
 		obj = e.GET("/settings/flags").
 			WithCookie(sessCookie, "connected").

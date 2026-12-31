@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/cozy/cozy-stack/model/feature"
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/tests/testutils"
@@ -98,6 +100,44 @@ func TestInstances(t *testing.T) {
 			attrs.HasValue("org_id", "org-123-abc")
 			attrs.HasValue("feature_sets", []string{"71df3022-abd9-11ee-b79b-9cb6d0907fa3", "790789f8-abd9-11ee-ae09-9cb6d0907fa3"})
 		})
+	})
+
+	t.Run("PatchedFlagsApplyAtOnce", func(t *testing.T) {
+		e := testutils.CreateTestClient(t, ts.URL)
+		name := "test.patched-flag"
+		inst := &instance.Instance{ContextName: "patched-flags"}
+		t.Cleanup(func() {
+			e.PATCH("/instances/feature/contexts/"+inst.ContextName).
+				WithHeader("Authorization", "Bearer "+token).
+				WithBytes([]byte(`{"test.patched-flag": []}`)).
+				Expect().Status(200)
+			e.PATCH("/instances/feature/defaults").
+				WithHeader("Authorization", "Bearer "+token).
+				WithBytes([]byte(`{"test.patched-default": null}`)).
+				Expect().Status(200)
+		})
+
+		// Cache the documents as they are before the writes
+		flags, err := feature.GetFlags(inst)
+		require.NoError(t, err)
+		require.NotContains(t, flags.M, name)
+		require.NotContains(t, flags.M, "test.patched-default")
+
+		e.PATCH("/instances/feature/contexts/"+inst.ContextName).
+			WithHeader("Authorization", "Bearer "+token).
+			WithBytes([]byte(`{"test.patched-flag": [{"ratio": 1, "value": true}]}`)).
+			Expect().Status(200)
+		flags, err = feature.GetFlags(inst)
+		require.NoError(t, err)
+		require.Equal(t, true, flags.M[name])
+
+		e.PATCH("/instances/feature/defaults").
+			WithHeader("Authorization", "Bearer "+token).
+			WithBytes([]byte(`{"test.patched-default": "yes"}`)).
+			Expect().Status(200)
+		flags, err = feature.GetFlags(inst)
+		require.NoError(t, err)
+		require.Equal(t, "yes", flags.M["test.patched-default"])
 	})
 
 	t.Run("SwiftPrefixWithoutSwift", func(t *testing.T) {

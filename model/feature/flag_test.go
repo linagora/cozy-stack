@@ -1,12 +1,17 @@
 package feature
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/consts"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/prefixer"
 	"github.com/gofrs/uuid/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -128,4 +133,95 @@ func TestGetFlagsOrgIDPlaceholder(t *testing.T) {
 			assert.Equal(t, value, getFlags(t, "", value).M[name])
 		})
 	}
+}
+
+func TestGlobalFlagsAreCached(t *testing.T) {
+	if testing.Short() {
+		t.Skip("CouchDB is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+	if _, err := couchdb.CheckStatus(context.Background()); err != nil {
+		t.Fatal("This test need couchdb to run.")
+	}
+
+	const name = "test.cached-flag"
+	inst := &instance.Instance{DocID: uuidv7(), ContextName: "flags-" + uuidv7()}
+	id := ContextFlagsID(inst.ContextName)
+	t.Cleanup(func() { RefreshGlobalFlagsCache(id) })
+
+	flags, err := GetFlags(inst)
+	require.NoError(t, err)
+	assert.NotContains(t, flags.M, name, "no context document yet")
+
+	doc := &couchdb.JSONDoc{Type: consts.Settings, M: map[string]interface{}{
+		"_id": id,
+		name:  []interface{}{map[string]interface{}{"ratio": 1.0, "value": true}},
+	}}
+	require.NoError(t, couchdb.CreateNamedDocWithDB(prefixer.GlobalPrefixer, doc))
+	t.Cleanup(func() { _ = couchdb.DeleteDoc(prefixer.GlobalPrefixer, doc) })
+
+	flags, err = GetFlags(inst)
+	require.NoError(t, err)
+	assert.NotContains(t, flags.M, name, "the missing document is cached")
+
+	enabled, err := EnabledFresh(inst, name)
+	require.NoError(t, err)
+	assert.True(t, enabled, "a fresh lookup skips the cache")
+
+	RefreshGlobalFlagsCache(id)
+	flags, err = GetFlags(inst)
+	require.NoError(t, err)
+	assert.Equal(t, true, flags.M[name], "the document is read again once the cache is refreshed")
+	require.NotEmpty(t, flags.Sources)
+	source := flags.Sources[len(flags.Sources)-1]
+	assert.Equal(t, consts.ContextFlagsSettingsID, source.ID())
+	assert.Equal(t, doc.Rev(), source.Rev(), "the cache keeps the revision")
+
+	flags, err = GetFlags(inst)
+	require.NoError(t, err)
+	assert.Equal(t, doc.Rev(), flags.Sources[len(flags.Sources)-1].Rev(), "the cached copy has the revision")
+}
+
+func TestRefreshGlobalFlagsCacheWaitsForTheOtherRefresh(t *testing.T) {
+	if testing.Short() {
+		t.Skip("CouchDB is required for this test: test skipped due to the use of --short flag")
+	}
+	config.UseTestFile(t)
+
+	const name = "test.locked-flag"
+	inst := &instance.Instance{DocID: uuidv7(), ContextName: "flags-" + uuidv7()}
+	id := ContextFlagsID(inst.ContextName)
+	mu := config.Lock().ReadWrite(prefixer.GlobalPrefixer, "flags/"+id)
+	require.NoError(t, mu.Lock())
+
+	done := make(chan struct{})
+	go func() {
+		RefreshGlobalFlagsCache(id)
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Error("the refresh did not wait for the lock")
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	// Written while the refresh waits: it must read the document after this
+	doc := &couchdb.JSONDoc{Type: consts.Settings, M: map[string]interface{}{
+		"_id": id,
+		name:  []interface{}{map[string]interface{}{"ratio": 1.0, "value": true}},
+	}}
+	err := couchdb.CreateNamedDocWithDB(prefixer.GlobalPrefixer, doc)
+	mu.Unlock()
+	<-done
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = couchdb.DeleteDoc(prefixer.GlobalPrefixer, doc)
+		RefreshGlobalFlagsCache(id)
+	})
+
+	flags, err := GetFlags(inst)
+	require.NoError(t, err)
+	assert.Equal(t, true, flags.M[name])
+	require.NotEmpty(t, flags.Sources)
+	assert.Equal(t, doc.Rev(), flags.Sources[len(flags.Sources)-1].Rev())
 }

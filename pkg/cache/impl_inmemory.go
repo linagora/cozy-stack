@@ -12,8 +12,7 @@ import (
 
 // InMemory implementation of the Cache client.
 type InMemory struct {
-	m  *sync.Map
-	mu sync.Mutex // serializes SetNX
+	m *sync.Map // key -> *cacheEntry, never modified once stored
 }
 
 // NewInMemory instantiates a new in-memory Cache Client.
@@ -34,10 +33,11 @@ func (c *InMemory) Get(key string) ([]byte, bool) {
 		return nil, false
 	}
 
-	entry := value.(cacheEntry)
+	entry := value.(*cacheEntry)
 	if time.Now().After(entry.expiredAt) {
-		// The value is expired. Clean it and return not found
-		c.Clear(key)
+		// The value is expired. Clean it, unless it has been replaced in the
+		// meantime, and return not found
+		c.m.CompareAndDelete(key, value)
 		return nil, false
 	}
 
@@ -78,7 +78,7 @@ func (c *InMemory) Clear(key string) {
 
 // Set stores an asset to the given key.
 func (c *InMemory) Set(key string, data []byte, expiration time.Duration) {
-	c.m.Store(key, cacheEntry{
+	c.m.Store(key, &cacheEntry{
 		payload:   data,
 		expiredAt: time.Now().Add(expiration),
 	})
@@ -87,13 +87,19 @@ func (c *InMemory) Set(key string, data []byte, expiration time.Duration) {
 // SetNX stores the data in the cache only if the key doesn't exist yet, or
 // has expired, and tells whether it did.
 func (c *InMemory) SetNX(key string, data []byte, expiration time.Duration) (bool, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, ok := c.Get(key); ok {
-		return false, nil
+	entry := &cacheEntry{payload: data, expiredAt: time.Now().Add(expiration)}
+	for {
+		actual, loaded := c.m.LoadOrStore(key, entry)
+		if !loaded {
+			return true, nil
+		}
+		if !time.Now().After(actual.(*cacheEntry).expiredAt) {
+			return false, nil
+		}
+		if c.m.CompareAndSwap(key, actual, entry) {
+			return true, nil
+		}
 	}
-	c.Set(key, data, expiration)
-	return true, nil
 }
 
 // GetCompressed works like Get but expect a compressed asset that is
@@ -128,7 +134,7 @@ func (c *InMemory) RefreshTTL(key string, expiration time.Duration) {
 		return
 	}
 
-	entry := value.(cacheEntry)
+	entry := *value.(*cacheEntry)
 	entry.expiredAt = time.Now().Add(expiration)
-	c.m.Store(key, entry)
+	c.m.CompareAndSwap(key, value, &entry)
 }
