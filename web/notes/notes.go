@@ -265,6 +265,7 @@ func PatchNote(c echo.Context) error {
 	if file, err = note.ApplySteps(inst, file, ifMatch, steps); err != nil {
 		return wrapError(err)
 	}
+	middlewares.RecordWrite(c, capture.Updated, capture.FileItem(file))
 	files.RecordActivity(c, nil, file, recents.KindEdit)
 
 	return files.FileData(c, http.StatusOK, file, false, nil, nil)

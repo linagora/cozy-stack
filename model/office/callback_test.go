@@ -1,11 +1,14 @@
 package office
 
 import (
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/permission"
 	"github.com/cozy/cozy-stack/pkg/config/config"
+	"github.com/cozy/cozy-stack/pkg/prefixer"
 	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,6 +57,39 @@ func TestCheckToken(t *testing.T) {
 		SignedString(jwt.UnsafeAllowNoneSignatureType)
 	require.NoError(t, err)
 	assert.ErrorIs(t, checkToken(cfg, withToken(none)), permission.ErrInvalidToken, "none")
+}
+
+type failingEditorsStore struct{ Store }
+
+func (failingEditorsStore) RemoveEditors(prefixer.Prefixer, string) error {
+	return errors.New("the store is down")
+}
+
+func TestClosedWithoutChangesIgnoresAStoreError(t *testing.T) {
+	config.UseTestFile(t)
+	cfg := config.GetConfig()
+	previousOffice := cfg.Office
+	cfg.Office = map[string]config.Office{
+		config.DefaultInstanceContext: {OnlyOfficeURL: "https://documentserver.example", OutboxSecret: "outbox"},
+	}
+	mu.Lock()
+	previousStore := globalStore
+	globalStore = failingEditorsStore{newMemStore()}
+	mu.Unlock()
+	t.Cleanup(func() {
+		cfg.Office = previousOffice
+		mu.Lock()
+		globalStore = previousStore
+		mu.Unlock()
+	})
+
+	payload := map[string]interface{}{"key": "the-key", "status": StatusClosedWithoutChanges, "url": ""}
+	inst := &instance.Instance{Domain: "closed.example.net"}
+	assert.NoError(t, Callback(inst, CallbackParameters{
+		Key:    "the-key",
+		Status: StatusClosedWithoutChanges,
+		Token:  mustSign(t, jwt.MapClaims{"payload": payload}, "outbox"),
+	}))
 }
 
 func mustSign(t *testing.T, claims jwt.MapClaims, secret string) string {

@@ -5,12 +5,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/crypto"
 	"github.com/cozy/cozy-stack/pkg/prefixer"
@@ -30,6 +32,19 @@ type ConflictDetector struct {
 	ID     string
 	Rev    string
 	MD5Sum []byte
+}
+
+// editorID tells the people of an editing session apart. The visitors of a link
+// are one person, as nothing tells them apart.
+func editorID(origin capture.Origin) string {
+	switch {
+	case origin.Actor.Anonymous:
+		return origin.Via.ID
+	case origin.Actor.Email != "":
+		return origin.Actor.Email
+	default:
+		return origin.Actor.Domain
+	}
 }
 
 // Clone returns a deep copy of the session, which shares no memory with it.
@@ -54,6 +69,16 @@ type Store interface {
 	// GetParticipants returns the people who opened the editing session, in no
 	// particular order.
 	GetParticipants(db prefixer.Prefixer, secret string) ([]Participant, error)
+	// AddEditor remembers a person who opened the editing session with the right
+	// to write, and the sharing or link they came through, once: a later opening
+	// by the same person keeps what the first one stored. The editors are kept apart
+	// from the participants, who are only the people of this stack.
+	AddEditor(db prefixer.Prefixer, secret string, origin capture.Origin) error
+	// GetEditors returns the people who opened the editing session with the right
+	// to write, in no particular order.
+	GetEditors(db prefixer.Prefixer, secret string) ([]capture.Origin, error)
+	// RemoveEditors forgets the editors, and keeps the editing session.
+	RemoveEditors(db prefixer.Prefixer, secret string) error
 	RemoveDoc(db prefixer.Prefixer, secret string) error
 
 	// AcquireForceSave takes the forcesave of the session of the key for the
@@ -127,6 +152,7 @@ func newMemStore() Store {
 		vals:       make(map[string]*memRef),
 		byID:       make(map[string]string),
 		parts:      make(map[string][]Participant),
+		editors:    make(map[string]map[string]capture.Origin),
 		forceSaves: make(map[string]memForceSave),
 	}
 	go store.cleaner()
@@ -136,8 +162,9 @@ func newMemStore() Store {
 type memStore struct {
 	mu         sync.Mutex
 	vals       map[string]*memRef
-	byID       map[string]string        // id -> secret
-	parts      map[string][]Participant // docKey -> participants, live with vals
+	byID       map[string]string                    // id -> secret
+	parts      map[string][]Participant             // docKey -> participants, live with vals
+	editors    map[string]map[string]capture.Origin // docKey -> editorID -> origin, live with vals
 	forceSaves map[string]memForceSave
 }
 
@@ -152,6 +179,7 @@ func (s *memStore) cleaner() {
 				}
 				delete(s.vals, k)
 				delete(s.parts, k)
+				delete(s.editors, k)
 			}
 		}
 		for k, v := range s.forceSaves {
@@ -249,6 +277,43 @@ func (s *memStore) GetParticipants(db prefixer.Prefixer, secret string) ([]Parti
 	return slices.Clone(s.parts[key]), nil
 }
 
+func (s *memStore) AddEditor(db prefixer.Prefixer, secret string, origin capture.Origin) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := docKey(db, secret)
+	ref, ok := s.vals[key]
+	if !ok || time.Now().After(ref.exp) {
+		return nil
+	}
+	id := editorID(origin)
+	if _, ok := s.editors[key][id]; ok {
+		return nil
+	}
+	if s.editors[key] == nil {
+		s.editors[key] = make(map[string]capture.Origin)
+	}
+	s.editors[key][id] = origin
+	return nil
+}
+
+func (s *memStore) GetEditors(db prefixer.Prefixer, secret string) ([]capture.Origin, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := docKey(db, secret)
+	ref, ok := s.vals[key]
+	if !ok || time.Now().After(ref.exp) {
+		return nil, nil
+	}
+	return slices.Collect(maps.Values(s.editors[key])), nil
+}
+
+func (s *memStore) RemoveEditors(db prefixer.Prefixer, secret string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.editors, docKey(db, secret))
+	return nil
+}
+
 func (s *memStore) RemoveDoc(db prefixer.Prefixer, secret string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -260,6 +325,7 @@ func (s *memStore) RemoveDoc(db prefixer.Prefixer, secret string) error {
 	}
 	delete(s.vals, key)
 	delete(s.parts, key)
+	delete(s.editors, key)
 	return nil
 }
 
@@ -381,8 +447,9 @@ func (s *redisStore) UpdateDoc(db prefixer.Prefixer, secret string, payload Conf
 	if err = s.c.Set(s.ctx, key, v, storeTTL).Err(); err != nil {
 		return err
 	}
-	// The participants live as long as the session.
+	// The participants and the editors live as long as the session.
 	_ = s.c.Expire(s.ctx, participantsKey(db, secret), storeTTL)
+	_ = s.c.Expire(s.ctx, editorsKey(db, secret), storeTTL)
 	return nil
 }
 
@@ -413,6 +480,40 @@ func (s *redisStore) GetParticipants(db prefixer.Prefixer, secret string) ([]Par
 	return participants, nil
 }
 
+// AddEditor writes the origin like AddParticipant writes the participant, in
+// another hash.
+func (s *redisStore) AddEditor(db prefixer.Prefixer, secret string, origin capture.Origin) error {
+	v, err := json.Marshal(origin)
+	if err != nil {
+		return err
+	}
+	key := editorsKey(db, secret)
+	_, err = s.c.TxPipelined(s.ctx, func(pipe redis.Pipeliner) error {
+		pipe.HSetNX(s.ctx, key, editorID(origin), v)
+		pipe.Expire(s.ctx, key, storeTTL)
+		return nil
+	})
+	return err
+}
+
+func (s *redisStore) GetEditors(db prefixer.Prefixer, secret string) ([]capture.Origin, error) {
+	values, err := s.c.HVals(s.ctx, editorsKey(db, secret)).Result()
+	if err != nil {
+		return nil, err
+	}
+	editors := make([]capture.Origin, len(values))
+	for i, v := range values {
+		if err := json.Unmarshal([]byte(v), &editors[i]); err != nil {
+			return nil, err
+		}
+	}
+	return editors, nil
+}
+
+func (s *redisStore) RemoveEditors(db prefixer.Prefixer, secret string) error {
+	return s.c.Del(s.ctx, editorsKey(db, secret)).Err()
+}
+
 func (s *redisStore) RemoveDoc(db prefixer.Prefixer, secret string) error {
 	payload, _ := s.GetDoc(db, secret)
 	if payload != nil {
@@ -422,7 +523,7 @@ func (s *redisStore) RemoveDoc(db prefixer.Prefixer, secret string) error {
 		}
 	}
 	key := docKey(db, secret)
-	return s.c.Del(s.ctx, key, participantsKey(db, secret)).Err()
+	return s.c.Del(s.ctx, key, participantsKey(db, secret), editorsKey(db, secret)).Err()
 }
 
 // The key of the forcesave of a session holds "running:<owner>" until the
@@ -484,6 +585,12 @@ func docKey(db prefixer.Prefixer, suffix string) string {
 // session: domain -> inDrive.
 func participantsKey(db prefixer.Prefixer, secret string) string {
 	return docKey(db, secret) + ":participants"
+}
+
+// editorsKey is the redis key of the hash of the editors of a session:
+// editorID -> origin, in JSON.
+func editorsKey(db prefixer.Prefixer, secret string) string {
+	return docKey(db, secret) + ":editors"
 }
 
 func makeSecret() string {

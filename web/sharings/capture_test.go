@@ -38,6 +38,19 @@ const captureNotePayload = `{
   }
 }`
 
+const captureNoteSteps = `{
+  "data": [{
+    "type": "io.cozy.notes.steps",
+    "attributes": {
+      "sessionID": "1",
+      "stepType": "replace",
+      "from": 1,
+      "to": 1,
+      "slice": { "content": [{ "type": "text", "text": "Hello" }] }
+    }
+  }]
+}`
+
 // captureWriter makes the write requests of one person.
 type captureWriter struct {
 	t      *testing.T
@@ -200,6 +213,28 @@ func TestCaptureOfWrites(t *testing.T) {
 	testNote := func(t *testing.T, w captureWriter, route string, actor capture.Actor, via capture.Via) {
 		noteID := w.write("POST", route, nil, "application/json", fmt.Sprintf(captureNotePayload, "New note", dirID))
 		assert.Equal(t, noteID, requireEvent(t, capture.Created, actor, via).ID)
+
+		// The editor writes on the instance of the owner, with the code it is given.
+		code := w.send("GET", route+"/"+noteID+"/open", nil, "", "").Status(200).
+			JSON(httpexpect.ContentOpts{MediaType: "application/vnd.api+json"}).
+			Object().Path("$.data.attributes.sharecode").String().NotEmpty().Raw()
+		eA.PATCH("/notes/"+noteID).
+			WithHeader("Authorization", "Bearer "+code).
+			WithHeader("Content-Type", "application/vnd.api+json").
+			WithHeader("If-Match", "0").
+			WithBytes([]byte(captureNoteSteps)).
+			Expect().Status(200)
+		assert.Equal(t, noteID, requireEvent(t, capture.Updated, actor, via).ID)
+
+		eA.PUT("/notes/"+noteID+"/title").
+			WithHeader("Authorization", "Bearer "+code).
+			WithHeader("Content-Type", "application/vnd.api+json").
+			WithBytes([]byte(`{"data": {"type": "io.cozy.notes.documents", "attributes": {"sessionID": "1", "title": "Renamed"}}}`)).
+			Expect().Status(200)
+		eA.POST("/notes/"+noteID+"/sync").
+			WithHeader("Authorization", "Bearer "+code).
+			Expect().Status(204)
+		assert.Empty(t, events(t), "title and sync")
 	}
 
 	t.Run("MemberOfAnotherStack", func(t *testing.T) {

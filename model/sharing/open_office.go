@@ -6,6 +6,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/cozy/cozy-stack/model/capture"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/office"
 	"github.com/cozy/cozy-stack/model/settings"
@@ -119,6 +120,9 @@ type OfficeOpener struct {
 	// User is the person opening the document as their instance, or nil when
 	// the opener is not a person (anonymous share, service token).
 	User *instance.Instance
+	// Origin says who opens the document, and through what, or nil when the
+	// request has no actor.
+	Origin *capture.Origin
 }
 
 // Open will return an OfficeOpener for the given file. user is the person
@@ -226,6 +230,9 @@ func (o *OfficeOpener) openLocalDocument(memberIndex int, readOnly bool) (*apiOf
 		return nil, ErrInternalServerError
 	}
 	office.OpenSession(o.Inst, o.User, o.File, o.inDrive(), key)
+	if mode == "edit" {
+		office.RememberEditor(o.Inst, o.Origin, key)
+	}
 	publicName, _ := settings.PublicName(o.Inst)
 	doc.OO = &onlyOffice{
 		URL:  cfg.OnlyOfficeURL,

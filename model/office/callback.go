@@ -28,6 +28,9 @@ const (
 	// StatusReadyForSaving is used when the file should be saved after being
 	// edited.
 	StatusReadyForSaving = 2
+	// StatusClosedWithoutChanges is used when the last person has closed the
+	// document without changing it.
+	StatusClosedWithoutChanges = 4
 	// StatusForceSaveRequested is used when the file has been modified and
 	// should be saved, even if the document is still opened and can be edited
 	// by users.
@@ -75,6 +78,13 @@ func Callback(inst *instance.Instance, params CallbackParameters) error {
 		return finalSaveFile(inst, params.Key, params.URL)
 	case StatusForceSaveRequested:
 		return forceSaveFile(inst, params.Key, params.URL)
+	case StatusClosedWithoutChanges:
+		// The session stays, for someone who opens the document meanwhile.
+		if err := GetStore().RemoveEditors(inst, params.Key); err != nil {
+			inst.Logger().WithNamespace("office").
+				Warnf("Cannot forget the editors of the office session %s: %s", params.Key, err)
+		}
+		return nil
 	default:
 		return nil
 	}
@@ -107,7 +117,7 @@ func finalSaveFile(inst *instance.Instance, key, downloadURL string) error {
 		return ErrInvalidKey
 	}
 
-	saved, err := saveFile(inst, *detector, downloadURL)
+	saved, err := saveFile(inst, key, *detector, downloadURL)
 	if err == nil {
 		// Read before the removal, which forgets the participants.
 		participants := sessionParticipants(inst, key)
@@ -123,7 +133,7 @@ func forceSaveFile(inst *instance.Instance, key, downloadURL string) error {
 		return ErrInvalidKey
 	}
 
-	updated, err := saveFile(inst, *detector, downloadURL)
+	updated, err := saveFile(inst, key, *detector, downloadURL)
 	if err == nil {
 		if updated.ID != detector.ID {
 			// The file has changed during the session and the document went
@@ -136,8 +146,9 @@ func forceSaveFile(inst *instance.Instance, key, downloadURL string) error {
 	return err
 }
 
-// saveFile saves the file with content from the given URL and returns the new revision.
-func saveFile(inst *instance.Instance, detector ConflictDetector, downloadURL string) (*ConflictDetector, error) {
+// saveFile saves the file with content from the given URL and returns the new
+// revision. A new content is captured for the editors of the session of the key.
+func saveFile(inst *instance.Instance, key string, detector ConflictDetector, downloadURL string) (*ConflictDetector, error) {
 	fs := inst.VFS()
 	file, err := fs.FileByID(detector.ID)
 	if err != nil {
@@ -204,6 +215,9 @@ func saveFile(inst *instance.Instance, detector ConflictDetector, downloadURL st
 	_, err = io.Copy(f, res.Body)
 	if cerr := f.Close(); cerr != nil && err == nil {
 		err = cerr
+	}
+	if err == nil && (file == nil || !newfile.SameContent(file)) {
+		captureSave(inst, key, newfile)
 	}
 	updated := ConflictDetector{ID: newfile.ID(), Rev: newfile.Rev(), MD5Sum: newfile.MD5Sum}
 	return &updated, err

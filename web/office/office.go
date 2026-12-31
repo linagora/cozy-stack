@@ -51,6 +51,7 @@ func OpenWithReadOnly(c echo.Context, readOnly bool) error {
 	if err := open.CheckPermission(pdoc, sharingID); err != nil {
 		return middlewares.ErrForbidden
 	}
+	open.Origin = middlewares.OriginFromReq(c)
 
 	doc, err := open.GetResult(memberIndex, readOnly)
 	if err != nil {
