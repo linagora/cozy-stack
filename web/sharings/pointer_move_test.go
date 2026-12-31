@@ -14,6 +14,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/config/config"
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/limits"
 	"github.com/cozy/cozy-stack/web/files"
 	"github.com/cozy/cozy-stack/web/sharings"
 	"github.com/gavv/httpexpect/v2"
@@ -171,6 +172,41 @@ func withDocsSender(t *testing.T) {
 	senders := conf.PointerSenders
 	conf.PointerSenders = []config.PointerSender{{User: "twake-docs", App: "docs-side-service", Mimes: []string{"application/vnd.twake.docs"}}}
 	t.Cleanup(func() { conf.PointerSenders = senders })
+}
+
+func TestDriveCreationQueuesFolderMoveWhenInvitationFails(t *testing.T) {
+	f := setupSharedDrivePermissionFixture(t)
+	withPointerCommands(t, true)
+	limit := limits.GetMaximumLimit(limits.SharingInviteType)
+	limits.SetMaximumLimit(limits.SharingInviteType, 0)
+	t.Cleanup(func() { limits.SetMaximumLimit(limits.SharingInviteType, limit) })
+
+	invite := func(e *httpexpect.Expect, token, route, contactID string, attrs map[string]string) {
+		t.Helper()
+		e.POST(route).
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", jsonAPIContentType).
+			WithBytes(mustJSON(t, map[string]any{"data": map[string]any{
+				"type": consts.Sharings, "attributes": attrs,
+				"relationships": map[string]any{"recipients": map[string]any{
+					"data": []map[string]string{{"id": contactID, "type": consts.Contacts}}}},
+			}})).
+			Expect().Status(400).Body().Contains(sharing.ErrInvitationNotSent.Error())
+	}
+
+	t.Run("owner", func(t *testing.T) {
+		carol := createContact(t, f.env.acme, "Carol", "carol@example.net")
+		dirID := f.env.outsideOfShareID
+		invite(f.eOwner, f.ownerAppToken, "/sharings/drives", carol.ID(), map[string]string{"folder_id": dirID})
+		requireFolderMoveJob(t, f.env.acme, dirID)
+	})
+	t.Run("member", func(t *testing.T) {
+		e, token := f.newBettyClient(t)
+		dan := createContact(t, f.env.betty, "Dan", "dan@example.net")
+		dirID := createDirectory(t, f.eOwner, f.productID, "Nested drive", f.ownerAppToken)
+		invite(e, token, "/sharings/drives/"+f.sharingID+"/"+dirID+"/drives", dan.ID(), map[string]string{})
+		requireFolderMoveJob(t, f.env.acme, dirID)
+	})
 }
 
 // The owner moves a folder of their personal space into their shared drive,
