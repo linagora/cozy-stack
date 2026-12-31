@@ -1043,7 +1043,7 @@ func moveDirToSharedDrive(c echo.Context, srcInst *instance.Instance,
 			return files.WrapVfsError(errors.New("destination parent directory not found while moving file"))
 		}
 		// When moving a directory we copy files but do not delete sources here
-		if _, err := moveFileToSharedDriveCore(c, srcInst, destParentID, f.DocID, s, false); err != nil {
+		if _, err := moveFileToSharedDriveCore(dstClient, srcInst, destParentID, f.DocID, false); err != nil {
 			return files.WrapVfsError(err)
 		}
 	}
@@ -1070,23 +1070,23 @@ func moveDirToSharedDrive(c echo.Context, srcInst *instance.Instance,
 
 func moveFileToSharedDrive(c echo.Context, inst *instance.Instance,
 	targetDirID string, sourceFileID string, s *sharing.Sharing, copy bool) error {
+	dstClient, err := NewSharedDriveClient(c, s)
+	if err != nil {
+		return err
+	}
 	deleteSource := !copy
-	uploaded, err := moveFileToSharedDriveCore(c, inst, targetDirID, sourceFileID, s, deleteSource)
+	uploaded, err := moveFileToSharedDriveCore(dstClient, inst, targetDirID, sourceFileID, deleteSource)
 	if err != nil {
 		return err
 	}
 	return respondRemoteUpload(c, uploaded, s.ID())
 }
 
-func moveFileToSharedDriveCore(c echo.Context, inst *instance.Instance,
-	targetDirID string, sourceFileID string, s *sharing.Sharing, delete bool) (*client.File, error) {
+func moveFileToSharedDriveCore(dstClient *client.FilesClient, inst *instance.Instance,
+	targetDirID string, sourceFileID string, delete bool) (*client.File, error) {
 	localSrcFile, err := inst.VFS().FileByID(sourceFileID)
 	if err != nil {
 		return nil, files.WrapVfsError(err)
-	}
-	dstClient, err := NewSharedDriveClient(c, s)
-	if err != nil {
-		return nil, err
 	}
 
 	srcHandle, err := inst.VFS().OpenFile(localSrcFile)
