@@ -767,6 +767,41 @@ func TestSharedDrivesMove(t *testing.T) {
 		verifyBothFilesExist(t, env.acme, env.meetingsDirID, conflictName, movedName)
 	})
 
+	// Regression for linagora/cozy-stack#5557: cross-stack local → shared drive
+	// must return the created directory, not the pre-existing namesake.
+	t.Run("AutoRename_MoveDir_LocalToShared_DifferentStack_NameExists_ReturnsCreatedDir", func(t *testing.T) {
+		_, eB, _ := env.createClients(t)
+		cleanup := forceCrossStack(t, env.tsA.URL)
+		defer cleanup()
+
+		conflictName := "ConflictingDir" + strings.ReplaceAll(t.Name(), "/", "_")
+
+		eA := httpexpect.WithConfig(httpexpect.Config{BaseURL: env.tsA.URL, Reporter: httpexpect.NewRequireReporter(t), Printers: []httpexpect.Printer{httpexpect.NewCompactPrinter(t)}})
+		existingDirID := createDirectory(t, eA, env.meetingsDirID, conflictName, env.acmeToken)
+
+		localDirID := createDirectory(t, eB, "", conflictName, env.bettyToken)
+		_ = createFile(t, eB, localDirID, "local.txt", env.bettyToken)
+
+		responseObj := postMove(t, eB, env.bettyToken, `{
+			  "source": {"dir_id": "`+localDirID+`"},
+			  "dest": {"instance": "https://`+env.acme.Domain+`", "sharing_id": "`+env.firstSharingID+`", "dir_id": "`+env.meetingsDirID+`"}
+			}`)
+
+		movedName := assertAutoRename(t, responseObj, conflictName)
+		movedDirID := responseObj.Path("$.data.id").String().Raw()
+		require.NotEqual(t, existingDirID, movedDirID,
+			"response must describe the directory that was created by the move, not the pre-existing namesake")
+
+		movedDir, err := env.acme.VFS().DirByID(movedDirID)
+		require.NoError(t, err)
+		movedFile, err := env.acme.VFS().FileByPath(movedDir.Fullpath + "/local.txt")
+		require.NoError(t, err)
+		require.Equal(t, movedDirID, movedFile.DirID)
+
+		verifyBothFilesExist(t, env.acme, env.meetingsDirID, conflictName, movedName)
+		verifyNodeDeleted(t, env.betty, localDirID)
+	})
+
 	// Auto-rename on directory root conflict: Shared -> Local (same stack)
 	t.Run("AutoRename_MoveDir_SharedToLocal_SameStack_NameExists", func(t *testing.T) {
 		eA, eB, _ := env.createClients(t)

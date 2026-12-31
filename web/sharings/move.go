@@ -1046,11 +1046,7 @@ func moveDirToSharedDrive(c echo.Context, srcInst *instance.Instance,
 		}
 	}
 
-	dstDir, err := dstClient.GetDirByID(destDirID)
-	if err != nil {
-		return wrapRemoteErr(srcInst, err, "could not read destination directory on the remote stack")
-	}
-	movedDir, err := dstClient.GetDirByPath(dstDir.Attrs.Fullpath + "/" + srcRoot.DocName)
+	movedDir, err := dstClient.GetDirByID(srcToDstDirID[srcRoot.DocID])
 	if err != nil {
 		return wrapRemoteErr(srcInst, err, "could not read moved directory on the remote stack")
 	}
