@@ -398,9 +398,9 @@ arrived and sends to the instance it left an `ensure` with the `dirId` it
 came from, without `fileId`, `proof` or `refusedDirId`.
 
 A folder that changes drive, moved through `POST /sharings/drives/move` or
-made a drive (`POST /sharings/drives` with a `folder_id`, or a drive nested
-in another one), publishes the
-same event for each pointer under it, out of the trash, not in a drive
+made a drive (`POST /sharings/drives` with `file_id` or `folder_id`, or a
+drive nested in another one), publishes the same event for each pointer
+under it, out of the trash, not in a drive
 inside the folder and not the root of a single-file drive. The pointer
 stays in its folder: `from.dir_id` is its `dir_id`, and `updated_at` is the
 time of the gesture. A job reads the tree of the folder by folder ID, never
