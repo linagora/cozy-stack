@@ -19,8 +19,8 @@ else
   upload=(BASELINE_ITERATIONS=50 CONFIRMATION_ITERATIONS=20)
   ramp=(CAPACITY_MAX=64)
   # A batch may take up to its worker timeout, 5 minutes: a slow level without errors still passes.
-  fanout=(CAPACITY_MAX=256 FANOUT_TIMEOUT_MS=300000)
-  members=256
+  fanout=(CAPACITY_MAX=512 FANOUT_TIMEOUT_MS=300000)
+  members=512
   mixed=(CAPACITY_MAX=32)
 fi
 # Shared DEV budgets, agreed with the DEV owner: raise them only with that agreement. The ladders come
