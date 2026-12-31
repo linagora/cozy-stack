@@ -409,7 +409,8 @@ The response body is the sharing, as for `GET /sharings/:id`.
 ## Files and directories
 
 Unless stated otherwise, a permission on the whole `io.cozy.files` doctype is
-required to use the following routes.
+required to use the following routes, for the verb of the request and for
+`GET`.
 
 The files and directories served by these routes, like the items of a shared
 drive in `GET /files/recents`, have their links under `/sharings/drives/:id/`
@@ -836,6 +837,7 @@ Validation rules:
 - If `dest.instance` is provided, `dest.sharing_id` is required.
 - At least one of `source.sharing_id` or `dest.sharing_id` must be provided.
 - When one side is a personal drive (no `instance`), whole-type permission on `io.cozy.files` is required.
+- The token needs whole-type `POST` on `io.cozy.files`, plus `GET` for a copy or `PATCH` for a move.
 - `copy` is optional and defaults to `false` (move operation).
 
 Notes on behavior:

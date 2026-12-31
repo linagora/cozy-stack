@@ -139,6 +139,11 @@ func MoveHandler(c echo.Context) error {
 	if err := middlewares.AllowWholeType(c, permission.POST, consts.Files); err != nil {
 		return err
 	}
+	// The checks below are on the member, not on the app: the app must read
+	// the source to copy it, and change it to move it.
+	if err := middlewares.AllowWholeType(c, sourceMoveVerb(req.Copy), consts.Files); err != nil {
+		return err
+	}
 
 	sourceInstance := inst
 	if req.Source.Instance != "" {

@@ -1805,6 +1805,11 @@ func proxyWithLinkMutationGuard(fn func(c echo.Context, inst *instance.Instance,
 			if err := middlewares.AllowWholeType(c, verb, consts.Files); err != nil {
 				return err
 			}
+			// The owner checks the drive token, not this one, and some POSTs
+			// read the drive: copies, download links, share links.
+			if err := middlewares.AllowWholeType(c, permission.GET, consts.Files); err != nil {
+				return err
+			}
 		}
 
 		if linkMutation {
