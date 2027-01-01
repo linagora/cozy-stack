@@ -621,7 +621,7 @@ const contextPathScope = "files.path_scope"
 
 func filePathScope(c echo.Context, drive *sharing.Sharing) (sharing.FilePathScope, error) {
 	if drive != nil {
-		return sharing.FilePathScope{Drive: drive}, nil
+		return sharing.FilePathScope{Drive: drive, HidePointers: hidesPointerIdentity(c)}, nil
 	}
 	if scope, ok := c.Get(contextPathScope).(sharing.FilePathScope); ok {
 		return scope, nil

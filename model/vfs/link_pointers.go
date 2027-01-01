@@ -4,6 +4,8 @@ import (
 	"maps"
 
 	"github.com/cozy/cozy-stack/model/permission"
+	"github.com/cozy/cozy-stack/pkg/couchdb"
+	"github.com/cozy/cozy-stack/pkg/realtime"
 )
 
 // legacyExternalID is the key of the metadata where a pointer adopted from a
@@ -46,4 +48,39 @@ func (v *Version) WithoutPointerIdentity() *Version {
 	cloned := *v
 	cloned.Metadata = withoutLegacyID(v.Metadata)
 	return &cloned
+}
+
+// HideJSONPointerIdentity removes the external identity of the pointer from
+// the JSON of a file, and keeps the pointer field with its role.
+func HideJSONPointerIdentity(m map[string]interface{}) {
+	pointer, ok := m["pointer"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	hidden := map[string]interface{}{}
+	if role, ok := pointer["role"]; ok {
+		hidden["role"] = role
+	}
+	m["pointer"] = hidden
+	if metadata, ok := m["metadata"].(map[string]interface{}); ok {
+		m["metadata"] = withoutLegacyID(metadata)
+	}
+}
+
+// HideEventPointerIdentity copies a file event without the external identity
+// of its pointer.
+func HideEventPointerIdentity(doc realtime.Doc) realtime.Doc {
+	switch d := doc.(type) {
+	case *FileDoc:
+		return d.WithoutPointerIdentity()
+	case *realtime.JSONDoc:
+		m := maps.Clone(d.M)
+		HideJSONPointerIdentity(m)
+		return &realtime.JSONDoc{Type: d.Type, M: m}
+	case *couchdb.JSONDoc:
+		m := maps.Clone(d.M)
+		HideJSONPointerIdentity(m)
+		return &couchdb.JSONDoc{Type: d.Type, M: m}
+	}
+	return doc
 }

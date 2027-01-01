@@ -17,6 +17,14 @@ import (
 type FilePathScope struct {
 	Roots []vfs.LinkRoot
 	Drive *Sharing
+	// HidePointers leaves out the external identity of the pointers, see
+	// vfs.HidesPointerIdentity.
+	HidePointers bool
+}
+
+// Rewrites tells if the JSON of a file must go through RelativeDoc.
+func (scope FilePathScope) Rewrites() bool {
+	return scope.Roots != nil || scope.HidePointers
 }
 
 // Relative returns the path visible in this scope.
@@ -34,6 +42,9 @@ func (scope FilePathScope) Relative(p string) string {
 // and removes those that are not visible in this scope.
 func (scope FilePathScope) RelativeDoc(doc map[string]interface{}) {
 	vfs.RewriteJSONPaths(doc, func(_, _, p string) string { return scope.Relative(p) })
+	if scope.HidePointers {
+		vfs.HideJSONPointerIdentity(doc)
+	}
 }
 
 // Absolute returns the VFS path corresponding to a path visible in this scope.
@@ -69,6 +80,7 @@ func singleFileRoot(perm *permission.Permission) string {
 
 // LimitDrivePaths applies the visiting token's path boundary to a drive request.
 func (s *Sharing) LimitDrivePaths(perm *permission.Permission) {
+	s.hidePointers = vfs.HidesPointerIdentity(perm)
 	switch perm.Type {
 	case permission.TypeShareByLink, permission.TypeSharePreview:
 		s.startPathsAt(singleFileRoot(perm))
@@ -79,9 +91,13 @@ func (s *Sharing) LimitDrivePaths(perm *permission.Permission) {
 	}
 }
 
+// HidesPointers tells if LimitDrivePaths was given a token that gets the
+// pointers without their identity.
+func (s *Sharing) HidesPointers() bool { return s.hidePointers }
+
 // ResolveFilePaths finds the roots for HTTP responses.
 func ResolveFilePaths(inst *instance.Instance, perm *permission.Permission) (FilePathScope, error) {
-	var scope FilePathScope
+	scope := FilePathScope{HidePointers: vfs.HidesPointerIdentity(perm)}
 	switch perm.Type {
 	case permission.TypeShareByLink, permission.TypeSharePreview:
 		roots, err := vfs.LinkRoots(inst.VFS(), perm.Permissions)

@@ -2355,7 +2355,7 @@ func (filter *changesFilter) Reject(change *couchdb.Change) *couchdb.Change {
 // from a shared drive.
 func (filter *changesFilter) SharedDriveChange(change *couchdb.Change) *couchdb.Change {
 	if filter.SharedDir == nil && filter.SharedFile == nil {
-		if filter.scope.Roots != nil && !change.Deleted {
+		if filter.scope.Rewrites() && !change.Deleted {
 			filter.scope.RelativeDoc(change.Doc.M)
 		}
 		return change

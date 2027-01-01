@@ -1,8 +1,10 @@
 package files
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/cozy/cozy-stack/pkg/consts"
 	"github.com/cozy/cozy-stack/tests/testutils"
 	"github.com/cozy/cozy-stack/web/errors"
+	"github.com/cozy/cozy-stack/web/realtime"
 	"github.com/gavv/httpexpect/v2"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
@@ -77,7 +80,8 @@ func TestLinkGetsPointersWithoutTheirIdentity(t *testing.T) {
 	inst := setup.GetTestInstance()
 	_, token := setup.GetTestClient(consts.Files)
 	ts := setup.GetTestServerMultipleRoutes(map[string]func(*echo.Group){
-		"/files": Routes,
+		"/files":    Routes,
+		"/realtime": realtime.Routes,
 	})
 	ts.Config.Handler.(*echo.Echo).HTTPErrorHandler = errors.ErrorHandler
 	t.Cleanup(ts.Close)
@@ -143,5 +147,34 @@ func TestLinkGetsPointersWithoutTheirIdentity(t *testing.T) {
 			hidden(t, body)
 			assert.Contains(t, body, `"pointer":{"role":"writer"}`)
 		}
+	})
+
+	t.Run("Changes", func(t *testing.T) {
+		body := client(t).GET("/files/_changes").WithQuery("include_docs", "true").
+			WithHeader("Authorization", "Bearer "+wholeLink).
+			Expect().Status(http.StatusOK).Body().Raw()
+		hidden(t, body)
+		assert.True(t, strings.Contains(body, `"pointer":{"role":"writer"}`), body)
+	})
+
+	t.Run("Realtime", func(t *testing.T) {
+		e := client(t)
+		ws := e.GET("/realtime/").WithWebsocketUpgrade().
+			Expect().Status(http.StatusSwitchingProtocols).Websocket()
+		defer ws.Disconnect()
+		ws.WriteText(fmt.Sprintf(`{"method": "AUTH", "payload": "%s"}`, folderLink))
+		ws.WriteText(fmt.Sprintf(`{"method": "SUBSCRIBE", "payload": {"type": "io.cozy.files", "id": "%s"}}`, pointerID))
+		// The commands are handled in order: the error tells that the watch is ready
+		ws.WriteText(`{"method": "PING"}`).Expect().TextMessage().Body().Contains("method not allowed")
+
+		e.PATCH("/files/"+pointerID).
+			WithHeader("Authorization", "Bearer "+token).
+			WithHeader("Content-Type", "application/vnd.api+json").
+			WithBytes([]byte(`{"data": {"type": "io.cozy.files", "id": "` + pointerID + `", "attributes": {"tags": ["plan"]}}}`)).
+			Expect().Status(http.StatusOK)
+
+		msg := ws.Expect().TextMessage().Body().Raw()
+		assert.NotContains(t, msg, linkPointerID)
+		assert.Contains(t, msg, `"pointer":{"role":"writer"}`)
 	})
 }

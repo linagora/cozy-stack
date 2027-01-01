@@ -107,6 +107,8 @@ type Sharing struct {
 	// removal counts the pointers whose app is gone too.
 	holdsPointers            *bool
 	holdsPointersForRemovals *bool
+	// hidePointers is set by LimitDrivePaths, see vfs.HidesPointerIdentity.
+	hidePointers bool
 
 	driveRootPath   string
 	driveRootLoaded bool
