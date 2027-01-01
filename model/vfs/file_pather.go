@@ -1,6 +1,7 @@
 package vfs
 
 import (
+	"os"
 	"path"
 
 	"github.com/cozy/cozy-stack/pkg/consts"
@@ -54,8 +55,13 @@ func (fp *filePatherWithCache) FilePath(doc *FileDoc) (string, error) {
 		return "", ErrParentDoesNotExist
 	} else {
 		parent, err := fp.fs.DirByID(doc.DirID)
-		if err != nil {
+		if os.IsNotExist(err) {
 			return "", ErrParentDoesNotExist
+		}
+		if err != nil {
+			// The parent could not be read, for example on a temporary
+			// CouchDB error. That is not the same as a missing parent.
+			return "", err
 		}
 		parentPath = parent.Fullpath
 		fp.cache[doc.DirID] = parentPath
