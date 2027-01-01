@@ -63,9 +63,29 @@ func WriteData(w io.Writer, o Object, links *LinksList) error {
 	return json.NewEncoder(w).Encode(response{data, doc})
 }
 
+// RequestScoped is an Object whose attributes depend on the request that
+// reads it.
+type RequestScoped interface {
+	ScopeToRequest(c echo.Context)
+}
+
+// scopeToRequest gives the request to the object and to the ones it includes,
+// before they are written. Only one level is included in a document.
+func scopeToRequest(c echo.Context, o Object) {
+	if s, ok := o.(RequestScoped); ok {
+		s.ScopeToRequest(c)
+	}
+	for _, inc := range o.Included() {
+		if s, ok := inc.(RequestScoped); ok {
+			s.ScopeToRequest(c)
+		}
+	}
+}
+
 // Data can be called to send an answer with a JSON-API document containing a
 // single object as data
 func Data(c echo.Context, statusCode int, o Object, links *LinksList) error {
+	scopeToRequest(c, o)
 	resp := c.Response()
 	w := compressedWriter(c.Request(), resp)
 	defer func() {
@@ -97,6 +117,7 @@ func DataListWithMeta(c echo.Context, statusCode int, meta Meta, objs []Object, 
 func DataListWithIncluded(c echo.Context, statusCode int, objs []Object, links *LinksList) error {
 	var included []interface{}
 	for _, o := range objs {
+		scopeToRequest(c, o)
 		for _, inc := range o.Included() {
 			data, err := newObjectMarshalling(inc)
 			if err != nil {
@@ -112,6 +133,7 @@ func DataListWithIncluded(c echo.Context, statusCode int, objs []Object, links *
 func writeDataList(c echo.Context, statusCode int, meta Meta, objs []Object, links *LinksList, included []interface{}) error {
 	data := make([]*ObjectMarshalling, len(objs))
 	for i, o := range objs {
+		scopeToRequest(c, o)
 		obj, err := newObjectMarshalling(o)
 		if err != nil {
 			return InternalServerError(err)
@@ -174,6 +196,7 @@ func DataRelations(c echo.Context, statusCode int, refs []couchdb.DocReference, 
 	if included != nil {
 		includedMarshaled := make([]interface{}, len(included))
 		for i, o := range included {
+			scopeToRequest(c, o)
 			j, err := MarshalObject(o)
 			if err != nil {
 				return InternalServerError(err)

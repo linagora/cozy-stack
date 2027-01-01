@@ -59,6 +59,7 @@ type file struct {
 	driveRootID string
 	ownerReader bool
 	paths       sharing.FilePathScope
+	hidePointer bool
 }
 
 type fileJSON struct {
@@ -103,6 +104,11 @@ func isDriveOwnerReader(c echo.Context) bool {
 		return false
 	}
 	return true
+}
+
+func hidesPointerIdentity(c echo.Context) bool {
+	pdoc, err := middlewares.GetPermission(c)
+	return err == nil && vfs.HidesPointerIdentity(pdoc)
 }
 
 func NewDir(doc *vfs.DirDoc, sharedDrive *sharing.Sharing) *dir {
@@ -340,7 +346,7 @@ func NewFile(doc *vfs.FileDoc, i *instance.Instance, sharedDrive *sharing.Sharin
 		driveId = sharedDrive.ID()
 		driveRootID, _ = sharedDrive.DriveRootID()
 	}
-	return &file{doc, i, nil, nil, &fileJSON{}, "", false, driveId, driveRootID, false, sharing.FilePathScope{Drive: sharedDrive}}
+	return &file{doc, i, nil, nil, &fileJSON{}, "", false, driveId, driveRootID, false, sharing.FilePathScope{Drive: sharedDrive}, false}
 }
 
 // FileData returns a jsonapi representation of the given file.
@@ -464,14 +470,24 @@ func (f *file) Relationships() jsonapi.RelationshipMap {
 func (f *file) Included() []jsonapi.Object {
 	var included []jsonapi.Object
 	for _, version := range f.versions {
+		if f.hidePointer {
+			version = version.WithoutPointerIdentity()
+		}
 		included = append(included, version)
 	}
 	included = append(included, f.noteImages...)
 	return included
 }
 
+func (f *file) ScopeToRequest(c echo.Context) {
+	f.hidePointer = f.doc.Pointer != nil && hidesPointerIdentity(c)
+}
+
 func (f *file) MarshalJSON() ([]byte, error) {
 	f.jsonDoc.FileDoc = f.doc
+	if f.hidePointer {
+		f.jsonDoc.FileDoc = f.doc.WithoutPointerIdentity()
+	}
 	if f.includePath {
 		f.jsonDoc.Fullpath, _ = f.doc.Path(nil)
 	}
@@ -562,6 +578,13 @@ func (f *findFile) SetThumbSecret(secret string)           { f.file.SetThumbSecr
 func (f *findFile) Relationships() jsonapi.RelationshipMap { return f.file.Relationships() }
 func (f *findFile) Included() []jsonapi.Object             { return f.file.Included() }
 func (f *findFile) Links() *jsonapi.LinksList              { return f.file.Links() }
+
+func (f *findFile) ScopeToRequest(c echo.Context) {
+	f.file.ScopeToRequest(c)
+	if f.file.hidePointer {
+		f.FileDoc = f.FileDoc.WithoutPointerIdentity()
+	}
+}
 
 func newFindFile(doc *vfs.FileDoc, fields []string, i *instance.Instance) *findFile {
 	f := NewFile(doc, i, nil)

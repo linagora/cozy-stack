@@ -79,7 +79,7 @@ type FileDoc struct {
 
 // Pointer is server-owned; user metadata and file versions are not sources of pointer identity.
 type Pointer struct {
-	ExternalID string    `json:"externalId"`
+	ExternalID string    `json:"externalId,omitempty"`
 	Role       string    `json:"role,omitempty"`
 	AsOf       time.Time `json:"asOf,omitzero"`
 	CopyOf     string    `json:"copyOf,omitempty"`
