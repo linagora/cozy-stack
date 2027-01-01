@@ -683,7 +683,7 @@ requires it.
   app on the instance when no `member` is named, and the item goes to the
   dead letters otherwise (the folder of the app of the owner is not the
   member's), as for a refused member. A personal folder shared by a
-  sharing or a link counts as gone. A
+  sharing counts as gone; one with a public link keeps the pointer. A
   pointer this command wrote before, in the drive, the personal space or
   on the fallback instance, is not written again, whatever the rights are
   now. A personal pointer is not created by a command read before the last
