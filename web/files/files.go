@@ -2412,6 +2412,11 @@ func (filter *changesFilter) Stream(
 			doc := &vfs.FileDoc{DirID: dirID, DocName: name}
 			if pth, err := fp.FilePath(doc); err == nil {
 				result.Doc.M["path"] = pth
+			} else if filter.SharedDir != nil && !result.Deleted && !errors.Is(err, vfs.ErrParentDoesNotExist) {
+				// In a shared drive, a file without a path is sent as a
+				// deletion. When the parent could not be read, fail instead,
+				// so the client reads the feed again from the same sequence.
+				return err
 			}
 		}
 		resultToWrite := filter.SharedDriveChange(&result)
