@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/cozy/cozy-stack/model/bitwarden"
 	"github.com/cozy/cozy-stack/model/feature"
 	"github.com/cozy/cozy-stack/model/instance"
 	"github.com/cozy/cozy-stack/model/instance/lifecycle"
@@ -37,6 +38,14 @@ func NeedInstance(next echo.HandlerFunc) echo.HandlerFunc {
 			switch err {
 			case instance.ErrNotFound:
 				if oldInstance, err := instance.FindByOldDomain(host); err == nil {
+					if isPasswordManagerRequest(c, oldInstance) {
+						moved, err := lifecycle.GetInstance(oldInstance.Domain)
+						if err != nil {
+							return err
+						}
+						c.Set("instance", moved)
+						return next(c)
+					}
 					newURL := url.URL{
 						Scheme:   oldInstance.Scheme(),
 						Host:     oldInstance.Domain,
@@ -59,6 +68,46 @@ func NeedInstance(next echo.HandlerFunc) echo.HandlerFunc {
 		c.Set("instance", i.WithContextualDomain(host))
 		return next(c)
 	}
+}
+
+// isPasswordManagerRequest tells the requests of the password managers, which
+// keep the address they logged in with. An HTTP client drops Authorization
+// when it follows a redirect to another host, and the Android app does not
+// follow a 308 at all: these requests are answered on the old domain, as the
+// realtime websockets, which never follow a redirect, whatever their client.
+// The other requests still get the redirect, as the sharing sync and the
+// desktop client learn the new domain from it.
+func isPasswordManagerRequest(c echo.Context, inst *instance.Instance) bool {
+	req := c.Request()
+	if strings.HasPrefix(req.URL.Path, "/bitwarden/") || isRealtimeWebsocket(req) {
+		return true
+	}
+	token := GetRequestToken(c)
+	if token == "" {
+		return false
+	}
+	claims, err := ExtractClaims(c, inst, token)
+	if err != nil {
+		return false
+	}
+	return claims.Scope == oauth.BuildLinkedAppScope(consts.PassSlug) ||
+		claims.Scope == bitwarden.BitwardenScope
+}
+
+// isRealtimeWebsocket tells the opening of a realtime websocket, the only
+// ones a client keeps open on the instance (the bitwarden hub is under
+// /bitwarden/).
+func isRealtimeWebsocket(req *http.Request) bool {
+	if !strings.EqualFold(req.Header.Get(echo.HeaderUpgrade), "websocket") {
+		return false
+	}
+	path := req.URL.Path
+	if path == "/realtime/" {
+		return true
+	}
+	driveID, ok := strings.CutPrefix(path, "/sharings/drives/")
+	driveID, ok2 := strings.CutSuffix(driveID, "/realtime")
+	return ok && ok2 && driveID != "" && !strings.Contains(driveID, "/")
 }
 
 // CheckInstanceDeleting is a middleware that blocks the routing access for
