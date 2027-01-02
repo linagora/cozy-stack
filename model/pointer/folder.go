@@ -59,7 +59,7 @@ func EnsureFolder(inst *instance.Instance, slug string) (*vfs.DirDoc, error) {
 			updated := dir.Clone().(*vfs.DirDoc)
 			updated.AddReferencedBy(appReference(slug))
 			var exposed map[*vfs.DirDoc]bool
-			if exposed, err = exposedFolders(inst, []*vfs.DirDoc{updated}); err == nil && !exposed[updated] {
+			if exposed, err = exposedFolders(inst, []*vfs.DirDoc{updated}, false); err == nil && !exposed[updated] {
 				if err = inst.VFS().UpdateDirDoc(dir, updated); err == nil {
 					dir, err = privateFolder(inst, id)
 				}
@@ -103,7 +103,7 @@ func EnsureFolder(inst *instance.Instance, slug string) (*vfs.DirDoc, error) {
 		dir.AddReferencedBy(appReference(slug))
 		candidates = append(candidates, dir)
 	}
-	exposed, err := exposedFolders(inst, candidates)
+	exposed, err := exposedFolders(inst, candidates, false)
 	if err != nil {
 		return nil, err
 	} else if exposed[root] {
@@ -158,6 +158,16 @@ func validRoot(dir *vfs.DirDoc) bool {
 // privateFolder returns nil without error only for a missing, trashed or exposed
 // folder, or one in a reserved sharing subtree.
 func privateFolder(inst *instance.Instance, id string) (*vfs.DirDoc, error) {
+	return checkFolder(inst, id, false)
+}
+
+// linkedFolder is privateFolder, where a public link on the folder or on one
+// of its ancestors does not count as an exposure.
+func linkedFolder(inst *instance.Instance, id string) (*vfs.DirDoc, error) {
+	return checkFolder(inst, id, true)
+}
+
+func checkFolder(inst *instance.Instance, id string, allowLinks bool) (*vfs.DirDoc, error) {
 	var chain []*vfs.DirDoc
 	seen := map[string]bool{}
 	for {
@@ -193,14 +203,17 @@ func privateFolder(inst *instance.Instance, id string) (*vfs.DirDoc, error) {
 	if seen[consts.TrashDirID] || seen[consts.SharedWithMeDirID] || seen[consts.NoLongerSharedDirID] {
 		return nil, nil
 	}
-	exposed, err := exposedFolders(inst, chain)
+	exposed, err := exposedFolders(inst, chain, allowLinks)
 	if err != nil || len(exposed) != 0 {
 		return nil, err
 	}
 	return chain[0], nil
 }
 
-func exposedFolders(inst *instance.Instance, dirs []*vfs.DirDoc) (map[*vfs.DirDoc]bool, error) {
+// exposedFolders tells which folders a drive, a sharing or a code exposes.
+// With allowLinks, a public link is no exposure; the preview and interact
+// codes of a sharing are.
+func exposedFolders(inst *instance.Instance, dirs []*vfs.DirDoc, allowLinks bool) (map[*vfs.DirDoc]bool, error) {
 	roots, err := sharing.LoadOwnedDriveRoots(inst)
 	if err != nil {
 		return nil, err
@@ -258,7 +271,7 @@ func exposedFolders(inst *instance.Instance, dirs []*vfs.DirDoc) (map[*vfs.DirDo
 		if err := json.Unmarshal(row.Doc, &link); err != nil {
 			return nil, err
 		}
-		if link.Expired() {
+		if link.Expired() || (allowLinks && link.Type == permission.TypeShareByLink && !strings.HasPrefix(link.SourceID, consts.Sharings+"/")) {
 			continue
 		}
 		for _, d := range dirs {

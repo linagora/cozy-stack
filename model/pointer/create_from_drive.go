@@ -437,9 +437,10 @@ func creationFolder(inst *instance.Instance, r *ScopeResolver, it *BatchItem) (*
 		if it.MemberHost != "" {
 			return nil, nil, nil
 		}
-		// As for any personal pointer: a folder shared by a sharing or a
-		// link is not used, the pointer goes to the folder of the app.
-		private, err := privateFolder(inst, dir.ID())
+		// A folder shared by a sharing is not used, the pointer goes to the
+		// folder of the app. A public link shows the pointer without its
+		// identity, so a folder with a link is used.
+		private, err := linkedFolder(inst, dir.ID())
 		if err != nil || private == nil {
 			return nil, nil, err
 		}
