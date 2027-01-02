@@ -401,6 +401,13 @@ Content-Type: application/vnd.api+json
 }
 ```
 
+A public link and the preview of a sharing read a pointer without its
+external identity: its `pointer` field keeps only the `role`, and the
+`externalId` of its `metadata` is left out. This holds for every route that
+gives files, the realtime events included. The routes of the Data API that
+read all the files at once need a permission on the whole doctype, which a
+link on a folder does not have.
+
 ### GET /files/:file-id/size
 
 This endpoint returns the size taken by the files in a directory, including

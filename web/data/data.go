@@ -169,7 +169,7 @@ func getDoc(c echo.Context) error {
 		if err != nil {
 			return err
 		}
-		if scope.Roots != nil {
+		if scope.Rewrites() {
 			return getSharedFile(c, scope, &out)
 		}
 	}

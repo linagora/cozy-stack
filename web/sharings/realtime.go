@@ -188,7 +188,7 @@ func filterMapEvents(ctx context.Context, ds *realtime.Subscriber, ch chan *wsRe
 	log := inst.Logger().WithNamespace("sharing-realtime")
 
 	eventDoc := func(doc realtime.Doc, root, rootID string) realtime.Doc {
-		return vfs.RewriteEventPaths(doc, func(id, name, p string) string {
+		doc = vfs.RewriteEventPaths(doc, func(id, name, p string) string {
 			if s.DrivePathsHidden() {
 				return ""
 			}
@@ -197,6 +197,10 @@ func filterMapEvents(ctx context.Context, ds *realtime.Subscriber, ch chan *wsRe
 			}
 			return vfs.RelativeToLink([]vfs.LinkRoot{{Path: root}}, p)
 		})
+		if s.HidesPointers() {
+			doc = vfs.HideEventPointerIdentity(doc)
+		}
+		return doc
 	}
 
 	if s.HasFileDriveRoot() {

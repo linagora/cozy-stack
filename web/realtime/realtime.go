@@ -211,7 +211,7 @@ func readPump(ctx context.Context, c echo.Context, i *instance.Instance, ws *web
 		}
 		switch pdoc.Type {
 		case permission.TypeShareByLink, permission.TypeSharePreview, permission.TypeShareInteract:
-			share.Store(&shareCode{code: auth["payload"], rev: pdoc.Rev()})
+			share.Store(&shareCode{code: auth["payload"], rev: pdoc.Rev(), hidePointers: vfs.HidesPointerIdentity(pdoc)})
 		}
 	}
 
@@ -285,8 +285,9 @@ func readPump(ctx context.Context, c echo.Context, i *instance.Instance, ws *web
 // the code is checked again with each ping, and a socket whose share was
 // revoked, changed or expired is closed.
 type shareCode struct {
-	code string
-	rev  string
+	code         string
+	rev          string
+	hidePointers bool
 }
 
 func (s *shareCode) stillWorks(c echo.Context, i *instance.Instance) bool {
@@ -371,8 +372,11 @@ func Ws(c echo.Context) error {
 				return err
 			}
 			doc := e.Doc
-			if share.Load() != nil && doc.DocType() == consts.Files {
+			if s := share.Load(); s != nil && doc.DocType() == consts.Files {
 				doc = vfs.RewriteEventPaths(doc, func(_, _, _ string) string { return "" })
+				if s.hidePointers {
+					doc = vfs.HideEventPointerIdentity(doc)
+				}
 			}
 			res := wsResponse{
 				Event: e.Verb,
